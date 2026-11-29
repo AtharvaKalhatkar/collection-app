@@ -1,6 +1,16 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../models/shop_model.dart';
+
+/// Map visual styles:
+/// - [apple]: Clean pastel CartoDB Voyager cartography matching Apple Maps' look.
+/// - [street]: Google Street/Road detail.
+/// - [satellite]: Google Hybrid satellite view.
+enum SmoothMapStyle { apple, street, satellite }
 
 /// Shared map interaction settings tuned for mobile touchscreens & web:
 /// - Disables 2-finger rotation so pinch-zoom never spins the map sideways.
@@ -21,29 +31,67 @@ const InteractionOptions kSmoothMapInteractionOptions = InteractionOptions(
   flingAnimationDampingRatio: 6.0,
 );
 
-/// Shared multi-subdomain Google tile layer with generous buffer & smooth fade-in
-/// so panning and zooming stay smooth without rate-limit flicker.
+/// Shared multi-subdomain tile layer (Apple-style Carto Voyager, Google Street, or Satellite)
+/// with generous buffer & smooth fade-in for glitch-free panning and zooming.
 TileLayer buildSmoothMapTileLayer({
-  required bool isSatellite,
+  SmoothMapStyle? style,
+  bool isSatellite = false,
   double maxZoom = 20.0,
 }) {
-  return TileLayer(
-    key: ValueKey('google_tile_${isSatellite ? 'sat' : 'road'}'),
-    urlTemplate: isSatellite
-        ? 'https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
-        : 'https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-    subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
-    userAgentPackageName: 'com.purva.dailycollection',
-    minZoom: 0,
-    maxZoom: maxZoom,
-    maxNativeZoom: 20,
-    keepBuffer: 4,
-    panBuffer: 1,
-    tileDisplay: const TileDisplay.fadeIn(
-      duration: Duration(milliseconds: 120),
-    ),
-    evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
-  );
+  final effectiveStyle =
+      style ?? (isSatellite ? SmoothMapStyle.satellite : SmoothMapStyle.apple);
+
+  switch (effectiveStyle) {
+    case SmoothMapStyle.apple:
+      return TileLayer(
+        key: const ValueKey('tile_layer_apple'),
+        urlTemplate:
+            'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+        subdomains: const ['a', 'b', 'c', 'd'],
+        userAgentPackageName: 'com.purva.dailycollection',
+        minZoom: 0,
+        maxZoom: maxZoom,
+        maxNativeZoom: 19,
+        keepBuffer: 4,
+        panBuffer: 1,
+        tileDisplay: const TileDisplay.fadeIn(
+          duration: Duration(milliseconds: 120),
+        ),
+        evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
+      );
+    case SmoothMapStyle.satellite:
+      return TileLayer(
+        key: const ValueKey('tile_layer_satellite'),
+        urlTemplate: 'https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+        subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
+        userAgentPackageName: 'com.purva.dailycollection',
+        minZoom: 0,
+        maxZoom: maxZoom,
+        maxNativeZoom: 20,
+        keepBuffer: 4,
+        panBuffer: 1,
+        tileDisplay: const TileDisplay.fadeIn(
+          duration: Duration(milliseconds: 120),
+        ),
+        evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
+      );
+    case SmoothMapStyle.street:
+      return TileLayer(
+        key: const ValueKey('tile_layer_street'),
+        urlTemplate: 'https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+        subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
+        userAgentPackageName: 'com.purva.dailycollection',
+        minZoom: 0,
+        maxZoom: maxZoom,
+        maxNativeZoom: 20,
+        keepBuffer: 4,
+        panBuffer: 1,
+        tileDisplay: const TileDisplay.fadeIn(
+          duration: Duration(milliseconds: 120),
+        ),
+        evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
+      );
+  }
 }
 
 final Expando<AnimationController> _activeMapAnimations =
@@ -137,7 +185,353 @@ void smoothStepMapZoom({
   } catch (_) {}
 }
 
-/// Sleek Google-Maps-style `+` / `-` zoom rocker pill for one-handed mobile use.
+/// Spatial cluster of shops for clean, overlap-free Apple-Maps-style display.
+class ShopMapCluster {
+  final LatLng center;
+  final List<ShopModel> shops;
+  final int completedCount;
+
+  const ShopMapCluster({
+    required this.center,
+    required this.shops,
+    required this.completedCount,
+  });
+
+  bool get isSingle => shops.length == 1;
+  ShopModel get firstShop => shops.first;
+}
+
+/// Groups nearby outlets into spatial grid clusters so dense markets
+/// (e.g., 40+ shops in Chakan) never pile overlapping text cards on top of each other.
+List<ShopMapCluster> clusterMapShops(
+  List<ShopModel> shops,
+  double zoom,
+  LatLng Function(ShopModel shop) getLatLng, {
+  Set<String> bookedShopIds = const {},
+  String? selectedShopId,
+}) {
+  if (shops.isEmpty) return const [];
+
+  final double cellDeg;
+  if (zoom < 12.8) {
+    cellDeg = 0.018;
+  } else if (zoom < 14.3) {
+    cellDeg = 0.0065;
+  } else if (zoom < 15.6) {
+    cellDeg = 0.0022;
+  } else if (zoom < 17.0) {
+    cellDeg = 0.00055;
+  } else {
+    cellDeg = 0.00010;
+  }
+
+  final buckets = <String, List<ShopModel>>{};
+  ShopModel? selectedShop;
+  for (final s in shops) {
+    if (selectedShopId != null && s.id == selectedShopId) {
+      selectedShop = s;
+      continue;
+    }
+    final pos = getLatLng(s);
+    final gx = (pos.latitude / cellDeg).floor();
+    final gy = (pos.longitude / cellDeg).floor();
+    buckets.putIfAbsent('$gx:$gy', () => []).add(s);
+  }
+
+  final clusters = <ShopMapCluster>[];
+  for (final group in buckets.values) {
+    double sumLat = 0;
+    double sumLng = 0;
+    int done = 0;
+    for (final s in group) {
+      final pos = getLatLng(s);
+      sumLat += pos.latitude;
+      sumLng += pos.longitude;
+      if (bookedShopIds.contains(s.id)) done++;
+    }
+    clusters.add(
+      ShopMapCluster(
+        center: LatLng(sumLat / group.length, sumLng / group.length),
+        shops: group,
+        completedCount: done,
+      ),
+    );
+  }
+
+  if (selectedShop != null) {
+    final pos = getLatLng(selectedShop);
+    clusters.add(
+      ShopMapCluster(
+        center: pos,
+        shops: [selectedShop],
+        completedCount: bookedShopIds.contains(selectedShop.id) ? 1 : 0,
+      ),
+    );
+  }
+  return clusters;
+}
+
+/// Finds the closest pending/target shop from [origin] using Haversine distance.
+({ShopModel shop, double distanceKm})? findNearestShop({
+  required LatLng origin,
+  required List<ShopModel> candidates,
+  required LatLng Function(ShopModel shop) getLatLng,
+}) {
+  if (candidates.isEmpty) return null;
+  ShopModel? best;
+  double bestDist = double.infinity;
+  for (final s in candidates) {
+    final p = getLatLng(s);
+    final d = _haversineKm(origin.latitude, origin.longitude, p.latitude, p.longitude);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  if (best == null) return null;
+  return (shop: best, distanceKm: bestDist);
+}
+
+double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
+  const r = 6371.0;
+  final dLat = (lat2 - lat1) * math.pi / 180.0;
+  final dLon = (lon2 - lon1) * math.pi / 180.0;
+  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(lat1 * math.pi / 180.0) *
+          math.cos(lat2 * math.pi / 180.0) *
+          math.sin(dLon / 2) *
+          math.sin(dLon / 2);
+  final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  return r * c;
+}
+
+/// Launches either Apple Maps or Google Maps externally for directions.
+Future<void> launchExternalDirections({
+  required double lat,
+  required double lng,
+  String? label,
+  String? existingMapsUrl,
+  bool preferAppleMaps = false,
+}) async {
+  final encodedLabel = Uri.encodeComponent((label ?? '').trim());
+  final Uri uri;
+  if (preferAppleMaps) {
+    uri = Uri.parse(
+      encodedLabel.isNotEmpty
+          ? 'https://maps.apple.com/?q=$encodedLabel&ll=$lat,$lng'
+          : 'https://maps.apple.com/?ll=$lat,$lng',
+    );
+  } else if (existingMapsUrl != null && existingMapsUrl.trim().isNotEmpty) {
+    uri = Uri.parse(existingMapsUrl);
+  } else {
+    uri = Uri.parse(
+      encodedLabel.isNotEmpty
+          ? 'https://maps.google.com/?q=$encodedLabel%20$lat,$lng'
+          : 'https://maps.google.com/?q=$lat,$lng',
+    );
+  }
+  try {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+}
+
+/// Renders an Apple-Maps-style circular cluster badge showing aggregated outlet count.
+Widget buildClusterMarkerWidget({
+  required int count,
+  required int completedCount,
+  Color primaryColor = const Color(0xFF007AFF),
+}) {
+  final allDone = completedCount > 0 && completedCount == count;
+  final bg = allDone ? const Color(0xFF16A34A) : primaryColor;
+  return Container(
+    width: 38,
+    height: 38,
+    decoration: BoxDecoration(
+      color: bg,
+      shape: BoxShape.circle,
+      border: Border.all(color: Colors.white, width: 2.5),
+      boxShadow: const [
+        BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 2)),
+      ],
+    ),
+    child: Center(
+      child: Text(
+        '$count',
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Renders an Apple-Maps-style shop pin:
+/// - Clean circular icon pin at street/overview zooms (prevents text pile-ups)
+/// - Crisp pill name badge at high zoom (`>= 15.6`) or when selected.
+Widget buildAppleStyleShopPin({
+  required String name,
+  required double zoom,
+  required bool isSelected,
+  bool isCompleted = false,
+  int badgeCount = 0,
+  Color activeColor = const Color(0xFF007AFF),
+}) {
+  final showLabel = isSelected || zoom >= 15.6;
+  final pinColor = isSelected
+      ? const Color(0xFF0F172A)
+      : (isCompleted ? const Color(0xFF16A34A) : activeColor);
+
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (showLabel) ...[
+        Container(
+          constraints: const BoxConstraints(maxWidth: 108),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? const Color(0xFF0F172A)
+                : Colors.white.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected
+                  ? const Color(0xFF38BDF8)
+                  : pinColor.withValues(alpha: 0.5),
+              width: isSelected ? 1.5 : 1.0,
+            ),
+            boxShadow: const [
+              BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 1.5)),
+            ],
+          ),
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              color: isSelected ? Colors.white : const Color(0xFF0F172A),
+            ),
+          ),
+        ),
+        const SizedBox(height: 2),
+      ],
+      Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: isSelected ? 30 : 24,
+            height: isSelected ? 30 : 24,
+            decoration: BoxDecoration(
+              color: pinColor,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+              boxShadow: const [
+                BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
+              ],
+            ),
+            child: Icon(
+              isCompleted ? Icons.check_rounded : Icons.storefront_rounded,
+              size: isSelected ? 15 : 12.5,
+              color: Colors.white,
+            ),
+          ),
+          if (badgeCount > 0)
+            Positioned(
+              right: -4,
+              top: -4,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDC2626),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white, width: 1.2),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: const TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// Sleek Apple-Maps-style segmented switcher pill (`Apple` / `Road` / `Sat`).
+class AppleMapStylePill extends StatelessWidget {
+  final SmoothMapStyle currentStyle;
+  final ValueChanged<SmoothMapStyle> onChanged;
+
+  const AppleMapStylePill({
+    super.key,
+    required this.currentStyle,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 3,
+      color: Colors.white.withValues(alpha: 0.94),
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _btn('Apple', SmoothMapStyle.apple, Icons.explore_rounded),
+            _btn('Road', SmoothMapStyle.street, Icons.map_outlined),
+            _btn('Sat', SmoothMapStyle.satellite, Icons.satellite_alt_rounded),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _btn(String label, SmoothMapStyle style, IconData icon) {
+    final active = currentStyle == style;
+    return InkWell(
+      onTap: () => onChanged(style),
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF007AFF) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 13,
+              color: active ? Colors.white : const Color(0xFF475569),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: active ? Colors.white : const Color(0xFF334155),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek Google/Apple Maps `+` / `-` zoom rocker pill for one-handed mobile use.
 class MapZoomControlPill extends StatelessWidget {
   final VoidCallback onZoomIn;
   final VoidCallback onZoomOut;
@@ -183,7 +577,7 @@ class MapZoomControlPill extends StatelessWidget {
 
     return Material(
       elevation: 3,
-      color: Colors.white,
+      color: Colors.white.withValues(alpha: 0.94),
       borderRadius: BorderRadius.circular(12),
       child: horizontal
           ? Row(

@@ -870,6 +870,50 @@ class HomeDashboardScreen extends StatelessWidget {
                   ],
                   const SizedBox(height: 14),
 
+                  if (currentUser != null &&
+                      !currentUser.isSuperAdmin &&
+                      !currentUser.isOffice &&
+                      provider.routes.isEmpty) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.route_outlined, color: Color(0xFFD97706), size: 24),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'No Route Assigned Today',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13.5,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Your route list and outlets stay empty until Super Admin assigns your route (active until 10:00 PM).',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFFB45309),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
                   // 4. Primary Split CTA Row (Pending Bills Forward, Collection Backward)
                   Row(
                     children: [

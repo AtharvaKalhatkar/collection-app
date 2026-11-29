@@ -34,7 +34,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   String _searchQuery = '';
   late final MapController _mapController;
   ShopModel? _selectedMapShop;
-  String _mapLayer = 'streets';
+  SmoothMapStyle _mapStyle = SmoothMapStyle.apple;
+  final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(13.0);
 
   ll.LatLng _getShopLatLng(ShopModel shop) {
     if (shop.latitude != null && shop.longitude != null && shop.latitude != 0.0) {
@@ -87,6 +88,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
   @override
   void dispose() {
+    _mapZoomNotifier.dispose();
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     _searchCtrl.dispose();
@@ -1649,8 +1651,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             initialZoom: 13.0,
             minZoom: 6.0,
             maxZoom: 20.0,
-            backgroundColor: const Color(0xFFEFF3F8),
+            backgroundColor: const Color(0xFFF2EFE9),
             interactionOptions: kSmoothMapInteractionOptions,
+            onPositionChanged: (camera, _) {
+              final z = camera.zoom;
+              if ((z - _mapZoomNotifier.value).abs() >= 0.35) {
+                _mapZoomNotifier.value = z;
+              }
+            },
             onTap: (_, _) {
               if (_selectedMapShop != null) {
                 setState(() => _selectedMapShop = null);
@@ -1658,120 +1666,102 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             },
           ),
           children: [
-            buildSmoothMapTileLayer(isSatellite: _mapLayer == 'satellite'),
-            // Shop markers for assigned outlets only
-            MarkerLayer(
-              markers: [
-                ...displayShops.map((shop) {
-                  final pos = _getShopLatLng(shop);
-                  final isSelected = _selectedMapShop?.id == shop.id;
-                  final shopBills = deliveryBills.where((b) => b.shopId == shop.id).toList();
-
-                  return Marker(
-                    point: pos,
-                    width: 100,
-                    height: 42,
-                    alignment: Alignment.bottomCenter,
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() => _selectedMapShop = shop);
-                        smoothAnimatedMapMove(
-                          controller: _mapController,
-                          vsync: this,
-                          destLocation: pos,
-                          destZoom: 15.0,
-                          minZoom: 6.0,
+            buildSmoothMapTileLayer(style: _mapStyle),
+            // Clustered Apple-Maps-style shop pins for assigned outlets only
+            ValueListenableBuilder<double>(
+              valueListenable: _mapZoomNotifier,
+              builder: (_, zoom, _) {
+                final clusters = clusterMapShops(
+                  displayShops,
+                  zoom,
+                  _getShopLatLng,
+                  selectedShopId: _selectedMapShop?.id,
+                );
+                return MarkerLayer(
+                  markers: [
+                    ...clusters.map((cluster) {
+                      if (!cluster.isSingle) {
+                        return Marker(
+                          point: cluster.center,
+                          width: 42,
+                          height: 42,
+                          child: GestureDetector(
+                            onTap: () {
+                              smoothAnimatedMapMove(
+                                controller: _mapController,
+                                vsync: this,
+                                destLocation: cluster.center,
+                                destZoom: (zoom + 2.2).clamp(13.0, 17.8),
+                                minZoom: 6.0,
+                              );
+                            },
+                            child: buildClusterMarkerWidget(
+                              count: cluster.shops.length,
+                              completedCount: 0,
+                              primaryColor: const Color(0xFF007AFF),
+                            ),
+                          ),
                         );
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: isSelected ? const Color(0xFF0F172A) : Colors.white,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: isSelected ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
-                                width: isSelected ? 2.0 : 1.2,
-                              ),
-                              boxShadow: const [
-                                BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2)),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.storefront,
-                                  size: 11,
-                                  color: isSelected ? const Color(0xFF38BDF8) : const Color(0xFF0284C7),
-                                ),
-                                const SizedBox(width: 3),
-                                Flexible(
-                                  child: Text(
-                                    shop.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: isSelected ? Colors.white : const Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                ),
-                                if (shopBills.isNotEmpty) ...[
-                                  const SizedBox(width: 3),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
-                                    decoration: BoxDecoration(
-                                      color: Colors.red,
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      '${shopBills.length}',
-                                      style: const TextStyle(fontSize: 8.5, color: Colors.white, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
+                      }
+                      final shop = cluster.firstShop;
+                      final pos = cluster.center;
+                      final isSelected = _selectedMapShop?.id == shop.id;
+                      final shopBills = deliveryBills.where((b) => b.shopId == shop.id).toList();
+                      final showLabel = isSelected || zoom >= 15.6;
+
+                      return Marker(
+                        point: pos,
+                        width: showLabel ? 114 : 34,
+                        height: showLabel ? 56 : 34,
+                        alignment: Alignment.bottomCenter,
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() => _selectedMapShop = shop);
+                            smoothAnimatedMapMove(
+                              controller: _mapController,
+                              vsync: this,
+                              destLocation: pos,
+                              destZoom: zoom < 15.5 ? 15.8 : zoom,
+                              minZoom: 6.0,
+                            );
+                          },
+                          child: buildAppleStyleShopPin(
+                            name: shop.name,
+                            zoom: zoom,
+                            isSelected: isSelected,
+                            badgeCount: shopBills.length,
+                            activeColor: const Color(0xFF0284C7),
                           ),
-                          Icon(
-                            Icons.location_on,
-                            size: 18,
-                            color: isSelected ? const Color(0xFF0284C7) : Colors.redAccent,
+                        ),
+                      );
+                    }),
+                    // Driver GPS marker
+                    if (user.latitude != null && user.longitude != null)
+                      Marker(
+                        point: ll.LatLng(user.latitude!, user.longitude!),
+                        width: 36,
+                        height: 36,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF007AFF),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.5),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black38, blurRadius: 6),
+                            ],
                           ),
-                        ],
+                          child: const Center(
+                            child: Icon(Icons.navigation, size: 18, color: Colors.white),
+                          ),
+                        ),
                       ),
-                    ),
-                  );
-                }),
-                // Driver GPS marker
-                if (user.latitude != null && user.longitude != null)
-                  Marker(
-                    point: ll.LatLng(user.latitude!, user.longitude!),
-                    width: 36,
-                    height: 36,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0284C7),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.5),
-                        boxShadow: const [
-                          BoxShadow(color: Colors.black38, blurRadius: 6),
-                        ],
-                      ),
-                      child: const Center(
-                        child: Icon(Icons.navigation, size: 18, color: Colors.white),
-                      ),
-                    ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ],
         ),
-        // Non-overlapping Responsive Overlay Column
+        // Non-overlapping Responsive Overlay Column (Frosted Apple-Maps HUD)
         Positioned.fill(
           child: SafeArea(
             child: Padding(
@@ -1808,30 +1798,13 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         ),
                       ),
                       const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () {
-                          setState(() {
-                            _mapLayer = _mapLayer == 'streets' ? 'satellite' : 'streets';
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppTheme.border),
-                            boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(_mapLayer == 'satellite' ? Icons.map : Icons.satellite_alt, size: 14, color: AppTheme.primary),
-                              const SizedBox(width: 4),
-                              Text(
-                                _mapLayer == 'satellite' ? 'Map' : 'Satellite',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                              ),
-                            ],
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: AppleMapStylePill(
+                            currentStyle: _mapStyle,
+                            onChanged: (style) => setState(() => _mapStyle = style),
                           ),
                         ),
                       ),
@@ -1871,15 +1844,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
                                       FloatingActionButton.small(
                                         heroTag: 'driver_my_loc',
-                                        backgroundColor: Colors.white,
-                                        foregroundColor: const Color(0xFF0284C7),
+                                        backgroundColor: Colors.white.withValues(alpha: 0.94),
+                                        foregroundColor: const Color(0xFF007AFF),
                                         tooltip: 'My GPS Location',
                                         onPressed: () {
                                           smoothAnimatedMapMove(
                                             controller: _mapController,
                                             vsync: this,
                                             destLocation: ll.LatLng(user.latitude!, user.longitude!),
-                                            destZoom: 15.0,
+                                            destZoom: 15.5,
                                             minZoom: 6.0,
                                           );
                                         },
@@ -1889,8 +1862,36 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                     if (displayShops.isNotEmpty) ...[
                                       SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
                                       FloatingActionButton.small(
+                                        heroTag: 'driver_nearest_stop',
+                                        backgroundColor: Colors.white.withValues(alpha: 0.94),
+                                        foregroundColor: const Color(0xFF0F172A),
+                                        tooltip: 'Nearest Delivery Stop',
+                                        onPressed: () {
+                                          final origin = (user.latitude != null && user.longitude != null)
+                                              ? ll.LatLng(user.latitude!, user.longitude!)
+                                              : initialPos;
+                                          final nearest = findNearestShop(
+                                            origin: origin,
+                                            candidates: displayShops,
+                                            getLatLng: _getShopLatLng,
+                                          );
+                                          if (nearest == null) return;
+                                          final pos = _getShopLatLng(nearest.shop);
+                                          setState(() => _selectedMapShop = nearest.shop);
+                                          smoothAnimatedMapMove(
+                                            controller: _mapController,
+                                            vsync: this,
+                                            destLocation: pos,
+                                            destZoom: 16.0,
+                                            minZoom: 6.0,
+                                          );
+                                        },
+                                        child: const Icon(Icons.near_me_rounded, size: 18),
+                                      ),
+                                      SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                                      FloatingActionButton.small(
                                         heroTag: 'driver_center_route',
-                                        backgroundColor: Colors.white,
+                                        backgroundColor: Colors.white.withValues(alpha: 0.94),
                                         foregroundColor: const Color(0xFF0F172A),
                                         tooltip: 'Focus Route Start',
                                         onPressed: () {
@@ -1899,7 +1900,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                             controller: _mapController,
                                             vsync: this,
                                             destLocation: pos,
-                                            destZoom: 13.5,
+                                            destZoom: 14.0,
                                             minZoom: 6.0,
                                           );
                                         },
@@ -1953,22 +1954,39 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                         ),
                                       ],
                                       const SizedBox(height: 10),
-                                      Row(
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
                                         children: [
-                                          Expanded(
-                                            child: ElevatedButton.icon(
-                                              style: ElevatedButton.styleFrom(
-                                                backgroundColor: const Color(0xFF0284C7),
-                                                foregroundColor: Colors.white,
-                                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                              ),
-                                              icon: const Icon(Icons.directions, size: 16),
-                                              label: const Text('Navigate (Maps)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                              onPressed: () => _openGoogleMaps(_selectedMapShop!),
+                                          ElevatedButton.icon(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF007AFF),
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                             ),
+                                            icon: const Icon(Icons.directions, size: 16),
+                                            label: const Text('Google Maps', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                            onPressed: () => _openGoogleMaps(_selectedMapShop!),
                                           ),
-                                          const SizedBox(width: 8),
+                                          OutlinedButton.icon(
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: const Color(0xFF0F172A),
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                            ),
+                                            icon: const Icon(Icons.explore_outlined, size: 16),
+                                            label: const Text('Apple Maps', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                            onPressed: () {
+                                              final pos = _getShopLatLng(_selectedMapShop!);
+                                              launchExternalDirections(
+                                                lat: pos.latitude,
+                                                lng: pos.longitude,
+                                                label: _selectedMapShop!.name,
+                                                preferAppleMaps: true,
+                                              );
+                                            },
+                                          ),
                                           ElevatedButton.icon(
                                             style: ElevatedButton.styleFrom(
                                               backgroundColor: const Color(0xFF10B981),

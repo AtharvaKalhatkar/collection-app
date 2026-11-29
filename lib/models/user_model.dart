@@ -14,6 +14,7 @@ class UserModel {
   final UserRole role;
   final String password;
   final List<String> assignedRouteIds;
+  final DateTime? routeExpiresAt;
   final bool isActive;
   final DateTime createdAt;
   final DateTime? lastLoginAt;
@@ -29,6 +30,7 @@ class UserModel {
     required this.role,
     required this.password,
     this.assignedRouteIds = const [],
+    this.routeExpiresAt,
     this.isActive = true,
     DateTime? createdAt,
     this.lastLoginAt,
@@ -37,6 +39,26 @@ class UserModel {
     this.locationUpdatedAt,
     this.locationLandmark,
   }) : createdAt = createdAt ?? DateTime.now();
+
+  /// Computes next 10:00 PM (22:00) cutoff for route assignments.
+  /// Any assignment before 10:00 PM expires tonight at 10:00 PM; assignments
+  /// made at/after 10:00 PM stay valid until 10:00 PM tomorrow.
+  static DateTime computeNext10PmExpiry([DateTime? now]) {
+    final ref = now ?? DateTime.now();
+    final tonight10Pm = DateTime(ref.year, ref.month, ref.day, 22, 0, 0);
+    if (ref.isBefore(tonight10Pm)) return tonight10Pm;
+    return tonight10Pm.add(const Duration(days: 1));
+  }
+
+  bool isRoutesExpiredAt([DateTime? now]) {
+    if (isSuperAdmin || isOffice) return false;
+    if (assignedRouteIds.isEmpty) return false;
+    if (routeExpiresAt == null) return false;
+    return !(now ?? DateTime.now()).isBefore(routeExpiresAt!);
+  }
+
+  List<String> get effectiveAssignedRouteIds =>
+      isRoutesExpiredAt() ? const [] : assignedRouteIds;
 
   String get roleDisplayName {
     switch (role) {
@@ -139,6 +161,8 @@ class UserModel {
     UserRole? role,
     String? password,
     List<String>? assignedRouteIds,
+    DateTime? routeExpiresAt,
+    bool clearRouteExpiry = false,
     bool? isActive,
     DateTime? createdAt,
     DateTime? lastLoginAt,
@@ -147,13 +171,18 @@ class UserModel {
     DateTime? locationUpdatedAt,
     String? locationLandmark,
   }) {
+    final nextRoutes = assignedRouteIds ?? this.assignedRouteIds;
+    final DateTime? nextExpiry = (clearRouteExpiry || nextRoutes.isEmpty)
+        ? null
+        : (routeExpiresAt ?? this.routeExpiresAt);
     return UserModel(
       id: id ?? this.id,
       phone: phone ?? this.phone,
       name: name ?? this.name,
       role: role ?? this.role,
       password: password ?? this.password,
-      assignedRouteIds: assignedRouteIds ?? this.assignedRouteIds,
+      assignedRouteIds: nextRoutes,
+      routeExpiresAt: nextExpiry,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
       lastLoginAt: lastLoginAt ?? this.lastLoginAt,
@@ -169,6 +198,9 @@ class UserModel {
     var storedPassword = cleanPass;
     if (assignedRouteIds.isNotEmpty) {
       storedPassword += ':::routes=${assignedRouteIds.join(',')}';
+      if (routeExpiresAt != null) {
+        storedPassword += ':::routeExp=${routeExpiresAt!.toIso8601String()}';
+      }
     }
     if (hasLocation) {
       final timeStr = (locationUpdatedAt ?? DateTime.now()).toIso8601String();
@@ -208,11 +240,12 @@ class UserModel {
     final rawPassword = json['password'] as String? ?? 'pass123';
     String parsedPassword = rawPassword;
     List<String> assignedRoutes = [];
+    DateTime? parsedRouteExpiry;
     if (rawPassword.contains(':::routes=')) {
       final parts = rawPassword.split(':::routes=');
       parsedPassword = parts[0];
       if (parts.length > 1 && parts[1].isNotEmpty) {
-        final routePart = parts[1].split(':::loc=').first;
+        final routePart = parts[1].split(':::').first;
         assignedRoutes = routePart
             .split(',')
             .map((s) => s.trim())
@@ -220,10 +253,18 @@ class UserModel {
             .toList();
       }
     }
+    if (rawPassword.contains(':::routeExp=')) {
+      parsedPassword = rawPassword.split(':::').first;
+      final expStr = rawPassword.split(':::routeExp=').last.split(':::').first.trim();
+      parsedRouteExpiry = DateTime.tryParse(expStr);
+    }
     if (json['assignedRouteIds'] is List) {
       assignedRoutes = (json['assignedRouteIds'] as List)
           .map((e) => e.toString())
           .toList();
+    }
+    if (json['routeExpiresAt'] != null) {
+      parsedRouteExpiry = DateTime.tryParse(json['routeExpiresAt'].toString());
     }
 
     double? lat;
@@ -233,7 +274,7 @@ class UserModel {
 
     if (rawPassword.contains(':::loc=')) {
       try {
-        final locPart = rawPassword.split(':::loc=').last;
+        final locPart = rawPassword.split(':::loc=').last.split(':::').first;
         final pieces = locPart.split(',');
         if (pieces.length >= 2) {
           lat = double.tryParse(pieces[0].trim());
@@ -265,6 +306,7 @@ class UserModel {
       role: parsedRole,
       password: parsedPassword,
       assignedRouteIds: assignedRoutes,
+      routeExpiresAt: assignedRoutes.isEmpty ? null : parsedRouteExpiry,
       isActive: json['isActive'] as bool? ?? true,
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()

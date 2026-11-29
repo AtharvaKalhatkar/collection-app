@@ -302,12 +302,22 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     '2% Cash Disc',
     'No Scheme',
   ];
+  static const List<String> _marginPresets = [
+    '5%',
+    '8%',
+    '10%',
+    '12%',
+    '15%',
+    '18%',
+    '20%',
+    'No Margin',
+  ];
 
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   String _firmFilter = 'All'; // 'All', 'Purva Enterprises', 'Manas Sales'
   String _companyFilter = 'All Companies';
-  String _quickFilter = 'All'; // 'All', 'Has Scheme', 'In Stock', 'No Stock'
+  String _quickFilter = 'All'; // 'All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'
 
   @override
   void dispose() {
@@ -326,12 +336,14 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         return false;
       }
       if (_quickFilter == 'Has Scheme' && p.scheme.trim().isEmpty) return false;
+      if (_quickFilter == 'Has Margin' && p.margin.trim().isEmpty) return false;
       if (_quickFilter == 'In Stock' && p.stock <= 0) return false;
       if (_quickFilter == 'No Stock' && p.stock > 0) return false;
 
       if (q.isNotEmpty) {
         final hay =
-            '${p.name} ${p.company} ${p.category} ${p.subcategory} ${p.scheme} ${p.firm}'.toLowerCase();
+            '${p.name} ${p.company} ${p.category} ${p.subcategory} ${p.scheme} ${p.margin} ${p.firm}'
+                .toLowerCase();
         if (!hay.contains(q)) return false;
       }
       return true;
@@ -358,10 +370,20 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   ) async {
     final result = await showDialog<String>(
       context: context,
-      builder: (_) => _QuickSchemeDialog(
+      builder: (_) => _QuickTagEditorDialog(
+        titlePrefix: 'Scheme',
         productName: product.name,
-        initialScheme: product.scheme,
+        initialValue: product.scheme,
         presets: _schemePresets,
+        clearPresetLabel: 'No Scheme',
+        fieldLabel: 'Active Scheme / Offer',
+        fieldHint: 'e.g. 10+1 Free, 2% Disc (leave empty to clear)',
+        clearTooltip: 'Clear Scheme',
+        saveButtonLabel: 'Save Scheme',
+        icon: Icons.local_offer_rounded,
+        iconColor: const Color(0xFFD97706),
+        chipBgColor: const Color(0xFFFEF3C7),
+        chipBorderColor: const Color(0xFFFCD34D),
       ),
     );
     if (result == null) return;
@@ -372,6 +394,40 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         result.isEmpty
             ? 'Scheme cleared for ${product.name}'
             : 'Scheme "$result" saved for ${product.name}',
+      );
+    }
+  }
+
+  Future<void> _showQuickMarginDialog(
+    CatalogProduct product,
+    CollectionProvider provider,
+  ) async {
+    final result = await showDialog<String>(
+      context: context,
+      builder: (_) => _QuickTagEditorDialog(
+        titlePrefix: 'Margin',
+        productName: product.name,
+        initialValue: product.margin,
+        presets: _marginPresets,
+        clearPresetLabel: 'No Margin',
+        fieldLabel: 'Retailer / Product Margin',
+        fieldHint: 'e.g. 12%, 15%, ₹20/CS (leave empty to clear)',
+        clearTooltip: 'Clear Margin',
+        saveButtonLabel: 'Save Margin',
+        icon: Icons.percent_rounded,
+        iconColor: const Color(0xFF4F46E5),
+        chipBgColor: const Color(0xFFEEF2FF),
+        chipBorderColor: const Color(0xFFC7D2FE),
+      ),
+    );
+    if (result == null) return;
+    await provider.addCustomProduct(product.copyWith(margin: result));
+    if (mounted) {
+      QuickAlert.success(
+        context,
+        result.isEmpty
+            ? 'Margin cleared for ${product.name}'
+            : 'Margin "$result" saved for ${product.name}',
       );
     }
   }
@@ -498,6 +554,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 
     final filtered = _filterProducts(allProducts);
     final withSchemeCount = allProducts.where((p) => p.scheme.trim().isNotEmpty).length;
+    final withMarginCount = allProducts.where((p) => p.margin.trim().isNotEmpty).length;
     final inStockCount = allProducts.where((p) => p.stock > 0).length;
 
     return Scaffold(
@@ -516,7 +573,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Colors.white),
             ),
             Text(
-              '${allProducts.length} SKUs • $withSchemeCount Schemes • $inStockCount In Stock',
+              '${allProducts.length} SKUs • $withSchemeCount Schemes • $withMarginCount Margins • $inStockCount In Stock',
               style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.85)),
             ),
           ],
@@ -598,7 +655,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       controller: _searchCtrl,
                       onChanged: (v) => setState(() => _searchQuery = v),
                       decoration: InputDecoration(
-                        hintText: 'Search product, company, or scheme...',
+                        hintText: 'Search product, company, scheme, or margin...',
                         isDense: true,
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _searchQuery.isNotEmpty
@@ -624,7 +681,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                             scrollDirection: Axis.horizontal,
                             child: Row(
                               children: [
-                                for (final f in ['All', 'Has Scheme', 'In Stock', 'No Stock'])
+                                for (final f in ['All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'])
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
                                     child: ChoiceChip(
@@ -756,6 +813,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       final product = filtered[idx];
                       final isManas = product.firm.toLowerCase().contains('manas');
                       final hasScheme = product.scheme.trim().isNotEmpty;
+                      final hasMargin = product.margin.trim().isNotEmpty;
                       final hasStock = product.stock > 0;
 
                       return Container(
@@ -858,6 +916,52 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                               ],
                                             ),
                                           ),
+                                          // Margin Pill (Tap to Set / Change)
+                                          InkWell(
+                                            onTap: () => _showQuickMarginDialog(product, provider),
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: hasMargin
+                                                    ? const Color(0xFFEEF2FF)
+                                                    : const Color(0xFFF8FAFC),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: hasMargin
+                                                      ? const Color(0xFFC7D2FE)
+                                                      : const Color(0xFFE2E8F0),
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.percent_rounded,
+                                                    size: 12,
+                                                    color: hasMargin
+                                                        ? const Color(0xFF4338CA)
+                                                        : const Color(0xFF64748B),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Flexible(
+                                                    child: Text(
+                                                      hasMargin ? 'Margin: ${product.margin}' : 'No Margin',
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: hasMargin
+                                                            ? const Color(0xFF4338CA)
+                                                            : const Color(0xFF64748B),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
                                           // Scheme Pill
                                           InkWell(
                                             onTap: () => _showQuickSchemeDialog(product, provider),
@@ -919,35 +1023,56 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                 Expanded(
                                   child: OutlinedButton.icon(
                                     onPressed: () => _showQuickSchemeDialog(product, provider),
-                                    icon: const Icon(Icons.local_offer_outlined, size: 15, color: Color(0xFFD97706)),
+                                    icon: const Icon(Icons.local_offer_outlined, size: 14, color: Color(0xFFD97706)),
                                     label: Text(
-                                      hasScheme ? 'Change Scheme' : 'Add Scheme',
-                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
+                                      hasScheme ? 'Scheme' : 'Add Scheme',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
                                     ),
                                     style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
                                       minimumSize: Size.zero,
                                       side: const BorderSide(color: Color(0xFFFCD34D)),
                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => _showQuickMarginDialog(product, provider),
+                                    icon: const Icon(Icons.percent_rounded, size: 14, color: Color(0xFF4F46E5)),
+                                    label: Text(
+                                      hasMargin ? 'Margin' : 'Add Margin',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4338CA)),
+                                    ),
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+                                      minimumSize: Size.zero,
+                                      side: const BorderSide(color: Color(0xFFC7D2FE)),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
                                 OutlinedButton.icon(
                                   onPressed: () => _openAddOrEditDialog(existing: product),
-                                  icon: const Icon(Icons.edit_outlined, size: 15, color: _adminBlue),
+                                  icon: const Icon(Icons.edit_outlined, size: 14, color: _adminBlue),
                                   label: const Text(
                                     'Edit',
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: _adminBlue),
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _adminBlue),
                                   ),
                                   style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+                                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
                                     minimumSize: Size.zero,
                                     side: const BorderSide(color: Color(0xFFCBD5E1)),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 4),
                                 IconButton(
                                   onPressed: () => _confirmDelete(product, provider),
                                   icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Color(0xFFDC2626)),
@@ -993,28 +1118,48 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   }
 }
 
-class _QuickSchemeDialog extends StatefulWidget {
+class _QuickTagEditorDialog extends StatefulWidget {
+  final String titlePrefix;
   final String productName;
-  final String initialScheme;
+  final String initialValue;
   final List<String> presets;
+  final String clearPresetLabel;
+  final String fieldLabel;
+  final String fieldHint;
+  final String clearTooltip;
+  final String saveButtonLabel;
+  final IconData icon;
+  final Color iconColor;
+  final Color chipBgColor;
+  final Color chipBorderColor;
 
-  const _QuickSchemeDialog({
+  const _QuickTagEditorDialog({
+    required this.titlePrefix,
     required this.productName,
-    required this.initialScheme,
+    required this.initialValue,
     required this.presets,
+    required this.clearPresetLabel,
+    required this.fieldLabel,
+    required this.fieldHint,
+    required this.clearTooltip,
+    required this.saveButtonLabel,
+    required this.icon,
+    required this.iconColor,
+    required this.chipBgColor,
+    required this.chipBorderColor,
   });
 
   @override
-  State<_QuickSchemeDialog> createState() => _QuickSchemeDialogState();
+  State<_QuickTagEditorDialog> createState() => _QuickTagEditorDialogState();
 }
 
-class _QuickSchemeDialogState extends State<_QuickSchemeDialog> {
+class _QuickTagEditorDialogState extends State<_QuickTagEditorDialog> {
   late final TextEditingController _ctrl;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = TextEditingController(text: widget.initialScheme);
+    _ctrl = TextEditingController(text: widget.initialValue);
   }
 
   @override
@@ -1029,11 +1174,11 @@ class _QuickSchemeDialogState extends State<_QuickSchemeDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Row(
         children: [
-          const Icon(Icons.local_offer_rounded, color: Color(0xFFD97706), size: 22),
+          Icon(widget.icon, color: widget.iconColor, size: 22),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Scheme: ${widget.productName}',
+              '${widget.titlePrefix}: ${widget.productName}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
@@ -1046,54 +1191,51 @@ class _QuickSchemeDialogState extends State<_QuickSchemeDialog> {
         child: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _ctrl,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Active Scheme / Offer',
-                  hintText: 'e.g. 10+1 Free, 2% Disc (leave empty to clear)',
-                  prefixIcon: const Icon(Icons.local_offer_outlined, size: 18),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.clear, size: 18),
-                    tooltip: 'Clear Scheme',
-                    onPressed: () => _ctrl.clear(),
-                  ),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Quick Select:',
-                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: widget.presets.map((preset) {
-                  return ActionChip(
-                    label: Text(preset, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                    backgroundColor: preset == 'No Scheme'
-                        ? const Color(0xFFF1F5F9)
-                        : const Color(0xFFFEF3C7),
-                    side: BorderSide(
-                      color: preset == 'No Scheme'
-                          ? const Color(0xFFCBD5E1)
-                          : const Color(0xFFFCD34D),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _ctrl,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: widget.fieldLabel,
+                    hintText: widget.fieldHint,
+                    prefixIcon: Icon(widget.icon, size: 18),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      tooltip: widget.clearTooltip,
+                      onPressed: () => _ctrl.clear(),
                     ),
-                    onPressed: () {
-                      _ctrl.text = preset == 'No Scheme' ? '' : preset;
-                    },
-                  );
-                }).toList(),
-              ),
-            ],
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Quick Select:',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: widget.presets.map((preset) {
+                    final isClear = preset == widget.clearPresetLabel;
+                    return ActionChip(
+                      label: Text(preset, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                      backgroundColor: isClear ? const Color(0xFFF1F5F9) : widget.chipBgColor,
+                      side: BorderSide(
+                        color: isClear ? const Color(0xFFCBD5E1) : widget.chipBorderColor,
+                      ),
+                      onPressed: () {
+                        _ctrl.text = isClear ? '' : preset;
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
           ),
-        ),
         ),
       ),
       actions: [
@@ -1107,7 +1249,7 @@ class _QuickSchemeDialogState extends State<_QuickSchemeDialog> {
             foregroundColor: Colors.white,
           ),
           onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
-          child: const Text('Save Scheme'),
+          child: Text(widget.saveButtonLabel),
         ),
       ],
     );

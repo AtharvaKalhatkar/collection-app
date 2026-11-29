@@ -49,6 +49,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
   final _unitsPerCaseController = TextEditingController(text: '24');
   final _photoUrlController = TextEditingController();
   final _schemeController = TextEditingController();
+  final _marginController = TextEditingController();
   final _stockController = TextEditingController(text: '0');
 
   bool _isNewCompany = false;
@@ -79,6 +80,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         _showUrlField = true;
       }
       _schemeController.text = existing.scheme;
+      _marginController.text = existing.margin;
       _stockController.text = existing.stock > 0 ? existing.formattedStock : '0';
       _initFromExisting(existing);
     } else {
@@ -178,6 +180,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _unitsPerCaseController.dispose();
     _photoUrlController.dispose();
     _schemeController.dispose();
+    _marginController.dispose();
     _stockController.dispose();
     super.dispose();
   }
@@ -274,6 +277,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
       final scheme = _showSchemeAndStock
           ? _schemeController.text.trim()
           : (existing?.scheme ?? '');
+      final margin = _showSchemeAndStock
+          ? _marginController.text.trim()
+          : (existing?.margin ?? '');
 
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
@@ -294,6 +300,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         availability: existing?.availability ?? 'In Stock',
         stock: _showSchemeAndStock ? stock : (existing?.stock ?? 0.0),
         scheme: scheme,
+        margin: margin,
       );
 
       final provider = Provider.of<CollectionProvider>(context, listen: false);
@@ -847,7 +854,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   if (_showSchemeAndStock) ...[
                     const SizedBox(height: 14),
                     const Text(
-                      '8. Scheme & Stock (Admin)',
+                      '8. Scheme, Margin & Stock (Admin)',
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
                     ),
                     const SizedBox(height: 6),
@@ -857,6 +864,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
                         labelText: 'Active Scheme / Offer',
                         hintText: 'e.g. 10+1 Free, 2% Cash Disc, Rs.5 Off',
                         prefixIcon: const Icon(Icons.local_offer_outlined, size: 18),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: _marginController,
+                      decoration: InputDecoration(
+                        labelText: 'Margin',
+                        hintText: 'e.g. 12%, 15%, ₹20/CS',
+                        prefixIcon: const Icon(Icons.percent_rounded, size: 18),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),

@@ -227,17 +227,27 @@ void main() {
       await provider.addPendingBill(b1);
       await provider.addPendingBill(b2);
 
-      // 1. Salesman login sees all pending bills
-      final salesman = UserModel(
+      // 1. Unassigned salesman login sees empty routes, shops & pending bills
+      final unassignedSalesman = UserModel(
         id: 'user_sales_akash',
         phone: '9309862465',
         name: 'Akash',
         role: UserRole.salesman,
         password: 'pass123',
       );
-      provider.setCurrentUser(salesman);
-      expect(provider.pendingBills.length, 2);
-      expect(provider.shops.length, 2);
+      provider.setCurrentUser(unassignedSalesman);
+      expect(provider.routes, isEmpty);
+      expect(provider.pendingBills, isEmpty);
+      expect(provider.shops, isEmpty);
+
+      // 1b. Assigned salesman sees only assigned routes, shops & pending bills
+      final assignedSalesman = unassignedSalesman.copyWith(
+        assignedRouteIds: [r1.id],
+      );
+      provider.setCurrentUser(assignedSalesman);
+      expect(provider.routes.length, 1);
+      expect(provider.pendingBills.length, 1);
+      expect(provider.shops.length, 1);
 
       // 2. Driver assigned ONLY to Route 1
       final driver = UserModel(

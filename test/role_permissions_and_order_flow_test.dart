@@ -1116,11 +1116,183 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('All Booked Orders Master (Staff & Tally)'), findsNothing);
 
-        // Open Route Map tab -> smooth Zoom In / Zoom Out buttons are present
+        // Open Route Map tab -> smooth Zoom In / Zoom Out buttons and Apple style pill are present
         await tester.tap(find.text('Route Map'));
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.byTooltip('Zoom In'), findsOneWidget);
         expect(find.byTooltip('Zoom Out'), findsOneWidget);
+        expect(find.text('Apple'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Order booking hides category/1CS subtitle, displays Margin badge, converts 24 Pcs to 1 CS, and Super Admin edits Margin',
+      (tester) async {
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_omkar',
+          name: 'Omkar Provision',
+          address: 'Chakan MIDC',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        const product = CatalogProduct(
+          id: 'prod_santoor',
+          name: 'Santoor White Soap',
+          category: 'HC',
+          subcategory: 'General',
+          company: 'Wipro',
+          firm: 'Purva Enterprises',
+          defaultUnit: 'Pcs',
+          unitsPerCase: 24,
+          rate: 0.0,
+          scheme: '12+1 Free',
+          margin: '14%',
+        );
+        final admin = UserModel(
+          id: 'u_admin',
+          phone: '9921977636',
+          name: 'Super Admin',
+          role: UserRole.superAdmin,
+          password: 'p',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([admin.toJson()]),
+          'current_logged_in_user_id_v1': admin.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_custom_products_v1': [jsonEncode(product.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 1. AdminProductsScreen allows changing Margin
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: const MaterialApp(home: AdminProductsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Margin: 14%'), findsOneWidget);
+        await tester.tap(find.text('Margin: 14%'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('18%'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save Margin'));
+        await tester.pumpAndSettle();
+        expect(collection.customProducts.first.margin, '18%');
+
+        // 2. OutletOrderBookingScreen hides "HC (General) • 1 CS = 24 Pcs", shows Margin badge, and converts 24 UT -> 1 CS
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime.now(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('HC (General)'), findsNothing);
+        expect(find.textContaining('1 CS = 24 Pcs'), findsNothing);
+        expect(find.text('Margin: 18%'), findsOneWidget);
+        expect(find.text('Scheme: 12+1 Free'), findsOneWidget);
+
+        // Enter 24 in the UT box (2nd TextField) -> automatically converts to 1 CS, 0 UT!
+        final utField = find.byType(TextField).at(1);
+        await tester.enterText(utField, '24');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        expect(find.text('1 CS, 0 UT'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Unassigned Order login shows empty routes and assigned routes auto-expire at 10:00 PM',
+      (tester) async {
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_omkar',
+          name: 'Omkar Provision',
+          address: 'Chakan MIDC',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final todayDay = DateTime(2026, 11, 29, 10, 0);
+        final assignedOrderUser = UserModel(
+          id: 'u_order_exp',
+          phone: 'order1',
+          name: 'Order 1',
+          role: UserRole.order,
+          password: 'p',
+          assignedRouteIds: [route.id],
+          routeExpiresAt: UserModel.computeNext10PmExpiry(todayDay),
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([assignedOrderUser.toJson()]),
+          'current_logged_in_user_id_v1': assignedOrderUser.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+        collection.setCurrentUser(auth.currentUser);
+
+        // Before 10:00 PM: user has the assigned route & shop
+        expect(assignedOrderUser.isRoutesExpiredAt(DateTime(2026, 11, 29, 21, 59)), isFalse);
+        expect(assignedOrderUser.isRoutesExpiredAt(DateTime(2026, 11, 29, 22, 0)), isTrue);
+
+        // Simulate 10:00 PM auto-deassignment
+        await auth.expireDueRoutesIfNeeded(now: DateTime(2026, 11, 29, 22, 0, 1));
+        collection.setCurrentUser(auth.currentUser);
+        expect(auth.currentUser?.assignedRouteIds, isEmpty);
+        expect(collection.routes, isEmpty);
+        expect(collection.shops, isEmpty);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: const MaterialApp(home: OrderDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('NO ROUTE ASSIGNED'), findsOneWidget);
+        expect(find.text('No Route Assigned Today'), findsOneWidget);
+        expect(find.text('OMKAR PROVISION'), findsNothing);
       },
     );
   });

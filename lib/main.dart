@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'services/location_tracking_service.dart';
 import 'services/supabase_service.dart';
 import 'providers/collection_provider.dart';
 import 'providers/auth_provider.dart';
@@ -31,8 +32,33 @@ void main() async {
   runApp(const DailyCollectionApp());
 }
 
-class DailyCollectionApp extends StatelessWidget {
+class DailyCollectionApp extends StatefulWidget {
   const DailyCollectionApp({super.key});
+
+  @override
+  State<DailyCollectionApp> createState() => _DailyCollectionAppState();
+}
+
+class _DailyCollectionAppState extends State<DailyCollectionApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !SupabaseService().isTestMode) {
+      LocationTrackingService().onAppResumed();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +70,10 @@ class DailyCollectionApp extends StatelessWidget {
           update: (_, auth, collection) {
             final provider = collection ?? CollectionProvider();
             provider.onUsersSynced = auth.applySyncedUsers;
+            LocationTrackingService().syncWithAuth(
+              auth: auth,
+              collectionProvider: provider,
+            );
             return provider;
           },
         ),

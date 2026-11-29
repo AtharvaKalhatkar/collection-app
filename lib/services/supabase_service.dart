@@ -670,11 +670,37 @@ class SupabaseService {
         errorLabel: 'location timeline',
       );
 
+  Future<bool> pruneOldLocationTimelineEntries([DateTime? now]) async {
+    if (!await _ensureReady()) return false;
+
+    try {
+      final ref = now ?? DateTime.now();
+      final startOfToday = DateTime(ref.year, ref.month, ref.day);
+      await client
+          .from('app_users')
+          .delete()
+          .like('id', 'tl_%')
+          .lt('createdAt', startOfToday.toIso8601String());
+      return true;
+    } catch (e) {
+      _lastError = e.toString();
+      debugPrint('Error pruning old location timeline rows: $e');
+      return false;
+    }
+  }
+
   Future<List<LocationTimelineEntry>> fetchLocationTimeline({
     DateTime? date,
     String? staffName,
   }) async {
     if (!await _ensureReady()) return [];
+
+    // Timeline only retains Today's activity; do not load yesterday/historical rows.
+    final now = DateTime.now();
+    if (date != null &&
+        (date.year != now.year || date.month != now.month || date.day != now.day)) {
+      return [];
+    }
 
     try {
       final data = await _fetchPaginated(
@@ -690,12 +716,7 @@ class SupabaseService {
           .toList();
 
       return entries.where((e) {
-        if (date != null) {
-          final isSameDay = e.timestamp.year == date.year &&
-              e.timestamp.month == date.month &&
-              e.timestamp.day == date.day;
-          if (!isSameDay) return false;
-        }
+        if (!e.isToday) return false;
         if (staffName != null &&
             staffName.isNotEmpty &&
             staffName.toLowerCase() != 'all' &&

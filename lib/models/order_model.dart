@@ -17,6 +17,7 @@ class CatalogProduct {
   final String availability;
   final double stock;
   final String scheme;
+  final String margin;
 
   const CatalogProduct({
     required this.id,
@@ -37,6 +38,7 @@ class CatalogProduct {
     this.availability = 'In Stock',
     this.stock = 0.0,
     this.scheme = '',
+    this.margin = '',
   });
 
   double get unitPrice => rate;
@@ -67,6 +69,7 @@ class CatalogProduct {
     String? availability,
     double? stock,
     String? scheme,
+    String? margin,
   }) =>
       CatalogProduct(
         id: id ?? this.id,
@@ -87,6 +90,7 @@ class CatalogProduct {
         availability: availability ?? this.availability,
         stock: stock ?? this.stock,
         scheme: scheme ?? this.scheme,
+        margin: margin ?? this.margin,
       );
 
   Map<String, dynamic> toJson() => {
@@ -108,6 +112,7 @@ class CatalogProduct {
     'availability': availability,
     'stock': stock,
     'scheme': scheme,
+    'margin': margin,
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -129,10 +134,30 @@ class CatalogProduct {
     availability: json['availability'] as String? ?? 'In Stock',
     stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
     scheme: json['scheme'] as String? ?? '',
+    margin: json['margin'] as String? ?? '',
   );
 }
 
 class OrderItem {
+  /// Converts excess units (>= unitsPerCase) into whole Cases + remainder Units
+  /// so entering 24 Pcs on a 1 CS = 24 Pcs item shows 1 CS, 0 UT.
+  static ({int cases, int units, int totalUnits}) normalizeCaseAndUnits({
+    required int cases,
+    required int units,
+    required int unitsPerCase,
+  }) {
+    final safeCases = cases < 0 ? 0 : cases;
+    final safeUnits = units < 0 ? 0 : units;
+    final upc = unitsPerCase > 0 ? unitsPerCase : 1;
+    final total = (safeCases * upc) + safeUnits;
+    if (upc > 1 && safeUnits >= upc) {
+      return (cases: total ~/ upc, units: total % upc, totalUnits: total);
+    }
+    if (upc == 1 && safeUnits > 0) {
+      return (cases: total, units: 0, totalUnits: total);
+    }
+    return (cases: safeCases, units: safeUnits, totalUnits: total);
+  }
   final String productId;
   final String productName;
   final String company;

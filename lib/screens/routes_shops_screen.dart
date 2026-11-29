@@ -1294,7 +1294,34 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
 
           // Outlets List
           Expanded(
-            child: shopsInRoute.isEmpty
+            child: (routes.isEmpty &&
+                    currentUser != null &&
+                    !currentUser.isSuperAdmin &&
+                    !currentUser.isOffice)
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.route_outlined, size: 54, color: Colors.amber.shade700),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'No Route Assigned Today',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Ask Super Admin to assign your beat to view routes and outlets (valid until 10:00 PM).',
+                            style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12.5),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : shopsInRoute.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,

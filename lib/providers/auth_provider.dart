@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/user_model.dart';
 import '../services/auth_service.dart';
+import '../services/supabase_service.dart';
 
 class AuthProvider extends ChangeNotifier {
   final AuthService _authService = AuthService();
@@ -9,6 +11,7 @@ class AuthProvider extends ChangeNotifier {
   List<UserModel> _users = [];
   bool _isLoading = true;
   String? _errorMessage;
+  Timer? _routeExpiryTimer;
 
   UserModel? get currentUser => _currentUser;
   List<UserModel> get users => _users;
@@ -17,7 +20,74 @@ class AuthProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   AuthProvider() {
+    _scheduleNext10PmExpiry();
     initialize();
+  }
+
+  @override
+  void dispose() {
+    _routeExpiryTimer?.cancel();
+    _routeExpiryTimer = null;
+    super.dispose();
+  }
+
+  void _scheduleNext10PmExpiry() {
+    if (SupabaseService().isTestMode) return;
+    _routeExpiryTimer?.cancel();
+    final now = DateTime.now();
+    final next10Pm = UserModel.computeNext10PmExpiry(now).add(const Duration(seconds: 2));
+    _routeExpiryTimer = Timer(next10Pm.difference(now), () async {
+      await expireDueRoutesIfNeeded();
+      _scheduleNext10PmExpiry();
+    });
+  }
+
+  /// Automatically de-assigns any staff routes whose 10:00 PM validity has passed.
+  Future<void> expireDueRoutesIfNeeded({DateTime? now, bool notify = true}) async {
+    final ref = now ?? DateTime.now();
+    final isProdAfter10Pm = !SupabaseService().isTestMode && ref.hour >= 22;
+    bool changed = false;
+
+    for (int i = 0; i < _users.length; i++) {
+      final u = _users[i];
+      if (u.isSuperAdmin || u.isOffice || u.assignedRouteIds.isEmpty) continue;
+      final shouldExpire = u.isRoutesExpiredAt(ref) ||
+          (isProdAfter10Pm && u.routeExpiresAt == null);
+      if (shouldExpire) {
+        final cleared = u.copyWith(
+          assignedRouteIds: const [],
+          clearRouteExpiry: true,
+        );
+        _users[i] = cleared;
+        if (_currentUser?.id == cleared.id) {
+          _currentUser = cleared;
+        }
+        await _authService.saveUser(cleared);
+        changed = true;
+      }
+    }
+
+    if (_currentUser != null &&
+        !_currentUser!.isSuperAdmin &&
+        !_currentUser!.isOffice &&
+        _currentUser!.assignedRouteIds.isNotEmpty) {
+      final cur = _currentUser!;
+      final shouldExpireCurrent = cur.isRoutesExpiredAt(ref) ||
+          (isProdAfter10Pm && cur.routeExpiresAt == null);
+      if (shouldExpireCurrent) {
+        final cleared = cur.copyWith(
+          assignedRouteIds: const [],
+          clearRouteExpiry: true,
+        );
+        _currentUser = cleared;
+        await _authService.saveUser(cleared);
+        changed = true;
+      }
+    }
+
+    if (changed && notify) {
+      notifyListeners();
+    }
   }
 
   Future<void> initialize() async {
@@ -44,6 +114,7 @@ class AuthProvider extends ChangeNotifier {
           _currentUser = matched;
         }
       }
+      await expireDueRoutesIfNeeded(notify: false);
     } catch (e) {
       debugPrint('AuthProvider initialization error: $e');
     } finally {
@@ -62,6 +133,7 @@ class AuthProvider extends ChangeNotifier {
       if (user != null) {
         _currentUser = user;
         _users = await _authService.loadUsers();
+        await expireDueRoutesIfNeeded(notify: false);
         _isLoading = false;
         notifyListeners();
         return true;
@@ -148,6 +220,7 @@ class AuthProvider extends ChangeNotifier {
         await _authService.persistSessionUser(_currentUser!);
       }
     }
+    await expireDueRoutesIfNeeded(notify: false);
     notifyListeners();
   }
 }

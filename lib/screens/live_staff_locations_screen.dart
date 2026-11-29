@@ -55,7 +55,8 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   // Map state
   bool _mapReady = false;
   ({ll.LatLng center, double zoom})? _pendingMapMove;
-  String _mapLayer = 'streets'; // 'streets' (Google Roadmap) | 'satellite' (Google Hybrid)
+  SmoothMapStyle _mapStyle = SmoothMapStyle.apple;
+  final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(12.5);
   bool _showOutletsOnMap = true;
   bool _showTrailOnMap = true;
   ShopModel? _selectedShop;
@@ -66,6 +67,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
 
   List<LocationTimelineEntry> _timelineEntries = [];
   Timer? _livePollTimer;
+  Timer? _midnightResetTimer;
 
   static String cleanLandmark(
     String raw, {
@@ -140,6 +142,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
       }
     }
     _loadTimeline();
+    _scheduleMidnightTimelineReset();
     if (!SupabaseService().isTestMode) {
       _livePollTimer = Timer.periodic(const Duration(seconds: 25), (_) {
         _silentLiveRefresh();
@@ -147,9 +150,28 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
     }
   }
 
+  void _scheduleMidnightTimelineReset() {
+    if (SupabaseService().isTestMode) return;
+    _midnightResetTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 2);
+    _midnightResetTimer = Timer(nextMidnight.difference(now), () async {
+      await StorageService().loadLocationTimeline();
+      if (!mounted) return;
+      setState(() {
+        _selectedDate = DateTime.now();
+        _timelineEntries = [];
+      });
+      await _loadTimeline();
+      _scheduleMidnightTimelineReset();
+    });
+  }
+
   @override
   void dispose() {
     _livePollTimer?.cancel();
+    _midnightResetTimer?.cancel();
+    _mapZoomNotifier.dispose();
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     _tabController.dispose();
@@ -188,9 +210,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
     try {
       final auth = context.read<AuthProvider>();
       await auth.refreshUsers();
-      if (_isToday(_selectedDate)) {
-        await _loadTimeline(showSpinner: false);
-      }
+      await _loadTimeline(showSpinner: false);
     } catch (_) {}
   }
 
@@ -214,22 +234,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
     }
   }
 
-  bool _isToday(DateTime d) {
-    final now = DateTime.now();
-    return d.year == now.year && d.month == now.month && d.day == now.day;
-  }
-
-  bool _isYesterday(DateTime d) {
-    final y = DateTime.now().subtract(const Duration(days: 1));
-    return d.year == y.year && d.month == y.month && d.day == y.day;
-  }
-
-  String _formatDateSelectorLabel(DateTime d) {
-    if (_isToday(d)) return 'Today (${DateFormat('d MMM').format(d)})';
-    if (_isYesterday(d)) return 'Yesterday (${DateFormat('d MMM').format(d)})';
-    return DateFormat('EEE, d MMM yyyy').format(d);
-  }
-
   bool _isDeskAdminEntry(LocationTimelineEntry e) {
     final role = e.staffRole.toLowerCase();
     final name = e.staffName.toLowerCase();
@@ -241,6 +245,9 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   }
 
   Future<void> _loadTimeline({bool showSpinner = true}) async {
+    // Always restrict Timeline to Today's activity
+    final now = DateTime.now();
+    _selectedDate = DateTime(now.year, now.month, now.day);
     final staffList = _fieldStaffUsers(context.read<AuthProvider>());
     final activeStaffName = _selectedStaffName ?? (staffList.isNotEmpty ? staffList.first.name : null);
 
@@ -422,26 +429,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
         f.contains(n);
   }
 
-  void _stepDate(int deltaDays) {
-    final next = _selectedDate.add(Duration(days: deltaDays));
-    if (next.isAfter(DateTime.now())) return;
-    setState(() => _selectedDate = next);
-    _loadTimeline();
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(2024),
-      lastDate: DateTime.now(),
-    );
-    if (picked != null) {
-      setState(() => _selectedDate = picked);
-      _loadTimeline();
-    }
-  }
-
   Future<void> _openExternalGoogleMaps(double lat, double lng) async {
     final uri = Uri.parse(LocationService.buildMapsUrl(lat, lng));
     if (await canLaunchUrl(uri)) {
@@ -546,7 +533,11 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
               style: ElevatedButton.styleFrom(backgroundColor: _tealAccent, foregroundColor: Colors.white),
               onPressed: () async {
                 Navigator.pop(dlgCtx);
-                final updated = driver.copyWith(assignedRouteIds: selectedRoutes);
+                final updated = driver.copyWith(
+                  assignedRouteIds: selectedRoutes,
+                  routeExpiresAt: selectedRoutes.isEmpty ? null : UserModel.computeNext10PmExpiry(),
+                  clearRouteExpiry: selectedRoutes.isEmpty,
+                );
                 await auth.saveUser(updated);
                 provider.setCurrentUser(auth.currentUser);
                 if (mounted) {
@@ -847,58 +838,33 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
               ),
               const SizedBox(height: 10),
 
-              // Date Stepper (< Today v >) + Staff Dropdown Pill (stacks cleanly on ultra-narrow phones)
+              // Today-only Timeline indicator (auto-refreshes at 12:00 AM) + Staff Dropdown Pill
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final dateStepper = Container(
+                  final todayBadge = Container(
                     height: 38,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
+                      color: const Color(0xFFEFF6FF),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: AppTheme.border),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
                     ),
                     child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 28),
-                          onPressed: () => _stepDate(-1),
-                        ),
-                        Expanded(
-                          child: InkWell(
-                            onTap: _pickDate,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    _formatDateSelectorLabel(_selectedDate),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                                const Icon(Icons.arrow_drop_down_rounded, size: 18),
-                              ],
+                        const Icon(Icons.today_rounded, size: 15, color: _primaryBlue),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Today (${DateFormat('d MMM').format(_selectedDate)}) • Resets 12 AM',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _primaryBlue,
                             ),
                           ),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.chevron_right_rounded,
-                            size: 20,
-                            color: _isToday(_selectedDate)
-                                ? Colors.grey.shade300
-                                : AppTheme.textPrimary,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 28),
-                          onPressed: _isToday(_selectedDate) ? null : () => _stepDate(1),
                         ),
                       ],
                     ),
@@ -947,11 +913,11 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                     ),
                   );
 
-                  if (constraints.maxWidth < 340) {
+                  if (constraints.maxWidth < 360) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        dateStepper,
+                        todayBadge,
                         const SizedBox(height: 8),
                         staffPicker,
                       ],
@@ -960,7 +926,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
 
                   return Row(
                     children: [
-                      Expanded(flex: 5, child: dateStepper),
+                      Expanded(flex: 5, child: todayBadge),
                       const SizedBox(width: 8),
                       Expanded(flex: 4, child: staffPicker),
                     ],
@@ -1613,8 +1579,14 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
             initialZoom: 12.5,
             minZoom: 5.0,
             maxZoom: 20.0,
-            backgroundColor: const Color(0xFFEFF3F8),
+            backgroundColor: const Color(0xFFF2EFE9),
             interactionOptions: kSmoothMapInteractionOptions,
+            onPositionChanged: (camera, _) {
+              final z = camera.zoom;
+              if ((z - _mapZoomNotifier.value).abs() >= 0.35) {
+                _mapZoomNotifier.value = z;
+              }
+            },
             onMapReady: () {
               _mapReady = true;
               if (_pendingMapMove != null) {
@@ -1633,7 +1605,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
             },
           ),
           children: [
-            buildSmoothMapTileLayer(isSatellite: _mapLayer == 'satellite'),
+            buildSmoothMapTileLayer(style: _mapStyle),
 
             // Selected Staff Day Trail Polyline
             if (trailPoints.length >= 2)
@@ -1647,59 +1619,67 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                 ],
               ),
 
-            // Shop / Outlet Markers (only when searching or route selected)
+            // Clustered Apple-Maps-style Shop / Outlet Pins
             if (_showOutletsOnMap && displayShops.isNotEmpty)
-              MarkerLayer(
-                markers: displayShops.map((shop) {
-                  final pos = _getShopLatLng(shop);
-                  final isSelected = _selectedShop?.id == shop.id;
-                  return Marker(
-                    point: pos,
-                    width: 110,
-                    height: 44,
-                    alignment: Alignment.bottomCenter,
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          _selectedShop = shop;
-                          _selectedStaffUser = null;
-                        });
-                        _safeMoveMap(pos, 15.5);
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: isSelected ? const Color(0xFFDC2626) : Colors.white,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: isSelected ? Colors.red.shade900 : _tealAccent,
-                              ),
-                              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 3)],
-                            ),
-                            child: Text(
-                              shop.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
-                                color: isSelected ? Colors.white : AppTheme.textPrimary,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            Icons.location_on_rounded,
-                            size: isSelected ? 22 : 16,
-                            color: isSelected ? const Color(0xFFDC2626) : _tealAccent,
-                          ),
-                        ],
-                      ),
-                    ),
+              ValueListenableBuilder<double>(
+                valueListenable: _mapZoomNotifier,
+                builder: (_, zoom, _) {
+                  final clusters = clusterMapShops(
+                    displayShops,
+                    zoom,
+                    _getShopLatLng,
+                    selectedShopId: _selectedShop?.id,
                   );
-                }).toList(),
+                  return MarkerLayer(
+                    markers: clusters.map((cluster) {
+                      if (!cluster.isSingle) {
+                        return Marker(
+                          point: cluster.center,
+                          width: 42,
+                          height: 42,
+                          child: GestureDetector(
+                            onTap: () {
+                              _safeMoveMap(
+                                cluster.center,
+                                (zoom + 2.2).clamp(13.0, 17.8),
+                              );
+                            },
+                            child: buildClusterMarkerWidget(
+                              count: cluster.shops.length,
+                              completedCount: 0,
+                              primaryColor: _tealAccent,
+                            ),
+                          ),
+                        );
+                      }
+                      final shop = cluster.firstShop;
+                      final pos = cluster.center;
+                      final isSelected = _selectedShop?.id == shop.id;
+                      final showLabel = isSelected || zoom >= 15.6;
+                      return Marker(
+                        point: pos,
+                        width: showLabel ? 114 : 32,
+                        height: showLabel ? 56 : 32,
+                        alignment: Alignment.bottomCenter,
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _selectedShop = shop;
+                              _selectedStaffUser = null;
+                            });
+                            _safeMoveMap(pos, zoom < 15.5 ? 15.8 : zoom);
+                          },
+                          child: buildAppleStyleShopPin(
+                            name: shop.name,
+                            zoom: zoom,
+                            isSelected: isSelected,
+                            activeColor: _tealAccent,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
               ),
 
             // Live Staff Beacons
@@ -1956,22 +1936,9 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                                   ),
                                   SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
                                   FloatingActionButton.small(
-                                    heroTag: 'map_layer_switch',
-                                    backgroundColor: Colors.white,
-                                    foregroundColor: _mapLayer == 'satellite' ? _primaryBlue : AppTheme.textPrimary,
-                                    tooltip: _mapLayer == 'satellite' ? 'Switch to Road Map' : 'Switch to Satellite',
-                                    onPressed: () {
-                                      setState(() {
-                                        _mapLayer = _mapLayer == 'satellite' ? 'streets' : 'satellite';
-                                      });
-                                    },
-                                    child: Icon(_mapLayer == 'satellite' ? Icons.map_rounded : Icons.layers_rounded, size: 20),
-                                  ),
-                                  SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
-                                  FloatingActionButton.small(
                                     heroTag: 'map_my_gps',
-                                    backgroundColor: Colors.white,
-                                    foregroundColor: _tealAccent,
+                                    backgroundColor: Colors.white.withValues(alpha: 0.94),
+                                    foregroundColor: const Color(0xFF007AFF),
                                     tooltip: 'My GPS Location',
                                     onPressed: () async {
                                       final fix = await LocationService.getCurrentLocationWithStatus();
@@ -1987,7 +1954,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                                   SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
                                   FloatingActionButton.small(
                                     heroTag: 'map_fit_staff',
-                                    backgroundColor: Colors.white,
+                                    backgroundColor: Colors.white.withValues(alpha: 0.94),
                                     foregroundColor: AppTheme.textPrimary,
                                     tooltip: 'Fit All Live Staff',
                                     onPressed: () => _fitAllStaffOnMap(liveStaffUsers),
@@ -1995,11 +1962,34 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                                   ),
                                 ];
 
-                                return Align(
-                                  alignment: Alignment.bottomRight,
-                                  child: isCompactHeight
-                                      ? Row(mainAxisSize: MainAxisSize.min, children: fabs)
-                                      : Column(mainAxisSize: MainAxisSize.min, children: fabs),
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (isCompactHeight)
+                                      SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            AppleMapStylePill(
+                                              currentStyle: _mapStyle,
+                                              onChanged: (style) => setState(() => _mapStyle = style),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            ...fabs,
+                                          ],
+                                        ),
+                                      )
+                                    else ...[
+                                      ...fabs,
+                                      const SizedBox(height: 8),
+                                      AppleMapStylePill(
+                                        currentStyle: _mapStyle,
+                                        onChanged: (style) => setState(() => _mapStyle = style),
+                                      ),
+                                    ],
+                                  ],
                                 );
                               },
                             ),
@@ -2310,6 +2300,20 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                 icon: const Icon(Icons.edit_location_alt, size: 14),
                 label: Text(shop.hasLocation ? 'Update Pin' : 'Set GPS Pin', style: const TextStyle(fontSize: 11.5)),
                 onPressed: () => _openSetShopLocationDialog(shop),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                icon: const Icon(Icons.explore_outlined, size: 14),
+                label: const Text('Apple Maps', style: TextStyle(fontSize: 11.5)),
+                onPressed: () {
+                  final pos = _getShopLatLng(shop);
+                  launchExternalDirections(
+                    lat: pos.latitude,
+                    lng: pos.longitude,
+                    label: shop.name,
+                    preferAppleMaps: true,
+                  );
+                },
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),

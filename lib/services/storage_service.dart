@@ -355,20 +355,38 @@ class StorageService {
     await prefs.setStringList(_keyEmployees, list);
   }
 
-  // --- Location Timeline ---
+  // --- Location Timeline (Today-only: automatically clears at midnight 12:00 AM) ---
+  static bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
   Future<List<LocationTimelineEntry>> loadLocationTimeline() async {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keyLocationTimeline) ?? [];
-    return rawList
-        .map((s) => LocationTimelineEntry.fromJson(jsonDecode(s) as Map<String, dynamic>))
+    final now = DateTime.now();
+    final all = rawList
+        .map((s) {
+          try {
+            return LocationTimelineEntry.fromJson(jsonDecode(s) as Map<String, dynamic>);
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<LocationTimelineEntry>()
         .toList();
+    final todayOnly = all.where((e) => _isSameDay(e.timestamp, now)).toList();
+    if (todayOnly.length != all.length) {
+      await saveLocationTimeline(todayOnly);
+    }
+    return todayOnly;
   }
 
   Future<void> saveLocationTimeline(List<LocationTimelineEntry> timeline) async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      // Keep most recent 500 entries locally to prevent excessive memory usage
-      final boundedList = timeline.length > 500 ? timeline.sublist(0, 500) : timeline;
+      final now = DateTime.now();
+      final todayOnly = timeline.where((e) => _isSameDay(e.timestamp, now)).toList();
+      // Keep most recent 500 today entries locally
+      final boundedList = todayOnly.length > 500 ? todayOnly.sublist(0, 500) : todayOnly;
       final rawList = boundedList.map((e) => jsonEncode(e.toJson())).toList();
       await prefs.setStringList(_keyLocationTimeline, rawList);
     } catch (e) {
@@ -377,9 +395,12 @@ class StorageService {
     }
   }
 
-  /// Returns `true` if a new entry was inserted, or `false` if deduplicated.
+  /// Returns `true` if a new entry was inserted, or `false` if deduplicated or not from today.
   Future<bool> addLocationTimelineEntry(LocationTimelineEntry entry,
       {int minDuplicateSeconds = 60, double minMovedDegrees = 0.0001}) async {
+    if (!_isSameDay(entry.timestamp, DateTime.now())) {
+      return false;
+    }
     final existing = await loadLocationTimeline();
     // Prevent redundant stationary entries within threshold
     if (existing.isNotEmpty) {

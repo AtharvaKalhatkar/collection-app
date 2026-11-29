@@ -173,8 +173,25 @@ class TimelineSegmentBuilder {
       final sorted = List<LocationTimelineEntry>.from(group.value)
         ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
+      // Filter impossible GPS teleport outliers (e.g., desktop/IP 26km spikes in <10 min)
+      final cleaned = <LocationTimelineEntry>[];
+      for (final cur in sorted) {
+        if (cleaned.isNotEmpty && cur.isGpsPing) {
+          final prev = cleaned.last;
+          final distKm = _safeDistKm(prev.latitude, prev.longitude, cur.latitude, cur.longitude);
+          final mins = cur.timestamp.difference(prev.timestamp).inMinutes.abs();
+          final hours = (mins > 0 ? mins : 1) / 60.0;
+          final speedKmh = distKm / hours;
+          if (distKm > 10.0 && speedKmh > 120.0) {
+            continue;
+          }
+        }
+        cleaned.add(cur);
+      }
+      if (cleaned.isEmpty) continue;
+
       final staffStops = <TimelineStopItem>[];
-      List<LocationTimelineEntry> currentCluster = [sorted.first];
+      List<LocationTimelineEntry> currentCluster = [cleaned.first];
 
       void flushCluster(List<LocationTimelineEntry> cluster) {
         final anchor = cluster.firstWhere(
@@ -209,9 +226,9 @@ class TimelineSegmentBuilder {
         );
       }
 
-      for (int i = 1; i < sorted.length; i++) {
+      for (int i = 1; i < cleaned.length; i++) {
         final prev = currentCluster.last;
-        final cur = sorted[i];
+        final cur = cleaned[i];
 
         final distKm = _safeDistKm(prev.latitude, prev.longitude, cur.latitude, cur.longitude);
         final prevShop = (prev.shopName ?? '').trim().toLowerCase();

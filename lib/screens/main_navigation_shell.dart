@@ -24,7 +24,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   int _currentIndex = 0;
   DateTime? _lastBackPressTime;
   String? _lastSyncedUserId;
-  int _lastSyncedRouteCount = -1;
+  String _lastSyncedRoutesKey = '';
 
   @override
   void initState() {
@@ -34,7 +34,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       if (auth.currentUser != null) {
         final u = auth.currentUser!;
         _lastSyncedUserId = u.id;
-        _lastSyncedRouteCount = u.assignedRouteIds.length;
+        _lastSyncedRoutesKey = u.effectiveAssignedRouteIds.join(',');
         final provider = context.read<CollectionProvider>();
         provider.setCurrentUser(u);
         provider.updateProfile(
@@ -60,7 +60,6 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
   @override
   void dispose() {
-    LocationTrackingService().stopTracking();
     super.dispose();
   }
 
@@ -71,9 +70,10 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     final isSuperAdmin = user?.isSuperAdmin == true;
 
     if (user != null) {
-      if (_lastSyncedUserId != user.id || _lastSyncedRouteCount != user.assignedRouteIds.length) {
+      final routesKey = user.effectiveAssignedRouteIds.join(',');
+      if (_lastSyncedUserId != user.id || _lastSyncedRoutesKey != routesKey) {
         _lastSyncedUserId = user.id;
-        _lastSyncedRouteCount = user.assignedRouteIds.length;
+        _lastSyncedRoutesKey = routesKey;
         final provider = context.read<CollectionProvider>();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           provider.setCurrentUser(user);

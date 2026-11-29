@@ -221,7 +221,11 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                 ),
                 onPressed: () async {
                   Navigator.pop(dlgCtx);
-                  final updated = user.copyWith(assignedRouteIds: selectedRoutes);
+                  final updated = user.copyWith(
+                    assignedRouteIds: selectedRoutes,
+                    routeExpiresAt: selectedRoutes.isEmpty ? null : UserModel.computeNext10PmExpiry(),
+                    clearRouteExpiry: selectedRoutes.isEmpty,
+                  );
                   await auth.saveUser(updated);
                   if (auth.currentUser?.id == user.id) {
                     collectionProvider.setCurrentUser(updated);
@@ -602,13 +606,20 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     return;
                   }
 
+                  final effectiveRoutes = selectedRole == UserRole.superAdmin ||
+                          selectedRole == UserRole.office
+                      ? const <String>[]
+                      : assignedRouteIds;
                   final user = UserModel(
                     id: userToEdit?.id ?? 'user_${DateTime.now().millisecondsSinceEpoch}',
                     phone: cleanPhone,
                     name: cleanName,
                     role: selectedRole,
                     password: cleanPass,
-                    assignedRouteIds: selectedRole == UserRole.superAdmin ? const [] : assignedRouteIds,
+                    assignedRouteIds: effectiveRoutes,
+                    routeExpiresAt: effectiveRoutes.isEmpty
+                        ? null
+                        : UserModel.computeNext10PmExpiry(),
                     isActive: userToEdit?.isActive ?? true,
                     createdAt: userToEdit?.createdAt ?? DateTime.now(),
                   );

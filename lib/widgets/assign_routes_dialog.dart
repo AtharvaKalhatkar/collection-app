@@ -133,7 +133,12 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
     try {
       final auth = context.read<AuthProvider>();
       final provider = context.read<CollectionProvider>();
-      final updated = user.copyWith(assignedRouteIds: List<String>.from(_selectedRoutes));
+      final nextRoutes = List<String>.from(_selectedRoutes);
+      final updated = user.copyWith(
+        assignedRouteIds: nextRoutes,
+        routeExpiresAt: nextRoutes.isEmpty ? null : UserModel.computeNext10PmExpiry(),
+        clearRouteExpiry: nextRoutes.isEmpty,
+      );
       await auth.saveUser(updated);
       if (auth.currentUser != null) {
         provider.setCurrentUser(auth.currentUser);

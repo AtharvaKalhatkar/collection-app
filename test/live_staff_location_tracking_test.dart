@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/models/shop_model.dart';
+import 'package:daily_collection_app/services/location_service.dart';
 import 'package:daily_collection_app/services/location_tracking_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('Live Staff Location Tracking & UserModel Tests', () {
     test('UserModel location serialization into password metadata works seamlessly', () {
       final now = DateTime.now();
@@ -130,6 +132,12 @@ void main() {
       // Must NOT contain Test2, should resolve to real area Wagholi, Pune
       expect(testShopResult, isNot(contains('Test2')));
       expect(testShopResult, equals('Wagholi, Pune'));
+    });
+
+    test('LocationService continuous settings and one-time permission flag are configured safely', () {
+      final settings = LocationService.buildContinuousSettings();
+      expect(settings.distanceFilter, 40);
+      expect(LocationTrackingService().isTracking, isFalse);
     });
   });
 }

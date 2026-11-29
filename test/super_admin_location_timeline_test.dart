@@ -12,6 +12,8 @@ import 'package:daily_collection_app/screens/live_staff_locations_screen.dart';
 import 'package:daily_collection_app/services/location_tracking_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/utils/timeline_segment_builder.dart';
+import 'package:daily_collection_app/widgets/smooth_map_controls.dart';
+import 'package:latlong2/latlong.dart' as ll;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -162,13 +164,14 @@ void main() {
       final list2 = await storage.loadLocationTimeline();
       expect(list2.length, 1); // Deduplicated!
 
-      // Moving to a new stop is recorded
+      // Move to a new stop later today (use same midday timestamp to remain strictly today)
+      final midday = DateTime(now.year, now.month, now.day, 12, 0);
       final entry2 = LocationTimelineEntry(
         id: 'tl_u1_3',
         userId: 'user1',
         staffName: 'Driver (user1)',
         staffRole: 'driver',
-        timestamp: now.add(const Duration(minutes: 15)),
+        timestamp: midday,
         latitude: 18.780,
         longitude: 73.890,
         landmark: 'Rajgurunagar',
@@ -178,6 +181,64 @@ void main() {
       final list3 = await storage.loadLocationTimeline();
       expect(list3.length, 2);
       expect(list3.first.landmark, 'Rajgurunagar');
+
+      // Yesterday's entries are pruned automatically on save/load so yesterday is never preserved
+      final yesterdayEntry = LocationTimelineEntry(
+        id: 'tl_u1_yest',
+        userId: 'user1',
+        staffName: 'Driver (user1)',
+        staffRole: 'driver',
+        timestamp: now.subtract(const Duration(days: 1)),
+        latitude: 18.756,
+        longitude: 73.856,
+        landmark: 'Old Yesterday Ping',
+        eventType: 'gpsPing',
+      );
+      await storage.saveLocationTimeline([entry2, yesterdayEntry]);
+      final prunedList = await storage.loadLocationTimeline();
+      expect(prunedList.length, 1);
+      expect(prunedList.first.id, 'tl_u1_3');
+    });
+
+    test('TimelineSegmentBuilder discards impossible GPS teleport spikes (>10 km at >120 km/h)', () {
+      final now = DateTime.now();
+      final baseTime = DateTime(now.year, now.month, now.day, 9, 37);
+      final entries = [
+        LocationTimelineEntry(
+          id: 't1',
+          userId: 'u_akash',
+          staffName: 'Akash',
+          staffRole: 'salesman',
+          timestamp: baseTime,
+          latitude: 18.8550,
+          longitude: 73.8880,
+          landmark: 'Kharphodi Road, Rajgurunagar',
+        ),
+        // Impossible 26.7 km Wagholi bounce 5 minutes later
+        LocationTimelineEntry(
+          id: 't2',
+          userId: 'u_akash',
+          staffName: 'Akash',
+          staffRole: 'salesman',
+          timestamp: baseTime.add(const Duration(minutes: 5)),
+          latitude: 18.5800,
+          longitude: 73.9800,
+          landmark: 'C Bakori Road, Wagholi',
+        ),
+        LocationTimelineEntry(
+          id: 't3',
+          userId: 'u_akash',
+          staffName: 'Akash',
+          staffRole: 'salesman',
+          timestamp: baseTime.add(const Duration(minutes: 6)),
+          latitude: 18.8552,
+          longitude: 73.8881,
+          landmark: 'Kharphodi Road, Rajgurunagar',
+        ),
+      ];
+      final summary = TimelineSegmentBuilder.build(entries);
+      expect(summary.trips, isEmpty);
+      expect(summary.totalDistanceKm, 0.0);
     });
 
     test('parseNominatimPlace builds full road + locality + city address and replaces generic Khed', () {
@@ -464,6 +525,10 @@ void main() {
       expect(find.text('New Store'), findsOneWidget);
       expect(find.text('Order #ORD-55 (4 CS)'), findsOneWidget);
 
+      // Today-only Timeline header without Yesterday controls
+      expect(find.textContaining('Resets 12 AM'), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
+
       // Switch to Trips and Places sub-tabs cleanly
       await tester.tap(find.text('Trips (1)'));
       await tester.pumpAndSettle();
@@ -479,6 +544,30 @@ void main() {
       expect(find.text('Akash'), findsOneWidget);
       expect(find.text('Sagar Order'), findsOneWidget);
       expect(find.text('Rohan Coll'), findsOneWidget);
+    });
+
+    test('clusterMapShops collapses dense overlapping outlets at overview zoom and expands when zoomed in', () {
+      final shops = [
+        ShopModel(id: 's1', name: 'Shop 1', address: 'Chakan', mobileNumber: '1', routeId: 'r1', routeName: 'Chakan', latitude: 18.7565, longitude: 73.8550),
+        ShopModel(id: 's2', name: 'Shop 2', address: 'Chakan', mobileNumber: '2', routeId: 'r1', routeName: 'Chakan', latitude: 18.7569, longitude: 73.8554),
+        ShopModel(id: 's3', name: 'Shop 3', address: 'Chakan', mobileNumber: '3', routeId: 'r1', routeName: 'Chakan', latitude: 18.7572, longitude: 73.8558),
+      ];
+
+      final overview = clusterMapShops(
+        shops,
+        13.5,
+        (s) => ll.LatLng(s.latitude!, s.longitude!),
+      );
+      expect(overview.length, 1);
+      expect(overview.first.shops.length, 3);
+
+      final street = clusterMapShops(
+        shops,
+        17.5,
+        (s) => ll.LatLng(s.latitude!, s.longitude!),
+      );
+      expect(street.length, 3);
+      expect(street.every((c) => c.isSingle), isTrue);
     });
   });
 }

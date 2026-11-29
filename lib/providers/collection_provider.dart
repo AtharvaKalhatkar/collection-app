@@ -231,7 +231,7 @@ class CollectionProvider extends ChangeNotifier {
       _salesmanRole = user.roleDisplayName;
       if (_shouldFilterByAssignedRoutes &&
           _filterRouteId != null &&
-          !user.assignedRouteIds.contains(_filterRouteId)) {
+          !user.effectiveAssignedRouteIds.contains(_filterRouteId)) {
         _filterRouteId = null;
       }
     }
@@ -255,15 +255,14 @@ class CollectionProvider extends ChangeNotifier {
 
   bool get _shouldFilterByAssignedRoutes {
     if (_currentUser == null) return false;
-    if (_currentUser!.isSuperAdmin) return false;
-    if (_currentUser!.isDriver) return true;
-    return _currentUser!.assignedRouteIds.isNotEmpty;
+    if (_currentUser!.isSuperAdmin || _currentUser!.isOffice) return false;
+    return true;
   }
 
   List<RouteModel> get routes {
     final list = List<RouteModel>.from(_routes);
     if (_shouldFilterByAssignedRoutes) {
-      final assigned = _currentUser!.assignedRouteIds;
+      final assigned = _currentUser!.effectiveAssignedRouteIds;
       list.retainWhere((r) => assigned.contains(r.id));
     }
     list.sort((a, b) => a.priority.compareTo(b.priority));
@@ -285,7 +284,7 @@ class CollectionProvider extends ChangeNotifier {
 
   List<ShopModel> get shops {
     if (_shouldFilterByAssignedRoutes) {
-      final assigned = _currentUser!.assignedRouteIds;
+      final assigned = _currentUser!.effectiveAssignedRouteIds;
       return _shops.where((s) => assigned.contains(s.routeId)).toList();
     }
     return _shops;
@@ -297,7 +296,7 @@ class CollectionProvider extends ChangeNotifier {
 
   List<PendingBillModel> get pendingBills {
     if (_shouldFilterByAssignedRoutes) {
-      final assigned = _currentUser!.assignedRouteIds;
+      final assigned = _currentUser!.effectiveAssignedRouteIds;
       return _pendingBills.where((b) => assigned.contains(b.routeId)).toList();
     }
     return _pendingBills;
@@ -1401,8 +1400,8 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       // If user has assigned routes, only show collections for assigned routes
-      if (_shouldFilterByAssignedRoutes) {
-        if (!_currentUser!.assignedRouteIds.contains(c.routeId)) return false;
+      if (_shouldFilterByAssignedRoutes && _currentUser!.effectiveAssignedRouteIds.isNotEmpty) {
+        if (!_currentUser!.effectiveAssignedRouteIds.contains(c.routeId)) return false;
       }
 
       // Search query
@@ -3034,10 +3033,7 @@ _Daily Collection Pro Cash Verification_
     if (user == null || user.isSuperAdmin || user.isOffice) {
       return _salesOrders;
     }
-    if (user.assignedRouteIds.isEmpty) {
-      return _salesOrders;
-    }
-    final assigned = user.assignedRouteIds.toSet();
+    final assigned = user.effectiveAssignedRouteIds.toSet();
     final plain = user.plainName.toLowerCase().trim();
     final full = user.name.toLowerCase().trim();
     return _salesOrders.where((o) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import '../models/shop_model.dart';
 import '../models/user_model.dart';
@@ -51,16 +52,66 @@ class LocationTrackingService {
 
   Timer? _initialTimer;
   Timer? _periodicTimer;
+  Timer? _midnightResetTimer;
+  StreamSubscription<Position>? _positionStreamSub;
   AuthProvider? _activeAuth;
   CollectionProvider? _activeCollectionProvider;
   bool _isTracking = false;
+  String? _trackedUserId;
   DateTime? _lastCapturedTime;
+  double? _lastRecordedLat;
+  double? _lastRecordedLng;
+  String? _activeDateKey;
 
   bool get isTracking => _isTracking;
   DateTime? get lastCapturedTime => _lastCapturedTime;
 
-  /// Starts periodic live location tracking ONLY for field staff roles
+  static String _dayKey(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  void _scheduleMidnightReset() {
+    _midnightResetTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 2);
+    _midnightResetTimer = Timer(nextMidnight.difference(now), () async {
+      await _resetIfDayRolledOver();
+      if (_isTracking) {
+        _scheduleMidnightReset();
+      }
+    });
+  }
+
+  Future<void> _resetIfDayRolledOver() async {
+    final nowKey = _dayKey(DateTime.now());
+    if (_activeDateKey != null && _activeDateKey == nowKey) return;
+    _activeDateKey = nowKey;
+    final storage = StorageService();
+    await storage.loadLocationTimeline(); // prunes any pre-today entries from disk
+    if (!SupabaseService().isTestMode) {
+      await SupabaseService().pruneOldLocationTimelineEntries();
+    }
+  }
+
+  /// Keeps continuous background/foreground tracking synchronized with current Auth state.
+  void syncWithAuth({
+    required AuthProvider auth,
+    required CollectionProvider collectionProvider,
+  }) {
+    _activeAuth = auth;
+    _activeCollectionProvider = collectionProvider;
+    if (SupabaseService().isTestMode) return;
+    final user = auth.currentUser;
+    if (user == null || !user.isActive || user.isSuperAdmin || user.isOffice) {
+      if (_isTracking) stopTracking();
+      return;
+    }
+    startTracking(auth: auth, collectionProvider: collectionProvider);
+  }
+
+  /// Starts continuous live location tracking ONLY for field staff roles
   /// (Sales & Collection, Sales / Order Booking, Collection, Delivery Driver).
+  /// Requests location permission at most once, then streams continuous updates
+  /// across app usage, resumes, and screen transitions.
   void startTracking({
     required AuthProvider auth,
     required CollectionProvider collectionProvider,
@@ -70,9 +121,22 @@ class LocationTrackingService {
 
     if (SupabaseService().isTestMode) return;
     final user = auth.currentUser;
-    if (user == null || user.isSuperAdmin || user.isOffice) return;
-    if (_isTracking) return;
+    if (user == null || !user.isActive || user.isSuperAdmin || user.isOffice) return;
+
+    if (_isTracking && _trackedUserId == user.id) {
+      if (_positionStreamSub == null) {
+        _ensurePermissionOnceAndStartStream();
+      }
+      return;
+    }
+
+    stopTracking();
     _isTracking = true;
+    _trackedUserId = user.id;
+    _resetIfDayRolledOver();
+    _scheduleMidnightReset();
+
+    _ensurePermissionOnceAndStartStream();
 
     _initialTimer?.cancel();
     _initialTimer = Timer(const Duration(seconds: 2), () {
@@ -82,11 +146,69 @@ class LocationTrackingService {
     });
 
     _periodicTimer?.cancel();
-    _periodicTimer = Timer.periodic(const Duration(seconds: 90), (_) {
+    _periodicTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       if (_activeAuth != null && _activeCollectionProvider != null) {
         _captureAndSync(_activeAuth!, _activeCollectionProvider!);
       }
     });
+  }
+
+  Future<void> _ensurePermissionOnceAndStartStream() async {
+    if (SupabaseService().isTestMode || !_isTracking) return;
+    final granted = await LocationService.requestPermissionOnce();
+    if (!granted || !_isTracking) return;
+    if (_positionStreamSub != null) return;
+
+    try {
+      _positionStreamSub = Geolocator.getPositionStream(
+        locationSettings: LocationService.buildContinuousSettings(),
+      ).listen(
+        (pos) async {
+          if (!_isTracking || _activeAuth == null || _activeCollectionProvider == null) {
+            return;
+          }
+          final elapsedSec = _lastCapturedTime == null
+              ? 999
+              : DateTime.now().difference(_lastCapturedTime!).inSeconds;
+          final movedKm = (_lastRecordedLat == null || _lastRecordedLng == null)
+              ? 999.0
+              : haversineDistanceKm(
+                  _lastRecordedLat!,
+                  _lastRecordedLng!,
+                  pos.latitude,
+                  pos.longitude,
+                );
+          if (elapsedSec >= 25 || movedKm >= 0.04) {
+            await _recordCoordinates(
+              pos.latitude,
+              pos.longitude,
+              _activeAuth!,
+              _activeCollectionProvider!,
+            );
+          }
+        },
+        onError: (e) {
+          debugPrint('Continuous GPS stream notice: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('Position stream start notice: $e');
+    }
+  }
+
+  /// Called when the app/browser tab returns to the foreground so continuous
+  /// tracking resumes immediately without requiring re-login.
+  Future<void> onAppResumed() async {
+    if (SupabaseService().isTestMode) return;
+    await _resetIfDayRolledOver();
+    await flushPendingTimelineToCloud();
+    if (_activeAuth != null && _activeCollectionProvider != null) {
+      syncWithAuth(
+        auth: _activeAuth!,
+        collectionProvider: _activeCollectionProvider!,
+      );
+      await _captureAndSync(_activeAuth!, _activeCollectionProvider!);
+    }
   }
 
   void stopTracking() {
@@ -94,42 +216,81 @@ class LocationTrackingService {
     _initialTimer = null;
     _periodicTimer?.cancel();
     _periodicTimer = null;
+    _midnightResetTimer?.cancel();
+    _midnightResetTimer = null;
+    _positionStreamSub?.cancel();
+    _positionStreamSub = null;
     _isTracking = false;
+    _trackedUserId = null;
   }
 
-  /// Manually triggers an immediate GPS fix and syncs to cloud
+  /// Manually triggers an immediate GPS fix and syncs to cloud.
   Future<bool> captureImmediate({
     required AuthProvider auth,
     required CollectionProvider collectionProvider,
   }) async {
     _activeAuth = auth;
     _activeCollectionProvider = collectionProvider;
-    return await _captureAndSync(auth, collectionProvider);
+    return await _captureAndSync(auth, collectionProvider, promptIfDenied: true);
   }
 
-  Future<bool> _captureAndSync(AuthProvider auth, CollectionProvider collectionProvider) async {
+  Future<bool> _captureAndSync(
+    AuthProvider auth,
+    CollectionProvider collectionProvider, {
+    bool promptIfDenied = false,
+  }) async {
+    await _resetIfDayRolledOver();
     final user = auth.currentUser;
     if (user == null || !user.isActive) return false;
     // Do NOT record Super Admin / Office desk locations into field timeline
     if (user.isSuperAdmin || user.isOffice) return false;
 
     try {
-      final loc = await LocationService.getCurrentLocation();
+      final loc = await LocationService.getCurrentLocation(
+        promptIfDenied: promptIfDenied,
+      );
       if (loc == null) return false;
 
-      final place = await resolveDetailedPlace(
+      return await _recordCoordinates(
         loc.latitude,
         loc.longitude,
+        auth,
+        collectionProvider,
+      );
+    } catch (e) {
+      debugPrint('Location tracking notice: $e');
+      return false;
+    }
+  }
+
+  Future<bool> _recordCoordinates(
+    double latitude,
+    double longitude,
+    AuthProvider auth,
+    CollectionProvider collectionProvider,
+  ) async {
+    await _resetIfDayRolledOver();
+    final user = auth.currentUser;
+    if (user == null || !user.isActive || user.isSuperAdmin || user.isOffice) {
+      return false;
+    }
+
+    try {
+      final place = await resolveDetailedPlace(
+        latitude,
+        longitude,
         collectionProvider.shops,
       );
       final landmark = place.displayLabel;
 
       await auth.updateCurrentLocation(
-        loc.latitude,
-        loc.longitude,
+        latitude,
+        longitude,
         landmark: landmark,
       );
       _lastCapturedTime = DateTime.now();
+      _lastRecordedLat = latitude;
+      _lastRecordedLng = longitude;
 
       try {
         final entry = LocationTimelineEntry(
@@ -138,8 +299,8 @@ class LocationTrackingService {
           staffName: user.name,
           staffRole: user.role.name,
           timestamp: DateTime.now(),
-          latitude: loc.latitude,
-          longitude: loc.longitude,
+          latitude: latitude,
+          longitude: longitude,
           landmark: landmark,
           eventType: 'gpsPing',
           details: user.isDriver
@@ -148,8 +309,8 @@ class LocationTrackingService {
         );
         await _persistAndUploadTimelineEntry(
           entry,
-          minDuplicateSeconds: 300,
-          minMovedDegrees: 0.0005,
+          minDuplicateSeconds: 240,
+          minMovedDegrees: 0.00045,
         );
       } catch (err) {
         debugPrint('Timeline recording notice: $err');
@@ -157,7 +318,7 @@ class LocationTrackingService {
 
       return true;
     } catch (e) {
-      debugPrint('Location tracking notice: $e');
+      debugPrint('Coordinate recording notice: $e');
       return false;
     }
   }
@@ -176,6 +337,7 @@ class LocationTrackingService {
     String? billNumber,
   }) async {
     if (user.isSuperAdmin || user.isOffice) return;
+    await _resetIfDayRolledOver();
     try {
       double? lat = latitude ?? user.latitude;
       double? lng = longitude ?? user.longitude;
