@@ -276,12 +276,46 @@ class StorageService {
 
   Future<void> saveCustomProducts(List<CatalogProduct> products) async {
     final prefs = await SharedPreferences.getInstance();
+    // Never duplicate inline base64 in localStorage when a cloud photoUrl already exists
+    final urlCompact = products
+        .map((p) => (p.photoUrl != null && p.photoUrl!.trim().isNotEmpty && p.photoBase64 != null)
+            ? p.copyWith(clearPhotoBase64: true)
+            : p)
+        .toList();
     try {
-      final rawList = products.map((p) => jsonEncode(p.toJson())).toList();
+      final rawList = urlCompact.map((p) => jsonEncode(p.toJson())).toList();
       await prefs.setStringList(_keyCustomProducts, rawList);
-    } catch (e) {
-      // ignore: avoid_print
-      debugPrint('LocalStorage custom products save notice: $e');
+    } catch (_) {
+      try {
+        // Quota fallback 1: Keep inline base64 for the latest 25 unsynced photos only, keep all metadata & photoUrls
+        final trimmed = <CatalogProduct>[];
+        int keptInline = 0;
+        for (int i = urlCompact.length - 1; i >= 0; i--) {
+          final p = urlCompact[i];
+          if (p.photoBase64 != null && keptInline < 25) {
+            keptInline++;
+            trimmed.add(p);
+          } else {
+            trimmed.add(p.photoBase64 != null ? p.copyWith(clearPhotoBase64: true) : p);
+          }
+        }
+        final ordered = trimmed.reversed.toList();
+        await prefs.setStringList(
+          _keyCustomProducts,
+          ordered.map((p) => jsonEncode(p.toJson())).toList(),
+        );
+      } catch (_) {
+        try {
+          // Quota fallback 2: Strip all inline base64 so 700+ SKU names, stock, schemes, margins, and URLs are NEVER dropped
+          final lightweight = urlCompact
+              .map((p) => p.photoBase64 != null ? p.copyWith(clearPhotoBase64: true) : p)
+              .map((p) => jsonEncode(p.toJson()))
+              .toList();
+          await prefs.setStringList(_keyCustomProducts, lightweight);
+        } catch (inner2) {
+          debugPrint('LocalStorage custom products save notice: $inner2');
+        }
+      }
     }
   }
 

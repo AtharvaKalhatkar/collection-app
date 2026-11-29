@@ -3,38 +3,79 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 class ImageCompressHelper {
-  /// Compresses raw image bytes to an HD crystal-clear JPEG base64 string.
-  /// Preserves ultra-sharp text and numbers on paper bills while keeping document size safe.
-  static String compressToBase64(Uint8List rawBytes, {int maxDimension = 2048, int quality = 88}) {
-    // If the image is already lightweight (<= 600 KB), directly encode to preserve 100% original sharpness
-    // and avoid lossy pure-Dart CPU decoding on mobile browsers
-    if (rawBytes.lengthInBytes <= 600000) {
-      return base64Encode(rawBytes);
+  /// Compresses raw image bytes to a lightweight JPEG byte buffer without base64 bloat.
+  /// Used for product catalog photos (~20-45 KB) and cloud bucket uploads.
+  static Uint8List compressToJpegBytes(
+    Uint8List rawBytes, {
+    int maxDimension = 540,
+    int quality = 74,
+    int skipIfBelowBytes = 45000,
+  }) {
+    if (rawBytes.lengthInBytes <= skipIfBelowBytes) {
+      return rawBytes;
     }
 
     try {
       final decoded = img.decodeImage(rawBytes);
       if (decoded == null) {
-        return base64Encode(rawBytes);
+        return rawBytes;
       }
 
       img.Image processed = decoded;
-
-      // Downscale only if dimensions exceed maxDimension (2048px ensures pin-sharp invoice text)
       if (processed.width > maxDimension || processed.height > maxDimension) {
         if (processed.width >= processed.height) {
-          processed = img.copyResize(processed, width: maxDimension, interpolation: img.Interpolation.cubic);
+          processed = img.copyResize(
+            processed,
+            width: maxDimension,
+            interpolation: img.Interpolation.average,
+          );
         } else {
-          processed = img.copyResize(processed, height: maxDimension, interpolation: img.Interpolation.cubic);
+          processed = img.copyResize(
+            processed,
+            height: maxDimension,
+            interpolation: img.Interpolation.average,
+          );
         }
       }
 
-      final jpgBytes = img.encodeJpg(processed, quality: quality);
-      return base64Encode(jpgBytes);
+      return Uint8List.fromList(img.encodeJpg(processed, quality: quality));
     } catch (_) {
-      // Fallback to raw base64 if decoding fails
+      return rawBytes;
+    }
+  }
+
+  /// Product photo optimization preset (~20-45 KB JPEG at 540px) so 700+ products
+  /// load fast on mobile connections and stay tiny in Supabase Storage (~30 MB total).
+  static Uint8List compressProductPhotoBytes(Uint8List rawBytes) =>
+      compressToJpegBytes(
+        rawBytes,
+        maxDimension: 540,
+        quality: 74,
+        skipIfBelowBytes: 45000,
+      );
+
+  static String compressProductPhotoBase64(Uint8List rawBytes) =>
+      base64Encode(compressProductPhotoBytes(rawBytes));
+
+  /// Compresses raw image bytes to an HD crystal-clear JPEG base64 string.
+  /// Keeps invoice/bill text sharp while shrinking photos so storage never bloats.
+  static String compressToBase64(
+    Uint8List rawBytes, {
+    int maxDimension = 1800,
+    int quality = 82,
+    int skipIfBelowBytes = 180000,
+  }) {
+    if (rawBytes.lengthInBytes <= skipIfBelowBytes) {
       return base64Encode(rawBytes);
     }
+
+    final jpgBytes = compressToJpegBytes(
+      rawBytes,
+      maxDimension: maxDimension,
+      quality: quality,
+      skipIfBelowBytes: skipIfBelowBytes,
+    );
+    return base64Encode(jpgBytes);
   }
 
   static final Map<int, Uint8List> _decodeCache = <int, Uint8List>{};

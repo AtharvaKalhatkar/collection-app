@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:excel/excel.dart' as xl;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -19,7 +21,10 @@ import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
+import 'package:daily_collection_app/services/storage_service.dart';
+import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
+import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 import 'package:daily_collection_app/widgets/assign_routes_dialog.dart';
 import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
@@ -1314,6 +1319,144 @@ void main() {
         expect(find.text('NO ROUTE ASSIGNED'), findsOneWidget);
         expect(find.text('No Route Assigned Today'), findsOneWidget);
         expect(find.text('OMKAR PROVISION'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '700+ products offload photos to cloud URLs, strip redundant base64, persist safely, and migrate cleanly from Admin',
+      (tester) async {
+        // Generate a real 1200x1200 PNG (>45 KB or multi-pixel image) to test compression & upload
+        final largeImg = img.Image(width: 1200, height: 1200);
+        for (int y = 0; y < 1200; y += 20) {
+          img.drawLine(largeImg, x1: 0, y1: y, x2: 1199, y2: y, color: img.ColorRgb8(y % 255, 120, 200));
+        }
+        final largePng = Uint8List.fromList(img.encodePng(largeImg));
+        final compressedJpg = ImageCompressHelper.compressProductPhotoBytes(largePng);
+        expect(compressedJpg.lengthInBytes, lessThan(80000));
+
+        final admin = UserModel(
+          id: 'u_admin',
+          phone: '9921977636',
+          name: 'Super Admin',
+          role: UserRole.superAdmin,
+          password: 'p',
+        );
+        final legacyInlineProd = CatalogProduct(
+          id: 'prod_legacy_inline',
+          name: 'Legacy Inline Oil 1L',
+          category: 'FC',
+          subcategory: 'Oil',
+          company: 'Wipro',
+          firm: 'Purva Enterprises',
+          rate: 0.0,
+          photoBase64: base64Encode(largePng),
+          stock: 25,
+          scheme: '10+1 Free',
+          margin: '8%',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([admin.toJson()]),
+          'current_logged_in_user_id_v1': admin.id,
+          'app_custom_products_v1': [jsonEncode(legacyInlineProd.toJson())],
+        });
+
+        final supa = SupabaseService();
+        supa.testBucketReady = true;
+        final uploadedIds = <String>[];
+        final deletedIds = <String>[];
+        supa.testPhotoUploader = (id, bytes) async {
+          uploadedIds.add(id);
+          expect(bytes.lengthInBytes, lessThan(80000));
+          return 'https://ytetqikoinacavzsxgop.supabase.co/storage/v1/object/public/product-images/products/$id.jpg';
+        };
+        supa.testPhotoDeleter = (id) => deletedIds.add(id);
+        addTearDown(() {
+          supa.testBucketReady = null;
+          supa.testPhotoUploader = null;
+          supa.testPhotoDeleter = null;
+        });
+
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+        collection.setCurrentUser(auth.currentUser);
+
+        // Adding a product with photoBase64 automatically uploads to cloud URL and clears inline base64
+        await collection.addCustomProduct(
+          CatalogProduct(
+            id: 'prod_new_cloud',
+            name: 'Santoor Fresh 100g',
+            category: 'PC',
+            subcategory: 'Soap',
+            company: 'Wipro',
+            firm: 'Purva Enterprises',
+            rate: 0.0,
+            photoBase64: base64Encode(largePng),
+          ),
+        );
+        expect(uploadedIds, contains('prod_new_cloud'));
+        final added = collection.customProducts.firstWhere((p) => p.id == 'prod_new_cloud');
+        expect(added.photoUrl, contains('/product-images/products/prod_new_cloud.jpg'));
+        expect(added.photoBase64, isNull);
+
+        // AdminProductsScreen shows Cloud Photo Storage strip & migrates inline photos to cloud
+        tester.view.physicalSize = const Size(400, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: const MaterialApp(home: AdminProductsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('1 Cloud'), findsOneWidget);
+        expect(find.textContaining('1 Inline'), findsOneWidget);
+
+        await tester.tap(find.text('Move to Cloud'));
+        await tester.pumpAndSettle();
+        expect(find.text('700+ Product Photo Cloud Storage'), findsOneWidget);
+
+        await tester.tap(find.text('Move 1 Photo(s) to Cloud'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Moved 1 photo(s) to Cloud Storage!'), findsOneWidget);
+
+        final migrated = collection.customProducts.firstWhere((p) => p.id == 'prod_legacy_inline');
+        expect(migrated.photoUrl, contains('/product-images/products/prod_legacy_inline.jpg'));
+        expect(migrated.photoBase64, isNull);
+
+        // StorageService safely saves & reloads 750+ lightweight cloud-linked products
+        final bulk750 = List.generate(
+          750,
+          (i) => CatalogProduct(
+            id: 'sku_$i',
+            name: 'Distributor SKU #$i',
+            category: 'HC',
+            subcategory: 'General',
+            company: 'Wipro',
+            firm: 'Purva Enterprises',
+            rate: 0.0,
+            photoUrl: 'https://ytetqikoinacavzsxgop.supabase.co/storage/v1/object/public/product-images/products/sku_$i.jpg',
+            stock: (i % 50).toDouble(),
+            scheme: i % 3 == 0 ? '10+1 Free' : '',
+            margin: '12%',
+          ),
+        );
+        final storage = StorageService();
+        await storage.saveCustomProducts(bulk750);
+        final reloaded = await storage.loadCustomProducts();
+        expect(reloaded.length, 750);
+        expect(reloaded.last.photoUrl, contains('sku_749.jpg'));
+        expect(reloaded.last.margin, '12%');
       },
     );
   });

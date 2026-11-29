@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/collection_model.dart';
@@ -11,6 +12,7 @@ import '../models/attendance_record.dart';
 import '../models/order_model.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
+import '../utils/image_compress_helper.dart';
 
 class CloudFetchResult<T> {
   final bool success;
@@ -30,11 +32,55 @@ class SupabaseService {
   static const String supabaseAnonKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl0ZXRxaWtvaW5hY2F2enN4Z29wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE4NjIyMzksImV4cCI6MjEwNzQzODIzOX0.jTMxPpzD_llgfLgg1hH4zdJyADCD0BXxcuNwZdggpJU';
 
+  static const String productImagesBucket = 'product-images';
+  static const String productImagesBucketSetupSql = '''
+insert into storage.buckets (id, name, public)
+values ('product-images', 'product-images', true)
+on conflict (id) do update set public = true;
+
+drop policy if exists "Anon read product-images bucket" on storage.buckets;
+create policy "Anon read product-images bucket"
+on storage.buckets for select to anon, authenticated
+using (id = 'product-images');
+
+drop policy if exists "Public read product-images" on storage.objects;
+create policy "Public read product-images"
+on storage.objects for select to anon, authenticated
+using (bucket_id = 'product-images');
+
+drop policy if exists "Anon write product-images" on storage.objects;
+create policy "Anon write product-images"
+on storage.objects for insert to anon, authenticated
+with check (bucket_id = 'product-images');
+
+drop policy if exists "Anon update product-images" on storage.objects;
+create policy "Anon update product-images"
+on storage.objects for update to anon, authenticated
+using (bucket_id = 'product-images')
+with check (bucket_id = 'product-images');
+
+drop policy if exists "Anon delete product-images" on storage.objects;
+create policy "Anon delete product-images"
+on storage.objects for delete to anon, authenticated
+using (bucket_id = 'product-images');
+''';
+
   @visibleForTesting
   static bool allowNetworkInTests = false;
 
   @visibleForTesting
   static bool? forceTestOffline;
+
+  @visibleForTesting
+  Future<String?> Function(String productId, Uint8List bytes)? testPhotoUploader;
+
+  @visibleForTesting
+  bool? testBucketReady;
+
+  @visibleForTesting
+  void Function(String productId)? testPhotoDeleter;
+
+  bool? _cachedBucketReady;
 
   bool _isInitialized = false;
   String? _lastError;
@@ -1115,6 +1161,107 @@ class SupabaseService {
   }
 
   // --- Custom Products Master Cloud Sync (Stored in app_users with prefix cp_) ---
+  String _productStoragePath(String productId) {
+    final safe = productId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return 'products/$safe.jpg';
+  }
+
+  /// Checks whether the public `product-images` Supabase Storage bucket is ready.
+  Future<bool> checkProductImagesBucketReady({bool forceRefresh = false}) async {
+    if (testBucketReady != null) return testBucketReady!;
+    if (!forceRefresh && _cachedBucketReady == true) return true;
+    if (!await _ensureReady()) return false;
+    try {
+      await client.storage.getBucket(productImagesBucket);
+      _cachedBucketReady = true;
+      return true;
+    } catch (_) {
+      // If `storage.buckets` select policy isn't set, test read access on objects list:
+      // `uploadProductPhoto` also handles actual upload attempt cleanly.
+      try {
+        await client.storage.from(productImagesBucket).list(path: 'products');
+        // Distinguish real bucket vs generic empty list by probing getBucket result above
+        _cachedBucketReady = false;
+        return false;
+      } catch (_) {
+        _cachedBucketReady = false;
+        return false;
+      }
+    }
+  }
+
+  /// Compresses and uploads a product photo to Supabase Storage (`product-images` bucket)
+  /// so the database & localStorage only store a lightweight ~90-byte URL.
+  /// Returns `null` cleanly if offline or if the bucket hasn't been enabled yet.
+  Future<String?> uploadProductPhoto({
+    required String productId,
+    required Uint8List imageBytes,
+  }) async {
+    if (imageBytes.isEmpty) return null;
+    final compressed = ImageCompressHelper.compressProductPhotoBytes(imageBytes);
+
+    if (testPhotoUploader != null) {
+      return testPhotoUploader!(productId, compressed);
+    }
+    if (!await _ensureReady()) return null;
+
+    final path = _productStoragePath(productId);
+    try {
+      await client.storage.from(productImagesBucket).uploadBinary(
+            path,
+            compressed,
+            fileOptions: const FileOptions(
+              cacheControl: '31536000',
+              upsert: true,
+              contentType: 'image/jpeg',
+            ),
+          );
+      _cachedBucketReady = true;
+      return client.storage.from(productImagesBucket).getPublicUrl(
+            path,
+            cacheNonce: '${DateTime.now().millisecondsSinceEpoch}',
+          );
+    } catch (e) {
+      _lastError = e.toString();
+      if (_lastError!.toLowerCase().contains('not found') ||
+          _lastError!.toLowerCase().contains('nosuchbucket')) {
+        _cachedBucketReady = false;
+      }
+      debugPrint('Supabase product photo upload notice: $e');
+      return null;
+    }
+  }
+
+  /// Removes a product's stored photo file from Supabase Storage on deletion.
+  Future<void> deleteProductPhoto(String productId) async {
+    testPhotoDeleter?.call(productId);
+    if (!await _ensureReady()) return;
+    try {
+      await client.storage.from(productImagesBucket).remove([
+        _productStoragePath(productId),
+      ]);
+    } catch (_) {}
+  }
+
+  CatalogProduct _compactProductForCloudRow(CatalogProduct product) {
+    // Strip redundant base64 once a cloud photoUrl is stored
+    if (product.photoUrl != null && product.photoUrl!.trim().isNotEmpty) {
+      return product.photoBase64 != null
+          ? product.copyWith(clearPhotoBase64: true)
+          : product;
+    }
+    // Re-compress oversized inline base64 fallback so Postgres rows stay small
+    if (product.photoBase64 != null && product.photoBase64!.length > 90000) {
+      final raw = ImageCompressHelper.safeBase64Decode(product.photoBase64);
+      if (raw != null) {
+        return product.copyWith(
+          photoBase64: ImageCompressHelper.compressProductPhotoBase64(raw),
+        );
+      }
+    }
+    return product;
+  }
+
   Future<CloudFetchResult<CatalogProduct>> fetchCustomProductsWithStatus() async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
@@ -1150,15 +1297,18 @@ class SupabaseService {
   Future<List<CatalogProduct>> fetchCustomProducts() async =>
       (await fetchCustomProductsWithStatus()).items;
 
-  Map<String, dynamic> _customProductRow(CatalogProduct product) => {
-        'id': 'cp_${product.id}',
-        'name': product.name,
-        'role': 'custom_product',
-        'phone': product.company,
-        'password': jsonEncode(product.toJson()),
-        'isActive': true,
-        'createdAt': DateTime.now().toIso8601String(),
-      };
+  Map<String, dynamic> _customProductRow(CatalogProduct product) {
+    final compact = _compactProductForCloudRow(product);
+    return {
+      'id': 'cp_${compact.id}',
+      'name': compact.name,
+      'role': 'custom_product',
+      'phone': compact.company,
+      'password': jsonEncode(compact.toJson()),
+      'isActive': true,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+  }
 
   Future<bool> saveCustomProduct(CatalogProduct product) async {
     if (!await _ensureReady()) return false;
@@ -1185,6 +1335,7 @@ class SupabaseService {
 
     try {
       await client.from('app_users').delete().eq('id', 'cp_$productId');
+      await deleteProductPhoto(productId);
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -1193,12 +1344,19 @@ class SupabaseService {
     }
   }
 
-  Future<bool> deleteCustomProductsBulk(List<String> productIds) =>
-      _deleteChunked(
-        'app_users',
-        productIds.map((id) => 'cp_$id').toList(),
-        errorLabel: 'custom products',
-      );
+  Future<bool> deleteCustomProductsBulk(List<String> productIds) async {
+    final ok = await _deleteChunked(
+      'app_users',
+      productIds.map((id) => 'cp_$id').toList(),
+      errorLabel: 'custom products',
+    );
+    if (ok) {
+      for (final id in productIds) {
+        await deleteProductPhoto(id);
+      }
+    }
+    return ok;
+  }
 
   // --- Cash Handovers Cloud Sync (Stored in app_users with prefix ch_) ---
   Future<CloudFetchResult<CashHandoverModel>> fetchCashHandoversWithStatus() async {

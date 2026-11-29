@@ -77,7 +77,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _photoBase64 = existing.photoBase64;
       if (existing.photoUrl != null && existing.photoUrl!.isNotEmpty) {
         _photoUrlController.text = existing.photoUrl!;
-        _showUrlField = true;
+        _showUrlField = !existing.photoUrl!.contains('/storage/v1/object/');
       }
       _schemeController.text = existing.scheme;
       _marginController.text = existing.margin;
@@ -204,8 +204,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
         if (captured != null) {
           final bytes = ImageCompressHelper.safeBase64Decode(captured);
           setState(() {
+            _photoUrlController.clear();
             _photoBase64 = bytes != null
-                ? ImageCompressHelper.compressToBase64(bytes, maxDimension: 800, quality: 82)
+                ? ImageCompressHelper.compressProductPhotoBase64(bytes)
                 : captured;
           });
         }
@@ -220,18 +221,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
       final picker = ImagePicker();
       final XFile? picked = await picker.pickImage(
         source: source,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 85,
+        maxWidth: 720,
+        maxHeight: 720,
+        imageQuality: 80,
       );
       if (picked != null && mounted) {
         final bytes = await picked.readAsBytes();
-        final compressed = ImageCompressHelper.compressToBase64(
-          bytes,
-          maxDimension: 800,
-          quality: 82,
-        );
+        final compressed = ImageCompressHelper.compressProductPhotoBase64(bytes);
         setState(() {
+          _photoUrlController.clear();
           _photoBase64 = compressed;
         });
       }

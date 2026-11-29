@@ -1540,10 +1540,11 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     height: 48,
                     color: const Color(0xFFF8FAFC),
                     child: photoBytes != null
-                        ? Image.memory(photoBytes, fit: BoxFit.cover)
+                        ? Image.memory(photoBytes, fit: BoxFit.cover, cacheWidth: 160)
                         : Image.network(
                             product.photoUrl!,
                             fit: BoxFit.cover,
+                            cacheWidth: 160,
                             errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined, size: 22, color: Colors.blueGrey),
                           ),
                   ),

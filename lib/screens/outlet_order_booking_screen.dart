@@ -332,7 +332,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: _buildProductImage(prod, iconSize: 72, fit: BoxFit.contain),
+                        child: _buildProductImage(prod, iconSize: 72, fit: BoxFit.contain, cacheWidth: null),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -528,12 +528,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     });
   }
 
-  Widget _buildProductImage(CatalogProduct product, {double iconSize = 26, BoxFit fit = BoxFit.cover}) {
+  Widget _buildProductImage(
+    CatalogProduct product, {
+    double iconSize = 26,
+    BoxFit fit = BoxFit.cover,
+    int? cacheWidth = 180,
+  }) {
     final base64Bytes = ImageCompressHelper.safeBase64Decode(product.photoBase64);
     if (base64Bytes != null) {
       return Image.memory(
         base64Bytes,
         fit: fit,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: const Color(0xFF94A3B8)),
       );
     }
@@ -541,6 +547,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       return Image.network(
         product.photoUrl!,
         fit: fit,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: const Color(0xFF94A3B8)),
       );
     }

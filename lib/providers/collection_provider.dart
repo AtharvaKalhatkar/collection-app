@@ -23,6 +23,7 @@ import '../services/backup_service.dart';
 import '../services/auth_service.dart';
 import '../services/location_tracking_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/image_compress_helper.dart';
 import '../utils/marathi_search_helper.dart';
 
 class StaffCollectionSummary {
@@ -1127,7 +1128,30 @@ class CollectionProvider extends ChangeNotifier {
       if (_dirtyProductIds.isNotEmpty) {
         final dirty =
             _customProducts.where((p) => _dirtyProductIds.contains(p.id)).toList();
-        if (dirty.isEmpty || await _supabase.saveCustomProductsBulk(dirty)) {
+        if (dirty.isNotEmpty) {
+          final prepared = <CatalogProduct>[];
+          bool offloadedAny = false;
+          for (final p in dirty) {
+            final res = await _offloadProductPhotoToCloud(p);
+            if (_productsDiffer(res, p)) {
+              final idx = _customProducts.indexWhere((x) => x.id == p.id);
+              if (idx != -1) {
+                _customProducts[idx] = res;
+              }
+              OrderCatalogService.addCustomProduct(res);
+              offloadedAny = true;
+            }
+            prepared.add(res);
+          }
+          if (offloadedAny) {
+            await _storage.saveCustomProducts(_customProducts);
+            hasDataChanged = true;
+          }
+          if (await _supabase.saveCustomProductsBulk(prepared)) {
+            _dirtyProductIds.clear();
+            await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+          }
+        } else {
           _dirtyProductIds.clear();
           await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
         }
@@ -3155,6 +3179,113 @@ _Daily Collection Pro Cash Verification_
   }
 
   // --- Custom Product Master Management ---
+  Future<CatalogProduct> _offloadProductPhotoToCloud(CatalogProduct product) async {
+    if (product.photoUrl != null && product.photoUrl!.trim().isNotEmpty) {
+      return product.photoBase64 != null
+          ? product.copyWith(clearPhotoBase64: true)
+          : product;
+    }
+    final rawB64 = product.photoBase64;
+    if (rawB64 == null || rawB64.trim().isEmpty) {
+      return product;
+    }
+    final rawBytes = ImageCompressHelper.safeBase64Decode(rawB64);
+    if (rawBytes == null || rawBytes.isEmpty) {
+      return product.copyWith(clearPhotoBase64: true);
+    }
+
+    final uploadedUrl = await _supabase.uploadProductPhoto(
+      productId: product.id,
+      imageBytes: rawBytes,
+    );
+    if (uploadedUrl != null && uploadedUrl.trim().isNotEmpty) {
+      return product.copyWith(photoUrl: uploadedUrl, clearPhotoBase64: true);
+    }
+
+    // Fallback when offline or cloud bucket isn't ready yet: shrink oversized photos to crisp thumbnail
+    final compactB64 = ImageCompressHelper.compressProductPhotoBase64(rawBytes);
+    if (compactB64.length < rawB64.length) {
+      return product.copyWith(photoBase64: compactB64);
+    }
+    return product;
+  }
+
+  /// Checks whether Supabase Storage `product-images` bucket is writable.
+  Future<bool> checkProductPhotoBucketReady({bool forceRefresh = false}) =>
+      _supabase.checkProductImagesBucketReady(forceRefresh: forceRefresh);
+
+  /// Moves inline base64 product photos into Supabase Storage (`product-images`) and
+  /// compacts any remaining inline photos so 700+ products never bloat the DB or browser.
+  Future<({int migrated, int compacted, int failed, bool bucketReady})>
+      migrateProductPhotosToCloud({
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final targets = _customProducts
+        .where((p) => p.photoBase64 != null && p.photoBase64!.trim().isNotEmpty)
+        .toList();
+    if (targets.isEmpty) {
+      final ready = await _supabase.checkProductImagesBucketReady(forceRefresh: true);
+      return (migrated: 0, compacted: 0, failed: 0, bucketReady: ready);
+    }
+
+    int migrated = 0;
+    int compacted = 0;
+    int failed = 0;
+    bool bucketReady = false;
+    final updatedBatch = <CatalogProduct>[];
+
+    for (int i = 0; i < targets.length; i++) {
+      final orig = targets[i];
+      try {
+        final next = await _offloadProductPhotoToCloud(orig);
+        final becameUrl = next.photoUrl != null &&
+            next.photoUrl!.trim().isNotEmpty &&
+            (next.photoBase64 == null || next.photoBase64!.isEmpty);
+        if (becameUrl) {
+          bucketReady = true;
+          migrated++;
+        } else if (next.photoBase64 != orig.photoBase64) {
+          compacted++;
+        } else {
+          failed++;
+        }
+
+        if (_productsDiffer(next, orig)) {
+          final idx = _customProducts.indexWhere((x) => x.id == orig.id);
+          if (idx != -1) {
+            _customProducts[idx] = next;
+          }
+          OrderCatalogService.addCustomProduct(next);
+          _dirtyProductIds.add(next.id);
+          updatedBatch.add(next);
+        }
+      } catch (_) {
+        failed++;
+      }
+      onProgress?.call(i + 1, targets.length);
+    }
+
+    if (updatedBatch.isNotEmpty) {
+      await _storage.saveCustomProducts(_customProducts);
+      await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      notifyListeners();
+      if (await _supabase.saveCustomProductsBulk(updatedBatch)) {
+        _dirtyProductIds.removeAll(updatedBatch.map((p) => p.id));
+        await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      }
+    }
+
+    if (!bucketReady) {
+      bucketReady = await _supabase.checkProductImagesBucketReady(forceRefresh: true);
+    }
+    return (
+      migrated: migrated,
+      compacted: compacted,
+      failed: failed,
+      bucketReady: bucketReady,
+    );
+  }
+
   Future<void> addCustomProduct(CatalogProduct product) async {
     final key = OrderCatalogService.skuKey(product);
     final duplicateIds = _customProducts
@@ -3187,8 +3318,20 @@ _Daily Collection Pro Cash Verification_
       }
     }
 
-    if (await _supabase.saveCustomProduct(product)) {
-      _dirtyProductIds.remove(product.id);
+    // Automatically offload product photo to cloud storage (or shrink offline fallback)
+    final readyProduct = await _offloadProductPhotoToCloud(product);
+    if (_productsDiffer(readyProduct, product)) {
+      final idx = _customProducts.indexWhere((p) => p.id == readyProduct.id);
+      if (idx != -1) {
+        _customProducts[idx] = readyProduct;
+      }
+      OrderCatalogService.addCustomProduct(readyProduct);
+      await _storage.saveCustomProducts(_customProducts);
+      notifyListeners();
+    }
+
+    if (await _supabase.saveCustomProduct(readyProduct)) {
+      _dirtyProductIds.remove(readyProduct.id);
       await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
     }
   }

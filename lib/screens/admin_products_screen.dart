@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/supabase_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/quick_alert.dart';
@@ -476,12 +478,14 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       inner = Image.memory(
         base64Bytes,
         fit: BoxFit.cover,
+        cacheWidth: 160,
         errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined, size: 24, color: Color(0xFF94A3B8)),
       );
     } else if (product.photoUrl != null && product.photoUrl!.isNotEmpty) {
       inner = Image.network(
         product.photoUrl!,
         fit: BoxFit.cover,
+        cacheWidth: 160,
         errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined, size: 24, color: Color(0xFF94A3B8)),
       );
     } else {
@@ -498,6 +502,240 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(9),
         child: inner,
+      ),
+    );
+  }
+
+  Future<void> _showCloudPhotoManagerDialog(CollectionProvider provider) async {
+    bool? bucketReady = await provider.checkProductPhotoBucketReady(forceRefresh: true);
+    bool isMigrating = false;
+    int done = 0;
+    int total = 0;
+    String? statusNote;
+
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final products = ctx.watch<CollectionProvider>().customProducts;
+          final cloudCount = products
+              .where((p) => p.photoUrl != null && p.photoUrl!.trim().isNotEmpty)
+              .length;
+          final inlineCount = products
+              .where((p) =>
+                  (p.photoUrl == null || p.photoUrl!.trim().isEmpty) &&
+                  p.photoBase64 != null &&
+                  p.photoBase64!.trim().isNotEmpty)
+              .length;
+
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.cloud_done_outlined, color: _adminBlue, size: 22),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '700+ Product Photo Cloud Storage',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: bucketReady == true
+                            ? const Color(0xFFF0FDF4)
+                            : const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: bucketReady == true
+                              ? const Color(0xFF86EFAC)
+                              : const Color(0xFFFCD34D),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            bucketReady == true
+                                ? Icons.check_circle_rounded
+                                : Icons.info_outline_rounded,
+                            color: bucketReady == true
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFFB45309),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              bucketReady == true
+                                  ? 'Supabase Cloud Bucket "product-images" is active (1 GB Free).'
+                                  : 'Supabase Bucket "product-images" needs 1-time SQL setup for full Cloud URLs (app still optimizes & compresses photos automatically).',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: bucketReady == true
+                                    ? const Color(0xFF166534)
+                                    : const Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _miniStatPill(
+                            'In Cloud URL',
+                            '$cloudCount',
+                            const Color(0xFF0369A1),
+                            const Color(0xFFE0F2FE),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _miniStatPill(
+                            'Inline Photos',
+                            '$inlineCount',
+                            const Color(0xFFB45309),
+                            const Color(0xFFFEF3C7),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (isMigrating) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(
+                        value: total > 0 ? done / total : null,
+                        backgroundColor: Colors.grey.shade200,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Uploading & optimizing photo $done of $total...',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    if (statusNote != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        statusNote!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: _adminBlue,
+                        ),
+                      ),
+                    ],
+                    if (bucketReady != true) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'One-Time Setup in Supabase Dashboard:',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        '1. Open Supabase Dashboard -> SQL Editor -> New Query\n'
+                        '2. Tap "Copy Bucket SQL" below, paste & click Run\n'
+                        '3. Come back and tap "Move Photos to Cloud"',
+                        style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.4),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            const ClipboardData(text: SupabaseService.productImagesBucketSetupSql),
+                          );
+                          if (ctx.mounted) {
+                            QuickAlert.success(ctx, 'Bucket SQL copied! Paste & Run in Supabase SQL Editor.');
+                          }
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 16),
+                        label: const Text('Copy Bucket SQL', style: TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isMigrating ? null : () => Navigator.pop(dlgCtx),
+                child: const Text('Close'),
+              ),
+              if (inlineCount > 0 || bucketReady != true)
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: _adminBlue),
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 16, color: Colors.white),
+                  label: Text(
+                    inlineCount > 0 ? 'Move $inlineCount Photo(s) to Cloud' : 'Verify Bucket',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: isMigrating
+                      ? null
+                      : () async {
+                          setDlgState(() {
+                            isMigrating = true;
+                            done = 0;
+                            total = inlineCount;
+                            statusNote = null;
+                          });
+                          final res = await provider.migrateProductPhotosToCloud(
+                            onProgress: (d, t) {
+                              if (ctx.mounted) {
+                                setDlgState(() {
+                                  done = d;
+                                  total = t;
+                                });
+                              }
+                            },
+                          );
+                          if (ctx.mounted) {
+                            setDlgState(() {
+                              isMigrating = false;
+                              bucketReady = res.bucketReady;
+                              statusNote = res.migrated > 0
+                                  ? 'Moved ${res.migrated} photo(s) to Cloud Storage!'
+                                  : (res.compacted > 0
+                                      ? 'Compacted ${res.compacted} photo(s) for lightweight offline storage. ${res.bucketReady ? '' : 'Run Bucket SQL to enable Cloud URLs.'}'
+                                      : (res.bucketReady
+                                          ? 'Cloud bucket verified! All photos will upload cleanly.'
+                                          : 'Bucket "product-images" not found yet. Run the SQL in Supabase Dashboard first.'));
+                            });
+                          }
+                        },
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _miniStatPill(String label, String value, Color fg, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: fg)),
+          Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: fg)),
+        ],
       ),
     );
   }
@@ -579,6 +817,11 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.cloud_done_outlined),
+            tooltip: 'Cloud Photo Storage',
+            onPressed: () => _showCloudPhotoManagerDialog(provider),
+          ),
           IconButton(
             icon: const Icon(Icons.add_box_outlined),
             tooltip: 'Add New Product',
@@ -767,6 +1010,86 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                           ),
                         ],
                       ),
+                    ),
+                    const SizedBox(height: 6),
+
+                    // Cloud Photo Storage Strip (keeps 700+ products super light)
+                    Builder(
+                      builder: (_) {
+                        final cloudPhotoCount = allProducts
+                            .where((p) => p.photoUrl != null && p.photoUrl!.trim().isNotEmpty)
+                            .length;
+                        final inlinePhotoCount = allProducts
+                            .where((p) =>
+                                (p.photoUrl == null || p.photoUrl!.trim().isEmpty) &&
+                                p.photoBase64 != null &&
+                                p.photoBase64!.trim().isNotEmpty)
+                            .length;
+                        return InkWell(
+                          onTap: () => _showCloudPhotoManagerDialog(provider),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: inlinePhotoCount > 0
+                                  ? const Color(0xFFFFFBEB)
+                                  : const Color(0xFFF0FDF4),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: inlinePhotoCount > 0
+                                    ? const Color(0xFFFDE68A)
+                                    : const Color(0xFFBBF7D0),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  inlinePhotoCount > 0
+                                      ? Icons.cloud_upload_outlined
+                                      : Icons.cloud_done_outlined,
+                                  size: 18,
+                                  color: inlinePhotoCount > 0
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFF15803D),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Cloud Photo Storage: $cloudPhotoCount Cloud • $inlinePhotoCount Inline',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: inlinePhotoCount > 0
+                                          ? const Color(0xFF92400E)
+                                          : const Color(0xFF166534),
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  inlinePhotoCount > 0 ? 'Move to Cloud' : 'Setup / Info',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: inlinePhotoCount > 0
+                                        ? const Color(0xFFB45309)
+                                        : const Color(0xFF15803D),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 16,
+                                  color: inlinePhotoCount > 0
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFF15803D),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),
