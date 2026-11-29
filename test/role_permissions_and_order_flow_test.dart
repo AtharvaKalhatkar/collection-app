@@ -1135,12 +1135,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('All Booked Orders Master (Staff & Tally)'), findsNothing);
 
-        // Open Route Map tab -> smooth Zoom In / Zoom Out buttons and Apple style pill are present
+        // Open Route Map tab -> smooth Zoom In / Zoom Out buttons and Google Map/Sat pill are present (no Apple Map)
         await tester.tap(find.text('Route Map'));
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.byTooltip('Zoom In'), findsOneWidget);
         expect(find.byTooltip('Zoom Out'), findsOneWidget);
-        expect(find.text('Apple'), findsOneWidget);
+        expect(find.text('Map'), findsOneWidget);
+        expect(find.text('Sat'), findsOneWidget);
+        expect(find.text('Apple'), findsNothing);
       },
     );
 

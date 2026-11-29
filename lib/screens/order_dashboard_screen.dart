@@ -56,7 +56,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   final TextEditingController _searchController = TextEditingController();
 
   final MapController _mapController = MapController();
-  SmoothMapStyle _mapStyle = SmoothMapStyle.apple;
+  SmoothMapStyle _mapStyle = SmoothMapStyle.street;
   final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(13.5);
 
   @override
@@ -1301,302 +1301,309 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
 
     return Stack(
       children: [
-        FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: initialCenter,
-            initialZoom: 13.5,
-            minZoom: 6.0,
-            maxZoom: 20.0,
-            backgroundColor: const Color(0xFFF2EFE9),
-            interactionOptions: kSmoothMapInteractionOptions,
-            onPositionChanged: (camera, _) {
-              final z = camera.zoom;
-              if ((z - _mapZoomNotifier.value).abs() >= 0.35) {
-                _mapZoomNotifier.value = z;
-              }
-            },
-          ),
-          children: [
-            buildSmoothMapTileLayer(style: _mapStyle),
-            ValueListenableBuilder<double>(
-              valueListenable: _mapZoomNotifier,
-              builder: (_, zoom, _) {
-                final clusters = clusterMapShops(
-                  shopsWithLoc,
-                  zoom,
-                  (s) => LatLng(s.latitude!, s.longitude!),
-                  bookedShopIds: bookedShopIds,
-                );
-                return MarkerLayer(
-                  markers: [
-                    ...clusters.map((cluster) {
-                      if (!cluster.isSingle) {
+        SmoothGoogleMapSurface(
+          controller: _mapController,
+          minZoom: 6.0,
+          maxZoom: 20.0,
+          child: FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: initialCenter,
+              initialZoom: 13.5,
+              minZoom: 6.0,
+              maxZoom: 20.0,
+              backgroundColor: const Color(0xFFEBEAE4),
+              interactionOptions: kSmoothMapInteractionOptions,
+              onPositionChanged: (camera, _) {
+                final tierZoom = quantizeMapZoomTier(camera.zoom);
+                if (tierZoom != _mapZoomNotifier.value) {
+                  _mapZoomNotifier.value = tierZoom;
+                }
+              },
+            ),
+            children: [
+              buildSmoothMapTileLayer(style: _mapStyle),
+              ValueListenableBuilder<double>(
+                valueListenable: _mapZoomNotifier,
+                builder: (_, zoom, _) {
+                  final clusters = clusterMapShops(
+                    shopsWithLoc,
+                    zoom,
+                    (s) => LatLng(s.latitude!, s.longitude!),
+                    bookedShopIds: bookedShopIds,
+                  );
+                  return MarkerLayer(
+                    markers: [
+                      ...clusters.map((cluster) {
+                        if (!cluster.isSingle) {
+                          return Marker(
+                            point: cluster.center,
+                            width: 42,
+                            height: 42,
+                            child: GestureDetector(
+                              onTap: () {
+                                smoothAnimatedMapMove(
+                                  controller: _mapController,
+                                  vsync: this,
+                                  destLocation: cluster.center,
+                                  destZoom: (zoom + 2.2).clamp(13.5, 17.8),
+                                  minZoom: 6.0,
+                                );
+                              },
+                              child: buildClusterMarkerWidget(
+                                count: cluster.shops.length,
+                                completedCount: cluster.completedCount,
+                                primaryColor: const Color(0xFF1A73E8),
+                              ),
+                            ),
+                          );
+                        }
+                        final s = cluster.firstShop;
+                        final hasOrder = bookedShopIds.contains(s.id);
+                        final showLabel = zoom >= 15.6;
                         return Marker(
                           point: cluster.center,
-                          width: 42,
-                          height: 42,
+                          width: showLabel ? 114 : 32,
+                          height: showLabel ? 56 : 32,
+                          alignment: Alignment.bottomCenter,
                           child: GestureDetector(
-                            onTap: () {
-                              smoothAnimatedMapMove(
-                                controller: _mapController,
-                                vsync: this,
-                                destLocation: cluster.center,
-                                destZoom: (zoom + 2.2).clamp(13.5, 17.8),
-                                minZoom: 6.0,
-                              );
-                            },
-                            child: buildClusterMarkerWidget(
-                              count: cluster.shops.length,
-                              completedCount: cluster.completedCount,
-                              primaryColor: const Color(0xFF007AFF),
+                            onTap: () => _showShopMapBottomSheet(s, hasOrder),
+                            child: buildGoogleStyleShopPin(
+                              name: s.name,
+                              zoom: zoom,
+                              isSelected: false,
+                              isCompleted: hasOrder,
+                              activeColor: const Color(0xFF1A73E8),
                             ),
                           ),
                         );
-                      }
-                      final s = cluster.firstShop;
-                      final hasOrder = bookedShopIds.contains(s.id);
-                      final showLabel = zoom >= 15.6;
-                      return Marker(
-                        point: cluster.center,
-                        width: showLabel ? 114 : 32,
-                        height: showLabel ? 56 : 32,
-                        alignment: Alignment.bottomCenter,
-                        child: GestureDetector(
-                          onTap: () => _showShopMapBottomSheet(s, hasOrder),
-                          child: buildAppleStyleShopPin(
-                            name: s.name,
-                            zoom: zoom,
-                            isSelected: false,
-                            isCompleted: hasOrder,
-                            activeColor: const Color(0xFF007AFF),
+                      }),
+                      if (authUser != null && authUser.hasLocation)
+                        Marker(
+                          point: LatLng(authUser.latitude!, authUser.longitude!),
+                          width: 34,
+                          height: 34,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1A73E8),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2.5),
+                              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
+                            ),
+                            child: const Icon(Icons.my_location_rounded, color: Colors.white, size: 17),
                           ),
                         ),
-                      );
-                    }),
-                    if (authUser != null && authUser.hasLocation)
-                      Marker(
-                        point: LatLng(authUser.latitude!, authUser.longitude!),
-                        width: 34,
-                        height: 34,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF007AFF),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2.5),
-                            boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
-                          ),
-                          child: const Icon(Icons.my_location_rounded, color: Colors.white, size: 17),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ],
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
         ),
 
-        // Non-overlapping Responsive Overlay Column (Frosted Apple-Maps HUD)
-        Positioned.fill(
+        // Top HUD (compact & non-blocking so the entire map stays pinch/pan-ready)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
           child: SafeArea(
+            bottom: false,
             child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: AppleMapStylePill(
-                            currentStyle: _mapStyle,
-                            onChanged: (style) => setState(() => _mapStyle = style),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Builder(
-                        builder: (topCtx) {
-                          final isCompactHeight = MediaQuery.sizeOf(topCtx).height < 520;
-                          final buttons = <Widget>[
-                            FloatingActionButton.small(
-                              heroTag: 'map_recenter',
-                              backgroundColor: Colors.white.withValues(alpha: 0.94),
-                              foregroundColor: const Color(0xFF007AFF),
-                              tooltip: 'My GPS Location',
-                              onPressed: () async {
-                                final fix = await LocationService.getCurrentLocationWithStatus();
-                                if (!mounted) return;
-                                if (fix.hasLocation) {
-                                  smoothAnimatedMapMove(
-                                    controller: _mapController,
-                                    vsync: this,
-                                    destLocation: LatLng(fix.latitude!, fix.longitude!),
-                                    destZoom: 15.5,
-                                    minZoom: 6.0,
-                                  );
-                                } else if (shopsWithLoc.isNotEmpty) {
-                                  smoothAnimatedMapMove(
-                                    controller: _mapController,
-                                    vsync: this,
-                                    destLocation: LatLng(shopsWithLoc.first.latitude!, shopsWithLoc.first.longitude!),
-                                    destZoom: 14.0,
-                                    minZoom: 6.0,
-                                  );
-                                } else {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(fix.errorMessage ?? 'Could not fetch GPS.'),
-                                      behavior: SnackBarBehavior.floating,
-                                    ),
-                                  );
-                                }
-                              },
-                              child: const Icon(Icons.my_location_rounded),
-                            ),
-                            if (shopsWithLoc.any((s) => !bookedShopIds.contains(s.id))) ...[
-                              SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
-                              FloatingActionButton.small(
-                                heroTag: 'map_nearest_pending',
-                                backgroundColor: Colors.white.withValues(alpha: 0.94),
-                                foregroundColor: const Color(0xFF0F172A),
-                                tooltip: 'Nearest Pending Outlet',
-                                onPressed: () {
-                                  final origin = (authUser != null && authUser.hasLocation)
-                                      ? LatLng(authUser.latitude!, authUser.longitude!)
-                                      : initialCenter;
-                                  final pendingWithLoc = shopsWithLoc
-                                      .where((s) => !bookedShopIds.contains(s.id))
-                                      .toList();
-                                  final nearest = findNearestShop(
-                                    origin: origin,
-                                    candidates: pendingWithLoc,
-                                    getLatLng: (s) => LatLng(s.latitude!, s.longitude!),
-                                  );
-                                  if (nearest == null) return;
-                                  final pos = LatLng(nearest.shop.latitude!, nearest.shop.longitude!);
-                                  smoothAnimatedMapMove(
-                                    controller: _mapController,
-                                    vsync: this,
-                                    destLocation: pos,
-                                    destZoom: 16.5,
-                                    minZoom: 6.0,
-                                  );
-                                  _showShopMapBottomSheet(nearest.shop, false, distanceKm: nearest.distanceKm);
-                                },
-                                child: const Icon(Icons.near_me_rounded),
-                              ),
-                            ],
-                          ];
-                          return isCompactHeight
-                              ? Row(mainAxisSize: MainAxisSize.min, children: buttons)
-                              : Column(mainAxisSize: MainAxisSize.min, children: buttons);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Align(
-                              alignment: Alignment.bottomRight,
-                              child: MapZoomControlPill(
-                                horizontal: MediaQuery.sizeOf(context).height < 520,
-                                onZoomIn: () => smoothStepMapZoom(
-                                  controller: _mapController,
-                                  vsync: this,
-                                  deltaZoom: 1.0,
-                                  minZoom: 6.0,
-                                ),
-                                onZoomOut: () => smoothStepMapZoom(
-                                  controller: _mapController,
-                                  vsync: this,
-                                  deltaZoom: -1.0,
-                                  minZoom: 6.0,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.94),
-                                borderRadius: BorderRadius.circular(12),
-                                boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)],
-                              ),
-                              child: isUnassignedFieldStaff
-                                  ? const Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(Icons.route_outlined, size: 15, color: Color(0xFFD97706)),
-                                        SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            'No Route Assigned Today (Active until 10:00 PM once assigned)',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
-                                          ),
-                                        ),
-                                      ],
-                                    )
-                                  : Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                                      children: [
-                                        Flexible(
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF16A34A), shape: BoxShape.circle)),
-                                              const SizedBox(width: 6),
-                                              Flexible(
-                                                child: Text(
-                                                  'Completed (${completedShops.length})',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Flexible(
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF007AFF), shape: BoxShape.circle)),
-                                              const SizedBox(width: 6),
-                                              Flexible(
-                                                child: Text(
-                                                  'Pending (${allRouteShops.length - completedShops.length})',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                            ),
-                          ],
-                        ),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: GoogleMapStylePill(
+                        currentStyle: _mapStyle,
+                        onChanged: (style) => setState(() => _mapStyle = style),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Builder(
+                    builder: (topCtx) {
+                      final isCompactHeight = MediaQuery.sizeOf(topCtx).height < 520;
+                      final buttons = <Widget>[
+                        FloatingActionButton.small(
+                          heroTag: 'map_recenter',
+                          backgroundColor: Colors.white.withValues(alpha: 0.94),
+                          foregroundColor: const Color(0xFF1A73E8),
+                          tooltip: 'My GPS Location',
+                          onPressed: () async {
+                            final fix = await LocationService.getCurrentLocationWithStatus();
+                            if (!mounted) return;
+                            if (fix.hasLocation) {
+                              smoothAnimatedMapMove(
+                                controller: _mapController,
+                                vsync: this,
+                                destLocation: LatLng(fix.latitude!, fix.longitude!),
+                                destZoom: 15.5,
+                                minZoom: 6.0,
+                              );
+                            } else if (shopsWithLoc.isNotEmpty) {
+                              smoothAnimatedMapMove(
+                                controller: _mapController,
+                                vsync: this,
+                                destLocation: LatLng(shopsWithLoc.first.latitude!, shopsWithLoc.first.longitude!),
+                                destZoom: 14.0,
+                                minZoom: 6.0,
+                              );
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(fix.errorMessage ?? 'Could not fetch GPS.'),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            }
+                          },
+                          child: const Icon(Icons.my_location_rounded),
+                        ),
+                        if (shopsWithLoc.any((s) => !bookedShopIds.contains(s.id))) ...[
+                          SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                          FloatingActionButton.small(
+                            heroTag: 'map_nearest_pending',
+                            backgroundColor: Colors.white.withValues(alpha: 0.94),
+                            foregroundColor: const Color(0xFF0F172A),
+                            tooltip: 'Nearest Pending Outlet',
+                            onPressed: () {
+                              final origin = (authUser != null && authUser.hasLocation)
+                                  ? LatLng(authUser.latitude!, authUser.longitude!)
+                                  : initialCenter;
+                              final pendingWithLoc = shopsWithLoc
+                                  .where((s) => !bookedShopIds.contains(s.id))
+                                  .toList();
+                              final nearest = findNearestShop(
+                                origin: origin,
+                                candidates: pendingWithLoc,
+                                getLatLng: (s) => LatLng(s.latitude!, s.longitude!),
+                              );
+                              if (nearest == null) return;
+                              final pos = LatLng(nearest.shop.latitude!, nearest.shop.longitude!);
+                              smoothAnimatedMapMove(
+                                controller: _mapController,
+                                vsync: this,
+                                destLocation: pos,
+                                destZoom: 16.5,
+                                minZoom: 6.0,
+                              );
+                              _showShopMapBottomSheet(nearest.shop, false, distanceKm: nearest.distanceKm);
+                            },
+                            child: const Icon(Icons.near_me_rounded),
+                          ),
+                        ],
+                      ];
+                      return isCompactHeight
+                          ? Row(mainAxisSize: MainAxisSize.min, children: buttons)
+                          : Column(mainAxisSize: MainAxisSize.min, children: buttons);
+                    },
+                  ),
                 ],
               ),
+            ),
+          ),
+        ),
+
+        // Bottom HUD (no Scrollable hit-shield over open map area so 2-finger pinch works everywhere)
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: MapZoomControlPill(
+                    horizontal: MediaQuery.sizeOf(context).height < 520,
+                    onZoomIn: () => smoothStepMapZoom(
+                      controller: _mapController,
+                      vsync: this,
+                      deltaZoom: 1.0,
+                      minZoom: 6.0,
+                    ),
+                    onZoomOut: () => smoothStepMapZoom(
+                      controller: _mapController,
+                      vsync: this,
+                      deltaZoom: -1.0,
+                      minZoom: 6.0,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)],
+                  ),
+                  child: isUnassignedFieldStaff
+                      ? const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.route_outlined, size: 15, color: Color(0xFFD97706)),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'No Route Assigned Today (Active until 10:00 PM once assigned)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                              ),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          children: [
+                            Flexible(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF16A34A), shape: BoxShape.circle)),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      'Completed (${completedShops.length})',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF1A73E8), shape: BoxShape.circle)),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      'Pending (${allRouteShops.length - completedShops.length})',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1692,16 +1699,6 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 ),
                 if (hasLatLng) ...[
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.explore_outlined, size: 16),
-                    label: const Text('Apple Maps'),
-                    onPressed: () => launchExternalDirections(
-                      lat: shop.latitude!,
-                      lng: shop.longitude!,
-                      label: shop.name,
-                      preferAppleMaps: true,
-                    ),
-                  ),
-                  OutlinedButton.icon(
                     icon: const Icon(Icons.navigation_outlined, size: 16),
                     label: const Text('Google Maps'),
                     onPressed: () => launchExternalDirections(
@@ -1709,7 +1706,6 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       lng: shop.longitude!,
                       label: shop.name,
                       existingMapsUrl: shop.mapsUrl,
-                      preferAppleMaps: false,
                     ),
                   ),
                 ],

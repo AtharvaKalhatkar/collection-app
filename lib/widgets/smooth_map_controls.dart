@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -6,88 +7,121 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/shop_model.dart';
 
-/// Map visual styles:
-/// - [apple]: Clean pastel CartoDB Voyager cartography matching Apple Maps' look.
-/// - [street]: Google Street/Road detail.
-/// - [satellite]: Google Hybrid satellite view.
-enum SmoothMapStyle { apple, street, satellite }
+/// Google Maps visual styles:
+/// - [street]: Google Maps Road/Street detail (`lyrs=m`).
+/// - [satellite]: Google Maps Hybrid Satellite view (`lyrs=y`).
+enum SmoothMapStyle { street, satellite }
 
 /// Shared map interaction settings tuned for mobile touchscreens & web:
 /// - Disables 2-finger rotation so pinch-zoom never spins the map sideways.
-/// - Disables the gesture race lockout so pinch-zoom responds immediately.
-/// - Enables double-tap-and-drag 1-finger zoom for easy one-handed use.
+/// - Disables the gesture race lockout so 2-finger pinch-zoom responds at once.
+/// - Omits doubleTapDragZoom so quick taps followed by a pan/pinch never lock into vertical-only zoom.
 const InteractionOptions kSmoothMapInteractionOptions = InteractionOptions(
   flags: InteractiveFlag.drag |
       InteractiveFlag.pinchZoom |
       InteractiveFlag.pinchMove |
       InteractiveFlag.doubleTapZoom |
-      InteractiveFlag.doubleTapDragZoom |
       InteractiveFlag.scrollWheelZoom |
       InteractiveFlag.flingAnimation,
   enableMultiFingerGestureRace: false,
-  pinchZoomThreshold: 0.1,
-  pinchMoveThreshold: 12.0,
-  scrollWheelVelocity: 0.005,
-  flingAnimationDampingRatio: 6.0,
+  pinchZoomThreshold: 0.05,
+  pinchMoveThreshold: 8.0,
+  scrollWheelVelocity: 0.003,
+  flingAnimationDampingRatio: 5.5,
 );
 
-/// Shared multi-subdomain tile layer (Apple-style Carto Voyager, Google Street, or Satellite)
-/// with generous buffer & smooth fade-in for glitch-free panning and zooming.
+/// Quantizes camera zoom to the discrete cluster breakpoints used by [clusterMapShops]
+/// so continuous 2-finger pinch-zooming never tears down or rebuilds marker widgets mid-pinch.
+double quantizeMapZoomTier(double zoom) {
+  if (zoom < 12.8) return 11.5;
+  if (zoom < 14.3) return 13.5;
+  if (zoom < 15.6) return 15.0;
+  if (zoom < 17.0) return 16.2;
+  return 18.0;
+}
+
+/// Wraps a [FlutterMap] to support browser trackpad 2-finger pinch (`PointerScaleEvent`),
+/// which Flutter Web dispatches when pinching on a trackpad but `flutter_map` 8.x omits.
+class SmoothGoogleMapSurface extends StatelessWidget {
+  final MapController controller;
+  final double minZoom;
+  final double maxZoom;
+  final Widget child;
+
+  const SmoothGoogleMapSurface({
+    super.key,
+    required this.controller,
+    required this.child,
+    this.minZoom = 5.0,
+    this.maxZoom = 20.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: (event) {
+        if (event is PointerScaleEvent && event.scale > 0 && event.scale != 1.0) {
+          GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
+            final scaleEvent = resolved as PointerScaleEvent;
+            try {
+              final cam = controller.camera;
+              final zoomDelta = math.log(scaleEvent.scale) / math.ln2;
+              final nextZoom = (cam.zoom + zoomDelta).clamp(minZoom, maxZoom);
+              if (nextZoom != cam.zoom) {
+                final nextCenter = cam.focusedZoomCenter(scaleEvent.localPosition, nextZoom);
+                cancelSmoothMapAnimation(controller);
+                controller.move(nextCenter, nextZoom);
+              }
+            } catch (_) {}
+          });
+        }
+      },
+      child: child,
+    );
+  }
+}
+
+/// Shared Google Maps multi-subdomain tile layer (Google Road `lyrs=m` or Satellite Hybrid `lyrs=y`)
+/// with generous tile buffering & smooth fade-in for glitch-free panning and zooming.
 TileLayer buildSmoothMapTileLayer({
   SmoothMapStyle? style,
   bool isSatellite = false,
   double maxZoom = 20.0,
 }) {
   final effectiveStyle =
-      style ?? (isSatellite ? SmoothMapStyle.satellite : SmoothMapStyle.apple);
+      style ?? (isSatellite ? SmoothMapStyle.satellite : SmoothMapStyle.street);
 
   switch (effectiveStyle) {
-    case SmoothMapStyle.apple:
-      return TileLayer(
-        key: const ValueKey('tile_layer_apple'),
-        urlTemplate:
-            'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-        subdomains: const ['a', 'b', 'c', 'd'],
-        userAgentPackageName: 'com.purva.dailycollection',
-        minZoom: 0,
-        maxZoom: maxZoom,
-        maxNativeZoom: 19,
-        keepBuffer: 4,
-        panBuffer: 1,
-        tileDisplay: const TileDisplay.fadeIn(
-          duration: Duration(milliseconds: 120),
-        ),
-        evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
-      );
     case SmoothMapStyle.satellite:
       return TileLayer(
-        key: const ValueKey('tile_layer_satellite'),
+        key: const ValueKey('tile_layer_google_satellite'),
         urlTemplate: 'https://{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
         subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
         userAgentPackageName: 'com.purva.dailycollection',
         minZoom: 0,
         maxZoom: maxZoom,
         maxNativeZoom: 20,
-        keepBuffer: 4,
+        keepBuffer: 6,
         panBuffer: 1,
         tileDisplay: const TileDisplay.fadeIn(
-          duration: Duration(milliseconds: 120),
+          duration: Duration(milliseconds: 80),
         ),
         evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
       );
     case SmoothMapStyle.street:
       return TileLayer(
-        key: const ValueKey('tile_layer_street'),
+        key: const ValueKey('tile_layer_google_street'),
         urlTemplate: 'https://{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
         subdomains: const ['mt0', 'mt1', 'mt2', 'mt3'],
         userAgentPackageName: 'com.purva.dailycollection',
         minZoom: 0,
         maxZoom: maxZoom,
         maxNativeZoom: 20,
-        keepBuffer: 4,
+        keepBuffer: 6,
         panBuffer: 1,
         tileDisplay: const TileDisplay.fadeIn(
-          duration: Duration(milliseconds: 120),
+          duration: Duration(milliseconds: 80),
         ),
         evictErrorTileStrategy: EvictErrorTileStrategy.dispose,
       );
@@ -305,23 +339,16 @@ double _haversineKm(double lat1, double lon1, double lat2, double lon2) {
   return r * c;
 }
 
-/// Launches either Apple Maps or Google Maps externally for directions.
+/// Launches Google Maps externally for turn-by-turn directions.
 Future<void> launchExternalDirections({
   required double lat,
   required double lng,
   String? label,
   String? existingMapsUrl,
-  bool preferAppleMaps = false,
 }) async {
   final encodedLabel = Uri.encodeComponent((label ?? '').trim());
   final Uri uri;
-  if (preferAppleMaps) {
-    uri = Uri.parse(
-      encodedLabel.isNotEmpty
-          ? 'https://maps.apple.com/?q=$encodedLabel&ll=$lat,$lng'
-          : 'https://maps.apple.com/?ll=$lat,$lng',
-    );
-  } else if (existingMapsUrl != null && existingMapsUrl.trim().isNotEmpty) {
+  if (existingMapsUrl != null && existingMapsUrl.trim().isNotEmpty) {
     uri = Uri.parse(existingMapsUrl);
   } else {
     uri = Uri.parse(
@@ -335,11 +362,11 @@ Future<void> launchExternalDirections({
   } catch (_) {}
 }
 
-/// Renders an Apple-Maps-style circular cluster badge showing aggregated outlet count.
+/// Renders a Google-Maps-style circular cluster badge showing aggregated outlet count.
 Widget buildClusterMarkerWidget({
   required int count,
   required int completedCount,
-  Color primaryColor = const Color(0xFF007AFF),
+  Color primaryColor = const Color(0xFF1A73E8),
 }) {
   final allDone = completedCount > 0 && completedCount == count;
   final bg = allDone ? const Color(0xFF16A34A) : primaryColor;
@@ -367,16 +394,16 @@ Widget buildClusterMarkerWidget({
   );
 }
 
-/// Renders an Apple-Maps-style shop pin:
+/// Renders a crisp Google-Maps-style shop pin:
 /// - Clean circular icon pin at street/overview zooms (prevents text pile-ups)
 /// - Crisp pill name badge at high zoom (`>= 15.6`) or when selected.
-Widget buildAppleStyleShopPin({
+Widget buildGoogleStyleShopPin({
   required String name,
   required double zoom,
   required bool isSelected,
   bool isCompleted = false,
   int badgeCount = 0,
-  Color activeColor = const Color(0xFF007AFF),
+  Color activeColor = const Color(0xFF1A73E8),
 }) {
   final showLabel = isSelected || zoom >= 15.6;
   final pinColor = isSelected
@@ -465,12 +492,12 @@ Widget buildAppleStyleShopPin({
   );
 }
 
-/// Sleek Apple-Maps-style segmented switcher pill (`Apple` / `Road` / `Sat`).
-class AppleMapStylePill extends StatelessWidget {
+/// Sleek Google Maps segmented switcher pill (`Map` / `Sat`).
+class GoogleMapStylePill extends StatelessWidget {
   final SmoothMapStyle currentStyle;
   final ValueChanged<SmoothMapStyle> onChanged;
 
-  const AppleMapStylePill({
+  const GoogleMapStylePill({
     super.key,
     required this.currentStyle,
     required this.onChanged,
@@ -487,8 +514,7 @@ class AppleMapStylePill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _btn('Apple', SmoothMapStyle.apple, Icons.explore_rounded),
-            _btn('Road', SmoothMapStyle.street, Icons.map_outlined),
+            _btn('Map', SmoothMapStyle.street, Icons.map_rounded),
             _btn('Sat', SmoothMapStyle.satellite, Icons.satellite_alt_rounded),
           ],
         ),
@@ -502,9 +528,9 @@ class AppleMapStylePill extends StatelessWidget {
       onTap: () => onChanged(style),
       borderRadius: BorderRadius.circular(14),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: active ? const Color(0xFF007AFF) : Colors.transparent,
+          color: active ? const Color(0xFF1A73E8) : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Row(

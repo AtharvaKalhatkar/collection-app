@@ -55,7 +55,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   // Map state
   bool _mapReady = false;
   ({ll.LatLng center, double zoom})? _pendingMapMove;
-  SmoothMapStyle _mapStyle = SmoothMapStyle.apple;
+  SmoothMapStyle _mapStyle = SmoothMapStyle.street;
   final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(12.5);
   bool _showOutletsOnMap = true;
   bool _showTrailOnMap = true;
@@ -804,7 +804,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
         physics: const NeverScrollableScrollPhysics(),
         children: [
           ResponsiveContent(maxWidth: 860, child: _buildGoogleStyleTimelineTab(users)),
-          _buildGoogleStyleMapTab(users),
+          _KeepAliveTab(child: _buildGoogleStyleMapTab(users)),
           ResponsiveContent(maxWidth: 860, child: _buildStaffDirectoryTab(users)),
         ],
       ),
@@ -1572,234 +1572,242 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
 
     return Stack(
       children: [
-        FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: initialCenter,
-            initialZoom: 12.5,
-            minZoom: 5.0,
-            maxZoom: 20.0,
-            backgroundColor: const Color(0xFFF2EFE9),
-            interactionOptions: kSmoothMapInteractionOptions,
-            onPositionChanged: (camera, _) {
-              final z = camera.zoom;
-              if ((z - _mapZoomNotifier.value).abs() >= 0.35) {
-                _mapZoomNotifier.value = z;
-              }
-            },
-            onMapReady: () {
-              _mapReady = true;
-              if (_pendingMapMove != null) {
-                final pending = _pendingMapMove!;
-                _pendingMapMove = null;
-                _mapController.move(pending.center, pending.zoom);
-              }
-            },
-            onTap: (_, _) {
-              if (_selectedShop != null || _selectedStaffUser != null) {
-                setState(() {
-                  _selectedShop = null;
-                  _selectedStaffUser = null;
-                });
-              }
-            },
-          ),
-          children: [
-            buildSmoothMapTileLayer(style: _mapStyle),
+        SmoothGoogleMapSurface(
+          controller: _mapController,
+          minZoom: 5.0,
+          maxZoom: 20.0,
+          child: FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: initialCenter,
+              initialZoom: 12.5,
+              minZoom: 5.0,
+              maxZoom: 20.0,
+              backgroundColor: const Color(0xFFEBEAE4),
+              interactionOptions: kSmoothMapInteractionOptions,
+              onPositionChanged: (camera, _) {
+                final tierZoom = quantizeMapZoomTier(camera.zoom);
+                if (tierZoom != _mapZoomNotifier.value) {
+                  _mapZoomNotifier.value = tierZoom;
+                }
+              },
+              onMapReady: () {
+                _mapReady = true;
+                if (_pendingMapMove != null) {
+                  final pending = _pendingMapMove!;
+                  _pendingMapMove = null;
+                  _mapController.move(pending.center, pending.zoom);
+                }
+              },
+              onTap: (_, _) {
+                if (_selectedShop != null || _selectedStaffUser != null) {
+                  setState(() {
+                    _selectedShop = null;
+                    _selectedStaffUser = null;
+                  });
+                }
+              },
+            ),
+            children: [
+              buildSmoothMapTileLayer(style: _mapStyle),
 
-            // Selected Staff Day Trail Polyline
-            if (trailPoints.length >= 2)
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: trailPoints,
-                    strokeWidth: 4.0,
-                    color: _primaryBlue.withValues(alpha: 0.85),
-                  ),
-                ],
-              ),
+              // Selected Staff Day Trail Polyline
+              if (trailPoints.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: trailPoints,
+                      strokeWidth: 4.0,
+                      color: _primaryBlue.withValues(alpha: 0.85),
+                    ),
+                  ],
+                ),
 
-            // Clustered Apple-Maps-style Shop / Outlet Pins
-            if (_showOutletsOnMap && displayShops.isNotEmpty)
-              ValueListenableBuilder<double>(
-                valueListenable: _mapZoomNotifier,
-                builder: (_, zoom, _) {
-                  final clusters = clusterMapShops(
-                    displayShops,
-                    zoom,
-                    _getShopLatLng,
-                    selectedShopId: _selectedShop?.id,
-                  );
-                  return MarkerLayer(
-                    markers: clusters.map((cluster) {
-                      if (!cluster.isSingle) {
+              // Clustered Google-Maps-style Shop / Outlet Pins
+              if (_showOutletsOnMap && displayShops.isNotEmpty)
+                ValueListenableBuilder<double>(
+                  valueListenable: _mapZoomNotifier,
+                  builder: (_, zoom, _) {
+                    final clusters = clusterMapShops(
+                      displayShops,
+                      zoom,
+                      _getShopLatLng,
+                      selectedShopId: _selectedShop?.id,
+                    );
+                    return MarkerLayer(
+                      markers: clusters.map((cluster) {
+                        if (!cluster.isSingle) {
+                          return Marker(
+                            point: cluster.center,
+                            width: 42,
+                            height: 42,
+                            child: GestureDetector(
+                              onTap: () {
+                                _safeMoveMap(
+                                  cluster.center,
+                                  (zoom + 2.2).clamp(13.0, 17.8),
+                                );
+                              },
+                              child: buildClusterMarkerWidget(
+                                count: cluster.shops.length,
+                                completedCount: 0,
+                                primaryColor: _tealAccent,
+                              ),
+                            ),
+                          );
+                        }
+                        final shop = cluster.firstShop;
+                        final pos = cluster.center;
+                        final isSelected = _selectedShop?.id == shop.id;
+                        final showLabel = isSelected || zoom >= 15.6;
                         return Marker(
-                          point: cluster.center,
-                          width: 42,
-                          height: 42,
+                          point: pos,
+                          width: showLabel ? 114 : 32,
+                          height: showLabel ? 56 : 32,
+                          alignment: Alignment.bottomCenter,
                           child: GestureDetector(
                             onTap: () {
-                              _safeMoveMap(
-                                cluster.center,
-                                (zoom + 2.2).clamp(13.0, 17.8),
-                              );
+                              setState(() {
+                                _selectedShop = shop;
+                                _selectedStaffUser = null;
+                              });
+                              _safeMoveMap(pos, zoom < 15.5 ? 15.8 : zoom);
                             },
-                            child: buildClusterMarkerWidget(
-                              count: cluster.shops.length,
-                              completedCount: 0,
-                              primaryColor: _tealAccent,
+                            child: buildGoogleStyleShopPin(
+                              name: shop.name,
+                              zoom: zoom,
+                              isSelected: isSelected,
+                              activeColor: _tealAccent,
                             ),
                           ),
                         );
-                      }
-                      final shop = cluster.firstShop;
-                      final pos = cluster.center;
-                      final isSelected = _selectedShop?.id == shop.id;
-                      final showLabel = isSelected || zoom >= 15.6;
-                      return Marker(
-                        point: pos,
-                        width: showLabel ? 114 : 32,
-                        height: showLabel ? 56 : 32,
-                        alignment: Alignment.bottomCenter,
-                        child: GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _selectedShop = shop;
-                              _selectedStaffUser = null;
-                            });
-                            _safeMoveMap(pos, zoom < 15.5 ? 15.8 : zoom);
-                          },
-                          child: buildAppleStyleShopPin(
-                            name: shop.name,
-                            zoom: zoom,
-                            isSelected: isSelected,
-                            activeColor: _tealAccent,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  );
-                },
-              ),
+                      }).toList(),
+                    );
+                  },
+                ),
 
-            // Live Staff Beacons
-            MarkerLayer(
-              markers: liveStaffUsers.map((user) {
-                final pos = ll.LatLng(user.latitude!, user.longitude!);
-                final isOnline = user.isOnline;
-                final isSelected = _selectedStaffUser?.id == user.id;
-                final color = user.isDriver
-                    ? _tealAccent
-                    : (user.isOrder ? const Color(0xFFD97706) : const Color(0xFF16A34A));
+              // Live Staff Beacons
+              MarkerLayer(
+                markers: liveStaffUsers.map((user) {
+                  final pos = ll.LatLng(user.latitude!, user.longitude!);
+                  final isOnline = user.isOnline;
+                  final isSelected = _selectedStaffUser?.id == user.id;
+                  final color = user.isDriver
+                      ? _tealAccent
+                      : (user.isOrder ? const Color(0xFFD97706) : const Color(0xFF16A34A));
 
-                return Marker(
-                  point: pos,
-                  width: 116,
-                  height: 70,
-                  child: GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        _selectedStaffUser = user;
-                        _selectedShop = null;
-                      });
-                      _safeMoveMap(pos, 15.5);
-                    },
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                          decoration: BoxDecoration(
-                            color: isSelected ? _primaryBlue : Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isSelected ? _primaryBlue : (isOnline ? color : Colors.grey.shade400),
-                              width: 1.4,
+                  return Marker(
+                    point: pos,
+                    width: 116,
+                    height: 70,
+                    child: GestureDetector(
+                      onTap: () {
+                        setState(() {
+                          _selectedStaffUser = user;
+                          _selectedShop = null;
+                        });
+                        _safeMoveMap(pos, 15.5);
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              color: isSelected ? _primaryBlue : Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected ? _primaryBlue : (isOnline ? color : Colors.grey.shade400),
+                                width: 1.4,
+                              ),
+                              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
                             ),
-                            boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isOnline ? const Color(0xFF22C55E) : Colors.grey,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  user.plainName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: isSelected ? Colors.white : AppTheme.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        SizedBox(
-                          width: 40,
-                          height: 40,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              if (isOnline || isSelected)
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
                                 Container(
-                                  width: 40,
-                                  height: 40,
+                                  width: 7,
+                                  height: 7,
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
-                                    color: color.withValues(alpha: 0.22),
+                                    color: isOnline ? const Color(0xFF22C55E) : Colors.grey,
                                   ),
                                 ),
-                              Container(
-                                width: 28,
-                                height: 28,
-                                decoration: BoxDecoration(
-                                  color: color,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 2),
-                                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text(
+                                    user.plainName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isSelected ? Colors.white : AppTheme.textPrimary,
+                                    ),
+                                  ),
                                 ),
-                                child: Icon(
-                                  user.isDriver
-                                      ? Icons.local_shipping_rounded
-                                      : Icons.two_wheeler_rounded,
-                                  color: Colors.white,
-                                  size: 15,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 3),
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                if (isOnline || isSelected)
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: color.withValues(alpha: 0.22),
+                                    ),
+                                  ),
+                                Container(
+                                  width: 28,
+                                  height: 28,
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.white, width: 2),
+                                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
+                                  ),
+                                  child: Icon(
+                                    user.isDriver
+                                        ? Icons.local_shipping_rounded
+                                        : Icons.two_wheeler_rounded,
+                                    color: Colors.white,
+                                    size: 15,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
         ),
 
-        // Non-overlapping Responsive Overlay Column (Respects notch, gesture bar, and landscape height
-        // while keeping the open map center completely transparent to pinch/pan gestures)
-        Positioned.fill(
+        // Top HUD (Search + Quick Staff Chips — keeps map center completely open to pinch/pan gestures)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
           child: SafeArea(
+            bottom: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Top Google-Maps Search Pill + Quick Staff & Route Chips
                   Material(
                     elevation: 4,
                     borderRadius: BorderRadius.circular(28),
@@ -1852,7 +1860,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                     ),
                   ),
                   const SizedBox(height: 8),
-
                   SizedBox(
                     height: 34,
                     child: ListView(
@@ -1905,185 +1912,188 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                       ],
                     ),
                   ),
+                ],
+              ),
+            ),
+          ),
+        ),
 
-                  const SizedBox(height: 6),
+        // Bottom HUD (no opaque Scrollable hit-shield over open map area so 2-finger pinch works everywhere)
+        Positioned(
+          left: 12,
+          right: 12,
+          bottom: 12,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.bottomRight,
+                  child: Builder(
+                    builder: (overlayCtx) {
+                      final isCompactHeight = MediaQuery.sizeOf(overlayCtx).height < 520;
+                      final fabs = <Widget>[
+                        MapZoomControlPill(
+                          horizontal: isCompactHeight,
+                          onZoomIn: () => smoothStepMapZoom(
+                            controller: _mapController,
+                            vsync: this,
+                            deltaZoom: 1.0,
+                          ),
+                          onZoomOut: () => smoothStepMapZoom(
+                            controller: _mapController,
+                            vsync: this,
+                            deltaZoom: -1.0,
+                          ),
+                        ),
+                        SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                        FloatingActionButton.small(
+                          heroTag: 'map_my_gps',
+                          backgroundColor: Colors.white.withValues(alpha: 0.94),
+                          foregroundColor: const Color(0xFF1A73E8),
+                          tooltip: 'My GPS Location',
+                          onPressed: () async {
+                            final fix = await LocationService.getCurrentLocationWithStatus();
+                            if (!overlayCtx.mounted) return;
+                            if (fix.hasLocation) {
+                              _safeMoveMap(ll.LatLng(fix.latitude!, fix.longitude!), 15.5);
+                            } else {
+                              QuickAlert.error(overlayCtx, fix.errorMessage ?? 'Could not fetch GPS.');
+                            }
+                          },
+                          child: const Icon(Icons.my_location_rounded, size: 20),
+                        ),
+                        SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                        FloatingActionButton.small(
+                          heroTag: 'map_fit_staff',
+                          backgroundColor: Colors.white.withValues(alpha: 0.94),
+                          foregroundColor: AppTheme.textPrimary,
+                          tooltip: 'Fit All Live Staff',
+                          onPressed: () => _fitAllStaffOnMap(liveStaffUsers),
+                          child: const Icon(Icons.center_focus_strong_rounded, size: 20),
+                        ),
+                      ];
 
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // Right-side Map Controls stacked cleanly ABOVE any active bottom sheet
-                            Builder(
-                              builder: (overlayCtx) {
-                                final isCompactHeight = MediaQuery.sizeOf(overlayCtx).height < 520;
-                                final fabs = <Widget>[
-                                  MapZoomControlPill(
-                                    horizontal: isCompactHeight,
-                                    onZoomIn: () => smoothStepMapZoom(
-                                      controller: _mapController,
-                                      vsync: this,
-                                      deltaZoom: 1.0,
-                                    ),
-                                    onZoomOut: () => smoothStepMapZoom(
-                                      controller: _mapController,
-                                      vsync: this,
-                                      deltaZoom: -1.0,
-                                    ),
-                                  ),
-                                  SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
-                                  FloatingActionButton.small(
-                                    heroTag: 'map_my_gps',
-                                    backgroundColor: Colors.white.withValues(alpha: 0.94),
-                                    foregroundColor: const Color(0xFF007AFF),
-                                    tooltip: 'My GPS Location',
-                                    onPressed: () async {
-                                      final fix = await LocationService.getCurrentLocationWithStatus();
-                                      if (!overlayCtx.mounted) return;
-                                      if (fix.hasLocation) {
-                                        _safeMoveMap(ll.LatLng(fix.latitude!, fix.longitude!), 15.5);
-                                      } else {
-                                        QuickAlert.error(overlayCtx, fix.errorMessage ?? 'Could not fetch GPS.');
-                                      }
-                                    },
-                                    child: const Icon(Icons.my_location_rounded, size: 20),
-                                  ),
-                                  SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
-                                  FloatingActionButton.small(
-                                    heroTag: 'map_fit_staff',
-                                    backgroundColor: Colors.white.withValues(alpha: 0.94),
-                                    foregroundColor: AppTheme.textPrimary,
-                                    tooltip: 'Fit All Live Staff',
-                                    onPressed: () => _fitAllStaffOnMap(liveStaffUsers),
-                                    child: const Icon(Icons.center_focus_strong_rounded, size: 20),
-                                  ),
-                                ];
+                      if (isCompactHeight) {
+                        return FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.bottomRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GoogleMapStylePill(
+                                currentStyle: _mapStyle,
+                                onChanged: (style) => setState(() => _mapStyle = style),
+                              ),
+                              const SizedBox(width: 8),
+                              ...fabs,
+                            ],
+                          ),
+                        );
+                      }
 
-                                return Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    if (isCompactHeight)
-                                      SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            AppleMapStylePill(
-                                              currentStyle: _mapStyle,
-                                              onChanged: (style) => setState(() => _mapStyle = style),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            ...fabs,
-                                          ],
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          ...fabs,
+                          const SizedBox(height: 8),
+                          GoogleMapStylePill(
+                            currentStyle: _mapStyle,
+                            onChanged: (style) => setState(() => _mapStyle = style),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+
+                // Bottom Selected Card OR Quick Staff Strip
+                if (_selectedShop != null) ...[
+                  const SizedBox(height: 10),
+                  _buildSelectedShopMapCard(_selectedShop!),
+                ] else if (_selectedStaffUser != null) ...[
+                  const SizedBox(height: 10),
+                  _buildSelectedStaffMapCard(_selectedStaffUser!),
+                ] else if (liveStaffUsers.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 72,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: liveStaffUsers.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final u = liveStaffUsers[idx];
+                        return InkWell(
+                          onTap: () {
+                            setState(() {
+                              _selectedStaffUser = u;
+                              _selectedShop = null;
+                            });
+                            _safeMoveMap(ll.LatLng(u.latitude!, u.longitude!), 15.5);
+                          },
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: 215,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2))],
+                            ),
+                            child: Row(
+                              children: [
+                                CircleAvatar(
+                                  radius: 18,
+                                  backgroundColor: u.isOnline
+                                      ? const Color(0xFFDCFCE7)
+                                      : const Color(0xFFF1F5F9),
+                                  foregroundColor: u.isOnline
+                                      ? const Color(0xFF15803D)
+                                      : AppTheme.textSecondary,
+                                  child: Icon(
+                                    u.isDriver ? Icons.local_shipping_rounded : Icons.two_wheeler_rounded,
+                                    size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${u.plainName} • ${u.isOnline ? "LIVE" : u.locationTimeAgo}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                      ),
+                                      Text(
+                                        cleanLandmark(
+                                          u.locationLandmark ?? '',
+                                          lat: u.latitude,
+                                          lng: u.longitude,
+                                          allShops: allShops,
                                         ),
-                                      )
-                                    else ...[
-                                      ...fabs,
-                                      const SizedBox(height: 8),
-                                      AppleMapStylePill(
-                                        currentStyle: _mapStyle,
-                                        onChanged: (style) => setState(() => _mapStyle = style),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
                                       ),
                                     ],
-                                  ],
-                                );
-                              },
-                            ),
-
-                            // Bottom Selected Card OR Quick Staff Strip
-                            if (_selectedShop != null) ...[
-                              const SizedBox(height: 10),
-                              _buildSelectedShopMapCard(_selectedShop!),
-                            ] else if (_selectedStaffUser != null) ...[
-                              const SizedBox(height: 10),
-                              _buildSelectedStaffMapCard(_selectedStaffUser!),
-                            ] else if (liveStaffUsers.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                height: 72,
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: liveStaffUsers.length,
-                                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                                  itemBuilder: (_, idx) {
-                                    final u = liveStaffUsers[idx];
-                                    return InkWell(
-                                      onTap: () {
-                                        setState(() {
-                                          _selectedStaffUser = u;
-                                          _selectedShop = null;
-                                        });
-                                        _safeMoveMap(ll.LatLng(u.latitude!, u.longitude!), 15.5);
-                                      },
-                                      borderRadius: BorderRadius.circular(14),
-                                      child: Container(
-                                        width: 215,
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(14),
-                                          boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2))],
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            CircleAvatar(
-                                              radius: 18,
-                                              backgroundColor: u.isOnline
-                                                  ? const Color(0xFFDCFCE7)
-                                                  : const Color(0xFFF1F5F9),
-                                              foregroundColor: u.isOnline
-                                                  ? const Color(0xFF15803D)
-                                                  : AppTheme.textSecondary,
-                                              child: Icon(
-                                                u.isDriver ? Icons.local_shipping_rounded : Icons.two_wheeler_rounded,
-                                                size: 18,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Column(
-                                                mainAxisAlignment: MainAxisAlignment.center,
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    '${u.plainName} • ${u.isOnline ? "LIVE" : u.locationTimeAgo}',
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-                                                  ),
-                                                  Text(
-                                                    cleanLandmark(
-                                                      u.locationLandmark ?? '',
-                                                      lat: u.latitude,
-                                                      lng: u.longitude,
-                                                      allShops: allShops,
-                                                    ),
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(fontSize: 10.5, color: AppTheme.textSecondary),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
-              ),
+              ],
             ),
           ),
         ),
@@ -2300,20 +2310,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                 icon: const Icon(Icons.edit_location_alt, size: 14),
                 label: Text(shop.hasLocation ? 'Update Pin' : 'Set GPS Pin', style: const TextStyle(fontSize: 11.5)),
                 onPressed: () => _openSetShopLocationDialog(shop),
-              ),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                icon: const Icon(Icons.explore_outlined, size: 14),
-                label: const Text('Apple Maps', style: TextStyle(fontSize: 11.5)),
-                onPressed: () {
-                  final pos = _getShopLatLng(shop);
-                  launchExternalDirections(
-                    lat: pos.latitude,
-                    lng: pos.longitude,
-                    label: shop.name,
-                    preferAppleMaps: true,
-                  );
-                },
               ),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -2645,5 +2641,25 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
       labelStyle: TextStyle(color: active ? _primaryBlue : AppTheme.textSecondary),
       onSelected: (_) => setState(() => _liveRoleFilter = value),
     );
+  }
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  final Widget child;
+  const _KeepAliveTab({required this.child});
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

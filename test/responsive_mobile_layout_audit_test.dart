@@ -14,7 +14,9 @@ import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/utils/theme.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -372,6 +374,66 @@ void main() {
       final timelineBtnRect = tester.getRect(find.widgetWithText(ElevatedButton, 'Timeline'));
       expect(searchRect.overlaps(fitStaffRect), isFalse, reason: 'Map search bar must not overlap zoom/fit buttons');
       expect(fitStaffRect.overlaps(timelineBtnRect), isFalse, reason: 'Map buttons must sit above selected staff card');
+    });
+
+    testWidgets('Google Maps only (no Apple Map) supports smooth 2-finger pinch zoom and trackpad scale zoom across mobile map regions',
+        (tester) async {
+      final state = await seedTestState();
+      tester.view.physicalSize = const Size(400, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. LiveStaffLocationsScreen Live Map
+      await tester.pumpWidget(
+        wrapApp(
+          auth: state.auth,
+          collection: state.collection,
+          home: const LiveStaffLocationsScreen(
+            initialTabIndex: 1,
+            initialStaffName: 'Akash Shinde',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(find.text('Map'), findsOneWidget);
+      expect(find.text('Sat'), findsOneWidget);
+      expect(find.text('Apple'), findsNothing);
+      expect(find.text('Apple Maps'), findsNothing);
+
+      final liveMapWidget = tester.widget<FlutterMap>(find.byType(FlutterMap));
+      final liveCtrl = liveMapWidget.mapController!;
+      final startLiveZoom = liveCtrl.camera.zoom;
+
+      // Two-finger pinch-out on lower-left open map region (previously blocked by Scrollable hit-shield)
+      final p1 = TestPointer(1, PointerDeviceKind.touch);
+      final p2 = TestPointer(2, PointerDeviceKind.touch);
+      await tester.sendEventToBinding(p1.down(const Offset(110, 560)));
+      await tester.sendEventToBinding(p2.down(const Offset(160, 560)));
+      await tester.pump();
+      await tester.sendEventToBinding(p1.move(const Offset(70, 560)));
+      await tester.sendEventToBinding(p2.move(const Offset(240, 560)));
+      await tester.pump();
+      await tester.sendEventToBinding(p1.move(const Offset(40, 560)));
+      await tester.sendEventToBinding(p2.move(const Offset(290, 560)));
+      await tester.pump();
+      await tester.sendEventToBinding(p1.up());
+      await tester.sendEventToBinding(p2.up());
+      await tester.pump();
+
+      expect(liveCtrl.camera.zoom, greaterThan(startLiveZoom + 0.3));
+
+      // Browser trackpad PointerScaleEvent pinch-to-zoom also zooms smoothly
+      final afterPinchZoom = liveCtrl.camera.zoom;
+      await tester.sendEventToBinding(
+        const PointerScaleEvent(
+          position: Offset(180, 400),
+          scale: 1.5,
+        ),
+      );
+      await tester.pump();
+      expect(liveCtrl.camera.zoom, greaterThan(afterPinchZoom + 0.3));
     });
   });
 }
