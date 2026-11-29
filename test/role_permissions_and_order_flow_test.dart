@@ -593,7 +593,7 @@ void main() {
       expect(find.text('Modern Mart'), findsNothing);
     });
 
-    testWidgets('PaymentQrDialog displays respected account numbers under Purva, Manas QR 1 (Current), and Manas QR 2 (CC)',
+    testWidgets('PaymentQrDialog displays respected account numbers under Purva, Manas QR 1 (CC), and Manas QR 2 (Central)',
         (tester) async {
       tester.view.physicalSize = const Size(500, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -604,20 +604,39 @@ void main() {
       await tester.pumpAndSettle();
 
       // Purva QR shows 115925080000004 & Union Bank of India Chakan
-      expect(find.textContaining('115925080000004'), findsOneWidget);
+      expect(find.textContaining('115925080000004'), findsAtLeastNWidgets(1));
       expect(find.textContaining('UBIN0570575'), findsOneWidget);
 
-      // Switch to Manas Sales -> QR 1 (Current A/c 3881437263)
+      // Switch to Manas Sales -> QR 1 (CC A/c 5251719817)
       await tester.tap(find.text('MANAS SALES'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('3881437263'), findsOneWidget);
+      expect(find.text('CC A/c • A/c: 5251719817'), findsOneWidget);
+      expect(find.text('A/c No: 5251719817'), findsOneWidget);
+      expect(find.textContaining('3881437263'), findsNothing);
       expect(find.textContaining('CBIN0284624'), findsOneWidget);
 
-      // Switch to Manas QR 2 -> CC A/c 5251719817
-      await tester.tap(find.text('CC A/c (QR 2)'));
+      // Switch to Manas QR 2 -> Central A/c 3881437263
+      await tester.tap(find.text('Central A/c (QR 2)'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('5251719817'), findsOneWidget);
+      expect(find.text('Central A/c • A/c: 3881437263'), findsOneWidget);
+      expect(find.text('A/c No: 3881437263'), findsOneWidget);
+      expect(find.textContaining('5251719817'), findsNothing);
       expect(find.textContaining('CBIN0284624'), findsOneWidget);
+
+      // Opening directly with Central/Current hint jumps to QR 2 (3881437263)
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: PaymentQrDialog(
+              initialFirm: 'Manas Sales',
+              initialBankHint: 'Current Bank',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Central A/c • A/c: 3881437263'), findsOneWidget);
+      expect(find.text('A/c No: 3881437263'), findsOneWidget);
     });
 
     testWidgets('Overview dashboard places Pending Bills forward (left) of Collection',

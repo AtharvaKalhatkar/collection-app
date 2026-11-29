@@ -660,7 +660,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               bill.businessName,
                               bankHint: selectedBank,
                             );
-                            final isManasCurrent = !isPurva && firmInfo.accountNumber == FirmDetailsHelper.manasCurrent.accountNumber;
+                            final isManasCc = !isPurva && firmInfo.accountNumber == FirmDetailsHelper.manasCc.accountNumber;
                             return Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
@@ -674,7 +674,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                     children: [
                                       ClipRRect(
                                         borderRadius: BorderRadius.circular(6),
-                                        child: isManasCurrent
+                                        child: isManasCc
                                             ? Image.asset(
                                                 'assets/images/qr_manas_sales.png',
                                                 width: 44,

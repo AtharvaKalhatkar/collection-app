@@ -20,9 +20,9 @@ class FirmInfoDialog extends StatelessWidget {
     final text = '''
 ${FirmDetailsHelper.purva.formattedShareText}
 
-${FirmDetailsHelper.manasCurrent.formattedShareText}
-
 ${FirmDetailsHelper.manasCc.formattedShareText}
+
+${FirmDetailsHelper.manasCurrent.formattedShareText}
 '''.trim();
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -352,19 +352,19 @@ ${FirmDetailsHelper.manasCc.formattedShareText}
                     ),
                     const SizedBox(height: 4),
                     _buildBankRow(
-                      bank: 'Central Bank of India (${FirmDetailsHelper.manasCurrent.branch})',
-                      accountNo: FirmDetailsHelper.manasCurrent.accountNumber,
-                      accountType: FirmDetailsHelper.manasCurrent.accountType,
-                      ifscCode: FirmDetailsHelper.manasCurrent.ifscCode,
+                      bank: 'Central Bank of India (${FirmDetailsHelper.manasCc.branch})',
+                      accountNo: FirmDetailsHelper.manasCc.accountNumber,
+                      accountType: FirmDetailsHelper.manasCc.accountType,
+                      ifscCode: FirmDetailsHelper.manasCc.ifscCode,
                       modes: 'QR 1 • UPI • NEFT',
                       color: AppTheme.manasPrimary,
                     ),
                     const SizedBox(height: 6),
                     _buildBankRow(
-                      bank: 'Central Bank of India (${FirmDetailsHelper.manasCc.branch})',
-                      accountNo: FirmDetailsHelper.manasCc.accountNumber,
-                      accountType: FirmDetailsHelper.manasCc.accountType,
-                      ifscCode: FirmDetailsHelper.manasCc.ifscCode,
+                      bank: 'Central Bank of India (${FirmDetailsHelper.manasCurrent.branch})',
+                      accountNo: FirmDetailsHelper.manasCurrent.accountNumber,
+                      accountType: FirmDetailsHelper.manasCurrent.accountType,
+                      ifscCode: FirmDetailsHelper.manasCurrent.ifscCode,
                       modes: 'QR 2 • UPI • NEFT',
                       color: AppTheme.manasPrimary,
                     ),

@@ -38,7 +38,7 @@ class PaymentQrDialog extends StatefulWidget {
 
 class _PaymentQrDialogState extends State<PaymentQrDialog> {
   late bool _isPurva;
-  late int _manasQrIndex; // 1 = Current A/c QR (Central Bank), 2 = CC A/c QR (Google Pay)
+  late int _manasQrIndex; // 1 = CC A/c QR (Central Bank), 2 = Central A/c QR (Google Pay)
 
   @override
   void initState() {
@@ -47,9 +47,9 @@ class _PaymentQrDialogState extends State<PaymentQrDialog> {
         widget.initialFirm == 'Purva Enterprises' ||
         widget.initialFirm == 'Purva';
     final hint = (widget.initialBankHint ?? '').toLowerCase();
-    if (hint.contains('cc') || hint.contains('5251719817')) {
+    if (hint.contains('current') || hint.contains('central') || hint.contains('3881437263')) {
       _manasQrIndex = 2;
-    } else if (hint.contains('current') || hint.contains('3881437263')) {
+    } else if (hint.contains('cc') || hint.contains('5251719817')) {
       _manasQrIndex = 1;
     } else {
       _manasQrIndex = widget.initialManasQrIndex.clamp(1, 2);
@@ -61,8 +61,8 @@ class _PaymentQrDialogState extends State<PaymentQrDialog> {
     final firmInfo = _isPurva
         ? FirmDetailsHelper.purva
         : (_manasQrIndex == 1
-            ? FirmDetailsHelper.manasCurrent
-            : FirmDetailsHelper.manasCc);
+            ? FirmDetailsHelper.manasCc
+            : FirmDetailsHelper.manasCurrent);
     final firmName = firmInfo.firmName;
     final assetPath = _isPurva
         ? 'assets/images/qr_purva.png'
@@ -202,7 +202,7 @@ class _PaymentQrDialogState extends State<PaymentQrDialog> {
                     ),
                     const SizedBox(height: 14),
 
-                    // QR Switcher: Current A/c QR 1 and CC A/c QR 2
+                    // QR Switcher: CC A/c QR 1 and Central A/c QR 2
                     if (!_isPurva) ...[
                       Wrap(
                         alignment: WrapAlignment.center,
@@ -210,14 +210,14 @@ class _PaymentQrDialogState extends State<PaymentQrDialog> {
                         runSpacing: 6,
                         children: [
                           ChoiceChip(
-                            label: const Text('Current A/c (QR 1)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            label: const Text('CC A/c (QR 1)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             selected: _manasQrIndex == 1,
                             selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.15),
                             checkmarkColor: AppTheme.manasPrimary,
                             onSelected: (_) => setState(() => _manasQrIndex = 1),
                           ),
                           ChoiceChip(
-                            label: const Text('CC A/c (QR 2)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            label: const Text('Central A/c (QR 2)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             selected: _manasQrIndex == 2,
                             selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.15),
                             checkmarkColor: AppTheme.manasPrimary,
@@ -241,26 +241,49 @@ class _PaymentQrDialogState extends State<PaymentQrDialog> {
                           ),
                         ],
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 250, maxHeight: 300),
-                          child: (_isPurva || _manasQrIndex == 2)
-                              ? Image.memory(
-                                  _isPurva ? QrData.purvaBytes : QrData.manasBytes,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (context, error, stackTrace) {
-                                    return Image.asset(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            margin: const EdgeInsets.only(bottom: 6),
+                            decoration: BoxDecoration(
+                              color: firmPrimaryColor.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: firmPrimaryColor.withValues(alpha: 0.25)),
+                            ),
+                            child: Text(
+                              '${firmInfo.accountType} • A/c: ${firmInfo.accountNumber}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: firmPrimaryColor,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 250, maxHeight: 280),
+                              child: (_isPurva || _manasQrIndex == 2)
+                                  ? Image.memory(
+                                      _isPurva ? QrData.purvaBytes : QrData.manasBytes,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (context, error, stackTrace) {
+                                        return Image.asset(
+                                          assetPath,
+                                          fit: BoxFit.contain,
+                                        );
+                                      },
+                                    )
+                                  : Image.asset(
                                       assetPath,
                                       fit: BoxFit.contain,
-                                    );
-                                  },
-                                )
-                              : Image.asset(
-                                  assetPath,
-                                  fit: BoxFit.contain,
-                                ),
-                        ),
+                                    ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),

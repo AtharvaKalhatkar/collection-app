@@ -292,9 +292,9 @@ void main() {
       expect(manasCurrent.bankName, 'Central Bank of India');
       expect(manasCurrent.branch, 'Rajgurunagar');
       expect(manasCurrent.accountNumber, '3881437263');
-      expect(manasCurrent.accountType, 'Current A/c');
+      expect(manasCurrent.accountType, 'Central A/c');
       expect(manasCurrent.ifscCode, 'CBIN0284624');
-      expect(manasCurrent.upiId, '20261103000188-qrp@cbin');
+      expect(manasCurrent.upiId, '9309862465@okbizaxis');
 
       final manas = FirmDetailsHelper.getInfo('Manas Sales');
       expect(manas.firmName, 'MANAS SALES');
@@ -305,7 +305,7 @@ void main() {
       expect(manas.ifscCode, 'CBIN0284624');
       expect(manas.formattedShareText.contains('5251719817'), isTrue);
       expect(manas.formattedShareText.contains('CBIN0284624'), isTrue);
-      expect(manas.formattedShareText.contains('9309862465@okbizaxis'), isTrue);
+      expect(manas.formattedShareText.contains('20261103000188-qrp@cbin'), isTrue);
     });
   });
 }

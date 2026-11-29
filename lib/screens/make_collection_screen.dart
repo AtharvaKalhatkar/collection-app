@@ -1515,8 +1515,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                         bankHint: _selectedBank,
                       );
                       final isPurva = _selectedBusiness == 'Purva Enterprises';
-                      final isManasCurrent = !isPurva && firmInfo.accountNumber == FirmDetailsHelper.manasCurrent.accountNumber;
-                      final qrManasIndex = isManasCurrent ? 1 : 2;
+                      final isManasCc = !isPurva && firmInfo.accountNumber == FirmDetailsHelper.manasCc.accountNumber;
+                      final qrManasIndex = isManasCc ? 1 : 2;
                       return Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -1530,7 +1530,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                               children: [
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(6),
-                                  child: isManasCurrent
+                                  child: isManasCc
                                       ? Image.asset(
                                           'assets/images/qr_manas_sales.png',
                                           width: 44,

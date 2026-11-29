@@ -62,13 +62,13 @@ class FirmDetailsHelper {
     lightColor: AppTheme.purvaLight,
   );
 
-  static const manasCurrent = FirmBankInfo(
+  static const manasCc = FirmBankInfo(
     firmName: 'MANAS SALES',
     shortName: 'Manas',
     bankName: 'Central Bank of India',
     branch: 'Rajgurunagar',
-    accountNumber: '3881437263',
-    accountType: 'Current A/c',
+    accountNumber: '5251719817',
+    accountType: 'CC A/c',
     ifscCode: 'CBIN0284624',
     upiId: '20261103000188-qrp@cbin',
     mobileNumber: '+91 93098 62465',
@@ -77,13 +77,13 @@ class FirmDetailsHelper {
     lightColor: AppTheme.manasLight,
   );
 
-  static const manasCc = FirmBankInfo(
+  static const manasCurrent = FirmBankInfo(
     firmName: 'MANAS SALES',
     shortName: 'Manas',
     bankName: 'Central Bank of India',
     branch: 'Rajgurunagar',
-    accountNumber: '5251719817',
-    accountType: 'CC A/c',
+    accountNumber: '3881437263',
+    accountType: 'Central A/c',
     ifscCode: 'CBIN0284624',
     upiId: '9309862465@okbizaxis',
     mobileNumber: '+91 93098 62465',
@@ -97,7 +97,7 @@ class FirmDetailsHelper {
 
   static List<FirmBankInfo> getAccountsForFirm(String firmName) {
     if (firmName.toLowerCase().contains('manas')) {
-      return const [manasCurrent, manasCc];
+      return const [manasCc, manasCurrent];
     }
     return const [purva];
   }
@@ -105,7 +105,7 @@ class FirmDetailsHelper {
   static FirmBankInfo getInfo(String firmName, {String? bankHint}) {
     if (firmName.toLowerCase().contains('manas')) {
       final hint = (bankHint ?? '').toLowerCase();
-      if (hint.contains('current') || hint.contains('3881437263')) {
+      if (hint.contains('current') || hint.contains('central') || hint.contains('3881437263')) {
         return manasCurrent;
       }
       return manasCc;
@@ -211,8 +211,8 @@ class _QuickSharePaymentSheetState extends State<_QuickSharePaymentSheet> {
     _isPurva = widget.defaultFirm == null ||
         !widget.defaultFirm!.toLowerCase().contains('manas');
     final hint = (widget.defaultBankHint ?? '').toLowerCase();
-    // Default Manas account to Current A/c unless CC was explicitly hinted
-    _isManasCurrent = !(hint.contains('cc') || hint.contains('5251719817'));
+    // Default Manas account to CC A/c (QR 1) unless Central / Current was explicitly hinted
+    _isManasCurrent = hint.contains('current') || hint.contains('central') || hint.contains('3881437263');
   }
 
   @override
@@ -336,27 +336,11 @@ class _QuickSharePaymentSheetState extends State<_QuickSharePaymentSheet> {
               ],
             ),
           ),
-          // Manas Account Selector (Current A/c vs CC A/c)
+          // Manas Account Selector (CC A/c vs Central A/c)
           if (!_isPurva) ...[
             const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Center(
-                      child: Text(
-                        'Current A/c • 3881437263',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    selected: _isManasCurrent,
-                    selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.16),
-                    checkmarkColor: AppTheme.manasPrimary,
-                    onSelected: (_) => setState(() => _isManasCurrent = true),
-                  ),
-                ),
-                const SizedBox(width: 8),
                 Expanded(
                   child: ChoiceChip(
                     label: const Center(
@@ -370,6 +354,22 @@ class _QuickSharePaymentSheetState extends State<_QuickSharePaymentSheet> {
                     selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.16),
                     checkmarkColor: AppTheme.manasPrimary,
                     onSelected: (_) => setState(() => _isManasCurrent = false),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    label: const Center(
+                      child: Text(
+                        'Central A/c • 3881437263',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    selected: _isManasCurrent,
+                    selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.16),
+                    checkmarkColor: AppTheme.manasPrimary,
+                    onSelected: (_) => setState(() => _isManasCurrent = true),
                   ),
                 ),
               ],
