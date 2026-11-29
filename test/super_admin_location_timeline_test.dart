@@ -428,8 +428,15 @@ void main() {
         longitude: 73.8550,
       );
 
-      final t1 = DateTime.now().subtract(const Duration(minutes: 45));
-      final t2 = DateTime.now().subtract(const Duration(minutes: 15));
+      final now = DateTime.now();
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final bool isEarlyHour = now.difference(todayStart).inMinutes < 50;
+      final t1 = isEarlyHour
+          ? todayStart.add(const Duration(minutes: 1))
+          : now.subtract(const Duration(minutes: 45));
+      final t2 = isEarlyHour
+          ? todayStart.add(const Duration(minutes: 15))
+          : now.subtract(const Duration(minutes: 15));
       final tl1 = LocationTimelineEntry(
         id: 'tl_sagar_1',
         userId: orderUser.id,

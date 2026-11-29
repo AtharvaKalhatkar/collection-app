@@ -159,4 +159,131 @@ class OrderCatalogService {
       return true;
     }).toList();
   }
+
+  /// Looks up the active CatalogProduct (including custom overrides on built-in items).
+  static CatalogProduct? findProductById(String productId) {
+    final cleanId = productId.trim();
+    if (cleanId.isEmpty) return null;
+    for (final p in allProducts) {
+      if (p.id == cleanId) return p;
+    }
+    return null;
+  }
+
+  /// Returns live stock in base units for a product (or specific pack variant).
+  static double getLiveStock(String productId, {String? variantLabel}) {
+    final p = findProductById(productId);
+    if (p == null) return 0.0;
+    if (p.hasVariants) {
+      final v = p.variantByLabel(variantLabel);
+      return v?.stock ?? p.stock;
+    }
+    return p.stock;
+  }
+
+  /// Returns live effective pricing, GST, and packaging for a product/variant.
+  static ({
+    double rate,
+    double purchaseRate,
+    double mrp,
+    double gstPercent,
+    int unitsPerCase,
+    String unit,
+  }) getLivePricing(String productId, {String? variantLabel}) {
+    final p = findProductById(productId);
+    if (p == null) {
+      return (
+        rate: 0.0,
+        purchaseRate: 0.0,
+        mrp: 0.0,
+        gstPercent: 0.0,
+        unitsPerCase: 24,
+        unit: 'Pcs',
+      );
+    }
+    final resolved = p.hasVariants ? p.resolveVariant(p.variantByLabel(variantLabel)) : p;
+    return (
+      rate: resolved.rate,
+      purchaseRate: resolved.purchaseRate,
+      mrp: resolved.mrp,
+      gstPercent: resolved.gstPercent,
+      unitsPerCase: resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 24,
+      unit: resolved.defaultUnit,
+    );
+  }
+
+  /// Atomically adjusts stock (delta or absolute units) and optionally updates rates/GST
+  /// for a standalone SKU or a specific pack variant. Automatically promotes a built-in
+  /// Dabur catalog item into `_customProducts` so overrides persist cleanly.
+  static CatalogProduct? applyStockAndRates({
+    required String productId,
+    String? variantLabel,
+    double? stockDeltaUnits,
+    double? absoluteStockUnits,
+    double? purchaseRate,
+    double? saleRate,
+    double? mrp,
+    double? gstPercent,
+  }) {
+    final base = findProductById(productId);
+    if (base == null) return null;
+
+    CatalogProduct updated;
+    if (base.hasVariants) {
+      final targetLabel = (variantLabel != null && variantLabel.trim().isNotEmpty)
+          ? variantLabel.trim().toLowerCase()
+          : base.variants.first.label.trim().toLowerCase();
+      bool matched = false;
+      final nextVariants = base.variants.map((v) {
+        if (v.label.trim().toLowerCase() != targetLabel) return v;
+        matched = true;
+        final nextStock = absoluteStockUnits != null
+            ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)
+            : (v.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+        return v.copyWith(
+          stock: nextStock,
+          purchaseRate: purchaseRate != null && purchaseRate >= 0 ? purchaseRate : v.purchaseRate,
+          rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
+          mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
+          gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : v.gstPercent,
+        );
+      }).toList();
+
+      if (!matched && nextVariants.isNotEmpty) {
+        final v = nextVariants.first;
+        final nextStock = absoluteStockUnits != null
+            ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)
+            : (v.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+        nextVariants[0] = v.copyWith(
+          stock: nextStock,
+          purchaseRate: purchaseRate != null && purchaseRate >= 0 ? purchaseRate : v.purchaseRate,
+          rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
+          mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
+          gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : v.gstPercent,
+        );
+      }
+
+      final totalVariantStock = nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+      updated = base.copyWith(
+        variants: nextVariants,
+        stock: totalVariantStock,
+        availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
+      );
+    } else {
+      final nextStock = absoluteStockUnits != null
+          ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)
+          : (base.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+      updated = base.copyWith(
+        stock: nextStock,
+        purchaseRate: purchaseRate != null && purchaseRate >= 0 ? purchaseRate : base.purchaseRate,
+        rate: saleRate != null && saleRate >= 0 ? saleRate : base.rate,
+        mrp: mrp != null && mrp >= 0 ? mrp : base.mrp,
+        gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : base.gstPercent,
+        availability: nextStock > 0 ? 'In Stock' : 'Out of Stock',
+      );
+    }
+
+    addCustomProduct(updated);
+    return updated;
+  }
 }

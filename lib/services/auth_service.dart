@@ -15,6 +15,9 @@ class AuthService {
     if (u.id == 'config_gemini_api' || u.id.startsWith('config_')) return false;
     if (u.id.startsWith('so_') ||
         u.id.startsWith('cp_') ||
+        u.id.startsWith('pbill_') ||
+        u.id.startsWith('sbill_') ||
+        u.id.startsWith('disp_') ||
         u.id.startsWith('att_') ||
         u.id.startsWith('tl_') ||
         u.id.startsWith('timeline_') ||

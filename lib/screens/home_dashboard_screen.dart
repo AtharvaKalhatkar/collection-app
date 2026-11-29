@@ -19,6 +19,7 @@ import '../widgets/payment_qr_dialog.dart';
 import 'profile_screen.dart';
 import 'live_staff_locations_screen.dart';
 import 'admin_products_screen.dart';
+import 'office_billing_hub_screen.dart';
 import 'order_dashboard_screen.dart';
 import 'all_orders_screen.dart';
 import '../widgets/tally_sync_dialog.dart';
@@ -1132,6 +1133,21 @@ class HomeDashboardScreen extends StatelessWidget {
                           ),
                         ],
                         if (canTally) ...[
+                          const Divider(height: 1),
+                          _buildToolRow(
+                            title: 'Billing, Purchase & Dispatch ERP',
+                            icon: Icons.point_of_sale_rounded,
+                            color: AppTheme.purvaPrimary,
+                            trailingValue: '${provider.salesBills.length}',
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const OfficeBillingHubScreen(),
+                                ),
+                              );
+                            },
+                          ),
                           const Divider(height: 1),
                           _buildToolRow(
                             title: 'Tally Hub',

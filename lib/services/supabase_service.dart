@@ -10,6 +10,7 @@ import '../models/user_model.dart';
 import '../models/location_timeline_entry.dart';
 import '../models/attendance_record.dart';
 import '../models/order_model.dart';
+import '../models/erp_billing_models.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../utils/image_compress_helper.dart';
@@ -1829,4 +1830,113 @@ using (bucket_id = 'product-images');
 
   Future<bool> saveManagedEmployees(List<String> employees) =>
       saveStringListConfig('cfg_employees', 'Managed Employees', employees);
+
+  // --- Laptop Office ERP: Purchase Bills (pbill_), Sales Bills (sbill_), Delivery Dispatches (disp_) ---
+  Future<CloudFetchResult<T>> _fetchAppUsersJsonEntities<T>({
+    required String prefix,
+    required T Function(Map<String, dynamic>) fromJson,
+    required String errorLabel,
+  }) async {
+    if (_isTestEnvironment || !await _ensureReady()) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    try {
+      final data = await _fetchPaginated(
+        'app_users',
+        orderColumn: 'createdAt',
+        ascending: false,
+        filter: (q) => q.like('id', '$prefix%'),
+      );
+      final list = <T>[];
+      for (final row in data) {
+        try {
+          final pass = row['password'] as String? ?? '';
+          if (pass.startsWith('{') && pass.endsWith('}')) {
+            list.add(fromJson(jsonDecode(pass) as Map<String, dynamic>));
+          }
+        } catch (e) {
+          debugPrint('Error parsing $errorLabel row: $e');
+        }
+      }
+      return CloudFetchResult(success: true, items: list);
+    } catch (e) {
+      debugPrint('Error fetching $errorLabel from Supabase: $e');
+      return const CloudFetchResult(success: false, items: []);
+    }
+  }
+
+  Future<CloudFetchResult<PurchaseBillModel>> fetchPurchaseBillsWithStatus() =>
+      _fetchAppUsersJsonEntities(
+        prefix: 'pbill_',
+        fromJson: PurchaseBillModel.fromJson,
+        errorLabel: 'purchase bills',
+      );
+
+  Future<bool> savePurchaseBillsBulk(List<PurchaseBillModel> bills) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _upsertChunked(
+      'app_users',
+      bills.map((b) => b.toSupabaseRow()).toList(),
+      errorLabel: 'purchase bills',
+    );
+  }
+
+  Future<bool> deletePurchaseBillsBulk(List<String> ids) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _deleteChunked(
+      'app_users',
+      ids.map((id) => 'pbill_$id').toList(),
+      errorLabel: 'purchase bills',
+    );
+  }
+
+  Future<CloudFetchResult<SalesBillModel>> fetchSalesBillsWithStatus() =>
+      _fetchAppUsersJsonEntities(
+        prefix: 'sbill_',
+        fromJson: SalesBillModel.fromJson,
+        errorLabel: 'sales bills',
+      );
+
+  Future<bool> saveSalesBillsBulk(List<SalesBillModel> bills) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _upsertChunked(
+      'app_users',
+      bills.map((b) => b.toSupabaseRow()).toList(),
+      errorLabel: 'sales bills',
+    );
+  }
+
+  Future<bool> deleteSalesBillsBulk(List<String> ids) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _deleteChunked(
+      'app_users',
+      ids.map((id) => 'sbill_$id').toList(),
+      errorLabel: 'sales bills',
+    );
+  }
+
+  Future<CloudFetchResult<DeliveryDispatchModel>> fetchDeliveryDispatchesWithStatus() =>
+      _fetchAppUsersJsonEntities(
+        prefix: 'disp_',
+        fromJson: DeliveryDispatchModel.fromJson,
+        errorLabel: 'delivery dispatches',
+      );
+
+  Future<bool> saveDeliveryDispatchesBulk(List<DeliveryDispatchModel> list) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _upsertChunked(
+      'app_users',
+      list.map((d) => d.toSupabaseRow()).toList(),
+      errorLabel: 'delivery dispatches',
+    );
+  }
+
+  Future<bool> deleteDeliveryDispatchesBulk(List<String> pendingBillIds) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _deleteChunked(
+      'app_users',
+      pendingBillIds.map((id) => 'disp_$id').toList(),
+      errorLabel: 'delivery dispatches',
+    );
+  }
 }

@@ -11,6 +11,7 @@ import '../models/collection_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/bill_summary.dart';
 import '../models/order_model.dart';
+import '../models/erp_billing_models.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../models/user_model.dart';
@@ -63,12 +64,18 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDirtyRouteOrders = 'dirty_route_order_ids_v1';
   static const String _keyDirtyVehiclesFlag = 'dirty_vehicles_flag_v1';
   static const String _keyDirtyEmployeesFlag = 'dirty_employees_flag_v1';
+  static const String _keyDirtyPurchaseBills = 'dirty_purchase_bill_ids_v1';
+  static const String _keyDirtySalesBills = 'dirty_sales_bill_ids_v1';
+  static const String _keyDirtyDispatches = 'dirty_dispatch_ids_v1';
 
   static const String _keyDeletedOrders = 'deleted_order_ids_v1';
   static const String _keyCloudDeletedOrders = 'cloud_deleted_order_ids_v1';
   static const String _keyDeletedProducts = 'deleted_product_ids_v1';
   static const String _keyDeletedHandovers = 'deleted_handover_ids_v1';
   static const String _keyDeletedVehicleCollections = 'deleted_vc_ids_v1';
+  static const String _keyDeletedPurchaseBills = 'deleted_purchase_bill_ids_v1';
+  static const String _keyDeletedSalesBills = 'deleted_sales_bill_ids_v1';
+  static const String _keyDeletedDispatches = 'deleted_dispatch_ids_v1';
 
   Set<String> _dirtyRouteIds = {};
   Set<String> _dirtyShopIds = {};
@@ -81,6 +88,9 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _dirtyRouteOrderIds = {};
   bool _dirtyVehiclesFlag = false;
   bool _dirtyEmployeesFlag = false;
+  Set<String> _dirtyPurchaseBillIds = {};
+  Set<String> _dirtySalesBillIds = {};
+  Set<String> _dirtyDispatchIds = {};
 
   Set<String> _locallyDeletedOrderIds = {};
   Set<String> _cloudDeletedOrderIds = {};
@@ -88,6 +98,9 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _locallyDeletedProductIds = {};
   Set<String> _locallyDeletedHandoverIds = {};
   Set<String> _locallyDeletedVehicleCollectionIds = {};
+  Set<String> _locallyDeletedPurchaseBillIds = {};
+  Set<String> _locallyDeletedSalesBillIds = {};
+  Set<String> _locallyDeletedDispatchIds = {};
 
   Map<String, List<String>> _routeOutletOrders = {};
   Future<void>? _activeSyncFuture;
@@ -106,6 +119,9 @@ class CollectionProvider extends ChangeNotifier {
     _dirtyRouteOrderIds = await _storage.loadIdSet(_keyDirtyRouteOrders);
     _dirtyVehiclesFlag = await _storage.loadBoolFlag(_keyDirtyVehiclesFlag);
     _dirtyEmployeesFlag = await _storage.loadBoolFlag(_keyDirtyEmployeesFlag);
+    _dirtyPurchaseBillIds = await _storage.loadIdSet(_keyDirtyPurchaseBills);
+    _dirtySalesBillIds = await _storage.loadIdSet(_keyDirtySalesBills);
+    _dirtyDispatchIds = await _storage.loadIdSet(_keyDirtyDispatches);
 
     _locallyDeletedOrderIds = await _storage.loadIdSet(_keyDeletedOrders);
     _cloudDeletedOrderIds = await _storage.loadIdSet(_keyCloudDeletedOrders);
@@ -114,6 +130,12 @@ class CollectionProvider extends ChangeNotifier {
         await _storage.loadIdSet(_keyDeletedHandovers);
     _locallyDeletedVehicleCollectionIds =
         await _storage.loadIdSet(_keyDeletedVehicleCollections);
+    _locallyDeletedPurchaseBillIds =
+        await _storage.loadIdSet(_keyDeletedPurchaseBills);
+    _locallyDeletedSalesBillIds =
+        await _storage.loadIdSet(_keyDeletedSalesBills);
+    _locallyDeletedDispatchIds =
+        await _storage.loadIdSet(_keyDeletedDispatches);
     _routeOutletOrders = await _storage.loadRouteOutletOrders();
   }
 
@@ -217,6 +239,9 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _locallyDeletedRouteIds = {};
   List<SalesOrderModel> _salesOrders = [];
   List<CatalogProduct> _customProducts = [];
+  List<PurchaseBillModel> _purchaseBills = [];
+  List<SalesBillModel> _salesBills = [];
+  List<DeliveryDispatchModel> _deliveryDispatches = [];
   List<String> _businesses = ['Purva Enterprises', 'Manas Sales'];
   String _salesmanName = 'Akash';
   String _salesmanPhone = '+91 98765 43210';
@@ -315,6 +340,10 @@ class CollectionProvider extends ChangeNotifier {
   List<String> get employees => List.unmodifiable(_employees);
   List<SalesOrderModel> get salesOrders => _salesOrders;
   List<CatalogProduct> get customProducts => _customProducts;
+  List<PurchaseBillModel> get purchaseBills => List.unmodifiable(_purchaseBills);
+  List<SalesBillModel> get salesBills => List.unmodifiable(_salesBills);
+  List<DeliveryDispatchModel> get deliveryDispatches =>
+      List.unmodifiable(_deliveryDispatches);
   List<String> get businesses => _businesses;
   String get salesmanName => _salesmanName;
   String get salesmanPhone => _salesmanPhone;
@@ -450,6 +479,9 @@ class CollectionProvider extends ChangeNotifier {
       _salesmanPhone = await _storage.loadSalesmanPhone();
       _salesmanRole = await _storage.loadSalesmanRole();
       _salesOrders = await _storage.loadSalesOrders();
+      _purchaseBills = await _storage.loadPurchaseBills();
+      _salesBills = await _storage.loadSalesBills();
+      _deliveryDispatches = await _storage.loadDeliveryDispatches();
 
       // One-time cleanup of legacy dummy mock records only (never wipe real production data).
       final prefs = await SharedPreferences.getInstance();
@@ -613,6 +645,15 @@ class CollectionProvider extends ChangeNotifier {
 
   bool _vehicleCollectionsDiffer(
           VehicleCollectionModel a, VehicleCollectionModel b) =>
+      jsonEncode(a.toJson()) != jsonEncode(b.toJson());
+
+  bool _purchaseBillsDiffer(PurchaseBillModel a, PurchaseBillModel b) =>
+      jsonEncode(a.toJson()) != jsonEncode(b.toJson());
+
+  bool _salesBillsDiffer(SalesBillModel a, SalesBillModel b) =>
+      jsonEncode(a.toJson()) != jsonEncode(b.toJson());
+
+  bool _dispatchesDiffer(DeliveryDispatchModel a, DeliveryDispatchModel b) =>
       jsonEncode(a.toJson()) != jsonEncode(b.toJson());
 
   void _cascadeShopUpdates() {
@@ -1291,6 +1332,112 @@ class CollectionProvider extends ChangeNotifier {
           merged.sort((a, b) => b.date.compareTo(a.date));
           _vehicleCollections = merged;
           await _storage.saveVehicleCollections(_vehicleCollections);
+          hasDataChanged = true;
+        }
+      }
+
+      // 8b. Synchronize ERP Purchase Bills, Sales Bills & Delivery Dispatches
+      if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
+        final ids = _locallyDeletedPurchaseBillIds.toList();
+        if (await _supabase.deletePurchaseBillsBulk(ids)) {
+          _locallyDeletedPurchaseBillIds.clear();
+          await _storage.saveIdSet(_keyDeletedPurchaseBills, _locallyDeletedPurchaseBillIds);
+        }
+      }
+      if (_dirtyPurchaseBillIds.isNotEmpty) {
+        final dirty = _purchaseBills
+            .where((b) => _dirtyPurchaseBillIds.contains(b.id))
+            .toList();
+        if (dirty.isEmpty || await _supabase.savePurchaseBillsBulk(dirty)) {
+          _dirtyPurchaseBillIds.clear();
+          await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+        }
+      }
+      final pBillsRes = await _supabase.fetchPurchaseBillsWithStatus();
+      if (pBillsRes.success) {
+        final merged = _mergeCloudEntity<PurchaseBillModel>(
+          localItems: _purchaseBills,
+          cloudItems: pBillsRes.items,
+          dirtyIds: _dirtyPurchaseBillIds,
+          deletedIds: _locallyDeletedPurchaseBillIds,
+          idOf: (b) => b.id,
+          differs: _purchaseBillsDiffer,
+          pruneMissingSynced: true,
+        );
+        if (merged != null) {
+          merged.sort((a, b) => b.purchaseDate.compareTo(a.purchaseDate));
+          _purchaseBills = merged;
+          await _storage.savePurchaseBills(_purchaseBills);
+          hasDataChanged = true;
+        }
+      }
+
+      if (_locallyDeletedSalesBillIds.isNotEmpty) {
+        final ids = _locallyDeletedSalesBillIds.toList();
+        if (await _supabase.deleteSalesBillsBulk(ids)) {
+          _locallyDeletedSalesBillIds.clear();
+          await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
+        }
+      }
+      if (_dirtySalesBillIds.isNotEmpty) {
+        final dirty = _salesBills
+            .where((b) => _dirtySalesBillIds.contains(b.id))
+            .toList();
+        if (dirty.isEmpty || await _supabase.saveSalesBillsBulk(dirty)) {
+          _dirtySalesBillIds.clear();
+          await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+        }
+      }
+      final sBillsRes = await _supabase.fetchSalesBillsWithStatus();
+      if (sBillsRes.success) {
+        final merged = _mergeCloudEntity<SalesBillModel>(
+          localItems: _salesBills,
+          cloudItems: sBillsRes.items,
+          dirtyIds: _dirtySalesBillIds,
+          deletedIds: _locallyDeletedSalesBillIds,
+          idOf: (b) => b.id,
+          differs: _salesBillsDiffer,
+          pruneMissingSynced: true,
+        );
+        if (merged != null) {
+          merged.sort((a, b) => b.billDate.compareTo(a.billDate));
+          _salesBills = merged;
+          await _storage.saveSalesBills(_salesBills);
+          hasDataChanged = true;
+        }
+      }
+
+      if (_locallyDeletedDispatchIds.isNotEmpty) {
+        final ids = _locallyDeletedDispatchIds.toList();
+        if (await _supabase.deleteDeliveryDispatchesBulk(ids)) {
+          _locallyDeletedDispatchIds.clear();
+          await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+        }
+      }
+      if (_dirtyDispatchIds.isNotEmpty) {
+        final dirty = _deliveryDispatches
+            .where((d) => _dirtyDispatchIds.contains(d.pendingBillId))
+            .toList();
+        if (dirty.isEmpty || await _supabase.saveDeliveryDispatchesBulk(dirty)) {
+          _dirtyDispatchIds.clear();
+          await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+        }
+      }
+      final dispRes = await _supabase.fetchDeliveryDispatchesWithStatus();
+      if (dispRes.success) {
+        final merged = _mergeCloudEntity<DeliveryDispatchModel>(
+          localItems: _deliveryDispatches,
+          cloudItems: dispRes.items,
+          dirtyIds: _dirtyDispatchIds,
+          deletedIds: _locallyDeletedDispatchIds,
+          idOf: (d) => d.pendingBillId,
+          differs: _dispatchesDiffer,
+          pruneMissingSynced: true,
+        );
+        if (merged != null) {
+          merged.sort((a, b) => b.assignedAt.compareTo(a.assignedAt));
+          _deliveryDispatches = merged;
+          await _storage.saveDeliveryDispatches(_deliveryDispatches);
           hasDataChanged = true;
         }
       }
@@ -3604,5 +3751,666 @@ _Daily Collection Pro Cash Verification_
     _initFuture = null;
     await _storage.clearAll();
     await initialize();
+  }
+
+  // ===========================================================================
+  // LAPTOP OFFICE ERP: Purchase, Stock Allocation, Billing & Delivery Dispatch
+  // ===========================================================================
+
+  Future<void> _upsertUpdatedProductOverride(CatalogProduct? updated) async {
+    if (updated == null) return;
+    final idx = _customProducts.indexWhere((p) => p.id == updated.id);
+    if (idx != -1) {
+      _customProducts[idx] = updated;
+    } else {
+      _customProducts.add(updated);
+    }
+    _locallyDeletedProductIds.remove(updated.id);
+    _dirtyProductIds.add(updated.id);
+  }
+
+  Future<void> _flushDirtyCustomProducts(Set<String> touchedIds) async {
+    if (touchedIds.isEmpty) return;
+    await _storage.saveCustomProducts(_customProducts);
+    await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
+    await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    final batch =
+        _customProducts.where((p) => touchedIds.contains(p.id)).toList();
+    if (batch.isNotEmpty && await _supabase.saveCustomProductsBulk(batch)) {
+      _dirtyProductIds.removeAll(touchedIds);
+      await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    }
+  }
+
+  /// Saves a Purchase Bill and posts net stock + rate updates into inventory.
+  Future<PurchaseBillModel> savePurchaseBill(
+    PurchaseBillModel bill, {
+    Map<String, double>? saleRateOverridesByItemKey,
+    Map<String, double>? mrpOverridesByItemKey,
+  }) async {
+    final oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
+    final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
+
+    // Calculate net unit deltas cleanly so editing a purchase bill never double-adds stock
+    final Map<String, ({String productId, String? variantLabel, double deltaUnits, double? pRate, double? sRate, double? mrp, double? gst})> adjustments = {};
+    if (oldBill != null && oldBill.stockPosted) {
+      for (final oldIt in oldBill.items) {
+        final key = oldIt.itemKey;
+        adjustments[key] = (
+          productId: oldIt.productId,
+          variantLabel: oldIt.variantLabel,
+          deltaUnits: -oldIt.totalUnits.toDouble(),
+          pRate: null,
+          sRate: null,
+          mrp: null,
+          gst: null,
+        );
+      }
+    }
+    for (final it in bill.items) {
+      final key = it.itemKey;
+      final prevDelta = adjustments[key]?.deltaUnits ?? 0.0;
+      adjustments[key] = (
+        productId: it.productId,
+        variantLabel: it.variantLabel,
+        deltaUnits: prevDelta + it.totalUnits.toDouble(),
+        pRate: it.rate > 0 ? it.rate : null,
+        sRate: saleRateOverridesByItemKey?[key],
+        mrp: mrpOverridesByItemKey?[key] ?? (it.mrp > 0 ? it.mrp : null),
+        gst: it.gstPercent,
+      );
+    }
+
+    final touchedProductIds = <String>{};
+    for (final adj in adjustments.values) {
+      final updated = OrderCatalogService.applyStockAndRates(
+        productId: adj.productId,
+        variantLabel: adj.variantLabel,
+        stockDeltaUnits: adj.deltaUnits,
+        purchaseRate: adj.pRate,
+        saleRate: adj.sRate,
+        mrp: adj.mrp,
+        gstPercent: adj.gst,
+      );
+      if (updated != null) {
+        await _upsertUpdatedProductOverride(updated);
+        touchedProductIds.add(updated.id);
+      }
+    }
+
+    final savedBill = bill.copyWith(stockPosted: true);
+    _locallyDeletedPurchaseBillIds.remove(savedBill.id);
+    if (oldIdx != -1) {
+      _purchaseBills[oldIdx] = savedBill;
+    } else {
+      _purchaseBills.insert(0, savedBill);
+    }
+    _purchaseBills.sort((a, b) => b.purchaseDate.compareTo(a.purchaseDate));
+    _dirtyPurchaseBillIds.add(savedBill.id);
+
+    await _storage.savePurchaseBills(_purchaseBills);
+    await _storage.saveIdSet(_keyDeletedPurchaseBills, _locallyDeletedPurchaseBillIds);
+    await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+    notifyListeners();
+
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.savePurchaseBillsBulk([savedBill])) {
+      await _clearDirty(
+        _dirtyPurchaseBillIds,
+        _keyDirtyPurchaseBills,
+        [savedBill.id],
+      );
+    }
+    return savedBill;
+  }
+
+  Future<void> deletePurchaseBill(String billId, {bool reverseStock = true}) async {
+    final idx = _purchaseBills.indexWhere((b) => b.id == billId);
+    if (idx == -1) return;
+    final existing = _purchaseBills[idx];
+    final touchedProductIds = <String>{};
+    if (reverseStock && existing.stockPosted) {
+      for (final it in existing.items) {
+        final updated = OrderCatalogService.applyStockAndRates(
+          productId: it.productId,
+          variantLabel: it.variantLabel,
+          stockDeltaUnits: -it.totalUnits.toDouble(),
+        );
+        if (updated != null) {
+          await _upsertUpdatedProductOverride(updated);
+          touchedProductIds.add(updated.id);
+        }
+      }
+    }
+
+    _purchaseBills.removeAt(idx);
+    _dirtyPurchaseBillIds.remove(billId);
+    _locallyDeletedPurchaseBillIds.add(billId);
+    await _storage.savePurchaseBills(_purchaseBills);
+    await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+    await _storage.saveIdSet(_keyDeletedPurchaseBills, _locallyDeletedPurchaseBillIds);
+    notifyListeners();
+
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.deletePurchaseBillsBulk([billId])) {
+      _locallyDeletedPurchaseBillIds.remove(billId);
+      await _storage.saveIdSet(_keyDeletedPurchaseBills, _locallyDeletedPurchaseBillIds);
+    }
+  }
+
+  Future<void> adjustProductVariantStock({
+    required String productId,
+    String? variantLabel,
+    required double newStockUnits,
+    double? purchaseRate,
+    double? saleRate,
+    double? mrp,
+    double? gstPercent,
+  }) async {
+    final updated = OrderCatalogService.applyStockAndRates(
+      productId: productId,
+      variantLabel: variantLabel,
+      absoluteStockUnits: newStockUnits,
+      purchaseRate: purchaseRate,
+      saleRate: saleRate,
+      mrp: mrp,
+      gstPercent: gstPercent,
+    );
+    if (updated == null) return;
+    await _upsertUpdatedProductOverride(updated);
+    notifyListeners();
+    await _flushDirtyCustomProducts({updated.id});
+  }
+
+  /// Removes all line items from an order whose current live stock is zero.
+  Future<int> removeZeroStockItemsFromOrder(String orderId) async {
+    final idx = _salesOrders.indexWhere((o) => o.id == orderId);
+    if (idx == -1) return 0;
+    final order = _salesOrders[idx];
+    final kept = <OrderItem>[];
+    int removedCount = 0;
+    for (final it in order.items) {
+      final liveStock = OrderCatalogService.getLiveStock(
+        it.productId,
+        variantLabel: it.variantLabel,
+      );
+      if (liveStock <= 0.0001) {
+        removedCount++;
+      } else {
+        kept.add(it);
+      }
+    }
+    if (removedCount == 0) return 0;
+
+    final newTotalAmt = kept.fold<double>(0.0, (s, i) => s + i.subtotal);
+    final newTotalQty = kept.fold<int>(0, (s, i) => s + i.totalUnits);
+    final updated = order.copyWith(
+      items: kept,
+      totalAmount: newTotalAmt,
+      totalQuantity: newTotalQty,
+      status: kept.isEmpty ? 'Cancelled' : order.status,
+      updatedAt: DateTime.now(),
+    );
+    await addSalesOrder(updated);
+    return removedCount;
+  }
+
+  Future<int> removeZeroStockItemsFromOrders(List<String> orderIds) async {
+    int totalRemoved = 0;
+    for (final id in orderIds) {
+      totalRemoved += await removeZeroStockItemsFromOrder(id);
+    }
+    return totalRemoved;
+  }
+
+  String generateNextSalesInvoiceNumber(String firm, {int offset = 0}) {
+    final prefix = firm == 'Purva Enterprises' ? 'PE' : 'MS';
+    final existing = <String>{
+      ..._salesBills.map((b) => b.billNumber.trim().toUpperCase()),
+      ..._pendingBills.map((b) => b.billNumber.trim().toUpperCase()),
+    };
+    int seq = _salesBills.where((b) => b.firm == firm).length + 1 + offset;
+    String candidate = '$prefix-${DateFormat('yyMM').format(DateTime.now())}-${seq.toString().padLeft(3, '0')}';
+    while (existing.contains(candidate.toUpperCase())) {
+      seq++;
+      candidate = '$prefix-${DateFormat('yyMM').format(DateTime.now())}-${seq.toString().padLeft(3, '0')}';
+    }
+    return candidate;
+  }
+
+  /// Creates a Sales Bill, deducts live inventory, and generates a linked PendingBill
+  /// for Delivery Dispatch and Collection tracking.
+  Future<SalesBillModel> createSalesBill(
+    SalesBillModel draftBill, {
+    bool deductStock = true,
+  }) async {
+    final resolvedPendingId = draftBill.pendingBillId.trim().isNotEmpty
+        ? draftBill.pendingBillId.trim()
+        : 'pb_sb_${_uuid.v4()}';
+    final finalBill = draftBill.copyWith(pendingBillId: resolvedPendingId);
+
+    final touchedProductIds = <String>{};
+    if (deductStock) {
+      for (final it in finalBill.items) {
+        if (it.totalUnits <= 0) continue;
+        final updated = OrderCatalogService.applyStockAndRates(
+          productId: it.productId,
+          variantLabel: it.variantLabel,
+          stockDeltaUnits: -it.totalUnits.toDouble(),
+        );
+        if (updated != null) {
+          await _upsertUpdatedProductOverride(updated);
+          touchedProductIds.add(updated.id);
+        }
+      }
+    }
+
+    _locallyDeletedSalesBillIds.remove(finalBill.id);
+    _salesBills.removeWhere((b) => b.id == finalBill.id);
+    _salesBills.insert(0, finalBill);
+    _salesBills.sort((a, b) => b.billDate.compareTo(a.billDate));
+    _dirtySalesBillIds.add(finalBill.id);
+
+    await _storage.saveSalesBills(_salesBills);
+    await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
+    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+
+    final pendingBill = PendingBillModel(
+      id: resolvedPendingId,
+      businessName: finalBill.firm,
+      routeId: finalBill.routeId,
+      routeName: finalBill.routeName,
+      shopId: finalBill.shopId,
+      shopName: finalBill.shopName,
+      invoiceDate: finalBill.billDate,
+      deliveryDate: finalBill.billDate,
+      billNumber: finalBill.billNumber,
+      totalAmount: finalBill.grandTotal,
+      collectedAmount: 0.0,
+      status: 'pending',
+      createdAt: finalBill.createdAt,
+    );
+    await addPendingBill(pendingBill);
+
+    notifyListeners();
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.saveSalesBillsBulk([finalBill])) {
+      await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [finalBill.id]);
+    }
+    return finalBill;
+  }
+
+  /// Builds default priced ErpBillLineItems from an order using live catalog Sale Rates & GST%.
+  List<ErpBillLineItem> buildBillItemsFromOrder(
+    SalesOrderModel order, {
+    Map<String, int>? allocatedUnitsByItemKey,
+    bool removeZeros = false,
+  }) {
+    final list = <ErpBillLineItem>[];
+    for (final it in order.items) {
+      final liveStock = OrderCatalogService.getLiveStock(
+        it.productId,
+        variantLabel: it.variantLabel,
+      );
+      if (removeZeros && liveStock <= 0.0001) continue;
+
+      final targetTotalUnits = allocatedUnitsByItemKey != null &&
+              allocatedUnitsByItemKey.containsKey(it.cartKey)
+          ? allocatedUnitsByItemKey[it.cartKey]!
+          : it.totalUnits;
+      if (targetTotalUnits <= 0) continue;
+
+      final pricing = OrderCatalogService.getLivePricing(
+        it.productId,
+        variantLabel: it.variantLabel,
+      );
+      final upc = it.unitsPerCase > 0
+          ? it.unitsPerCase
+          : pricing.unitsPerCase;
+      final norm = OrderItem.normalizeCaseAndUnits(
+        cases: targetTotalUnits ~/ upc,
+        units: targetTotalUnits % upc,
+        unitsPerCase: upc,
+      );
+      final effectiveRate = it.rate > 0 ? it.rate : pricing.rate;
+      list.add(ErpBillLineItem(
+        productId: it.productId,
+        productName: it.productName,
+        variantLabel: it.variantLabel,
+        company: it.company,
+        category: it.category,
+        subcategory: it.subcategory,
+        packing: it.packing,
+        unit: it.unit,
+        unitsPerCase: upc,
+        cases: norm.cases,
+        units: norm.units,
+        mrp: pricing.mrp,
+        rate: effectiveRate,
+        gstPercent: pricing.gstPercent,
+      ));
+    }
+    return list;
+  }
+
+  /// Converts a single booked Sales Order into a GST Sales Bill, deducts stock,
+  /// creates the linked Pending Bill, and marks the source Order as 'Billed'.
+  Future<SalesBillModel> convertOrderToBill({
+    required SalesOrderModel order,
+    required List<ErpBillLineItem> items,
+    String? invoiceNumber,
+    DateTime? billDate,
+    double roundOff = 0.0,
+    String? notes,
+    String createdBy = 'Office Staff',
+  }) async {
+    final now = DateTime.now();
+    final bDate = billDate ?? now;
+    final cleanItems = items.where((i) => i.totalUnits > 0).toList();
+    final subtotal = cleanItems.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+    final totalGst = cleanItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
+    final grandTotal = subtotal + totalGst + roundOff;
+    final shop = getShopById(order.shopId);
+
+    final draft = SalesBillModel(
+      id: 'sb_${_uuid.v4()}',
+      billNumber: (invoiceNumber != null && invoiceNumber.trim().isNotEmpty)
+          ? invoiceNumber.trim()
+          : generateNextSalesInvoiceNumber(order.firm),
+      firm: order.firm,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      routeId: order.routeId,
+      routeName: order.routeName,
+      shopId: order.shopId,
+      shopName: order.shopName,
+      shopMobile: order.shopMobile.isNotEmpty ? order.shopMobile : (shop?.mobileNumber ?? ''),
+      shopAddress: shop?.address ?? '',
+      salesmanName: order.salesmanName,
+      billDate: bDate,
+      items: cleanItems,
+      subtotal: subtotal,
+      totalGst: totalGst,
+      roundOff: roundOff,
+      grandTotal: grandTotal,
+      pendingBillId: 'pb_sb_${_uuid.v4()}',
+      status: 'Billed',
+      notes: notes ?? order.notes,
+      createdBy: createdBy,
+      createdAt: now,
+    );
+
+    final savedBill = await createSalesBill(draft, deductStock: true);
+    await addSalesOrder(order.copyWith(status: 'Billed', updatedAt: now));
+    return savedBill;
+  }
+
+  /// Batch converts multiple booked orders into GST Sales Bills using optional
+  /// per-order/per-item stock allocation overrides.
+  Future<List<SalesBillModel>> convertOrdersBatchToBills({
+    required List<SalesOrderModel> orders,
+    Map<String, Map<String, int>> allocatedUnitsByOrderAndItemKey = const {},
+    bool removeZeros = true,
+    DateTime? billDate,
+    String createdBy = 'Office Staff',
+  }) async {
+    final created = <SalesBillModel>[];
+    for (int i = 0; i < orders.length; i++) {
+      final order = orders[i];
+      if (order.status == 'Billed' || order.status == 'Cancelled') continue;
+      final itemAlloc = allocatedUnitsByOrderAndItemKey[order.id];
+      final billItems = buildBillItemsFromOrder(
+        order,
+        allocatedUnitsByItemKey: itemAlloc,
+        removeZeros: removeZeros,
+      );
+      if (billItems.isEmpty) continue;
+      final billNo = generateNextSalesInvoiceNumber(order.firm);
+      final sb = await convertOrderToBill(
+        order: order,
+        items: billItems,
+        invoiceNumber: billNo,
+        billDate: billDate,
+        createdBy: createdBy,
+      );
+      created.add(sb);
+    }
+    return created;
+  }
+
+  /// Assigns ONLY ticked/selected bills to a Delivery Driver.
+  Future<void> dispatchBillsToDriver({
+    required List<PendingBillModel> bills,
+    required UserModel driver,
+    DateTime? dispatchDate,
+    String vehicleNo = '',
+    String assignedBy = 'Office Staff',
+    String? note,
+  }) async {
+    if (bills.isEmpty) return;
+    final now = DateTime.now();
+    final dDate = dispatchDate ?? now;
+    final salesBillByPendingId = {
+      for (final sb in _salesBills) sb.pendingBillId: sb.id,
+    };
+
+    final batch = <DeliveryDispatchModel>[];
+    for (final bill in bills) {
+      final dispatch = DeliveryDispatchModel(
+        pendingBillId: bill.id,
+        salesBillId: salesBillByPendingId[bill.id],
+        billNumber: bill.billNumber,
+        businessName: bill.businessName,
+        shopId: bill.shopId,
+        shopName: bill.shopName,
+        routeId: bill.routeId,
+        routeName: bill.routeName,
+        billDate: bill.invoiceDate,
+        dispatchDate: dDate,
+        driverId: driver.id,
+        driverName: driver.plainName,
+        vehicleNo: vehicleNo.trim(),
+        status: 'assigned',
+        assignedBy: assignedBy,
+        assignedAt: now,
+        note: note?.trim(),
+      );
+      _locallyDeletedDispatchIds.remove(dispatch.pendingBillId);
+      _deliveryDispatches.removeWhere((d) => d.pendingBillId == dispatch.pendingBillId);
+      _deliveryDispatches.insert(0, dispatch);
+      _dirtyDispatchIds.add(dispatch.pendingBillId);
+      batch.add(dispatch);
+    }
+
+    await _storage.saveDeliveryDispatches(_deliveryDispatches);
+    await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    notifyListeners();
+
+    if (await _supabase.saveDeliveryDispatchesBulk(batch)) {
+      await _clearDirty(
+        _dirtyDispatchIds,
+        _keyDirtyDispatches,
+        batch.map((d) => d.pendingBillId),
+      );
+    }
+  }
+
+  Future<void> unassignDispatch(String pendingBillId) async {
+    _deliveryDispatches.removeWhere((d) => d.pendingBillId == pendingBillId);
+    _dirtyDispatchIds.remove(pendingBillId);
+    _locallyDeletedDispatchIds.add(pendingBillId);
+    await _storage.saveDeliveryDispatches(_deliveryDispatches);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+    notifyListeners();
+
+    if (await _supabase.deleteDeliveryDispatchesBulk([pendingBillId])) {
+      _locallyDeletedDispatchIds.remove(pendingBillId);
+      await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+    }
+  }
+
+  DeliveryDispatchModel? getDispatchForBill(String pendingBillId) {
+    for (final d in _deliveryDispatches) {
+      if (d.pendingBillId == pendingBillId) return d;
+    }
+    return null;
+  }
+
+  /// Driver ONLY sees PendingBills explicitly ticked and dispatched to them.
+  List<PendingBillModel> getDispatchedBillsForDriver(
+    UserModel driver, {
+    bool includeCompleted = false,
+  }) {
+    final matchingDispatches = {
+      for (final d in _deliveryDispatches)
+        if (d.driverId == driver.id && (includeCompleted || d.isActiveForDriver))
+          d.pendingBillId: d,
+    };
+    if (matchingDispatches.isEmpty) return const [];
+
+    final bills = <PendingBillModel>[];
+    for (final bill in _pendingBills) {
+      if (bill.isPaid && !includeCompleted) continue;
+      if (matchingDispatches.containsKey(bill.id)) {
+        bills.add(bill);
+      }
+    }
+    return bills;
+  }
+
+  /// Driver map and Outlets list show ONLY exact outlets matching their dispatched bills.
+  List<ShopModel> getDispatchedShopsForDriver(
+    UserModel driver, {
+    bool includeCompleted = false,
+  }) {
+    final bills = getDispatchedBillsForDriver(
+      driver,
+      includeCompleted: includeCompleted,
+    );
+    if (bills.isEmpty) return const [];
+    final allShopMap = {for (final s in _shops) s.id: s};
+    final result = <ShopModel>[];
+    final seenShopIds = <String>{};
+
+    for (final b in bills) {
+      if (!seenShopIds.add(b.shopId)) continue;
+      final found = allShopMap[b.shopId];
+      if (found != null) {
+        result.add(found);
+      } else {
+        result.add(ShopModel(
+          id: b.shopId,
+          name: b.shopName,
+          routeId: b.routeId,
+          routeName: b.routeName,
+          mobileNumber: '',
+          address: b.routeName,
+        ));
+      }
+    }
+    return result;
+  }
+
+  Future<void> _updateDispatchStatus(
+    String pendingBillId,
+    String nextStatus, {
+    String? note,
+  }) async {
+    final idx =
+        _deliveryDispatches.indexWhere((d) => d.pendingBillId == pendingBillId);
+    if (idx == -1) return;
+    final updated = _deliveryDispatches[idx].copyWith(
+      status: nextStatus,
+      completedAt: DateTime.now(),
+      note: note ?? _deliveryDispatches[idx].note,
+    );
+    _deliveryDispatches[idx] = updated;
+    _dirtyDispatchIds.add(updated.pendingBillId);
+    await _storage.saveDeliveryDispatches(_deliveryDispatches);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    notifyListeners();
+
+    if (await _supabase.saveDeliveryDispatchesBulk([updated])) {
+      await _clearDirty(
+        _dirtyDispatchIds,
+        _keyDirtyDispatches,
+        [updated.pendingBillId],
+      );
+    }
+  }
+
+  /// Driver selects PAID at outlet: runs full payment collection flow & marks dispatch done.
+  Future<void> markDeliveryPaid({
+    required PendingBillModel bill,
+    required double collectedAmount,
+    required PaymentMode paymentMode,
+    required DateTime collectionDate,
+    String? chequeNumber,
+    String? bankName,
+    String? referenceNumber,
+  }) async {
+    await recordCollectionForPendingBill(
+      pendingBill: bill,
+      collectedAmount: collectedAmount,
+      paymentMode: paymentMode,
+      collectionDate: collectionDate,
+      chequeNumber: chequeNumber,
+      bankName: bankName,
+      referenceNumber: referenceNumber,
+    );
+    await _updateDispatchStatus(bill.id, 'delivered_paid');
+  }
+
+  /// Driver selects PENDING at outlet: leaves bill in Pending Bills for Collection staff
+  /// and completes this delivery stop from the Driver's active delivery queue.
+  Future<void> markDeliveryPending({
+    required PendingBillModel bill,
+    required UserModel driver,
+    String? note,
+  }) async {
+    await _updateDispatchStatus(
+      bill.id,
+      'delivered_pending',
+      note: (note != null && note.trim().isNotEmpty) ? note.trim() : null,
+    );
+    try {
+      final shop = getShopById(bill.shopId);
+      final tl = LocationTimelineEntry(
+        id: 'tl_${driver.id}_${DateTime.now().millisecondsSinceEpoch}',
+        userId: driver.id,
+        staffName: driver.plainName,
+        staffRole: driver.role.name,
+        timestamp: DateTime.now(),
+        latitude: shop?.latitude ?? (driver.latitude ?? 18.8550),
+        longitude: shop?.longitude ?? (driver.longitude ?? 73.8880),
+        landmark: '${bill.shopName} (${bill.routeName})',
+        eventType: 'deliveryPending',
+        details:
+            'Delivered Bill #${bill.billNumber} (Marked Pending for Collection • ₹${bill.balanceDue.toStringAsFixed(0)})',
+        amount: bill.balanceDue,
+        shopName: bill.shopName,
+        routeName: bill.routeName,
+        billNumber: bill.billNumber,
+      );
+      final inserted = await _storage.addLocationTimelineEntry(
+        tl,
+        minDuplicateSeconds: 3,
+        minMovedDegrees: 0.0,
+      );
+      if (inserted) {
+        final pendingTl =
+            await _storage.loadIdSet(StorageService.keyPendingTimelineIds);
+        pendingTl.add(tl.id);
+        await _storage.saveIdSet(StorageService.keyPendingTimelineIds, pendingTl);
+        if (await _supabase.saveLocationTimelineEntry(tl)) {
+          pendingTl.remove(tl.id);
+          await _storage.saveIdSet(StorageService.keyPendingTimelineIds, pendingTl);
+        }
+      }
+    } catch (e) {
+      debugPrint('Delivery pending timeline notice: $e');
+    }
   }
 }

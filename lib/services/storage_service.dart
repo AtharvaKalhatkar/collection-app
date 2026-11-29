@@ -6,6 +6,7 @@ import '../models/shop_model.dart';
 import '../models/collection_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/order_model.dart';
+import '../models/erp_billing_models.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../models/location_timeline_entry.dart';
@@ -17,6 +18,9 @@ class StorageService {
   static const String _keyPendingBills = 'app_pending_bills_v1';
   static const String _keySalesOrders = 'app_sales_orders_v1';
   static const String _keyCustomProducts = 'app_custom_products_v1';
+  static const String _keyPurchaseBills = 'app_purchase_bills_v1';
+  static const String _keySalesBills = 'app_sales_bills_v1';
+  static const String _keyDeliveryDispatches = 'app_delivery_dispatches_v1';
   static const String _keyBusinesses = 'app_businesses_v1';
   static const String _keySalesman = 'app_salesman_name_v1';
   static const String _keySalesmanPhone = 'app_salesman_phone_v1';
@@ -264,6 +268,56 @@ class StorageService {
       debugPrint('LocalStorage sales orders save notice: $e');
     }
   }
+
+  Future<List<T>> _loadJsonEntityList<T>(
+    String key,
+    T Function(Map<String, dynamic>) fromJson,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawList = prefs.getStringList(key) ?? const [];
+      return rawList
+          .map((s) => fromJson(jsonDecode(s) as Map<String, dynamic>))
+          .toList();
+    } catch (e) {
+      debugPrint('LocalStorage $key load notice: $e');
+      return <T>[];
+    }
+  }
+
+  Future<void> _saveJsonEntityList<T>(
+    String key,
+    List<T> items,
+    Map<String, dynamic> Function(T) toJson,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        key,
+        items.map((item) => jsonEncode(toJson(item))).toList(),
+      );
+    } catch (e) {
+      debugPrint('LocalStorage $key save notice: $e');
+    }
+  }
+
+  Future<List<PurchaseBillModel>> loadPurchaseBills() =>
+      _loadJsonEntityList(_keyPurchaseBills, PurchaseBillModel.fromJson);
+
+  Future<void> savePurchaseBills(List<PurchaseBillModel> bills) =>
+      _saveJsonEntityList(_keyPurchaseBills, bills, (b) => b.toJson());
+
+  Future<List<SalesBillModel>> loadSalesBills() =>
+      _loadJsonEntityList(_keySalesBills, SalesBillModel.fromJson);
+
+  Future<void> saveSalesBills(List<SalesBillModel> bills) =>
+      _saveJsonEntityList(_keySalesBills, bills, (b) => b.toJson());
+
+  Future<List<DeliveryDispatchModel>> loadDeliveryDispatches() =>
+      _loadJsonEntityList(_keyDeliveryDispatches, DeliveryDispatchModel.fromJson);
+
+  Future<void> saveDeliveryDispatches(List<DeliveryDispatchModel> list) =>
+      _saveJsonEntityList(_keyDeliveryDispatches, list, (d) => d.toJson());
 
   // --- Custom Products Master ---
   Future<List<CatalogProduct>> loadCustomProducts() async {

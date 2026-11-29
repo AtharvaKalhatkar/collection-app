@@ -865,9 +865,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
                                 Navigator.pop(bottomSheetCtx);
 
-                                // Record payment in provider with bank name, cheque number, reference
-                                await provider.recordCollectionForPendingBill(
-                                  pendingBill: bill,
+                                // Record payment + mark dispatch Paid atomically
+                                await provider.markDeliveryPaid(
+                                  bill: bill,
                                   collectedAmount: amount,
                                   paymentMode: selectedMode,
                                   collectionDate: DateTime.now(),
@@ -911,6 +911,71 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     );
   }
 
+  Future<void> _confirmMarkPending(BuildContext context, PendingBillModel bill) async {
+    final auth = context.read<AuthProvider>();
+    final provider = context.read<CollectionProvider>();
+    final user = auth.currentUser;
+    if (user == null) return;
+
+    final noteCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Mark Delivery Pending (Credit)?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Bill #${bill.billNumber} (${bill.shopName}) for ${CurrencyFormatter.format(bill.balanceDue)} will stay in Pending Bills for Collection staff.',
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Delivery Note (Optional)',
+                hintText: 'e.g. Delivered, will pay next visit',
+                isDense: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFD97706),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Mark Pending for Collection'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      await provider.markDeliveryPending(
+        bill: bill,
+        driver: user,
+        note: noteCtrl.text.trim(),
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Bill #${bill.billNumber} marked Delivered • Sent to Collection!'),
+            backgroundColor: const Color(0xFFD97706),
+          ),
+        );
+      }
+    }
+    noteCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
@@ -921,37 +986,36 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       return const Scaffold(body: Center(child: Text('Session expired. Please log in.')));
     }
 
-    final bool hasAssignedRoute = user.assignedRouteIds.isNotEmpty;
-    final assignedRoutes = provider.allRoutes
-        .where((r) => user.assignedRouteIds.contains(r.id))
+    // Strictly scoped ONLY to ticked/dispatched bills & exact outlets assigned to this driver
+    final allDispatchedBills = provider.getDispatchedBillsForDriver(user);
+    final completedTodayBills = provider
+        .getDispatchedBillsForDriver(user, includeCompleted: true)
+        .where((b) => provider.getDispatchForBill(b.id)?.isCompleted == true)
         .toList();
-    final routeNamesStr = assignedRoutes.isNotEmpty
-        ? assignedRoutes.map((r) => r.name).join(', ')
-        : 'No route assigned';
+    final hasAnyDispatch = allDispatchedBills.isNotEmpty || completedTodayBills.isNotEmpty;
 
-    // Pending bills for this driver's assigned routes (empty when unassigned)
-    final deliveryBills = !hasAssignedRoute
-        ? <PendingBillModel>[]
-        : provider.pendingBills
-            .where((b) => !b.isPaid)
-            .where((b) {
-              if (_searchQuery.trim().isEmpty) return true;
-              final q = _searchQuery.toLowerCase().trim();
-              return MarathiSearchHelper.matches(b.shopName, q) ||
-                  b.billNumber.toLowerCase().contains(q);
-            })
-            .toList();
+    final dispatchedRoutesSet = allDispatchedBills
+        .map((b) => b.routeName)
+        .where((r) => r.trim().isNotEmpty)
+        .toSet();
+    final routeNamesStr = dispatchedRoutesSet.isNotEmpty
+        ? dispatchedRoutesSet.join(', ')
+        : (user.assignedRouteIds.isEmpty ? 'No bills dispatched' : 'Awaiting bill dispatch');
 
-    // Outlets for this driver's assigned routes (empty when unassigned)
-    final routeShops = !hasAssignedRoute
-        ? <ShopModel>[]
-        : provider.shops.where((s) {
-            if (_searchQuery.trim().isEmpty) return true;
-            final q = _searchQuery.toLowerCase().trim();
-            return MarathiSearchHelper.matches(s.name, q) ||
-                s.address.toLowerCase().contains(q) ||
-                s.mobileNumber.contains(q);
-          }).toList();
+    final deliveryBills = allDispatchedBills.where((b) {
+      if (_searchQuery.trim().isEmpty) return true;
+      final q = _searchQuery.toLowerCase().trim();
+      return MarathiSearchHelper.matches(b.shopName, q) ||
+          b.billNumber.toLowerCase().contains(q);
+    }).toList();
+
+    final routeShops = provider.getDispatchedShopsForDriver(user).where((s) {
+      if (_searchQuery.trim().isEmpty) return true;
+      final q = _searchQuery.toLowerCase().trim();
+      return MarathiSearchHelper.matches(s.name, q) ||
+          s.address.toLowerCase().contains(q) ||
+          s.mobileNumber.contains(q);
+    }).toList();
 
     // Driver's collections today
     final todayCollections = provider.getFilteredCollections();
@@ -1051,7 +1115,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ],
       ),
-      body: user.assignedRouteIds.isEmpty
+      body: !hasAnyDispatch
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24.0),
@@ -1067,14 +1131,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       child: Icon(Icons.route, size: 54, color: Colors.amber.shade800),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
-                      'No Delivery Route Assigned Today',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    Text(
+                      user.assignedRouteIds.isEmpty
+                          ? 'No Delivery Route Assigned Today'
+                          : 'No Delivery Bills Dispatched Yet',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Super Admin has not assigned a route to this login yet.\nPlease contact Super Admin to assign your delivery route.',
+                      'Office Staff must select your bills in Delivery Dispatch.\nOnly ticked bills and their outlets will appear here.',
                       style: TextStyle(fontSize: 13, color: Colors.blueGrey.shade600),
                       textAlign: TextAlign.center,
                     ),
@@ -1167,7 +1233,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           destinations: [
           NavigationDestination(
             icon: Badge(
-              isLabelVisible: hasAssignedRoute && deliveryBills.isNotEmpty,
+              isLabelVisible: hasAnyDispatch && deliveryBills.isNotEmpty,
               label: Text('${deliveryBills.length}'),
               child: const Icon(Icons.local_shipping_outlined),
             ),
@@ -1176,7 +1242,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
           NavigationDestination(
             icon: Badge(
-              isLabelVisible: hasAssignedRoute && routeShops.isNotEmpty,
+              isLabelVisible: hasAnyDispatch && routeShops.isNotEmpty,
               label: Text('${routeShops.length}'),
               child: const Icon(Icons.storefront_outlined),
             ),
@@ -1185,7 +1251,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
           NavigationDestination(
             icon: Badge(
-              isLabelVisible: hasAssignedRoute && routeShops.isNotEmpty,
+              isLabelVisible: hasAnyDispatch && routeShops.isNotEmpty,
               label: Text('${routeShops.length}'),
               child: const Icon(Icons.map_outlined),
             ),
@@ -1236,10 +1302,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                '${bills.length} Pending Bills to Deliver',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E3A8A)),
+              Expanded(
+                child: Text(
+                  '${bills.length} Pending Bills to Deliver',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E3A8A)),
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 'Total: ${CurrencyFormatter.format(totalPendingAmount)}',
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF1E3A8A)),
@@ -1316,12 +1387,26 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 padding: const EdgeInsets.symmetric(vertical: 10),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
-                              icon: const Icon(Icons.payments_outlined, size: 18),
-                              label: const Text('Collect Payment', style: TextStyle(fontWeight: FontWeight.bold)),
+                              icon: const Icon(Icons.payments_outlined, size: 17),
+                              label: const Text('Paid', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold)),
                               onPressed: () => _showCollectPaymentDialog(context, bill),
                             ),
                           ),
                           const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFD97706),
+                                side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              icon: const Icon(Icons.schedule_send_outlined, size: 17),
+                              label: const Text('Pending', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold)),
+                              onPressed: () => _confirmMarkPending(context, bill),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
                           IconButton.outlined(
                             tooltip: 'Show QR',
                             icon: const Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
@@ -1988,13 +2073,44 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
                                 icon: const Icon(Icons.payments, size: 16),
-                                label: const Text('Bills', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                label: const Text('Paid', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                 onPressed: () {
-                                  setState(() {
-                                    _searchCtrl.text = _selectedMapShop!.name;
-                                    _searchQuery = _selectedMapShop!.name;
-                                    _currentTab = 0; // Switch to delivery bills
-                                  });
+                                  final shopBills = deliveryBills
+                                      .where((b) => b.shopId == _selectedMapShop!.id)
+                                      .toList();
+                                  if (shopBills.length == 1) {
+                                    _showCollectPaymentDialog(context, shopBills.first);
+                                  } else {
+                                    setState(() {
+                                      _searchCtrl.text = _selectedMapShop!.name;
+                                      _searchQuery = _selectedMapShop!.name;
+                                      _currentTab = 0;
+                                    });
+                                  }
+                                },
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFD97706),
+                                  side: const BorderSide(color: Color(0xFFF59E0B)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                                icon: const Icon(Icons.schedule_send_outlined, size: 16),
+                                label: const Text('Pending', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                onPressed: () {
+                                  final shopBills = deliveryBills
+                                      .where((b) => b.shopId == _selectedMapShop!.id)
+                                      .toList();
+                                  if (shopBills.length == 1) {
+                                    _confirmMarkPending(context, shopBills.first);
+                                  } else {
+                                    setState(() {
+                                      _searchCtrl.text = _selectedMapShop!.name;
+                                      _searchQuery = _selectedMapShop!.name;
+                                      _currentTab = 0;
+                                    });
+                                  }
                                 },
                               ),
                             ],

@@ -311,6 +311,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               u.isActive &&
                               !u.id.startsWith('so_') &&
                               !u.id.startsWith('cp_') &&
+                              !u.id.startsWith('pbill_') &&
+                              !u.id.startsWith('sbill_') &&
+                              !u.id.startsWith('disp_') &&
                               !u.id.startsWith('att_') &&
                               !u.id.startsWith('tl_') &&
                               !u.id.startsWith('timeline_') &&
@@ -395,6 +398,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 return _buildQuickChip(
                                   icon: roleIcon,
                                   label: u.plainName,
+                                  roleTag: u.isOffice
+                                      ? 'Office • Laptop ERP'
+                                      : u.roleDisplayName,
                                   phone: u.phone,
                                   name: u.name,
                                   password: u.actualPassword,
@@ -427,6 +433,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _buildQuickChip({
     required IconData icon,
     required String label,
+    required String roleTag,
     required String phone,
     required String name,
     required Color color,
@@ -447,13 +454,27 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             Icon(icon, size: 14, color: color),
             const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: AppTheme.textPrimary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  roleTag,
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
             ),
           ],
         ),

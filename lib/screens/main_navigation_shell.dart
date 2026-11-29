@@ -11,6 +11,7 @@ import 'routes_shops_screen.dart';
 import 'live_staff_locations_screen.dart';
 import 'profile_screen.dart';
 import 'driver_dashboard_screen.dart';
+import 'office_billing_hub_screen.dart';
 import 'order_dashboard_screen.dart';
 
 class MainNavigationShell extends StatefulWidget {
@@ -89,32 +90,174 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       return const OrderDashboardScreen();
     }
 
-    final screens = <Widget>[
-      HomeDashboardScreen(
-        onNavigateToRoutes: () => _navigateToTab(2),
-        onNavigateToCollections: () => _navigateToTab(1),
-        onNavigateToOrders: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+    final mediaSize = MediaQuery.sizeOf(context);
+    final useNavRail = mediaSize.width >= 960;
+    final isShortViewport = mediaSize.height < 520;
+    final isOfficeLaptop = useNavRail && user?.isOffice == true;
+    final isAdminLaptop = useNavRail && isSuperAdmin;
+
+    late final List<Widget> screens;
+    late final List<NavigationRailDestination> railDestinations;
+
+    if (isOfficeLaptop) {
+      screens = [
+        OfficeBillingHubScreen(
+          isEmbedded: true,
+          onOpenOverview: () => _navigateToTab(1),
         ),
-        onNavigateToProfile: () => _navigateToTab(3),
-        onNavigateToTracking: isSuperAdmin
-            ? () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
-                )
-            : null,
-      ),
-      CollectionsListScreen(
-        onBackToOverview: () => _navigateToTab(0),
-      ),
-      RoutesShopsScreen(
-        onBackToOverview: () => _navigateToTab(0),
-      ),
-      ProfileScreen(
-        onBackToOverview: () => _navigateToTab(0),
-      ),
-    ];
+        HomeDashboardScreen(
+          onNavigateToRoutes: () => _navigateToTab(3),
+          onNavigateToCollections: () => _navigateToTab(2),
+          onNavigateToOrders: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+          ),
+          onNavigateToProfile: () => _navigateToTab(4),
+          onNavigateToTracking: null,
+        ),
+        CollectionsListScreen(
+          onBackToOverview: () => _navigateToTab(1),
+        ),
+        RoutesShopsScreen(
+          onBackToOverview: () => _navigateToTab(1),
+        ),
+        ProfileScreen(
+          onBackToOverview: () => _navigateToTab(1),
+        ),
+      ];
+      railDestinations = const [
+        NavigationRailDestination(
+          icon: Icon(Icons.point_of_sale_outlined),
+          selectedIcon: Icon(Icons.point_of_sale_rounded, color: AppTheme.primary),
+          label: Text('Billing ERP'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.analytics_outlined),
+          selectedIcon: Icon(Icons.analytics, color: AppTheme.primary),
+          label: Text('Overview'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.receipt_long_outlined),
+          selectedIcon: Icon(Icons.receipt_long, color: AppTheme.primary),
+          label: Text('Ledger'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.storefront_outlined),
+          selectedIcon: Icon(Icons.storefront, color: AppTheme.primary),
+          label: Text('Outlets'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person, color: AppTheme.primary),
+          label: Text('Profile'),
+        ),
+      ];
+    } else if (isAdminLaptop) {
+      screens = [
+        HomeDashboardScreen(
+          onNavigateToRoutes: () => _navigateToTab(2),
+          onNavigateToCollections: () => _navigateToTab(1),
+          onNavigateToOrders: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+          ),
+          onNavigateToProfile: () => _navigateToTab(4),
+          onNavigateToTracking: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
+          ),
+        ),
+        CollectionsListScreen(
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+        RoutesShopsScreen(
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+        OfficeBillingHubScreen(
+          isEmbedded: true,
+          onOpenOverview: () => _navigateToTab(0),
+        ),
+        ProfileScreen(
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+      ];
+      railDestinations = const [
+        NavigationRailDestination(
+          icon: Icon(Icons.analytics_outlined),
+          selectedIcon: Icon(Icons.analytics, color: AppTheme.primary),
+          label: Text('Overview'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.receipt_long_outlined),
+          selectedIcon: Icon(Icons.receipt_long, color: AppTheme.primary),
+          label: Text('Ledger'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.storefront_outlined),
+          selectedIcon: Icon(Icons.storefront, color: AppTheme.primary),
+          label: Text('Outlets'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.point_of_sale_outlined),
+          selectedIcon: Icon(Icons.point_of_sale_rounded, color: AppTheme.primary),
+          label: Text('Billing ERP'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person, color: AppTheme.primary),
+          label: Text('Profile'),
+        ),
+      ];
+    } else {
+      screens = <Widget>[
+        HomeDashboardScreen(
+          onNavigateToRoutes: () => _navigateToTab(2),
+          onNavigateToCollections: () => _navigateToTab(1),
+          onNavigateToOrders: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+          ),
+          onNavigateToProfile: () => _navigateToTab(3),
+          onNavigateToTracking: isSuperAdmin
+              ? () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
+                  )
+              : null,
+        ),
+        CollectionsListScreen(
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+        RoutesShopsScreen(
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+        ProfileScreen(
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+      ];
+      railDestinations = const [
+        NavigationRailDestination(
+          icon: Icon(Icons.analytics_outlined),
+          selectedIcon: Icon(Icons.analytics, color: AppTheme.primary),
+          label: Text('Overview'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.receipt_long_outlined),
+          selectedIcon: Icon(Icons.receipt_long, color: AppTheme.primary),
+          label: Text('Ledger'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.storefront_outlined),
+          selectedIcon: Icon(Icons.storefront, color: AppTheme.primary),
+          label: Text('Outlets'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person, color: AppTheme.primary),
+          label: Text('Profile'),
+        ),
+      ];
+    }
 
     const destinations = <NavigationDestination>[
       NavigationDestination(
@@ -140,9 +283,6 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     ];
 
     final clampedIndex = _currentIndex.clamp(0, screens.length - 1);
-    final mediaSize = MediaQuery.sizeOf(context);
-    final useNavRail = mediaSize.width >= 960;
-    final isShortViewport = mediaSize.height < 520;
 
     return PopScope(
       canPop: false,
@@ -183,28 +323,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                       labelType: NavigationRailLabelType.all,
                       backgroundColor: Colors.white,
                       indicatorColor: AppTheme.primary.withValues(alpha: 0.12),
-                      destinations: const [
-                        NavigationRailDestination(
-                          icon: Icon(Icons.analytics_outlined),
-                          selectedIcon: Icon(Icons.analytics, color: AppTheme.primary),
-                          label: Text('Overview'),
-                        ),
-                        NavigationRailDestination(
-                          icon: Icon(Icons.receipt_long_outlined),
-                          selectedIcon: Icon(Icons.receipt_long, color: AppTheme.primary),
-                          label: Text('Ledger'),
-                        ),
-                        NavigationRailDestination(
-                          icon: Icon(Icons.storefront_outlined),
-                          selectedIcon: Icon(Icons.storefront, color: AppTheme.primary),
-                          label: Text('Outlets'),
-                        ),
-                        NavigationRailDestination(
-                          icon: Icon(Icons.person_outline),
-                          selectedIcon: Icon(Icons.person, color: AppTheme.primary),
-                          label: Text('Profile'),
-                        ),
-                      ],
+                      destinations: railDestinations,
                     ),
                   ),
                   const VerticalDivider(width: 1),

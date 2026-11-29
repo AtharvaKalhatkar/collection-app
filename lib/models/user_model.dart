@@ -106,6 +106,9 @@ class UserModel {
   /// Only Super Admin and Office Staff have permission to access Tally integration Hub
   bool get canAccessTally => isSuperAdmin || isOffice;
 
+  /// Only Office Staff & Super Admin can access Laptop Purchase, Sales Billing & Dispatch ERP
+  bool get canAccessBillingErp => isSuperAdmin || isOffice;
+
   bool get hasLocation => latitude != null && longitude != null;
 
   String get mapsUrl => hasLocation ? 'https://maps.google.com/?q=$latitude,$longitude' : '';

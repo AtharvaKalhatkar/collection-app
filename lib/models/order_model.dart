@@ -4,7 +4,9 @@ class ProductPackVariant {
   final String margin;
   final String defaultUnit;
   final double rate;
+  final double purchaseRate;
   final double mrp;
+  final double gstPercent;
   final double stock;
   final String scheme;
   final String? caseNote;
@@ -15,7 +17,9 @@ class ProductPackVariant {
     this.margin = '',
     this.defaultUnit = 'Pcs',
     this.rate = 0.0,
+    this.purchaseRate = 0.0,
     this.mrp = 0.0,
+    this.gstPercent = 0.0,
     this.stock = 0.0,
     this.scheme = '',
     this.caseNote,
@@ -27,7 +31,9 @@ class ProductPackVariant {
     String? margin,
     String? defaultUnit,
     double? rate,
+    double? purchaseRate,
     double? mrp,
+    double? gstPercent,
     double? stock,
     String? scheme,
     String? caseNote,
@@ -38,7 +44,9 @@ class ProductPackVariant {
         margin: margin ?? this.margin,
         defaultUnit: defaultUnit ?? this.defaultUnit,
         rate: rate ?? this.rate,
+        purchaseRate: purchaseRate ?? this.purchaseRate,
         mrp: mrp ?? this.mrp,
+        gstPercent: gstPercent ?? this.gstPercent,
         stock: stock ?? this.stock,
         scheme: scheme ?? this.scheme,
         caseNote: caseNote ?? this.caseNote,
@@ -50,7 +58,9 @@ class ProductPackVariant {
         if (margin.isNotEmpty) 'margin': margin,
         if (defaultUnit != 'Pcs') 'defaultUnit': defaultUnit,
         if (rate > 0) 'rate': rate,
+        if (purchaseRate > 0) 'purchaseRate': purchaseRate,
         if (mrp > 0) 'mrp': mrp,
+        if (gstPercent > 0) 'gstPercent': gstPercent,
         if (stock > 0) 'stock': stock,
         if (scheme.isNotEmpty) 'scheme': scheme,
         if (caseNote != null && caseNote!.isNotEmpty) 'caseNote': caseNote,
@@ -63,7 +73,9 @@ class ProductPackVariant {
         margin: json['margin'] as String? ?? '',
         defaultUnit: json['defaultUnit'] as String? ?? 'Pcs',
         rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
+        purchaseRate: (json['purchaseRate'] as num?)?.toDouble() ?? 0.0,
         mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
+        gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
         stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
         scheme: json['scheme'] as String? ?? '',
         caseNote: json['caseNote'] as String?,
@@ -80,6 +92,8 @@ class CatalogProduct {
   final String packing;
   final double mrp;
   final double rate;
+  final double purchaseRate;
+  final double gstPercent;
   final String defaultUnit; // 'Pcs', 'Outer', 'Box', 'Nodes'
   final String? code;
   final int unitsPerCase;
@@ -102,6 +116,8 @@ class CatalogProduct {
     this.packing = '',
     this.mrp = 0.0,
     required this.rate,
+    this.purchaseRate = 0.0,
+    this.gstPercent = 0.0,
     this.defaultUnit = 'Pcs',
     this.code,
     this.unitsPerCase = 24,
@@ -135,8 +151,10 @@ class CatalogProduct {
       margin: variant.margin.isNotEmpty ? variant.margin : margin,
       defaultUnit: variant.defaultUnit.isNotEmpty ? variant.defaultUnit : defaultUnit,
       rate: variant.rate > 0 ? variant.rate : rate,
+      purchaseRate: variant.purchaseRate > 0 ? variant.purchaseRate : purchaseRate,
       mrp: variant.mrp > 0 ? variant.mrp : mrp,
-      stock: variant.stock > 0 ? variant.stock : stock,
+      gstPercent: variant.gstPercent > 0 ? variant.gstPercent : gstPercent,
+      stock: variant.stock,
       scheme: variant.scheme.isNotEmpty ? variant.scheme : scheme,
     );
   }
@@ -160,6 +178,8 @@ class CatalogProduct {
     String? packing,
     double? mrp,
     double? rate,
+    double? purchaseRate,
+    double? gstPercent,
     String? defaultUnit,
     String? code,
     int? unitsPerCase,
@@ -184,6 +204,8 @@ class CatalogProduct {
         packing: packing ?? this.packing,
         mrp: mrp ?? this.mrp,
         rate: rate ?? this.rate,
+        purchaseRate: purchaseRate ?? this.purchaseRate,
+        gstPercent: gstPercent ?? this.gstPercent,
         defaultUnit: defaultUnit ?? this.defaultUnit,
         code: code ?? this.code,
         unitsPerCase: unitsPerCase ?? this.unitsPerCase,
@@ -207,6 +229,8 @@ class CatalogProduct {
     'packing': packing,
     'mrp': mrp,
     'rate': rate,
+    if (purchaseRate > 0) 'purchaseRate': purchaseRate,
+    if (gstPercent > 0) 'gstPercent': gstPercent,
     'defaultUnit': defaultUnit,
     'code': code,
     'unitsPerCase': unitsPerCase,
@@ -231,6 +255,8 @@ class CatalogProduct {
     packing: json['packing'] as String? ?? '',
     mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
     rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
+    purchaseRate: (json['purchaseRate'] as num?)?.toDouble() ?? 0.0,
+    gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
     defaultUnit: json['defaultUnit'] as String? ?? 'Pcs',
     code: json['code'] as String?,
     unitsPerCase: (json['unitsPerCase'] as num?)?.toInt() ?? 24,
