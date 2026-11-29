@@ -1,3 +1,75 @@
+class ProductPackVariant {
+  final String label;
+  final int unitsPerCase;
+  final String margin;
+  final String defaultUnit;
+  final double rate;
+  final double mrp;
+  final double stock;
+  final String scheme;
+  final String? caseNote;
+
+  const ProductPackVariant({
+    required this.label,
+    required this.unitsPerCase,
+    this.margin = '',
+    this.defaultUnit = 'Pcs',
+    this.rate = 0.0,
+    this.mrp = 0.0,
+    this.stock = 0.0,
+    this.scheme = '',
+    this.caseNote,
+  });
+
+  ProductPackVariant copyWith({
+    String? label,
+    int? unitsPerCase,
+    String? margin,
+    String? defaultUnit,
+    double? rate,
+    double? mrp,
+    double? stock,
+    String? scheme,
+    String? caseNote,
+  }) =>
+      ProductPackVariant(
+        label: label ?? this.label,
+        unitsPerCase: unitsPerCase ?? this.unitsPerCase,
+        margin: margin ?? this.margin,
+        defaultUnit: defaultUnit ?? this.defaultUnit,
+        rate: rate ?? this.rate,
+        mrp: mrp ?? this.mrp,
+        stock: stock ?? this.stock,
+        scheme: scheme ?? this.scheme,
+        caseNote: caseNote ?? this.caseNote,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'unitsPerCase': unitsPerCase,
+        if (margin.isNotEmpty) 'margin': margin,
+        if (defaultUnit != 'Pcs') 'defaultUnit': defaultUnit,
+        if (rate > 0) 'rate': rate,
+        if (mrp > 0) 'mrp': mrp,
+        if (stock > 0) 'stock': stock,
+        if (scheme.isNotEmpty) 'scheme': scheme,
+        if (caseNote != null && caseNote!.isNotEmpty) 'caseNote': caseNote,
+      };
+
+  factory ProductPackVariant.fromJson(Map<String, dynamic> json) =>
+      ProductPackVariant(
+        label: json['label'] as String? ?? '',
+        unitsPerCase: (json['unitsPerCase'] as num?)?.toInt() ?? 24,
+        margin: json['margin'] as String? ?? '',
+        defaultUnit: json['defaultUnit'] as String? ?? 'Pcs',
+        rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
+        mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
+        stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
+        scheme: json['scheme'] as String? ?? '',
+        caseNote: json['caseNote'] as String?,
+      );
+}
+
 class CatalogProduct {
   final String id;
   final String name;
@@ -18,6 +90,7 @@ class CatalogProduct {
   final double stock;
   final String scheme;
   final String margin;
+  final List<ProductPackVariant> variants;
 
   const CatalogProduct({
     required this.id,
@@ -39,7 +112,34 @@ class CatalogProduct {
     this.stock = 0.0,
     this.scheme = '',
     this.margin = '',
+    this.variants = const [],
   });
+
+  bool get hasVariants => variants.isNotEmpty;
+
+  ProductPackVariant? variantByLabel(String? label) {
+    if (variants.isEmpty) return null;
+    if (label == null || label.trim().isEmpty) return variants.first;
+    final norm = label.trim().toLowerCase();
+    for (final v in variants) {
+      if (v.label.trim().toLowerCase() == norm) return v;
+    }
+    return variants.first;
+  }
+
+  CatalogProduct resolveVariant(ProductPackVariant? variant) {
+    if (variant == null) return this;
+    return copyWith(
+      packing: variant.label,
+      unitsPerCase: variant.unitsPerCase > 0 ? variant.unitsPerCase : unitsPerCase,
+      margin: variant.margin.isNotEmpty ? variant.margin : margin,
+      defaultUnit: variant.defaultUnit.isNotEmpty ? variant.defaultUnit : defaultUnit,
+      rate: variant.rate > 0 ? variant.rate : rate,
+      mrp: variant.mrp > 0 ? variant.mrp : mrp,
+      stock: variant.stock > 0 ? variant.stock : stock,
+      scheme: variant.scheme.isNotEmpty ? variant.scheme : scheme,
+    );
+  }
 
   double get unitPrice => rate;
 
@@ -72,6 +172,7 @@ class CatalogProduct {
     double? stock,
     String? scheme,
     String? margin,
+    List<ProductPackVariant>? variants,
   }) =>
       CatalogProduct(
         id: id ?? this.id,
@@ -93,6 +194,7 @@ class CatalogProduct {
         stock: stock ?? this.stock,
         scheme: scheme ?? this.scheme,
         margin: margin ?? this.margin,
+        variants: variants ?? this.variants,
       );
 
   Map<String, dynamic> toJson() => {
@@ -115,6 +217,8 @@ class CatalogProduct {
     'stock': stock,
     'scheme': scheme,
     'margin': margin,
+    if (variants.isNotEmpty)
+      'variants': variants.map((v) => v.toJson()).toList(),
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -137,6 +241,10 @@ class CatalogProduct {
     stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
     scheme: json['scheme'] as String? ?? '',
     margin: json['margin'] as String? ?? '',
+    variants: (json['variants'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((v) => ProductPackVariant.fromJson(Map<String, dynamic>.from(v)))
+        .toList(),
   );
 }
 
@@ -173,8 +281,9 @@ class OrderItem {
   int units;
   int unitsPerCase;
   double weightKg;
-  String? photoUrl;
-  String? photoBase64;
+  final String? photoUrl;
+  final String? photoBase64;
+  final String? variantLabel;
 
   OrderItem({
     required this.productId,
@@ -192,7 +301,37 @@ class OrderItem {
     this.weightKg = 0.0,
     this.photoUrl,
     this.photoBase64,
+    this.variantLabel,
   });
+
+  static String cartKeyFor(String productId, [String? variantLabel]) {
+    final trimmed = variantLabel?.trim() ?? '';
+    return trimmed.isEmpty ? productId : '${productId}__$trimmed';
+  }
+
+  String get cartKey => cartKeyFor(productId, variantLabel);
+
+  OrderItem withoutPhotoBase64() =>
+      (photoBase64 == null || photoBase64!.isEmpty)
+          ? this
+          : OrderItem(
+              productId: productId,
+              productName: productName,
+              company: company,
+              category: category,
+              subcategory: subcategory,
+              packing: packing,
+              rate: rate,
+              quantity: quantity,
+              unit: unit,
+              cases: cases,
+              units: units,
+              unitsPerCase: unitsPerCase,
+              weightKg: weightKg,
+              photoUrl: photoUrl,
+              photoBase64: null,
+              variantLabel: variantLabel,
+            );
 
   double get unitPrice => rate;
 
@@ -234,6 +373,8 @@ class OrderItem {
     'weightKg': weightKg,
     'photoUrl': photoUrl,
     'photoBase64': photoBase64,
+    if (variantLabel != null && variantLabel!.isNotEmpty)
+      'variantLabel': variantLabel,
     'subtotal': subtotal,
   };
 
@@ -253,6 +394,7 @@ class OrderItem {
     weightKg: (json['weightKg'] as num?)?.toDouble() ?? 0.0,
     photoUrl: json['photoUrl'] as String?,
     photoBase64: json['photoBase64'] as String?,
+    variantLabel: json['variantLabel'] as String?,
   );
 
   OrderItem copyWith({
@@ -264,6 +406,7 @@ class OrderItem {
     double? weightKg,
     String? photoUrl,
     String? photoBase64,
+    String? variantLabel,
   }) => OrderItem(
     productId: productId,
     productName: productName,
@@ -280,6 +423,7 @@ class OrderItem {
     weightKg: weightKg ?? this.weightKg,
     photoUrl: photoUrl ?? this.photoUrl,
     photoBase64: photoBase64 ?? this.photoBase64,
+    variantLabel: variantLabel ?? this.variantLabel,
   );
 }
 

@@ -12,6 +12,7 @@ import 'add_pending_bill_screen.dart';
 import '../widgets/payment_qr_dialog.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/payment_receipt_dialog.dart';
+import '../widgets/clean_ui.dart';
 import '../utils/qr_data.dart';
 import '../utils/firm_details.dart';
 import '../utils/marathi_search_helper.dart';
@@ -931,10 +932,15 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     final billPhotos = selectedBill.allPhotos.isNotEmpty
                         ? selectedBill.allPhotos
                         : provider.getPhotosForBill(selectedBill.billNumber, shopId: selectedBill.shopId, shopName: selectedBill.shopName);
-                    final firstPhoto = billPhotos.isNotEmpty ? billPhotos.first : null;
-                    final photoBytes = ImageCompressHelper.safeBase64Decode(firstPhoto);
+                    final firstPhoto = billPhotos.isNotEmpty ? billPhotos.first.trim() : '';
+                    final isUrlOrAsset = firstPhoto.startsWith('http://') ||
+                        firstPhoto.startsWith('https://') ||
+                        firstPhoto.startsWith('asset:');
+                    final photoBytes = isUrlOrAsset ? null : ImageCompressHelper.safeBase64Decode(firstPhoto);
 
-                    if (photoBytes == null || billPhotos.isEmpty) return const SizedBox.shrink();
+                    if (firstPhoto.isEmpty || (!isUrlOrAsset && photoBytes == null)) {
+                      return const SizedBox.shrink();
+                    }
 
                     return Container(
                       margin: const EdgeInsets.only(top: 10),
@@ -964,16 +970,14 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                               child: Stack(
                                 alignment: Alignment.center,
                                 children: [
-                                  Image.memory(
-                                    photoBytes,
+                                  SizedBox(
                                     width: 60,
                                     height: 60,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (context, error, stackTrace) => Container(
-                                      width: 60,
-                                      height: 60,
-                                      color: Colors.grey.shade200,
-                                      child: const Icon(Icons.broken_image, size: 24),
+                                    child: CatalogProductImage(
+                                      photoBase64: isUrlOrAsset ? null : firstPhoto,
+                                      photoUrl: isUrlOrAsset ? firstPhoto : null,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 160,
                                     ),
                                   ),
                                   Container(

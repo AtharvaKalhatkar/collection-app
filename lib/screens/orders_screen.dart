@@ -13,9 +13,9 @@ import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
-import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
+import '../widgets/clean_ui.dart';
 import '../utils/marathi_search_helper.dart';
 
 class OrdersScreen extends StatefulWidget {
@@ -43,6 +43,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   String? _selectedShopId;
   late String _selectedCompany;
   String? _selectedCategory; // null = all in this company
+  String? _selectedSubcategory; // null = all in this category
   String? _quickSelectedProductId;
 
   // UI state
@@ -50,8 +51,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   String _bookedOrdersFirmFilter = 'All';
   DateTime? _selectedOrderDate = DateTime.now();
 
-  // Cart: Map of ProductId -> OrderItem
+  // Cart: Map of cartKey (productId or productId__variant) -> OrderItem
   final Map<String, OrderItem> _cart = {};
+  final Map<String, String> _selectedVariantByProduct = {};
 
   final TextEditingController _notesController = TextEditingController();
   final Uuid _uuid = const Uuid();
@@ -71,6 +73,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     final companies = OrderCatalogService.getCompanies(_selectedFirm);
     _selectedCompany = companies.isNotEmpty ? companies.first : 'Wipro';
     _selectedCategory = null; // show all categories by default
+    _selectedSubcategory = null;
     _quickSelectedProductId = null;
   }
 
@@ -94,6 +97,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     setState(() {
       _selectedCompany = company;
       _selectedCategory = null;
+      _selectedSubcategory = null;
       _quickSelectedProductId = null;
     });
   }
@@ -101,82 +105,126 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   void _onCategoryChanged(String? category) {
     setState(() {
       _selectedCategory = category;
+      _selectedSubcategory = null;
       _quickSelectedProductId = null;
     });
   }
 
+  void _onSubcategoryChanged(String? subcategory) {
+    setState(() {
+      _selectedSubcategory = subcategory;
+      _quickSelectedProductId = null;
+    });
+  }
+
+  ProductPackVariant? _activeVariantFor(CatalogProduct product) {
+    if (!product.hasVariants) return null;
+    return product.variantByLabel(_selectedVariantByProduct[product.id]) ??
+        product.variants.first;
+  }
+
   // Cart Operations
   void _addProduct(CatalogProduct product, {int qtyToAdd = 1, String? unit}) {
-    final chosenUnit = unit ?? product.defaultUnit;
+    final activeVariant = _activeVariantFor(product);
+    final effective = product.resolveVariant(activeVariant);
+    final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
+    final itemName = activeVariant != null
+        ? '${product.name} (${activeVariant.label})'
+        : product.name;
+    final chosenUnit = unit ?? effective.defaultUnit;
     setState(() {
-      if (_cart.containsKey(product.id)) {
-        _cart[product.id]!.quantity += qtyToAdd;
+      if (_cart.containsKey(cartKey)) {
+        _cart[cartKey]!.quantity += qtyToAdd;
       } else {
-        _cart[product.id] = OrderItem(
+        _cart[cartKey] = OrderItem(
           productId: product.id,
-          productName: product.name,
-          company: product.company,
-          category: product.category,
-          packing: product.packing,
-          rate: product.rate,
+          productName: itemName,
+          company: effective.company,
+          category: effective.category,
+          subcategory: effective.subcategory,
+          packing: activeVariant?.label ?? effective.packing,
+          rate: effective.rate,
           quantity: qtyToAdd,
           unit: chosenUnit,
+          unitsPerCase: effective.unitsPerCase,
+          weightKg: effective.weightKg,
+          photoUrl: effective.photoUrl,
+          variantLabel: activeVariant?.label,
         );
       }
     });
   }
 
   void _removeProduct(CatalogProduct product) {
+    final activeVariant = _activeVariantFor(product);
+    final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
     setState(() {
-      if (_cart.containsKey(product.id)) {
-        if (_cart[product.id]!.quantity > 1) {
-          _cart[product.id]!.quantity -= 1;
+      if (_cart.containsKey(cartKey)) {
+        if (_cart[cartKey]!.quantity > 1) {
+          _cart[cartKey]!.quantity -= 1;
         } else {
-          _cart.remove(product.id);
+          _cart.remove(cartKey);
         }
       }
     });
   }
 
   void _setQuantity(CatalogProduct product, int qty, {String? unit}) {
+    final activeVariant = _activeVariantFor(product);
+    final effective = product.resolveVariant(activeVariant);
+    final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
+    final itemName = activeVariant != null
+        ? '${product.name} (${activeVariant.label})'
+        : product.name;
     setState(() {
       if (qty <= 0) {
-        _cart.remove(product.id);
+        _cart.remove(cartKey);
       } else {
-        final chosenUnit = unit ?? (_cart[product.id]?.unit ?? product.defaultUnit);
-        if (_cart.containsKey(product.id)) {
-          _cart[product.id]!.quantity = qty;
-          _cart[product.id] = _cart[product.id]!.copyWith(unit: chosenUnit);
+        final chosenUnit = unit ?? (_cart[cartKey]?.unit ?? effective.defaultUnit);
+        if (_cart.containsKey(cartKey)) {
+          _cart[cartKey]!.quantity = qty;
+          _cart[cartKey] = _cart[cartKey]!.copyWith(unit: chosenUnit);
         } else {
-          _cart[product.id] = OrderItem(
+          _cart[cartKey] = OrderItem(
             productId: product.id,
-            productName: product.name,
-            company: product.company,
-            category: product.category,
-            packing: product.packing,
-            rate: product.rate,
+            productName: itemName,
+            company: effective.company,
+            category: effective.category,
+            subcategory: effective.subcategory,
+            packing: activeVariant?.label ?? effective.packing,
+            rate: effective.rate,
             quantity: qty,
             unit: chosenUnit,
+            unitsPerCase: effective.unitsPerCase,
+            weightKg: effective.weightKg,
+            photoUrl: effective.photoUrl,
+            variantLabel: activeVariant?.label,
           );
         }
       }
     });
   }
 
-  void _setProductUnit(String productId, String unit) {
+  void _setProductUnit(CatalogProduct product, String unit) {
+    final activeVariant = _activeVariantFor(product);
+    final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
     setState(() {
-      if (_cart.containsKey(productId)) {
-        _cart[productId] = _cart[productId]!.copyWith(unit: unit);
+      if (_cart.containsKey(cartKey)) {
+        _cart[cartKey] = _cart[cartKey]!.copyWith(unit: unit);
       }
     });
   }
 
-  int _getItemQuantity(String productId) {
-    return _cart[productId]?.quantity ?? 0;
+  int _getItemQuantity(CatalogProduct product) {
+    final activeVariant = _activeVariantFor(product);
+    final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
+    return _cart[cartKey]?.quantity ?? 0;
   }
 
   String _getItemUnit(CatalogProduct product) {
-    return _cart[product.id]?.unit ?? product.defaultUnit;
+    final activeVariant = _activeVariantFor(product);
+    final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
+    return _cart[cartKey]?.unit ?? product.resolveVariant(activeVariant).defaultUnit;
   }
 
   int get _totalCartQuantity {
@@ -198,10 +246,10 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   void _reorderPreviousOrder(SalesOrderModel pastOrder) {
     setState(() {
       for (final it in pastOrder.items) {
-        if (_cart.containsKey(it.productId)) {
-          _cart[it.productId]!.quantity += it.quantity;
+        if (_cart.containsKey(it.cartKey)) {
+          _cart[it.cartKey]!.quantity += it.quantity;
         } else {
-          _cart[it.productId] = it.copyWith();
+          _cart[it.cartKey] = it.copyWith();
         }
       }
     });
@@ -939,10 +987,20 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       _selectedCategory = null;
     }
 
+    final subcategories = OrderCatalogService.getSubcategories(
+      _selectedFirm,
+      _selectedCompany,
+      _selectedCategory,
+    );
+    if (_selectedSubcategory != null && !subcategories.contains(_selectedSubcategory)) {
+      _selectedSubcategory = null;
+    }
+
     final products = OrderCatalogService.getProducts(
       firm: _selectedFirm,
       company: _selectedCompany,
       category: _selectedCategory,
+      subcategory: _selectedSubcategory,
     );
 
     // Customer previous 3 orders history
@@ -1220,6 +1278,35 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             const SizedBox(height: 12),
                           ],
 
+                          // 5b. SUBCATEGORY DROPDOWN
+                          if (subcategories.isNotEmpty) ...[
+                            const Text('Subcategory', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String?>(
+                              key: ValueKey('order_subcategory_${_selectedCompany}_${_selectedCategory ?? "all"}_${subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : "all"}'),
+                              initialValue: subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : null,
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(Icons.account_tree_outlined, color: AppTheme.primary, size: 20),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              ),
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text('All Subcategories', style: TextStyle(fontWeight: FontWeight.w600)),
+                                ),
+                                ...subcategories.map(
+                                  (sub) => DropdownMenuItem<String?>(
+                                    value: sub,
+                                    child: Text(sub, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                  ),
+                                ),
+                              ],
+                              onChanged: (val) => _onSubcategoryChanged(val),
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
                           // 6. QUICK PRODUCT DROPDOWN SELECTOR
                           if (products.isNotEmpty) ...[
                             Row(
@@ -1325,7 +1412,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       )
                     else
                       ...products.map((prod) {
-                        final qty = _getItemQuantity(prod.id);
+                        final qty = _getItemQuantity(prod);
                         final unit = _getItemUnit(prod);
                         return _buildProductCard(prod, qty, unit);
                       }),
@@ -1511,9 +1598,11 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   }
 
   // Individual Product Card with Unit and Stepper
-  Widget _buildProductCard(CatalogProduct product, int qty, String currentUnit) {
-    final photoBytes = ImageCompressHelper.safeBase64Decode(product.photoBase64);
-    final hasPhoto = photoBytes != null || (product.photoUrl != null && product.photoUrl!.isNotEmpty);
+  Widget _buildProductCard(CatalogProduct baseProduct, int qty, String currentUnit) {
+    final activeVariant = _activeVariantFor(baseProduct);
+    final product = baseProduct.resolveVariant(activeVariant);
+    final hasPhoto = (product.photoBase64 != null && product.photoBase64!.trim().isNotEmpty) ||
+        (product.photoUrl != null && product.photoUrl!.trim().isNotEmpty);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1539,14 +1628,13 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     width: 48,
                     height: 48,
                     color: const Color(0xFFF8FAFC),
-                    child: photoBytes != null
-                        ? Image.memory(photoBytes, fit: BoxFit.cover, cacheWidth: 160)
-                        : Image.network(
-                            product.photoUrl!,
-                            fit: BoxFit.cover,
-                            cacheWidth: 160,
-                            errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined, size: 22, color: Colors.blueGrey),
-                          ),
+                    child: CatalogProductImage(
+                      photoBase64: product.photoBase64,
+                      photoUrl: product.photoUrl,
+                      fit: BoxFit.contain,
+                      iconSize: 22,
+                      cacheWidth: 160,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -1562,9 +1650,47 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',
+                      '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}${product.margin.isNotEmpty ? " • Margin ${product.margin}" : ""}',
                       style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
                     ),
+                    if (baseProduct.hasVariants && activeVariant != null) ...[
+                      const SizedBox(height: 5),
+                      Container(
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: Colors.grey.shade300),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: activeVariant.label,
+                            isDense: true,
+                            isExpanded: true,
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                            items: baseProduct.variants.map((v) {
+                              final vCart = _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)];
+                              final caseTag = v.caseNote ?? '${v.unitsPerCase}';
+                              return DropdownMenuItem<String>(
+                                value: v.label,
+                                child: Text(
+                                  '${v.label} • $caseTag/CS${v.margin.isNotEmpty ? " • ${v.margin}" : ""}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (val) {
+                              if (val != null) {
+                                setState(() {
+                                  _selectedVariantByProduct[baseProduct.id] = val;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
                     if (product.rate > 0 || product.mrp > 0) ...[
                       const SizedBox(height: 4),
                       Row(
@@ -1612,7 +1738,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         .toList(),
                     onChanged: (val) {
                       if (val != null) {
-                        _setProductUnit(product.id, val);
+                        _setProductUnit(baseProduct, val);
                       }
                     },
                   ),
@@ -1631,7 +1757,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   ),
                   icon: const Icon(Icons.add, size: 16),
                   label: const Text('ADD', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  onPressed: () => _addProduct(product, unit: currentUnit),
+                  onPressed: () => _addProduct(baseProduct, unit: currentUnit),
                 )
               else
                 Column(
@@ -1650,10 +1776,10 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             icon: const Icon(Icons.remove, size: 18, color: AppTheme.primary),
                             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                             padding: EdgeInsets.zero,
-                            onPressed: () => _removeProduct(product),
+                            onPressed: () => _removeProduct(baseProduct),
                           ),
                           InkWell(
-                            onTap: () => _showQtyInputDialog(product, qty),
+                            onTap: () => _showQtyInputDialog(baseProduct, qty),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 8),
                               child: Text(
@@ -1666,7 +1792,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             icon: const Icon(Icons.add, size: 18, color: AppTheme.primary),
                             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                             padding: EdgeInsets.zero,
-                            onPressed: () => _addProduct(product, unit: currentUnit),
+                            onPressed: () => _addProduct(baseProduct, unit: currentUnit),
                           ),
                         ],
                       ),
@@ -1677,7 +1803,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         InkWell(
-                          onTap: () => _addProduct(product, qtyToAdd: 6, unit: currentUnit),
+                          onTap: () => _addProduct(baseProduct, qtyToAdd: 6, unit: currentUnit),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             margin: const EdgeInsets.only(right: 4),
@@ -1690,7 +1816,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                           ),
                         ),
                         InkWell(
-                          onTap: () => _addProduct(product, qtyToAdd: 12, unit: currentUnit),
+                          onTap: () => _addProduct(baseProduct, qtyToAdd: 12, unit: currentUnit),
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(

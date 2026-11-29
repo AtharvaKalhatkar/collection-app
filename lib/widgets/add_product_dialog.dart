@@ -9,6 +9,7 @@ import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
+import 'clean_ui.dart';
 import 'in_app_bill_camera_screen.dart';
 
 class AddProductDialog extends StatefulWidget {
@@ -77,7 +78,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _photoBase64 = existing.photoBase64;
       if (existing.photoUrl != null && existing.photoUrl!.isNotEmpty) {
         _photoUrlController.text = existing.photoUrl!;
-        _showUrlField = !existing.photoUrl!.contains('/storage/v1/object/');
+        _showUrlField = !existing.photoUrl!.startsWith('asset:') &&
+            !existing.photoUrl!.contains('/storage/v1/object/');
       }
       _schemeController.text = existing.scheme;
       _marginController.text = existing.margin;
@@ -299,6 +301,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         stock: _showSchemeAndStock ? stock : (existing?.stock ?? 0.0),
         scheme: scheme,
         margin: margin,
+        variants: existing?.variants ?? const [],
       );
 
       final provider = Provider.of<CollectionProvider>(context, listen: false);
@@ -807,21 +810,16 @@ class _AddProductDialogState extends State<AddProductDialog> {
                           Center(
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(8),
-                              child: previewBytes != null
-                                  ? Image.memory(previewBytes, fit: BoxFit.contain, height: 92)
-                                  : Image.network(
-                                      _photoUrlController.text.trim(),
-                                      fit: BoxFit.contain,
-                                      height: 92,
-                                      errorBuilder: (context, error, stackTrace) => const Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          Icon(Icons.broken_image_outlined, size: 18, color: Colors.red),
-                                          SizedBox(width: 6),
-                                          Text('Cannot load image preview', style: TextStyle(color: Colors.red, fontSize: 12)),
-                                        ],
-                                      ),
-                                    ),
+                              child: SizedBox(
+                                height: 92,
+                                child: CatalogProductImage(
+                                  photoBase64: _photoBase64,
+                                  photoUrl: _photoUrlController.text.trim(),
+                                  fit: BoxFit.contain,
+                                  iconSize: 32,
+                                  cacheWidth: 260,
+                                ),
+                              ),
                             ),
                           ),
                           Positioned(

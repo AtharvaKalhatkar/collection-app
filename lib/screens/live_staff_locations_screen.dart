@@ -144,7 +144,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
     _loadTimeline();
     _scheduleMidnightTimelineReset();
     if (!SupabaseService().isTestMode) {
-      _livePollTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+      _livePollTimer = Timer.periodic(const Duration(seconds: 60), (_) {
         _silentLiveRefresh();
       });
     }

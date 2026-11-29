@@ -12,7 +12,6 @@ import 'make_collection_screen.dart';
 import 'send_reminder_dialog.dart';
 import 'add_shop_screen.dart';
 import '../widgets/fullscreen_image_viewer.dart';
-import '../utils/image_compress_helper.dart';
 import '../models/shop_model.dart';
 import '../utils/marathi_search_helper.dart';
 import '../widgets/clean_ui.dart';
@@ -586,11 +585,11 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     final billSummary = provider.getBillSummary(item.shopId, item.billNumber);
                     final currentBillDue = billSummary != null ? billSummary.balanceDue : (item.balanceRemaining ?? 0.0);
                     final isBillPending = currentBillDue > 0.001;
-                    final billPhotos = item.allPhotos.isNotEmpty
-                        ? item.allPhotos
+                    final billPhotos = item.allPhotoSources.isNotEmpty
+                        ? item.allPhotoSources
                         : provider.getPhotosForBill(item.billNumber, shopId: item.shopId, shopName: item.shopName);
                     final firstPhoto = billPhotos.isNotEmpty ? billPhotos.first : item.photoBase64;
-                    final photoBytes = ImageCompressHelper.safeBase64Decode(firstPhoto);
+                    final hasPhotoSource = firstPhoto != null && firstPhoto.trim().isNotEmpty;
 
                     return Card(
                       margin: const EdgeInsets.only(bottom: 8),
@@ -608,8 +607,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                             children: [
                               Builder(
                                 builder: (ctx) {
-                                  if (photoBytes != null) {
+                                  if (hasPhotoSource) {
                                     final hasMultiple = billPhotos.length > 1;
+                                    final isUrl = firstPhoto.trim().startsWith('http://') || firstPhoto.trim().startsWith('https://');
                                     return Padding(
                                       padding: const EdgeInsets.only(right: 10.0),
                                       child: InkWell(
@@ -618,7 +618,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                             context,
                                             MaterialPageRoute(
                                               builder: (_) => FullScreenImageViewer(
-                                                imagesBase64: billPhotos.isNotEmpty ? billPhotos : (firstPhoto != null ? [firstPhoto] : null),
+                                                imagesBase64: billPhotos.isNotEmpty ? billPhotos : [firstPhoto],
                                                 title: 'Bill No: ${item.billNumber} - ${item.shopName}',
                                                 subtitle: hasMultiple
                                                     ? '${billPhotos.length} Photos Attached • ${item.businessName}'
@@ -632,16 +632,15 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                           children: [
                                             ClipRRect(
                                               borderRadius: BorderRadius.circular(8),
-                                              child: Image.memory(
-                                                photoBytes,
+                                              child: SizedBox(
                                                 width: 44,
                                                 height: 44,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, _, _) => Container(
-                                                  width: 44,
-                                                  height: 44,
-                                                  color: Colors.grey.shade200,
-                                                  child: const Icon(Icons.broken_image, size: 20),
+                                                child: CatalogProductImage(
+                                                  photoBase64: isUrl ? null : firstPhoto,
+                                                  photoUrl: isUrl ? firstPhoto : null,
+                                                  fit: BoxFit.cover,
+                                                  iconSize: 20,
+                                                  cacheWidth: 140,
                                                 ),
                                               ),
                                             ),
@@ -708,7 +707,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
-                                        if (photoBytes != null)
+                                        if (hasPhotoSource)
                                           const Padding(
                                             padding: EdgeInsets.only(left: 4.0),
                                             child: Icon(Icons.attach_file, size: 14, color: Colors.blueGrey),

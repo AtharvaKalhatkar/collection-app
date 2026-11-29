@@ -1,4 +1,6 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../utils/image_compress_helper.dart';
 import '../utils/image_share_helper.dart';
 
@@ -121,8 +123,16 @@ class _FullScreenImageViewerState extends State<FullScreenImageViewer> {
   Future<void> _shareCurrentImage() async {
     final images = _images;
     if (images.isEmpty || _currentIndex >= images.length) return;
-    final b64 = images[_currentIndex];
-    final bytes = ImageCompressHelper.safeBase64Decode(b64);
+    final src = images[_currentIndex].trim();
+    Uint8List? bytes;
+    if (src.startsWith('http://') || src.startsWith('https://')) {
+      try {
+        final res = await http.get(Uri.parse(src));
+        if (res.statusCode == 200) bytes = res.bodyBytes;
+      } catch (_) {}
+    } else {
+      bytes = ImageCompressHelper.safeBase64Decode(src);
+    }
     if (bytes == null) return;
 
     final sanitizedTitle = widget.title.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
@@ -475,9 +485,14 @@ class _ZoomableImagePageState extends State<_ZoomableImagePage>
 
   @override
   Widget build(BuildContext context) {
-    final imageBytes = ImageCompressHelper.safeBase64Decode(widget.imageBase64);
+    final raw = widget.imageBase64.trim();
+    final isNetworkUrl = raw.startsWith('http://') || raw.startsWith('https://');
+    final isAsset = raw.startsWith('asset:');
+    final imageBytes = (isNetworkUrl || isAsset)
+        ? null
+        : ImageCompressHelper.safeBase64Decode(raw);
 
-    if (imageBytes == null) {
+    if (!isNetworkUrl && !isAsset && imageBytes == null) {
       return const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -486,6 +501,36 @@ class _ZoomableImagePageState extends State<_ZoomableImagePage>
             SizedBox(height: 12),
             Text('Could not decode image', style: TextStyle(color: Colors.white70)),
           ],
+        ),
+      );
+    }
+
+    Widget childImg;
+    if (isNetworkUrl) {
+      childImg = Image.network(
+        raw,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (context, error, stackTrace) => const Center(
+          child: Text('Could not load image', style: TextStyle(color: Colors.white)),
+        ),
+      );
+    } else if (isAsset) {
+      childImg = Image.asset(
+        raw.substring('asset:'.length),
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (context, error, stackTrace) => const Center(
+          child: Text('Could not render image', style: TextStyle(color: Colors.white)),
+        ),
+      );
+    } else {
+      childImg = Image.memory(
+        imageBytes!,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (context, error, stackTrace) => const Center(
+          child: Text('Could not render image', style: TextStyle(color: Colors.white)),
         ),
       );
     }
@@ -509,16 +554,7 @@ class _ZoomableImagePageState extends State<_ZoomableImagePage>
             final scale = _controller.value.getMaxScaleOnAxis();
             widget.onScaleChanged(scale);
           },
-          child: Image.memory(
-            imageBytes,
-            fit: BoxFit.contain,
-            filterQuality: FilterQuality.high,
-            errorBuilder: (context, error, stackTrace) {
-              return const Center(
-                child: Text('Could not render image', style: TextStyle(color: Colors.white)),
-              );
-            },
-          ),
+          child: childImg,
         ),
       ),
     );

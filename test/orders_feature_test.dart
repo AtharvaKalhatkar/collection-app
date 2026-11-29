@@ -1,6 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:daily_collection_app/services/order_catalog_service.dart';
+import 'package:daily_collection_app/data/dabur_catalog_data.dart';
+import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/order_model.dart';
+import 'package:daily_collection_app/services/order_catalog_service.dart';
+import 'package:daily_collection_app/services/supabase_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -229,6 +234,136 @@ void main() {
 
       expect(filteredToday.length, equals(1));
       expect(filteredToday.first.id, equals('ord-1'));
+    });
+  });
+
+  group('Dabur Official Catalog & Pack Variants Verification', () {
+    test('Dabur built-in catalog has 111 products, 330 pack variants, and valid asset files', () {
+      expect(daburBuiltInCatalog.length, equals(111));
+      final totalVariants = daburBuiltInCatalog.fold<int>(
+        0,
+        (sum, p) => sum + p.variants.length,
+      );
+      expect(totalVariants, equals(330));
+
+      for (final p in daburBuiltInCatalog) {
+        expect(p.firm, equals(OrderCatalogService.manas));
+        expect(p.company, equals('Dabar'));
+        expect(p.photoUrl, isNotNull);
+        expect(p.photoUrl!.startsWith('asset:assets/images/dabur/'), isTrue);
+        final assetPath = p.photoUrl!.substring('asset:'.length);
+        expect(File(assetPath).existsSync(), isTrue, reason: 'Missing asset: $assetPath');
+      }
+    });
+
+    test('Dabar hierarchy under Manas Sales resolves Categories -> Subcategories -> Products & dabur search alias', () {
+      OrderCatalogService.setCustomProducts(const []);
+      final cats = OrderCatalogService.getCategories(OrderCatalogService.manas, 'Dabar');
+      expect(cats, containsAll(['Personal Care', 'Home Care', 'Health Care', 'Oral Care']));
+
+      final pcSubs = OrderCatalogService.getSubcategories(
+        OrderCatalogService.manas,
+        'Dabar',
+        'Personal Care',
+      );
+      expect(pcSubs, containsAll(['Hair Care', 'Shampoo', 'Skin Care']));
+
+      final hairOils = OrderCatalogService.getProducts(
+        firm: OrderCatalogService.manas,
+        company: 'Dabar',
+        category: 'Personal Care',
+        subcategory: 'Hair Care',
+      );
+      final amla = hairOils.firstWhere((p) => p.name == 'Dabur Amla Hair Oil');
+      expect(amla.hasVariants, isTrue);
+      expect(amla.variants.length, equals(8));
+
+      final pack30 = amla.resolveVariant(amla.variantByLabel('30 ml'));
+      expect(pack30.unitsPerCase, equals(432));
+      expect(pack30.margin, equals('30%'));
+      expect(pack30.packing, equals('30 ml'));
+
+      final aliasSearch = OrderCatalogService.getProducts(
+        firm: OrderCatalogService.manas,
+        query: 'dabur amla',
+      );
+      expect(aliasSearch.any((p) => p.id == amla.id), isTrue);
+    });
+  });
+
+  group('Supabase Egress Bloat Prevention Verification', () {
+    test('CollectionModel.toJson avoids duplicate photoBase64 and cloud JSON strips inline bytes when photoUrl set', () {
+      final colWithInline = CollectionModel(
+        id: 'col-inline',
+        businessName: 'Purva Enterprises',
+        shopId: 's1',
+        shopName: 'Shop 1',
+        routeId: 'r1',
+        routeName: 'Route 1',
+        billNumber: 'B-101',
+        billAmount: 500,
+        collectedAmount: 200,
+        balanceRemaining: 300,
+        paymentMode: PaymentMode.cash,
+        photoBase64: 'YWJjMTIz',
+      );
+      final rawJson = colWithInline.toJson();
+      expect(rawJson['photoBase64'], isNull);
+      expect(rawJson['photosBase64'], equals(['YWJjMTIz']));
+
+      final colWithUrl = colWithInline.copyWith(
+        photoUrl: 'https://example.supabase.co/storage/v1/object/public/product-images/receipts/col-inline.jpg',
+      );
+      final cloudJson = SupabaseService().collectionCloudJsonForTest(colWithUrl);
+      expect(cloudJson['photoBase64'], isNull);
+      expect(cloudJson['photosBase64'], isEmpty);
+      expect(cloudJson['photoUrl'], contains('receipts/col-inline.jpg'));
+
+      final urlOnlyModel = CollectionModel.fromJson(cloudJson);
+      expect(urlOnlyModel.hasPhoto, isTrue);
+      expect(urlOnlyModel.allPhotoSources, equals([cloudJson['photoUrl']]));
+    });
+
+    test('SalesOrder cloud row builder strips bulky OrderItem.photoBase64 while retaining photoUrl and variantLabel', () {
+      final order = SalesOrderModel(
+        id: 'ord-compact',
+        orderNumber: 'SO-99',
+        firm: 'Manas Sales',
+        routeId: 'r1',
+        routeName: 'Route 1',
+        shopId: 's1',
+        shopName: 'Shop 1',
+        shopMobile: '9999999999',
+        salesmanName: 'Akash',
+        orderDate: DateTime(2026, 11, 29),
+        items: [
+          OrderItem(
+            productId: 'dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (30 ml)',
+            company: 'Dabar',
+            category: 'Personal Care',
+            subcategory: 'Hair Care',
+            packing: '30 ml',
+            rate: 0.0,
+            quantity: 432,
+            cases: 1,
+            unitsPerCase: 432,
+            photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
+            photoBase64: 'LARGE_BASE64_SHOULD_BE_STRIPPED',
+            variantLabel: '30 ml',
+          ),
+        ],
+        totalAmount: 0,
+        totalQuantity: 432,
+      );
+
+      final row = SupabaseService().salesOrderRowForTest(order);
+      final decodedOrder = jsonDecode(row['password'] as String) as Map<String, dynamic>;
+      final items = decodedOrder['items'] as List<dynamic>;
+      final itemMap = items.first as Map<String, dynamic>;
+      expect(itemMap['photoBase64'], isNull);
+      expect(itemMap['photoUrl'], equals('asset:assets/images/dabur/dabur_amla_hair_oil.jpg'));
+      expect(itemMap['variantLabel'], equals('30 ml'));
     });
   });
 }

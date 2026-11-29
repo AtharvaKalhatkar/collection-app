@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 
 /// Crisp uppercase section heading with an optional compact trailing action.
@@ -278,4 +279,59 @@ class ResponsiveContent extends StatelessWidget {
 /// Bottom clearance helper so scrollable lists remain clear of FABs and bottom bars.
 double responsiveListBottomPadding(BuildContext context, {double extra = 88}) {
   return MediaQuery.paddingOf(context).bottom + extra;
+}
+
+/// Shared, zero-egress-friendly product image renderer supporting:
+/// 1. Inline base64 thumbnails (`photoBase64`)
+/// 2. Bundled local asset paths prefixed with `asset:`
+/// 3. Cloud HTTP/HTTPS URLs
+class CatalogProductImage extends StatelessWidget {
+  final String? photoBase64;
+  final String? photoUrl;
+  final BoxFit fit;
+  final double iconSize;
+  final int? cacheWidth;
+  final Color iconColor;
+
+  const CatalogProductImage({
+    super.key,
+    this.photoBase64,
+    this.photoUrl,
+    this.fit = BoxFit.cover,
+    this.iconSize = 26,
+    this.cacheWidth = 180,
+    this.iconColor = const Color(0xFF94A3B8),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final base64Bytes = ImageCompressHelper.safeBase64Decode(photoBase64);
+    if (base64Bytes != null) {
+      return Image.memory(
+        base64Bytes,
+        fit: fit,
+        cacheWidth: cacheWidth,
+        errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor),
+      );
+    }
+    final url = photoUrl?.trim() ?? '';
+    if (url.startsWith('asset:')) {
+      final assetPath = url.substring('asset:'.length);
+      return Image.asset(
+        assetPath,
+        fit: fit,
+        cacheWidth: cacheWidth,
+        errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor),
+      );
+    }
+    if (url.isNotEmpty) {
+      return Image.network(
+        url,
+        fit: fit,
+        cacheWidth: cacheWidth,
+        errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor),
+      );
+    }
+    return Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor);
+  }
 }

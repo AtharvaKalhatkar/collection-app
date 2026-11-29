@@ -12,7 +12,6 @@ import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
-import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
@@ -46,8 +45,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   String _searchQuery = '';
   bool _showSearchBar = false;
 
-  // ProductId -> OrderItem
+  // CartKey (productId or productId__variant) -> OrderItem
   final Map<String, OrderItem> _cart = {};
+  final Map<String, String> _selectedVariantLabelByProduct = {};
   final Map<String, TextEditingController> _csControllers = {};
   final Map<String, TextEditingController> _utControllers = {};
 
@@ -70,7 +70,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           units: item.units,
           unitsPerCase: item.unitsPerCase,
         );
-        _cart[item.productId] = OrderItem(
+        final cartItem = OrderItem(
           productId: item.productId,
           productName: item.productName,
           company: item.company,
@@ -86,12 +86,26 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           weightKg: item.weightKg,
           photoUrl: item.photoUrl,
           photoBase64: item.photoBase64,
+          variantLabel: item.variantLabel,
         );
+        _cart[cartItem.cartKey] = cartItem;
+        if (item.variantLabel != null && item.variantLabel!.isNotEmpty) {
+          _selectedVariantLabelByProduct.putIfAbsent(
+            item.productId,
+            () => item.variantLabel!,
+          );
+        }
       }
       if (widget.existingOrder!.notes != null) {
         _notesController.text = widget.existingOrder!.notes!;
       }
     }
+  }
+
+  ProductPackVariant? _activeVariantFor(CatalogProduct product) {
+    if (!product.hasVariants) return null;
+    return product.variantByLabel(_selectedVariantLabelByProduct[product.id]) ??
+        product.variants.first;
   }
 
   void _onTabChanged() {
@@ -161,40 +175,54 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   double get _totalKg => _cart.values.fold(0.0, (sum, i) => sum + i.totalWeightKg);
   double get _totalAmount => _cart.values.fold(0.0, (sum, i) => sum + i.subtotal);
 
-  void _updateCartItem(CatalogProduct product, {int? cases, int? units, bool syncInputs = false}) {
+  void _updateCartItem(
+    CatalogProduct product, {
+    ProductPackVariant? variant,
+    int? cases,
+    int? units,
+    bool syncInputs = false,
+  }) {
     setState(() {
-      final existing = _cart[product.id];
+      final activeVariant = variant ?? _activeVariantFor(product);
+      final effective = product.resolveVariant(activeVariant);
+      final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
+      final itemName = activeVariant != null
+          ? '${product.name} (${activeVariant.label})'
+          : product.name;
+
+      final existing = _cart[cartKey];
       final rawCases = cases ?? existing?.cases ?? 0;
       final rawUnits = units ?? existing?.units ?? 0;
       final norm = OrderItem.normalizeCaseAndUnits(
         cases: rawCases,
         units: rawUnits,
-        unitsPerCase: product.unitsPerCase,
+        unitsPerCase: effective.unitsPerCase,
       );
 
       if (norm.cases <= 0 && norm.units <= 0) {
-        _cart.remove(product.id);
+        _cart.remove(cartKey);
       } else {
-        _cart[product.id] = OrderItem(
+        _cart[cartKey] = OrderItem(
           productId: product.id,
-          productName: product.name,
-          company: product.company,
-          category: product.category,
-          subcategory: product.subcategory,
-          packing: product.packing,
-          rate: product.rate,
+          productName: itemName,
+          company: effective.company,
+          category: effective.category,
+          subcategory: effective.subcategory,
+          packing: activeVariant?.label ?? effective.packing,
+          rate: effective.rate,
           quantity: norm.totalUnits,
-          unit: product.defaultUnit,
+          unit: effective.defaultUnit,
           cases: norm.cases,
           units: norm.units,
-          unitsPerCase: product.unitsPerCase,
-          weightKg: product.weightKg,
-          photoUrl: product.photoUrl,
-          photoBase64: product.photoBase64,
+          unitsPerCase: effective.unitsPerCase,
+          weightKg: effective.weightKg,
+          photoUrl: effective.photoUrl,
+          photoBase64: effective.photoBase64,
+          variantLabel: activeVariant?.label,
         );
       }
       if (syncInputs || norm.cases != rawCases || norm.units != rawUnits) {
-        _syncControllersForProduct(product.id, norm.cases, norm.units);
+        _syncControllersForProduct(cartKey, norm.cases, norm.units);
       }
     });
   }
@@ -226,15 +254,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   void _showProductDetailSheet(List<CatalogProduct> productList, int initialIndex) {
     int currentIndex = initialIndex;
     final currentProd = productList[currentIndex];
+    final initVariant = _activeVariantFor(currentProd);
+    final initKey = OrderItem.cartKeyFor(currentProd.id, initVariant?.label);
     final csModalCtrl = TextEditingController(
-      text: (_cart[currentProd.id]?.cases ?? 0) > 0 ? '${_cart[currentProd.id]!.cases}' : '',
+      text: (_cart[initKey]?.cases ?? 0) > 0 ? '${_cart[initKey]!.cases}' : '',
     );
     final utModalCtrl = TextEditingController(
-      text: (_cart[currentProd.id]?.units ?? 0) > 0 ? '${_cart[currentProd.id]!.units}' : '',
+      text: (_cart[initKey]?.units ?? 0) > 0 ? '${_cart[initKey]!.units}' : '',
     );
 
     void loadProd(CatalogProduct p) {
-      final existing = _cart[p.id];
+      final av = _activeVariantFor(p);
+      final k = OrderItem.cartKeyFor(p.id, av?.label);
+      final existing = _cart[k];
       csModalCtrl.text = (existing?.cases ?? 0) > 0 ? '${existing!.cases}' : '';
       utModalCtrl.text = (existing?.units ?? 0) > 0 ? '${existing!.units}' : '';
     }
@@ -245,7 +277,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (dlgCtx, setModalState) {
-          final prod = productList[currentIndex];
+          final baseProd = productList[currentIndex];
+          final activeVariant = _activeVariantFor(baseProd);
+          final prod = baseProd.resolveVariant(activeVariant);
+          final modalCartKey = OrderItem.cartKeyFor(baseProd.id, activeVariant?.label);
           return Padding(
             padding: EdgeInsets.only(bottom: MediaQuery.of(dlgCtx).viewInsets.bottom),
             child: Container(
@@ -335,6 +370,50 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         child: _buildProductImage(prod, iconSize: 72, fit: BoxFit.contain, cacheWidth: null),
                       ),
                     ),
+                    if (baseProd.hasVariants && activeVariant != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: activeVariant.label,
+                            isExpanded: true,
+                            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: _bookingBlue),
+                            items: baseProd.variants.map((v) {
+                              final inCart = _cart[OrderItem.cartKeyFor(baseProd.id, v.label)];
+                              final caseDisplay = v.caseNote ?? '${v.unitsPerCase}';
+                              return DropdownMenuItem<String>(
+                                value: v.label,
+                                child: Text(
+                                  '${v.label}  •  CS: $caseDisplay${v.margin.isNotEmpty ? "  •  ${v.margin}" : ""}${inCart != null ? "  ✓" : ""}',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: inCart != null ? const Color(0xFF15803D) : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                            onChanged: (val) {
+                              if (val == null) return;
+                              setState(() {
+                                _selectedVariantLabelByProduct[baseProd.id] = val;
+                              });
+                              setModalState(() {
+                                loadProd(baseProd);
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 12),
 
                     // Optional Unit Price Pill, Active Scheme, Margin & Stock
@@ -437,8 +516,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 onChanged: (val) {
                                   final newCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
                                   final curUt = int.tryParse(utModalCtrl.text.trim()) ?? 0;
-                                  _updateCartItem(prod, cases: newCs, units: curUt, syncInputs: true);
-                                  final updated = _cart[prod.id];
+                                  _updateCartItem(baseProd, variant: activeVariant, cases: newCs, units: curUt, syncInputs: true);
+                                  final updated = _cart[modalCartKey];
                                   final normCsStr = (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '';
                                   final normUtStr = (updated?.units ?? 0) > 0 ? '${updated!.units}' : '';
                                   if (csModalCtrl.text != normCsStr) {
@@ -480,8 +559,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 onChanged: (val) {
                                   final newUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
                                   final curCs = int.tryParse(csModalCtrl.text.trim()) ?? 0;
-                                  _updateCartItem(prod, cases: curCs, units: newUt, syncInputs: true);
-                                  final updated = _cart[prod.id];
+                                  _updateCartItem(baseProd, variant: activeVariant, cases: curCs, units: newUt, syncInputs: true);
+                                  final updated = _cart[modalCartKey];
                                   final normCsStr = (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '';
                                   final normUtStr = (updated?.units ?? 0) > 0 ? '${updated!.units}' : '';
                                   if (csModalCtrl.text != normCsStr) {
@@ -533,26 +612,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     double iconSize = 26,
     BoxFit fit = BoxFit.cover,
     int? cacheWidth = 180,
-  }) {
-    final base64Bytes = ImageCompressHelper.safeBase64Decode(product.photoBase64);
-    if (base64Bytes != null) {
-      return Image.memory(
-        base64Bytes,
+  }) =>
+      CatalogProductImage(
+        photoBase64: product.photoBase64,
+        photoUrl: product.photoUrl,
+        iconSize: iconSize,
         fit: fit,
         cacheWidth: cacheWidth,
-        errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: const Color(0xFF94A3B8)),
       );
-    }
-    if (product.photoUrl != null && product.photoUrl!.isNotEmpty) {
-      return Image.network(
-        product.photoUrl!,
-        fit: fit,
-        cacheWidth: cacheWidth,
-        errorBuilder: (_, _, _) => Icon(Icons.inventory_2_outlined, size: iconSize, color: const Color(0xFF94A3B8)),
-      );
-    }
-    return Icon(Icons.inventory_2_outlined, size: iconSize, color: const Color(0xFF94A3B8));
-  }
 
   Future<void> _submitOrder() async {
     if (_isSubmitting) return;
@@ -1235,20 +1302,38 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   itemCount: products.length,
                   separatorBuilder: (context, index) => const SizedBox(height: 8),
                   itemBuilder: (ctx, index) {
-                    final product = products[index];
-                    final cartItem = _cart[product.id];
+                    final baseProduct = products[index];
+                    final activeVariant = _activeVariantFor(baseProduct);
+                    final product = baseProduct.resolveVariant(activeVariant);
+                    final cartKey = OrderItem.cartKeyFor(baseProduct.id, activeVariant?.label);
+                    final cartItem = _cart[cartKey];
                     final casesVal = cartItem?.cases ?? 0;
                     final unitsVal = cartItem?.units ?? 0;
 
-                    final csCtrl = _getCsController(product.id, casesVal);
-                    final utCtrl = _getUtController(product.id, unitsVal);
+                    final csCtrl = _getCsController(cartKey, casesVal);
+                    final utCtrl = _getUtController(cartKey, unitsVal);
+
+                    final otherPackItems = baseProduct.hasVariants
+                        ? _cart.values
+                            .where((it) =>
+                                it.productId == baseProduct.id &&
+                                it.variantLabel != activeVariant?.label)
+                            .toList()
+                        : const <OrderItem>[];
+                    final totalCartPacksForProduct = baseProduct.hasVariants
+                        ? _cart.values.where((it) => it.productId == baseProduct.id).length
+                        : (cartItem != null ? 1 : 0);
 
                     // Check last order for this SKU in shop history
                     int lastOrderCases = 0;
                     int lastOrderUnits = 0;
                     for (final ord in shopHistory) {
                       for (final it in ord.items) {
-                        if (it.productId == product.id || it.productName.toLowerCase() == product.name.toLowerCase()) {
+                        final sameVariant = activeVariant == null ||
+                            it.variantLabel == null ||
+                            it.variantLabel == activeVariant.label;
+                        if ((it.productId == baseProduct.id && sameVariant) ||
+                            it.productName.toLowerCase() == product.name.toLowerCase()) {
                           lastOrderCases = it.cases;
                           lastOrderUnits = it.units;
                           break;
@@ -1257,7 +1342,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       if (lastOrderCases > 0 || lastOrderUnits > 0) break;
                     }
 
-                    final hasQty = casesVal > 0 || unitsVal > 0;
+                    final hasQty = totalCartPacksForProduct > 0;
 
                     return Container(
                       padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
@@ -1287,7 +1372,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // Left Thumbnail (Tap -> Image 2 Product Detail Modal)
+                              // Left Thumbnail (Tap -> Product Detail Modal)
                               InkWell(
                                 onTap: () => _showProductDetailSheet(products, index),
                                 borderRadius: BorderRadius.circular(8),
@@ -1301,13 +1386,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(8),
-                                    child: _buildProductImage(product, iconSize: 28, fit: BoxFit.cover),
+                                    child: _buildProductImage(product, iconSize: 28, fit: BoxFit.contain),
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 12),
 
-                              // Right: Name, Optional Price Pill, Direct CS & UT TextFields (Image 4 & 7)
+                              // Right: Name, Smart Pack Variant Dropdown, Badges & CS/UT Inputs
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1323,6 +1408,102 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         ),
                                       ),
                                     ),
+                                    if (baseProduct.hasVariants && activeVariant != null) ...[
+                                      const SizedBox(height: 5),
+                                      Container(
+                                        height: 32,
+                                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF8FAFC),
+                                          borderRadius: BorderRadius.circular(7),
+                                          border: Border.all(
+                                            color: casesVal > 0 || unitsVal > 0
+                                                ? _bookingBlue.withValues(alpha: 0.65)
+                                                : const Color(0xFFCBD5E1),
+                                          ),
+                                        ),
+                                        child: DropdownButtonHideUnderline(
+                                          child: DropdownButton<String>(
+                                            value: activeVariant.label,
+                                            isDense: true,
+                                            isExpanded: true,
+                                            icon: const Icon(
+                                              Icons.keyboard_arrow_down_rounded,
+                                              size: 18,
+                                              color: _bookingBlue,
+                                            ),
+                                            selectedItemBuilder: (context) {
+                                              return baseProduct.variants.map((v) {
+                                                final caseTag = v.caseNote ?? '${v.unitsPerCase}';
+                                                return Align(
+                                                  alignment: Alignment.centerLeft,
+                                                  child: Text(
+                                                    '${v.label} • $caseTag/CS',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: Color(0xFF1E293B),
+                                                    ),
+                                                  ),
+                                                );
+                                              }).toList();
+                                            },
+                                            items: baseProduct.variants.map((v) {
+                                              final vKey = OrderItem.cartKeyFor(baseProduct.id, v.label);
+                                              final vCart = _cart[vKey];
+                                              final caseTag = v.caseNote ?? '${v.unitsPerCase}';
+                                              return DropdownMenuItem<String>(
+                                                value: v.label,
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        '${v.label} • $caseTag/CS${v.margin.isNotEmpty ? " • ${v.margin}" : ""}',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight: vCart != null
+                                                              ? FontWeight.w800
+                                                              : FontWeight.w600,
+                                                          color: vCart != null
+                                                              ? const Color(0xFF15803D)
+                                                              : const Color(0xFF0F172A),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    if (vCart != null)
+                                                      Text(
+                                                        '${vCart.cases}C ${vCart.units}U',
+                                                        style: const TextStyle(
+                                                          fontSize: 10.5,
+                                                          fontWeight: FontWeight.w800,
+                                                          color: Color(0xFF15803D),
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              );
+                                            }).toList(),
+                                            onChanged: (val) {
+                                              if (val == null) return;
+                                              setState(() {
+                                                _selectedVariantLabelByProduct[baseProduct.id] = val;
+                                                final nextKey = OrderItem.cartKeyFor(baseProduct.id, val);
+                                                final existing = _cart[nextKey];
+                                                _syncControllersForProduct(
+                                                  nextKey,
+                                                  existing?.cases ?? 0,
+                                                  existing?.units ?? 0,
+                                                );
+                                              });
+                                            },
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 5),
 
                                     if (product.rate > 0 ||
@@ -1428,7 +1609,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     ],
                                     const SizedBox(height: 8),
 
-                                    // Direct Numeric Input Boxes (Matching Reference Images 4, 6, 7)
+                                    // Direct Numeric Input Boxes
                                     Row(
                                       children: [
                                         Expanded(
@@ -1469,7 +1650,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                   ),
                                                   onChanged: (val) {
                                                     final parsedCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                                    _updateCartItem(product, cases: parsedCs);
+                                                    _updateCartItem(baseProduct, variant: activeVariant, cases: parsedCs);
                                                   },
                                                 ),
                                               ),
@@ -1515,7 +1696,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                   ),
                                                   onChanged: (val) {
                                                     final parsedUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                                    _updateCartItem(product, units: parsedUt);
+                                                    _updateCartItem(baseProduct, variant: activeVariant, units: parsedUt);
                                                   },
                                                 ),
                                               ),
@@ -1524,6 +1705,46 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         ),
                                       ],
                                     ),
+                                    if (otherPackItems.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: otherPackItems.map((it) {
+                                          final lbl = it.variantLabel ?? it.packing;
+                                          final qtyStr = [
+                                            if (it.cases > 0) '${it.cases} CS',
+                                            if (it.units > 0) '${it.units} UT',
+                                          ].join(' ');
+                                          return InkWell(
+                                            onTap: () {
+                                              if (it.variantLabel != null) {
+                                                setState(() {
+                                                  _selectedVariantLabelByProduct[baseProduct.id] = it.variantLabel!;
+                                                });
+                                              }
+                                            },
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF0FDF4),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: const Color(0xFFBBF7D0)),
+                                              ),
+                                              child: Text(
+                                                '✓ $lbl: $qtyStr',
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF15803D),
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -1716,8 +1937,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           setState(() {
                             _selectedFirm = ord.firm;
                             for (final item in ord.items) {
-                              _cart[item.productId] = item.copyWith();
-                              _syncControllersForProduct(item.productId, item.cases, item.units);
+                              _cart[item.cartKey] = item.copyWith();
+                              if (item.variantLabel != null && item.variantLabel!.isNotEmpty) {
+                                _selectedVariantLabelByProduct[item.productId] = item.variantLabel!;
+                              }
+                              _syncControllersForProduct(item.cartKey, item.cases, item.units);
                             }
                             _tabController.animateTo(2);
                           });
@@ -1858,8 +2082,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             constraints: const BoxConstraints(),
                             onPressed: () {
                               setState(() {
-                                _cart.remove(item.productId);
-                                _syncControllersForProduct(item.productId, 0, 0);
+                                _cart.remove(item.cartKey);
+                                _syncControllersForProduct(item.cartKey, 0, 0);
                               });
                             },
                           ),
@@ -2073,8 +2297,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             onPressed: () {
               Navigator.pop(dlgCtx);
               setState(() {
-                _cart.remove(item.productId);
-                _syncControllersForProduct(item.productId, 0, 0);
+                _cart.remove(item.cartKey);
+                _syncControllersForProduct(item.cartKey, 0, 0);
               });
             },
             child: const Text('Remove', style: TextStyle(color: AppTheme.balanceDueColor)),
@@ -2092,15 +2316,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               Navigator.pop(dlgCtx);
               setState(() {
                 if (norm.cases == 0 && norm.units == 0) {
-                  _cart.remove(item.productId);
+                  _cart.remove(item.cartKey);
                 } else {
-                  _cart[item.productId] = item.copyWith(
+                  _cart[item.cartKey] = item.copyWith(
                     cases: norm.cases,
                     units: norm.units,
                     quantity: norm.totalUnits,
                   );
                 }
-                _syncControllersForProduct(item.productId, norm.cases, norm.units);
+                _syncControllersForProduct(item.cartKey, norm.cases, norm.units);
               });
             },
             child: const Text('Update'),

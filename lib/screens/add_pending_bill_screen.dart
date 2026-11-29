@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -265,7 +264,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
       );
       if (picked != null && mounted) {
         final bytes = await picked.readAsBytes();
-        final b64 = base64Encode(bytes);
+        final b64 = ImageCompressHelper.compressToBase64(bytes);
         setState(() {
           _photosBase64.add(b64);
         });

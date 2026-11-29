@@ -10,7 +10,6 @@ import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../services/supabase_service.dart';
 import '../services/tally_integration_service.dart';
-import '../utils/image_compress_helper.dart';
 import '../utils/quick_alert.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
@@ -320,6 +319,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   String _firmFilter = 'All'; // 'All', 'Purva Enterprises', 'Manas Sales'
   String _companyFilter = 'All Companies';
   String _quickFilter = 'All'; // 'All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'
+  bool _showBuiltInDabar = false;
 
   @override
   void dispose() {
@@ -472,25 +472,6 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   }
 
   Widget _buildThumbnail(CatalogProduct product) {
-    final base64Bytes = ImageCompressHelper.safeBase64Decode(product.photoBase64);
-    Widget inner;
-    if (base64Bytes != null) {
-      inner = Image.memory(
-        base64Bytes,
-        fit: BoxFit.cover,
-        cacheWidth: 160,
-        errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined, size: 24, color: Color(0xFF94A3B8)),
-      );
-    } else if (product.photoUrl != null && product.photoUrl!.isNotEmpty) {
-      inner = Image.network(
-        product.photoUrl!,
-        fit: BoxFit.cover,
-        cacheWidth: 160,
-        errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined, size: 24, color: Color(0xFF94A3B8)),
-      );
-    } else {
-      inner = const Icon(Icons.inventory_2_outlined, size: 24, color: Color(0xFF94A3B8));
-    }
     return Container(
       width: 54,
       height: 54,
@@ -501,7 +482,13 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(9),
-        child: inner,
+        child: CatalogProductImage(
+          photoBase64: product.photoBase64,
+          photoUrl: product.photoUrl,
+          fit: BoxFit.contain,
+          iconSize: 24,
+          cacheWidth: 160,
+        ),
       ),
     );
   }
@@ -521,7 +508,10 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         builder: (ctx, setDlgState) {
           final products = ctx.watch<CollectionProvider>().customProducts;
           final cloudCount = products
-              .where((p) => p.photoUrl != null && p.photoUrl!.trim().isNotEmpty)
+              .where((p) =>
+                  p.photoUrl != null &&
+                  p.photoUrl!.trim().isNotEmpty &&
+                  !p.photoUrl!.startsWith('asset:'))
               .length;
           final inlineCount = products
               .where((p) =>
@@ -778,13 +768,18 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     }
 
     final provider = context.watch<CollectionProvider>();
-    final allProducts = provider.customProducts;
+    final customProducts = provider.customProducts;
+    final includeCatalog = _showBuiltInDabar ||
+        _firmFilter == OrderCatalogService.manas ||
+        _companyFilter.toLowerCase() == 'dabar';
+    final allProducts = includeCatalog ? OrderCatalogService.allProducts : customProducts;
     final companies = <String>{
       'All Companies',
       ...allProducts
           .where((p) => _firmFilter == 'All' || p.firm.toLowerCase() == _firmFilter.toLowerCase())
           .map((p) => p.company)
           .where((c) => c.trim().isNotEmpty),
+      if (_firmFilter == OrderCatalogService.manas || _firmFilter == 'All') 'Dabar',
     }.toList();
     if (!companies.contains(_companyFilter)) {
       _companyFilter = 'All Companies';
@@ -924,6 +919,27 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                             scrollDirection: Axis.horizontal,
                             child: Row(
                               children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    label: Text(
+                                      'Dabar (${OrderCatalogService.catalog.length})',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                    ),
+                                    selected: includeCatalog,
+                                    selectedColor: const Color(0xFFDCFCE7),
+                                    checkmarkColor: const Color(0xFF15803D),
+                                    labelStyle: TextStyle(
+                                      color: includeCatalog ? const Color(0xFF15803D) : AppTheme.textSecondary,
+                                    ),
+                                    onSelected: (v) => setState(() {
+                                      _showBuiltInDabar = v;
+                                      if (!v && _companyFilter.toLowerCase() == 'dabar') {
+                                        _companyFilter = 'All Companies';
+                                      }
+                                    }),
+                                  ),
+                                ),
                                 for (final f in ['All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'])
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
@@ -1016,10 +1032,13 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                     // Cloud Photo Storage Strip (keeps 700+ products super light)
                     Builder(
                       builder: (_) {
-                        final cloudPhotoCount = allProducts
-                            .where((p) => p.photoUrl != null && p.photoUrl!.trim().isNotEmpty)
+                        final cloudPhotoCount = customProducts
+                            .where((p) =>
+                                p.photoUrl != null &&
+                                p.photoUrl!.trim().isNotEmpty &&
+                                !p.photoUrl!.startsWith('asset:'))
                             .length;
-                        final inlinePhotoCount = allProducts
+                        final inlinePhotoCount = customProducts
                             .where((p) =>
                                 (p.photoUrl == null || p.photoUrl!.trim().isEmpty) &&
                                 p.photoBase64 != null &&
@@ -1193,8 +1212,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                         ],
                                       ),
                                       const SizedBox(height: 3),
-                                      Text(
-                                        '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',
+                                       Text(
+                                        '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}${product.hasVariants ? " • ${product.variants.length} Packs" : ""}',
                                         style: const TextStyle(
                                           fontSize: 11.5,
                                           color: AppTheme.textSecondary,

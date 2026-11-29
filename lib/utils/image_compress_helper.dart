@@ -61,9 +61,9 @@ class ImageCompressHelper {
   /// Keeps invoice/bill text sharp while shrinking photos so storage never bloats.
   static String compressToBase64(
     Uint8List rawBytes, {
-    int maxDimension = 1800,
-    int quality = 82,
-    int skipIfBelowBytes = 180000,
+    int maxDimension = 1400,
+    int quality = 76,
+    int skipIfBelowBytes = 90000,
   }) {
     if (rawBytes.lengthInBytes <= skipIfBelowBytes) {
       return base64Encode(rawBytes);
@@ -82,11 +82,16 @@ class ImageCompressHelper {
 
   /// Safely decodes base64 strings, stripping any data URI prefix or whitespace.
   /// Uses an in-memory cache to prevent re-decoding heavy image bytes during scroll frames.
-  /// Returns null if string is empty, invalid, or corrupted.
+  /// Returns null if string is empty, a URL/asset ref, or invalid.
   static Uint8List? safeBase64Decode(String? input) {
     if (input == null) return null;
     final trimmed = input.trim();
-    if (trimmed.isEmpty) return null;
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('asset:')) {
+      return null;
+    }
 
     final key = trimmed.hashCode;
     final cached = _decodeCache[key];

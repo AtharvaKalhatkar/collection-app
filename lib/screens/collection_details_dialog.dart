@@ -9,7 +9,7 @@ import 'record_collection_screen.dart';
 import 'send_reminder_dialog.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/payment_receipt_dialog.dart';
-import '../utils/image_compress_helper.dart';
+import '../widgets/clean_ui.dart';
 
 class CollectionDetailsDialog extends StatelessWidget {
   final CollectionModel collection;
@@ -324,19 +324,19 @@ class CollectionDetailsDialog extends StatelessWidget {
                 // Photo preview if available (Clickable & Zoomable)
                 Builder(
                   builder: (ctx) {
-                    final docPhotos = collection.allPhotos.isNotEmpty
-                        ? collection.allPhotos
+                    final docPhotos = collection.allPhotoSources.isNotEmpty
+                        ? collection.allPhotoSources
                         : provider.getPhotosForBill(collection.billNumber, shopId: collection.shopId, shopName: collection.shopName);
                     final firstPhoto = docPhotos.isNotEmpty
                         ? docPhotos.first
                         : (collection.photoBase64 ?? provider.getPhotoForBill(collection.billNumber, shopId: collection.shopId, shopName: collection.shopName));
 
-                    final photoBytes = ImageCompressHelper.safeBase64Decode(firstPhoto);
-                    if (photoBytes == null) {
+                    if (firstPhoto == null || firstPhoto.trim().isEmpty) {
                       return const SizedBox.shrink();
                     }
 
                     final hasMultiple = docPhotos.length > 1;
+                    final isUrl = firstPhoto.trim().startsWith('http://') || firstPhoto.trim().startsWith('https://');
 
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -384,7 +384,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => FullScreenImageViewer(
-                                      imagesBase64: docPhotos.isNotEmpty ? docPhotos : (firstPhoto != null ? [firstPhoto] : null),
+                                      imagesBase64: docPhotos.isNotEmpty ? docPhotos : [firstPhoto],
                                       title: 'Bill Photo - Bill No: ${collection.billNumber}',
                                       subtitle: hasMultiple
                                           ? '${docPhotos.length} Photos Attached • ${collection.shopName}'
@@ -418,7 +418,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                               context,
                               MaterialPageRoute(
                                 builder: (_) => FullScreenImageViewer(
-                                  imagesBase64: docPhotos.isNotEmpty ? docPhotos : (firstPhoto != null ? [firstPhoto] : null),
+                                  imagesBase64: docPhotos.isNotEmpty ? docPhotos : [firstPhoto],
                                   title: 'Bill Photo - Bill No: ${collection.billNumber}',
                                   subtitle: hasMultiple
                                       ? '${docPhotos.length} Photos Attached • ${collection.shopName}'
@@ -439,12 +439,12 @@ class CollectionDetailsDialog extends StatelessWidget {
                                     color: Colors.grey.shade100,
                                     border: Border.all(color: AppTheme.border),
                                   ),
-                                  child: Image.memory(
-                                    photoBytes,
+                                  child: CatalogProductImage(
+                                    photoBase64: isUrl ? null : firstPhoto,
+                                    photoUrl: isUrl ? firstPhoto : null,
                                     fit: BoxFit.contain,
-                                    errorBuilder: (context, error, stackTrace) {
-                                      return const Center(child: Text('Could not load photo'));
-                                    },
+                                    iconSize: 42,
+                                    cacheWidth: 480,
                                   ),
                                 ),
                               ),

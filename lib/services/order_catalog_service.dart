@@ -1,3 +1,4 @@
+import '../data/dabur_catalog_data.dart';
 import '../models/order_model.dart';
 
 class OrderCatalogService {
@@ -16,11 +17,11 @@ class OrderCatalogService {
 
   static const List<String> availableUnits = ['Pcs', 'Outer', 'Box', 'Nodes'];
 
-  // Dynamic custom products added by user (stored locally & synced to Supabase)
+  // Dynamic custom products added/edited by user (stored locally & synced to Supabase)
   static final List<CatalogProduct> _customProducts = [];
 
-  // NO mock sample products - catalog starts empty as requested by user
-  static const List<CatalogProduct> catalog = <CatalogProduct>[];
+  // Built-in Dabur catalog (zero Supabase DB/egress footprint, bundled local images)
+  static const List<CatalogProduct> catalog = daburBuiltInCatalog;
 
   static String skuKey(CatalogProduct p) => [
         p.firm.trim().toLowerCase(),
@@ -56,7 +57,25 @@ class OrderCatalogService {
 
   static List<CatalogProduct> get customProducts => List.unmodifiable(_customProducts);
 
-  static List<CatalogProduct> get allProducts => [...catalog, ..._customProducts];
+  /// Merges built-in catalog with user overrides cleanly so edited built-in
+  /// SKUs replace their built-in counterpart without creating duplicates.
+  static List<CatalogProduct> get allProducts {
+    final customById = {for (final p in _customProducts) p.id: p};
+    final seenIds = <String>{};
+    final merged = <CatalogProduct>[];
+    for (final base in catalog) {
+      final override = customById[base.id];
+      final item = override ?? base;
+      seenIds.add(item.id);
+      merged.add(item);
+    }
+    for (final custom in _customProducts) {
+      if (!seenIds.contains(custom.id)) {
+        merged.add(custom);
+      }
+    }
+    return merged;
+  }
 
   static List<String> getCompanies([String? firm]) {
     final base = List<String>.from(companiesByFirm[firm] ?? defaultCompanies);
@@ -125,10 +144,15 @@ class OrderCatalogService {
       }
       if (query != null && query.trim().isNotEmpty) {
         final q = query.toLowerCase().trim();
+        final normQ = q == 'dabur' ? 'dabar' : q;
         final match = p.name.toLowerCase().contains(q) ||
             p.company.toLowerCase().contains(q) ||
+            p.company.toLowerCase().contains(normQ) ||
             p.category.toLowerCase().contains(q) ||
             p.subcategory.toLowerCase().contains(q) ||
+            p.packing.toLowerCase().contains(q) ||
+            (q == 'ononil' && p.name.toLowerCase().contains('odonil')) ||
+            p.variants.any((v) => v.label.toLowerCase().contains(q)) ||
             (p.code != null && p.code!.toLowerCase().contains(q));
         if (!match) return false;
       }

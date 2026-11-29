@@ -142,6 +142,7 @@ using (bucket_id = 'product-images');
 
   Future<List<Map<String, dynamic>>> _fetchPaginated(
     String table, {
+    String columns = '*',
     String orderColumn = 'createdAt',
     bool ascending = true,
     PostgrestFilterBuilder<PostgrestList> Function(
@@ -152,7 +153,7 @@ using (bucket_id = 'product-images');
     final allRows = <Map<String, dynamic>>[];
     int offset = 0;
     while (true) {
-      var query = client.from(table).select();
+      var query = client.from(table).select(columns);
       if (filter != null) {
         query = filter(query);
       }
@@ -445,6 +446,81 @@ using (bucket_id = 'product-images');
     }
   }
 
+  static const String _pendingBillMetaColumns =
+      'id,businessName,routeId,routeName,shopId,shopName,invoiceDate,deliveryDate,billNumber,totalAmount,collectedAmount,photoPath,status,createdAt';
+  static const String _collectionMetaColumns =
+      'id,businessName,routeId,routeName,shopId,shopName,paymentMode,amount,billNumber,photoPath,photoUrl,chequeNumber,bankName,referenceNumber,remarks,salesmanName,collectedAt,billDate,billAmount,collectedAmount,balanceRemaining';
+
+  /// Fetches pending bills incrementally: retrieves lightweight metadata first
+  /// and downloads `photoBase64`/`photosBase64` only for bills not already in [cachedById].
+  Future<CloudFetchResult<PendingBillModel>> fetchPendingBillsIncremental({
+    Map<String, PendingBillModel> cachedById = const {},
+  }) async {
+    if (_isTestEnvironment) {
+      return fetchPendingBillsWithStatus();
+    }
+    if (!await _ensureReady()) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+
+    try {
+      final List<Map<String, dynamic>> metaRows = await _fetchPaginated(
+        'pending_bills',
+        columns: _pendingBillMetaColumns,
+        orderColumn: 'createdAt',
+        ascending: false,
+      );
+
+      final needPhotoIds = <String>[];
+      for (final row in metaRows) {
+        final id = row['id'] as String?;
+        if (id == null) continue;
+        // Fetch inline photos ONCE when a bill first appears on this device
+        if (!cachedById.containsKey(id)) {
+          needPhotoIds.add(id);
+        }
+      }
+
+      final Map<String, ({String? single, List<String>? list})> fetchedPhotos = {};
+      if (needPhotoIds.isNotEmpty) {
+        for (int i = 0; i < needPhotoIds.length; i += 50) {
+          final end = (i + 50 < needPhotoIds.length) ? i + 50 : needPhotoIds.length;
+          final List<dynamic> pRows = await client
+              .from('pending_bills')
+              .select('id,photoBase64,photosBase64')
+              .inFilter('id', needPhotoIds.sublist(i, end));
+          for (final raw in pRows) {
+            final m = Map<String, dynamic>.from(raw as Map);
+            final id = m['id'] as String?;
+            if (id == null) continue;
+            final rawList = m['photosBase64'] as List<dynamic>?;
+            final list = rawList?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+            fetchedPhotos[id] = (single: m['photoBase64'] as String?, list: list);
+          }
+        }
+      }
+
+      final items = metaRows.map((row) {
+        final bill = PendingBillModel.fromJson(row);
+        final cached = cachedById[bill.id];
+        if (cached != null && cached.allPhotos.isNotEmpty) {
+          return bill.copyWith(photosBase64: cached.allPhotos);
+        }
+        final downloaded = fetchedPhotos[bill.id];
+        if (downloaded != null && ((downloaded.list?.isNotEmpty ?? false) || (downloaded.single?.isNotEmpty ?? false))) {
+          return bill.copyWith(photoBase64: downloaded.single, photosBase64: downloaded.list);
+        }
+        return bill;
+      }).toList();
+
+      return CloudFetchResult(success: true, items: items);
+    } catch (e) {
+      _lastError = e.toString();
+      debugPrint('Error incrementally fetching pending bills, falling back: $e');
+      return fetchPendingBillsWithStatus();
+    }
+  }
+
   // --- Collections ---
   Future<CloudFetchResult<CollectionModel>> fetchCollectionsWithStatus() async {
     if (!await _ensureReady()) {
@@ -468,6 +544,161 @@ using (bucket_id = 'product-images');
     }
   }
 
+  /// Fetches collections incrementally: retrieves lightweight metadata (~9 KB vs 1.4 MB)
+  /// and fetches legacy inline base64 photos ONLY for new IDs without `photoUrl` or local cache.
+  Future<CloudFetchResult<CollectionModel>> fetchCollectionsIncremental({
+    Map<String, CollectionModel> cachedById = const {},
+  }) async {
+    if (_isTestEnvironment) {
+      return fetchCollectionsWithStatus();
+    }
+    if (!await _ensureReady()) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+
+    try {
+      final List<Map<String, dynamic>> metaRows = await _fetchPaginated(
+        'collections',
+        columns: _collectionMetaColumns,
+        orderColumn: 'collectedAt',
+        ascending: false,
+      );
+
+      final needPhotoIds = <String>[];
+      for (final row in metaRows) {
+        final id = row['id'] as String?;
+        if (id == null) continue;
+        final url = (row['photoUrl'] as String?)?.trim() ?? '';
+        if (url.isNotEmpty) continue;
+        // Fetch legacy inline photos ONCE when a collection first appears locally
+        if (!cachedById.containsKey(id)) {
+          needPhotoIds.add(id);
+        }
+      }
+
+      final Map<String, ({String? single, List<String>? list})> fetchedPhotos = {};
+      if (needPhotoIds.isNotEmpty) {
+        for (int i = 0; i < needPhotoIds.length; i += 50) {
+          final end = (i + 50 < needPhotoIds.length) ? i + 50 : needPhotoIds.length;
+          final List<dynamic> pRows = await client
+              .from('collections')
+              .select('id,photoBase64,photosBase64')
+              .inFilter('id', needPhotoIds.sublist(i, end));
+          for (final raw in pRows) {
+            final m = Map<String, dynamic>.from(raw as Map);
+            final id = m['id'] as String?;
+            if (id == null) continue;
+            final rawList = m['photosBase64'] as List<dynamic>?;
+            final list = rawList?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+            fetchedPhotos[id] = (single: m['photoBase64'] as String?, list: list);
+          }
+        }
+      }
+
+      final items = metaRows.map((row) {
+        final col = CollectionModel.fromJson(row);
+        if (col.photoUrl != null && col.photoUrl!.trim().isNotEmpty) {
+          return col;
+        }
+        final cached = cachedById[col.id];
+        if (cached != null && cached.allPhotos.isNotEmpty) {
+          return col.copyWith(photosBase64: cached.allPhotos);
+        }
+        final downloaded = fetchedPhotos[col.id];
+        if (downloaded != null && ((downloaded.list?.isNotEmpty ?? false) || (downloaded.single?.isNotEmpty ?? false))) {
+          return col.copyWith(photoBase64: downloaded.single, photosBase64: downloaded.list);
+        }
+        return col;
+      }).toList();
+
+      return CloudFetchResult(success: true, items: items);
+    } catch (e) {
+      _lastError = e.toString();
+      debugPrint('Error incrementally fetching collections, falling back: $e');
+      return fetchCollectionsWithStatus();
+    }
+  }
+
+  /// Compresses and uploads a collection receipt photo to Supabase Storage
+  /// (`product-images/receipts/<id>.jpg`) so Postgres rows stay < 1 KB.
+  Future<String?> uploadReceiptPhoto({
+    required String collectionId,
+    required Uint8List imageBytes,
+  }) async {
+    if (imageBytes.isEmpty) return null;
+    final compressed = ImageCompressHelper.compressToJpegBytes(
+      imageBytes,
+      maxDimension: 1400,
+      quality: 76,
+      skipIfBelowBytes: 80000,
+    );
+    if (testPhotoUploader != null) {
+      return testPhotoUploader!('receipt_$collectionId', compressed);
+    }
+    if (!await _ensureReady()) return null;
+    final safe = collectionId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final path = 'receipts/$safe.jpg';
+    try {
+      await client.storage.from(productImagesBucket).uploadBinary(
+            path,
+            compressed,
+            fileOptions: const FileOptions(
+              cacheControl: '31536000',
+              upsert: true,
+              contentType: 'image/jpeg',
+            ),
+          );
+      _cachedBucketReady = true;
+      return client.storage.from(productImagesBucket).getPublicUrl(path);
+    } catch (e) {
+      debugPrint('Receipt photo upload notice: $e');
+      return null;
+    }
+  }
+
+  Map<String, dynamic> _collectionCloudJson(CollectionModel collection) {
+    final json = collection.toJson();
+    if (collection.photoUrl != null && collection.photoUrl!.trim().isNotEmpty) {
+      json['photoBase64'] = null;
+      json['photosBase64'] = const <String>[];
+    }
+    return json;
+  }
+
+  @visibleForTesting
+  Map<String, dynamic> collectionCloudJsonForTest(CollectionModel collection) =>
+      _collectionCloudJson(collection);
+
+  /// Single lightweight Realtime change notification channel (0 bytes on connect/reconnect,
+  /// unlike `.stream()` which re-downloads full tables on every connect).
+  RealtimeChannel? subscribeToLightweightChanges({
+    required void Function(String table) onTableChanged,
+  }) {
+    if (!isInitialized) return null;
+    try {
+      final channel = client.channel('db-sync-signals');
+      for (final table in const [
+        'routes',
+        'shops',
+        'pending_bills',
+        'collections',
+        'app_users',
+      ]) {
+        channel.onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: table,
+          callback: (_) => onTableChanged(table),
+        );
+      }
+      channel.subscribe();
+      return channel;
+    } catch (e) {
+      debugPrint('Error subscribing to lightweight changes: $e');
+      return null;
+    }
+  }
+
   Future<List<CollectionModel>> fetchCollections() async =>
       (await fetchCollectionsWithStatus()).items;
 
@@ -475,7 +706,7 @@ using (bucket_id = 'product-images');
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('collections').upsert(collection.toJson());
+      await client.from('collections').upsert(_collectionCloudJson(collection));
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -510,7 +741,7 @@ using (bucket_id = 'product-images');
   Future<bool> saveCollectionsBulk(List<CollectionModel> collections) =>
       _upsertChunked(
         'collections',
-        collections.map((c) => c.toJson()).toList(),
+        collections.map(_collectionCloudJson).toList(),
         errorLabel: 'collections',
       );
 
@@ -749,11 +980,14 @@ using (bucket_id = 'product-images');
     }
 
     try {
+      final startOfToday = DateTime(now.year, now.month, now.day);
       final data = await _fetchPaginated(
         'app_users',
         orderColumn: 'createdAt',
         ascending: true,
-        filter: (q) => q.like('id', 'tl_%'),
+        filter: (q) => q
+            .like('id', 'tl_%')
+            .gte('createdAt', startOfToday.toIso8601String()),
       );
 
       final entries = data
@@ -1084,15 +1318,25 @@ using (bucket_id = 'product-images');
   Future<List<SalesOrderModel>> fetchSalesOrders() async =>
       (await fetchSalesOrdersWithStatus()).items;
 
-  Map<String, dynamic> _salesOrderRow(SalesOrderModel order) => {
-        'id': 'so_${order.id}',
-        'name': order.shopName,
-        'role': 'sales_order',
-        'phone': order.salesmanName,
-        'password': jsonEncode(order.toJson()),
-        'isActive': true,
-        'createdAt': order.orderDate.toIso8601String(),
-      };
+  Map<String, dynamic> _salesOrderRow(SalesOrderModel order) {
+    final compactOrder = order.copyWith(
+      items: order.items.map((i) => i.withoutPhotoBase64()).toList(),
+      updatedAt: order.updatedAt,
+    );
+    return {
+      'id': 'so_${order.id}',
+      'name': order.shopName,
+      'role': 'sales_order',
+      'phone': order.salesmanName,
+      'password': jsonEncode(compactOrder.toJson()),
+      'isActive': true,
+      'createdAt': order.orderDate.toIso8601String(),
+    };
+  }
+
+  @visibleForTesting
+  Map<String, dynamic> salesOrderRowForTest(SalesOrderModel order) =>
+      _salesOrderRow(order);
 
   Future<bool> saveSalesOrder(SalesOrderModel order) async {
     if (!await _ensureReady()) return false;

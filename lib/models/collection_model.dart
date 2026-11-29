@@ -68,8 +68,16 @@ class CollectionModel {
       ? photosBase64
       : (photoBase64 != null && photoBase64!.isNotEmpty ? [photoBase64!] : const []);
 
-  bool get hasPhoto => allPhotos.isNotEmpty;
-  int get photosCount => allPhotos.length;
+  /// Ordered photo sources (inline base64 or cloud storage URL) for viewers.
+  List<String> get allPhotoSources {
+    if (allPhotos.isNotEmpty) return allPhotos;
+    final url = photoUrl?.trim() ?? '';
+    if (url.isNotEmpty) return [url];
+    return const [];
+  }
+
+  bool get hasPhoto => allPhotos.isNotEmpty || (photoUrl != null && photoUrl!.trim().isNotEmpty);
+  int get photosCount => allPhotoSources.length;
 
   Map<String, dynamic> toJson() {
     return {
@@ -85,7 +93,7 @@ class CollectionModel {
       'balanceRemaining': balanceRemaining,
       'amount': collectedAmount,
       'paymentMode': paymentMode.name,
-      'photoBase64': photoBase64,
+      'photoBase64': null, // Avoid duplicating large base64 strings (allPhotos holds canonical list)
       'photosBase64': allPhotos,
       'photoPath': photoPath,
       'photoUrl': photoUrl,

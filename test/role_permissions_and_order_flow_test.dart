@@ -27,6 +27,7 @@ import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 import 'package:daily_collection_app/widgets/assign_routes_dialog.dart';
+import 'package:daily_collection_app/widgets/fullscreen_image_viewer.dart';
 import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
 
 void main() {
@@ -1457,6 +1458,143 @@ void main() {
         expect(reloaded.length, 750);
         expect(reloaded.last.photoUrl, contains('sku_749.jpg'));
         expect(reloaded.last.margin, '12%');
+      },
+    );
+
+    testWidgets(
+      'OutletOrderBookingScreen shows one Dabur parent card with pack dropdown and books distinct variants into cart',
+      (tester) async {
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_omkar',
+          name: 'Omkar Provision',
+          address: 'Chakan MIDC',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final admin = UserModel(
+          id: 'u_admin',
+          phone: '9921977636',
+          name: 'Super Admin',
+          role: UserRole.superAdmin,
+          password: 'p',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([admin.toJson()]),
+          'current_logged_in_user_id_v1': admin.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 11, 29),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Switch firm to Manas -> Company Dabar -> Personal Care -> Hair Care
+        await tester.tap(find.text('Manas'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All Companies'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Dabar').last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All Category'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Personal Care').last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All Subcategory'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Hair Care').last);
+        await tester.pumpAndSettle();
+
+        // Verify single parent product card for Dabur Amla Hair Oil with default variant (2.5 ml Sachet)
+        expect(find.text('Dabur Amla Hair Oil'), findsOneWidget);
+        expect(find.text('2.5 ml Sachet • 1600/CS'), findsOneWidget);
+        expect(find.text('CS (1600 UT)'), findsOneWidget);
+        expect(find.text('Margin: 10%'), findsWidgets);
+
+        // Switch pack dropdown to 30 ml -> updates CS (432 UT) & Margin: 30%
+        await tester.tap(find.text('2.5 ml Sachet • 1600/CS'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('30 ml • 432/CS • 30%').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('30 ml • 432/CS'), findsOneWidget);
+        expect(find.text('CS (432 UT)'), findsOneWidget);
+        expect(find.text('Margin: 30%'), findsWidgets);
+
+        // Book 1 case of 30 ml (first card CS TextField is index 0 when search bar collapsed)
+        final csField = find.byType(TextField).at(0);
+        await tester.enterText(csField, '1');
+        await tester.pumpAndSettle();
+
+        // Switch pack dropdown on the same parent card to 180 ml and book 2 cases
+        await tester.tap(find.text('30 ml • 432/CS'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('180 ml • 36/48/CS • 10%').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('180 ml • 36/48/CS'), findsOneWidget);
+        expect(find.text('CS (36 UT)'), findsOneWidget);
+        await tester.enterText(find.byType(TextField).at(0), '2');
+        await tester.pumpAndSettle();
+
+        // Review Submit tab: both pack variants exist as separate cart lines with combined 3 CS, 0 UT
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        expect(find.text('Dabur Amla Hair Oil (30 ml)'), findsOneWidget);
+        expect(find.text('Dabur Amla Hair Oil (180 ml)'), findsOneWidget);
+        expect(find.text('1 CS = 432 Pcs'), findsOneWidget);
+        expect(find.text('1 CS = 36 Pcs'), findsOneWidget);
+        expect(find.text('3 CS, 0 UT'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'FullScreenImageViewer renders bundled asset and HTTP URL sources safely without throwing',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: FullScreenImageViewer(
+              imagesBase64: [
+                'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
+                'https://ytetqikoinacavzsxgop.supabase.co/storage/v1/object/public/product-images/receipts/sample.jpg',
+              ],
+              title: 'Receipt Preview',
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.text('Receipt Preview (1/2)'), findsOneWidget);
+        expect(find.byType(InteractiveViewer), findsWidgets);
+        expect(find.byType(Image), findsWidgets);
       },
     );
   });

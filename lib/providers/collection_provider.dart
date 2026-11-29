@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import 'package:intl/intl.dart';
 import '../models/route_model.dart';
@@ -195,7 +196,11 @@ class CollectionProvider extends ChangeNotifier {
   StreamSubscription<List<CollectionModel>>? _collectionsSubscription;
   StreamSubscription<List<ShopModel>>? _shopsSubscription;
   StreamSubscription<List<RouteModel>>? _routesSubscription;
+  RealtimeChannel? _realtimeChannel;
+  Timer? _realtimeDebounceTimer;
+  bool _pendingRealtimeShopRouteSync = false;
   Timer? _autoSyncTimer;
+  DateTime? _lastUsersSyncAt;
   bool _isSyncing = false;
   bool get isSyncing => _isSyncing;
   List<RouteModel> _routes = [];
@@ -571,7 +576,8 @@ class CollectionProvider extends ChangeNotifier {
       a.remarks != b.remarks ||
       a.salesmanName != b.salesmanName ||
       a.billDate != b.billDate ||
-      a.collectedAt != b.collectedAt;
+      a.collectedAt != b.collectedAt ||
+      a.photoUrl != b.photoUrl;
 
   bool _shopsDiffer(ShopModel a, ShopModel b) =>
       a.name != b.name ||
@@ -678,14 +684,41 @@ class CollectionProvider extends ChangeNotifier {
   void _startAutoSyncTimer() {
     _autoSyncTimer?.cancel();
     if (_supabase.isTestMode) return;
-    // Optimized 3-minute background fallback poll; Realtime WebSockets deliver immediate updates with zero polling bandwidth
-    _autoSyncTimer = Timer.periodic(const Duration(minutes: 3), (_) {
+    // 10-minute background fallback poll; lightweight Realtime Postgres Changes handle instant updates
+    _autoSyncTimer = Timer.periodic(const Duration(minutes: 10), (_) {
       syncAllWithCloud(notify: false, syncShopsAndRoutes: false);
     });
   }
 
   void _setupRealtimeListeners() {
     if (!_supabase.isInitialized) return;
+
+    if (_realtimeChannel != null) return;
+    final lightweight = _supabase.subscribeToLightweightChanges(
+      onTableChanged: (table) {
+        if (table == 'routes' || table == 'shops') {
+          _pendingRealtimeShopRouteSync = true;
+        }
+        _realtimeDebounceTimer?.cancel();
+        _realtimeDebounceTimer = Timer(const Duration(milliseconds: 1500), () {
+          final syncSr = _pendingRealtimeShopRouteSync;
+          _pendingRealtimeShopRouteSync = false;
+          syncAllWithCloud(notify: true, syncShopsAndRoutes: syncSr);
+        });
+      },
+    );
+    if (lightweight != null) {
+      _realtimeChannel = lightweight;
+      _pendingBillsSubscription?.cancel();
+      _pendingBillsSubscription = null;
+      _collectionsSubscription?.cancel();
+      _collectionsSubscription = null;
+      _shopsSubscription?.cancel();
+      _shopsSubscription = null;
+      _routesSubscription?.cancel();
+      _routesSubscription = null;
+      return;
+    }
 
     if (_pendingBillsSubscription == null) {
       final billStream = _supabase.streamPendingBills();
@@ -963,12 +996,18 @@ class CollectionProvider extends ChangeNotifier {
       if (_dirtyCollectionIds.isNotEmpty) {
         final dirty =
             _collections.where((c) => _dirtyCollectionIds.contains(c.id)).toList();
+        for (int i = 0; i < dirty.length; i++) {
+          dirty[i] = await _offloadCollectionPhotoIfNeeded(dirty[i]);
+        }
         if (dirty.isEmpty || await _supabase.saveCollectionsBulk(dirty)) {
           _dirtyCollectionIds.clear();
           await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
         }
       }
-      final collsRes = await _supabase.fetchCollectionsWithStatus();
+      final cachedCollections = {for (final c in _collections) c.id: c};
+      final collsRes = await _supabase.fetchCollectionsIncremental(
+        cachedById: cachedCollections,
+      );
       if (collsRes.success) {
         final merged = _mergeCloudEntity<CollectionModel>(
           localItems: _collections,
@@ -1003,7 +1042,10 @@ class CollectionProvider extends ChangeNotifier {
           await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
         }
       }
-      final billsRes = await _supabase.fetchPendingBillsWithStatus();
+      final cachedBills = {for (final b in _pendingBills) b.id: b};
+      final billsRes = await _supabase.fetchPendingBillsIncremental(
+        cachedById: cachedBills,
+      );
       if (billsRes.success) {
         final merged = _mergeCloudEntity<PendingBillModel>(
           localItems: _pendingBills,
@@ -1289,17 +1331,23 @@ class CollectionProvider extends ChangeNotifier {
       // 10. Ensure Realtime subscriptions are active
       _setupRealtimeListeners();
 
-      // 11. Synchronize Users (once), Attendance & Auto-Backup
+      // 11. Synchronize Users (throttled every 15 min), Attendance & Auto-Backup
       List<UserModel> latestUsers = const [];
-      try {
-        latestUsers = await AuthService().loadUsers();
-        if (onUsersSynced != null) {
-          await onUsersSynced!(latestUsers);
+      final nowUsers = DateTime.now();
+      final shouldSyncUsers = _lastUsersSyncAt == null ||
+          nowUsers.difference(_lastUsersSyncAt!).inMinutes >= 15;
+      if (shouldSyncUsers) {
+        try {
+          latestUsers = await AuthService().loadUsers();
+          if (onUsersSynced != null) {
+            await onUsersSynced!(latestUsers);
+          }
+          await AttendanceService.flushPending();
+          await AttendanceService.loadEmployees();
+          _lastUsersSyncAt = DateTime.now();
+        } catch (e) {
+          debugPrint('Auto background sync users/attendance notice: $e');
         }
-        await AttendanceService.flushPending();
-        await AttendanceService.loadEmployees();
-      } catch (e) {
-        debugPrint('Auto background sync users/attendance notice: $e');
       }
 
       try {
@@ -2181,6 +2229,35 @@ class CollectionProvider extends ChangeNotifier {
     }
   }
 
+  Future<CollectionModel> _offloadCollectionPhotoIfNeeded(CollectionModel collection) async {
+    final isSettled = (collection.balanceRemaining ?? 0.0) <= 0.001;
+    if (isSettled) return collection;
+    if (collection.photoUrl != null && collection.photoUrl!.trim().isNotEmpty) {
+      return collection;
+    }
+    if (collection.allPhotos.isEmpty) return collection;
+    final bytes = ImageCompressHelper.safeBase64Decode(collection.allPhotos.first);
+    if (bytes == null) return collection;
+
+    final uploadedUrl = await _supabase.uploadReceiptPhoto(
+      collectionId: collection.id,
+      imageBytes: bytes,
+    );
+    if (uploadedUrl == null || uploadedUrl.trim().isEmpty) return collection;
+
+    final updated = collection.copyWith(photoUrl: uploadedUrl);
+    final idx = _collections.indexWhere((c) => c.id == updated.id);
+    if (idx != -1) {
+      _collections[idx] = updated;
+      try {
+        await _storage.saveCollections(_collections);
+      } catch (e) {
+        debugPrint('Storage save notice: $e');
+      }
+    }
+    return updated;
+  }
+
   // --- Collection Operations ---
   Future<void> addCollection(CollectionModel collection) async {
     if (_locallyDeletedCollectionIds.contains(collection.id)) {
@@ -2189,7 +2266,7 @@ class CollectionProvider extends ChangeNotifier {
     }
 
     final isSettled = (collection.balanceRemaining ?? 0.0) <= 0.001;
-    final finalCollection = isSettled && collection.photoBase64 != null
+    var finalCollection = isSettled && collection.hasPhoto
         ? collection.copyWith(clearPhoto: true)
         : collection;
 
@@ -2203,6 +2280,8 @@ class CollectionProvider extends ChangeNotifier {
       debugPrint('Storage save notice: $e');
     }
     notifyListeners();
+
+    finalCollection = await _offloadCollectionPhotoIfNeeded(finalCollection);
 
     if (await _supabase.saveCollection(finalCollection)) {
       await _clearDirty(_dirtyCollectionIds, _keyDirtyCollections, [finalCollection.id]);
@@ -2504,16 +2583,16 @@ class CollectionProvider extends ChangeNotifier {
     for (final c in _collections) {
       if (c.billNumber.trim().toLowerCase() == cleanBill && c.hasPhoto) {
         if (cleanShopId != null && c.shopId.trim().toLowerCase() == cleanShopId) {
-          return c.allPhotos;
+          return c.allPhotoSources;
         }
         if (cleanShopName != null && c.shopName.trim().toLowerCase() == cleanShopName) {
-          return c.allPhotos;
+          return c.allPhotoSources;
         }
       }
     }
     for (final c in _collections) {
       if (c.billNumber.trim().toLowerCase() == cleanBill && c.hasPhoto) {
-        return c.allPhotos;
+        return c.allPhotoSources;
       }
     }
 
@@ -2529,7 +2608,7 @@ class CollectionProvider extends ChangeNotifier {
       for (final c in _collections) {
         final cDigits = c.billNumber.replaceAll(RegExp(r'[^0-9]'), '');
         if (cDigits == digits && c.hasPhoto) {
-          return c.allPhotos;
+          return c.allPhotoSources;
         }
       }
     }
@@ -2691,6 +2770,9 @@ class CollectionProvider extends ChangeNotifier {
   @override
   void dispose() {
     _autoSyncTimer?.cancel();
+    _realtimeDebounceTimer?.cancel();
+    _realtimeChannel?.unsubscribe();
+    _realtimeChannel = null;
     _pendingBillsSubscription?.cancel();
     _collectionsSubscription?.cancel();
     _shopsSubscription?.cancel();
@@ -3394,29 +3476,51 @@ _Daily Collection Pro Cash Verification_
         _dirtyProductIds.add(updated.id);
         touched.add(updated);
         updatedCount++;
-      } else if (createUnmatched) {
-        final created = CatalogProduct(
-          id: 'cust-tally-$stamp-$i',
-          name: row.name.trim(),
-          category: row.category.trim().isNotEmpty ? row.category.trim() : 'General',
-          subcategory: row.subcategory.trim().isNotEmpty ? row.subcategory.trim() : 'General',
-          company: row.company.trim().isNotEmpty ? row.company.trim() : 'General',
-          firm: targetFirm,
-          packing: row.unit,
-          rate: 0.0,
-          mrp: 0.0,
-          defaultUnit: row.unit,
-          unitsPerCase: row.unitsPerCase,
-          stock: row.closingQty,
-          scheme: row.scheme.trim(),
-          availability: row.closingQty > 0 ? 'In Stock' : 'Out of Stock',
+      } else {
+        // Check built-in catalog (e.g., Dabur) so Tally stock creates an override instead of a duplicate
+        int builtInIdx = OrderCatalogService.catalog.indexWhere(
+          (p) => _normProductToken(p.name) == normName && _normProductToken(p.firm) == normTargetFirm,
         );
-        _customProducts.add(created);
-        OrderCatalogService.addCustomProduct(created);
-        _locallyDeletedProductIds.remove(created.id);
-        _dirtyProductIds.add(created.id);
-        touched.add(created);
-        addedCount++;
+        if (builtInIdx == -1) {
+          builtInIdx = OrderCatalogService.catalog.indexWhere((p) => _normProductToken(p.name) == normName);
+        }
+        if (builtInIdx != -1) {
+          final base = OrderCatalogService.catalog[builtInIdx];
+          final updated = base.copyWith(
+            stock: row.closingQty,
+            scheme: row.scheme.trim().isNotEmpty ? row.scheme.trim() : base.scheme,
+            availability: row.closingQty > 0 ? 'In Stock' : base.availability,
+          );
+          _customProducts.add(updated);
+          OrderCatalogService.addCustomProduct(updated);
+          _locallyDeletedProductIds.remove(updated.id);
+          _dirtyProductIds.add(updated.id);
+          touched.add(updated);
+          updatedCount++;
+        } else if (createUnmatched) {
+          final created = CatalogProduct(
+            id: 'cust-tally-$stamp-$i',
+            name: row.name.trim(),
+            category: row.category.trim().isNotEmpty ? row.category.trim() : 'General',
+            subcategory: row.subcategory.trim().isNotEmpty ? row.subcategory.trim() : 'General',
+            company: row.company.trim().isNotEmpty ? row.company.trim() : 'General',
+            firm: targetFirm,
+            packing: row.unit,
+            rate: 0.0,
+            mrp: 0.0,
+            defaultUnit: row.unit,
+            unitsPerCase: row.unitsPerCase,
+            stock: row.closingQty,
+            scheme: row.scheme.trim(),
+            availability: row.closingQty > 0 ? 'In Stock' : 'Out of Stock',
+          );
+          _customProducts.add(created);
+          OrderCatalogService.addCustomProduct(created);
+          _locallyDeletedProductIds.remove(created.id);
+          _dirtyProductIds.add(created.id);
+          touched.add(created);
+          addedCount++;
+        }
       }
     }
 

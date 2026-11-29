@@ -794,9 +794,12 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                             borderRadius: BorderRadius.circular(6),
                                             child: Builder(
                                               builder: (ctx) {
-                                                final firstPhoto = bill.allPhotos.isNotEmpty ? bill.allPhotos.first : null;
-                                                final bytes = ImageCompressHelper.safeBase64Decode(firstPhoto);
-                                                if (bytes == null) {
+                                                final firstPhoto = bill.allPhotos.isNotEmpty ? bill.allPhotos.first.trim() : '';
+                                                final isUrlOrAsset = firstPhoto.startsWith('http://') ||
+                                                    firstPhoto.startsWith('https://') ||
+                                                    firstPhoto.startsWith('asset:');
+                                                final bytes = isUrlOrAsset ? null : ImageCompressHelper.safeBase64Decode(firstPhoto);
+                                                if (firstPhoto.isEmpty || (!isUrlOrAsset && bytes == null)) {
                                                   return Container(
                                                     width: 52,
                                                     height: 52,
@@ -804,16 +807,14 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                     child: const Icon(Icons.broken_image, size: 20),
                                                   );
                                                 }
-                                                return Image.memory(
-                                                  bytes,
+                                                return SizedBox(
                                                   width: 52,
                                                   height: 52,
-                                                  fit: BoxFit.cover,
-                                                  errorBuilder: (ctx, err, stack) => Container(
-                                                    width: 52,
-                                                    height: 52,
-                                                    color: Colors.grey.shade200,
-                                                    child: const Icon(Icons.broken_image, size: 20),
+                                                  child: CatalogProductImage(
+                                                    photoBase64: isUrlOrAsset ? null : firstPhoto,
+                                                    photoUrl: isUrlOrAsset ? firstPhoto : null,
+                                                    fit: BoxFit.cover,
+                                                    cacheWidth: 140,
                                                   ),
                                                 );
                                               },
