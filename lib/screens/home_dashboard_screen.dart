@@ -960,7 +960,7 @@ class HomeDashboardScreen extends StatelessWidget {
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
-                                      '${provider.pendingBills.where((b) => !b.isPaid).length}',
+                                      '${provider.pendingBills.where((b) => !b.isPaid && b.balanceDue > 0.001).length}',
                                       style: const TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w800,

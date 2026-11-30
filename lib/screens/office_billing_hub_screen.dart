@@ -152,7 +152,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     };
     final readyForDispatchCount = provider.allPendingBills
         .where((b) =>
-            b.status != 'paid' && !b.isPaid && dispatchMap[b.id] == null)
+            provider.isBillForDeliveryDispatch(b) &&
+            b.status != 'paid' &&
+            !b.isPaid &&
+            dispatchMap[b.id] == null)
         .length;
     final activeDispatchCount = provider.deliveryDispatches
         .where((d) => d.isActiveForDriver)

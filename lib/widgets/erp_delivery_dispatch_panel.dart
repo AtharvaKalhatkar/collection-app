@@ -63,7 +63,17 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     };
 
     final filteredBills = provider.allPendingBills.where((bill) {
-      if (bill.status == 'paid' || bill.isPaid) return false;
+      if (!provider.isBillForDeliveryDispatch(bill)) return false;
+      final disp = dispatchMap[bill.id];
+      if (_assignFilter == 'Unassigned') {
+        if (disp != null || bill.status == 'paid' || bill.isPaid) return false;
+      } else if (_assignFilter == 'Dispatched') {
+        if (disp == null) return false;
+      } else {
+        if (disp == null && (bill.status == 'paid' || bill.isPaid)) {
+          return false;
+        }
+      }
       if (!_allDates &&
           !_isSameDay(bill.invoiceDate, _selectedDate) &&
           !_isSameDay(bill.deliveryDate, _selectedDate)) {
@@ -75,9 +85,6 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
       if (_selectedRouteId != 'All' && bill.routeId != _selectedRouteId) {
         return false;
       }
-      final disp = dispatchMap[bill.id];
-      if (_assignFilter == 'Unassigned' && disp != null) return false;
-      if (_assignFilter == 'Dispatched' && disp == null) return false;
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
         if (!MarathiSearchHelper.matches(bill.shopName, q) &&
@@ -417,9 +424,15 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
           Expanded(
             child: filteredBills.isEmpty
                 ? Center(
-                    child: Text(
-                      'No unpaid bills found for ${ _allDates ? "all dates" : DateFormat("dd MMM yyyy").format(_selectedDate)} in this filter.',
-                      style: const TextStyle(color: Color(0xFF64748B)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        _assignFilter == 'Unassigned'
+                            ? 'No Sales Bills waiting for Delivery Dispatch (${_allDates ? "all dates" : DateFormat("dd MMM yyyy").format(_selectedDate)}).\nCreate a Manual Sales Bill or Convert Order to Bill — collection-only Pending Bills stay in Pending Bills.'
+                            : 'No dispatched bills found for ${_allDates ? "all dates" : DateFormat("dd MMM yyyy").format(_selectedDate)} in this filter.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF64748B)),
+                      ),
                     ),
                   )
                 : ListView.separated(

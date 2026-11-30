@@ -800,12 +800,18 @@ using (bucket_id = 'product-images');
         !id.startsWith('ch_') &&
         !id.startsWith('vc_') &&
         !id.startsWith('cfg_') &&
+        !id.startsWith('pbill_') &&
+        !id.startsWith('sbill_') &&
+        !id.startsWith('disp_') &&
         role != 'sales_order' &&
         role != 'custom_product' &&
         role != 'route_order' &&
         role != 'cash_handover' &&
         role != 'vehicle_collection' &&
         role != 'app_config' &&
+        role != 'purchase_bill' &&
+        role != 'sales_bill' &&
+        role != 'delivery_dispatch' &&
         role != 'advance';
   }
 
@@ -829,6 +835,9 @@ using (bucket_id = 'product-images');
             .not('id', 'like', 'ch_%')
             .not('id', 'like', 'vc_%')
             .not('id', 'like', 'cfg_%')
+            .not('id', 'like', 'pbill_%')
+            .not('id', 'like', 'sbill_%')
+            .not('id', 'like', 'disp_%')
             .neq('id', 'config_gemini_api'),
       );
       final items = data

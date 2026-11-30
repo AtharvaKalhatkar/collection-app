@@ -358,6 +358,18 @@ class CollectionProvider extends ChangeNotifier {
     return true;
   }
 
+  /// Returns true ONLY for bills belonging to the ERP Sales -> Delivery Dispatch
+  /// lifecycle (ERP Sales Bills / awaiting delivery / dispatched). Collection-only
+  /// Pending Bills added manually or imported from Tally Outstanding return false so
+  /// they stay exclusively inside Pending Bills / Collection.
+  bool isBillForDeliveryDispatch(PendingBillModel b) {
+    if (b.isAwaitingDelivery) return true;
+    if (b.id.startsWith('pb_sb_')) return true;
+    if (_salesBills.any((sb) => sb.pendingBillId == b.id)) return true;
+    if (getDispatchForBill(b.id) != null) return true;
+    return false;
+  }
+
   List<PendingBillModel> get pendingBills {
     final eligible = _pendingBills.where((b) => !isBillAwaitingDelivery(b));
     if (_shouldFilterByAssignedRoutes) {
@@ -2902,6 +2914,10 @@ class CollectionProvider extends ChangeNotifier {
     final cleanBill = pb.billNumber.trim().toLowerCase();
     final cleanShop = pb.shopId.trim().toLowerCase();
 
+    if (getDispatchForBill(id) != null) {
+      await unassignDispatch(id);
+    }
+
     // 1. Mark pending bill as locally deleted so background cloud sync won't resurrect it
     _dirtyBillIds.remove(id);
     _locallyDeletedBillIds.add(id);
@@ -3032,6 +3048,10 @@ class CollectionProvider extends ChangeNotifier {
 
     if (isFullyPaid) {
       await _purgePhotoForSettledBill(pendingBill.billNumber, pendingBill.shopId);
+      final disp = getDispatchForBill(pendingBill.id);
+      if (disp != null && disp.status != 'delivered_paid') {
+        await _updateDispatchStatus(pendingBill.id, 'delivered_paid');
+      }
     }
   }
 
@@ -4592,6 +4612,18 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveDeliveryDispatches(_deliveryDispatches);
     await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
     await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+
+    final isErpSalesBill = pendingBillId.startsWith('pb_sb_') ||
+        _salesBills.any((sb) => sb.pendingBillId == pendingBillId);
+    final pb = getPendingBillById(pendingBillId);
+    if (isErpSalesBill &&
+        pb != null &&
+        !pb.isAwaitingDelivery &&
+        !pb.isPaid &&
+        pb.collectedAmount <= 0.001) {
+      await updatePendingBill(pb.copyWith(status: 'awaiting_delivery'));
+    }
+
     notifyListeners();
 
     if (await _supabase.deleteDeliveryDispatchesBulk([pendingBillId])) {

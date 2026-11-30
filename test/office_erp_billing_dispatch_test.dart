@@ -545,6 +545,7 @@ void main() {
         deliveryDate: DateTime.now(),
         billNumber: 'MS-2611-001',
         totalAmount: 1200,
+        status: 'awaiting_delivery',
       );
       final order = SalesOrderModel(
         id: 'ord_erp_ui',
@@ -1381,6 +1382,137 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Tally Stock Summary'), findsOneWidget);
       expect(find.textContaining('In 100 | Out 20'), findsOneWidget);
+    });
+
+    testWidgets('Collection-only August bills stay out of Delivery Dispatch while ERP Sales Bills dispatch & unassign cleanly',
+        (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+      final route = RouteModel(id: 'r_dawadi', name: 'दावडी निमगाव');
+      final augShop = ShopModel(
+        id: 's_chaudhary',
+        name: 'Chaudhary Traders',
+        address: 'Dawadi Nimgaon',
+        mobileNumber: '9800000111',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      final erpShop = ShopModel(
+        id: 's_omkar',
+        name: 'Omkar Super Store',
+        address: 'Chakan',
+        mobileNumber: '9800000222',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      final augCollectionOnlyBill = PendingBillModel(
+        id: 'pb_aug_col_only',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: augShop.id,
+        shopName: augShop.name,
+        invoiceDate: DateTime(2026, 8, 18),
+        deliveryDate: DateTime(2026, 8, 18),
+        billNumber: 'P262703966',
+        totalAmount: 2767.0,
+        status: 'pending',
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [
+          jsonEncode(augShop.toJson()),
+          jsonEncode(erpShop.toJson()),
+        ],
+        'app_pending_bills_v1': [jsonEncode(augCollectionOnlyBill.toJson())],
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      // Create an ERP Sales Bill that SHOULD appear in Delivery Dispatch
+      final sb = await provider.createSalesBill(
+        SalesBillModel(
+          id: 'sb_dispatch_only_1',
+          billNumber: 'PE-2611-009',
+          firm: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: erpShop.id,
+          shopName: erpShop.name,
+          billDate: DateTime(2026, 11, 30),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 10,
+              rate: 150.0,
+            ),
+          ],
+          subtotal: 1500,
+          totalGst: 0,
+          grandTotal: 1500,
+          pendingBillId: 'pb_sb_dispatch_only_1',
+        ),
+        deductStock: false,
+      );
+
+      final erpPending = provider.allPendingBills
+          .firstWhere((b) => b.id == sb.pendingBillId);
+
+      // Assert strict separation between Collection-only bills and Delivery Dispatch bills
+      expect(provider.isBillForDeliveryDispatch(augCollectionOnlyBill), isFalse);
+      expect(provider.isBillForDeliveryDispatch(erpPending), isTrue);
+      expect(provider.pendingBills.map((b) => b.id), equals(['pb_aug_col_only']));
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only the 1 ERP Sales Bill should count as Ready for Dispatch (NOT Chaudhary Traders!)
+      expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
+      await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Omkar Super Store'), findsOneWidget);
+      expect(find.textContaining('Bill #PE-2611-009'), findsOneWidget);
+      expect(find.text('Chaudhary Traders'), findsNothing);
+      expect(find.textContaining('P262703966'), findsNothing);
+
+      // Dispatch ERP Sales Bill -> mark Delivered Pending -> then unassign -> reverts to awaiting_delivery cleanly
+      await provider.dispatchBillsToDriver(bills: [erpPending], driver: driver);
+      await provider.markDeliveryPending(bill: erpPending, driver: driver);
+      expect(
+        provider.allPendingBills.firstWhere((b) => b.id == sb.pendingBillId).isAwaitingDelivery,
+        isFalse,
+      );
+      await provider.unassignDispatch(sb.pendingBillId);
+      expect(
+        provider.allPendingBills.firstWhere((b) => b.id == sb.pendingBillId).isAwaitingDelivery,
+        isTrue,
+      );
     });
   });
 }
