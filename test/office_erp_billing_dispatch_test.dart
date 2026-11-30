@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -15,9 +16,12 @@ import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/main_navigation_shell.dart';
 import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
+import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
+import 'package:daily_collection_app/services/tally_integration_service.dart';
+import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -506,12 +510,13 @@ void main() {
 
       expect(find.byType(NavigationRail), findsOneWidget);
       expect(find.byType(OfficeBillingHubScreen), findsOneWidget);
-      expect(find.text('Office Billing, Purchase & Dispatch ERP'), findsOneWidget);
-      expect(find.text('Purchase Bill (Stock In)'), findsOneWidget);
-      expect(find.text('Delivery Dispatch (0)'), findsOneWidget);
+      expect(find.text('Purva & Manas • Accounting & Billing ERP'), findsOneWidget);
+      expect(find.text('Purchase (0)'), findsOneWidget);
+      expect(find.text('Delivery Dispatch (0 Active)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('outlet_language_toggle_button')), findsOneWidget);
     });
 
-    testWidgets('Office Laptop ERP Tabs render Allocation, Purchase, Sales Bills & Dispatch without overflow on 1280x800',
+    testWidgets('Office Laptop ERP Tabs render Sales (Order->Bill & Manual Catalog), Purchase (Manual & Import), & Dispatch on 1280x800',
         (tester) async {
       final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
       final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
@@ -600,24 +605,215 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tab 0: Orders -> Billing
+      // Tab 0: Sales Billing -> Order -> Bill
       expect(find.text('Convert Order to Bill'), findsOneWidget);
-      await tester.tap(find.text('Purchase Bill (Stock In)'));
-      await tester.pumpAndSettle();
-      expect(find.text('New Purchase Bill (Stock Inward & Rates)'), findsOneWidget);
 
-      await tester.tap(find.text('Delivery Dispatch (0)'));
+      // Switch Sales inner mode to Manual Sales Bill -> full ErpCatalogBrowserPane visible with Dabur catalog!
+      await tester.tap(find.text('Manual Sales Bill').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ErpCatalogBrowserPane), findsOneWidget);
+      expect(find.textContaining('Dabur Amla Hair Oil'), findsWidgets);
+
+      // Tab 1: Purchase (Manual & Import Excel)
+      await tester.tap(find.text('Purchase (0)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Purchase Invoice Entry (Manual)'), findsOneWidget);
+      expect(find.byType(ErpCatalogBrowserPane), findsOneWidget);
+      await tester.tap(find.text('Import Excel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bulk Import Tally Purchase Register (.xlsx)'), findsOneWidget);
+
+      // Tab 2: Delivery Dispatch (1 Ready) -> tick & dispatch
+      await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
       await tester.pumpAndSettle();
       expect(find.text('Assign Ticked Bills to Driver'), findsOneWidget);
       expect(find.text('Omkar Mart'), findsOneWidget);
 
-      // Tick bill row & dispatch to Driver -> verify driver immediately gets the ticked bill!
       await tester.tap(find.text('Omkar Mart'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Assign Ticked Bills to Driver'));
       await tester.pumpAndSettle();
 
       expect(collection.getDispatchedBillsForDriver(driver).map((b) => b.id), equals(['pb_disp_1']));
+    });
+
+    test('Real Purchase-with-2026.xlsx parses 14 vouchers / 350 rows / 133 new SKUs & posts batch stock', () async {
+      final sampleFile = File('/home/aathu/Documents/Purva Enterprises/resource/Purchase-with-2026.xlsx');
+      expect(sampleFile.existsSync(), isTrue);
+
+      SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+
+      final parsed = TallyIntegrationService.parsePurchaseBillsFromExcel(
+        bytes: sampleFile.readAsBytesSync(),
+        defaultFirm: OrderCatalogService.purva,
+      );
+
+      expect(parsed.success, isTrue, reason: parsed.message);
+      expect(parsed.bills.length, equals(14));
+      expect(parsed.totalRowsParsed, equals(350));
+      expect(parsed.newCreatedSkus, equals(133));
+
+      final imported = await provider.importPurchaseVouchersBatch(
+        bills: parsed.bills,
+        newCatalogProducts: parsed.newProducts,
+        defaultSaleMarkupPercent: 10.0,
+      );
+
+      expect(imported.length, equals(14));
+      expect(provider.purchaseBills.length, equals(14));
+      final companies = OrderCatalogService.getCompanies();
+      expect(companies, containsAll(['Suhana', 'Dabar']));
+      // Verify stock posted on a known imported SKU
+      final suhanaSku = parsed.newProducts.first;
+      expect(OrderCatalogService.getLiveStock(suhanaSku.id), greaterThan(0));
+    });
+
+    testWidgets('Zero-rupee Sales Bill stays Dispatch-ready and appears in Delivery Dispatch tab',
+        (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r1', name: 'चाकण');
+      final shop = ShopModel(
+        id: 's1',
+        name: 'तुषार प्रोव्हिजन स्टोअर्स',
+        address: 'चाकण',
+        mobileNumber: '9921976285',
+        routeId: route.id,
+        routeName: route.name,
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      await provider.createSalesBill(
+        SalesBillModel(
+          id: 'sb_zero_1',
+          billNumber: 'MS-2611-001',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          billDate: DateTime.now(),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '2.5 ml Sachet',
+              unitsPerCase: 1600,
+              cases: 1,
+              rate: 0.0,
+            ),
+          ],
+          subtotal: 0.0,
+          totalGst: 0.0,
+          grandTotal: 0.0,
+          pendingBillId: 'pb_zero_1',
+        ),
+        deductStock: false,
+      );
+
+      final linkedPending = provider.allPendingBills.firstWhere((b) => b.id == 'pb_zero_1');
+      expect(linkedPending.isPaid, isFalse);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
+      await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+      await tester.pumpAndSettle();
+      expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
+      expect(find.textContaining('Bill #MS-2611-001'), findsOneWidget);
+    });
+
+    testWidgets('Corner EN/MR toggle converts ONLY Marathi outlet names to English across RoutesShopsScreen',
+        (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r_chakan', name: 'चाकण');
+      final shops = [
+        ShopModel(id: 's_1', name: 'तुषार प्रोव्हिजन स्टोअर्स', address: 'मार्केट यार्ड चाकण', mobileNumber: '9921976285', routeId: route.id, routeName: route.name),
+        ShopModel(id: 's_2', name: 'राहुल प्रोव्हिजन स्टोअर्स', address: 'मार्केट यार्ड चाकण', mobileNumber: '8975780504', routeId: route.id, routeName: route.name),
+        ShopModel(id: 's_3', name: 'निलेश सुपर मार्केट', address: 'मार्केट यार्ड चाकण', mobileNumber: '9822533499', routeId: route.id, routeName: route.name),
+        ShopModel(id: 's_4', name: 'हरी ओम ट्रेडर्स', address: 'चाकण', mobileNumber: '9921089092', routeId: route.id, routeName: route.name),
+        ShopModel(id: 's_5', name: 'जावेद किराणा स्टोअर्स', address: 'राक्षेवाडी रोड चाकण', mobileNumber: '9665787881', routeId: route.id, routeName: route.name),
+      ];
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': shops.map((s) => jsonEncode(s.toJson())).toList(),
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: RoutesShopsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('outlet_language_toggle_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tushar Provision Stores'), findsOneWidget);
+      expect(find.text('Rahul Provision Stores'), findsOneWidget);
+      expect(find.text('Nilesh Super Market'), findsOneWidget);
+      expect(find.text('Hari Om Traders'), findsOneWidget);
+      expect(find.text('Javed Kirana Stores'), findsOneWidget);
+      // Route & address stay in original Marathi while outlet names convert cleanly
+      expect(find.text('मार्केट यार्ड चाकण'), findsWidgets);
+      // Underlying model stays untouched in DB
+      expect(provider.allShops.first.name, equals('तुषार प्रोव्हिजन स्टोअर्स'));
+
+      // Toggle back to Marathi
+      await tester.tap(find.byKey(const ValueKey('outlet_language_toggle_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
     });
   });
 }

@@ -51,7 +51,7 @@ class UserModel {
   }
 
   bool isRoutesExpiredAt([DateTime? now]) {
-    if (isSuperAdmin || isOffice) return false;
+    if (bypassRouteScoping) return false;
     if (assignedRouteIds.isEmpty) return false;
     if (routeExpiresAt == null) return false;
     return !(now ?? DateTime.now()).isBefore(routeExpiresAt!);
@@ -83,6 +83,15 @@ class UserModel {
   bool get isCollection => role == UserRole.collection;
   bool get isDriver => role == UserRole.driver;
   bool get isOrder => role == UserRole.order;
+
+  /// Akash works across all routes/tasks without needing route assignment, while
+  /// retaining full permission to assign routes to other field staff.
+  bool get isAkashUser =>
+      id == 'user_sales_akash' ||
+      phone == '9309862465' ||
+      plainName.toLowerCase() == 'akash';
+
+  bool get bypassRouteScoping => isSuperAdmin || isOffice || isAkashUser;
 
   static String cleanPlainName(String name) {
     var s = name.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();

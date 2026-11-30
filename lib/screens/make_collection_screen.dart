@@ -346,7 +346,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          b.shopName,
+                                          provider.formatOutletDisplay(b.shopName),
                                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                                         ),
                                       ),
@@ -779,7 +779,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          selectedBill.shopName,
+                                          provider.formatOutletDisplay(selectedBill.shopName),
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,
                                             fontSize: 14,

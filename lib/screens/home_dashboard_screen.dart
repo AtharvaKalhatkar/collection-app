@@ -141,7 +141,7 @@ class HomeDashboardScreen extends StatelessWidget {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      item.shopName,
+                                      provider.formatOutletDisplay(item.shopName),
                                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                                     ),
                                   ),
@@ -467,6 +467,10 @@ class HomeDashboardScreen extends StatelessWidget {
           ),
         ),
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           // Live Payment Alert Bell with Red Notification Badge (Super Admin & Office Staff Only)
           if (context.watch<AuthProvider>().currentUser?.isSuperAdmin == true ||
               context.watch<AuthProvider>().currentUser?.isOffice == true)
@@ -872,8 +876,7 @@ class HomeDashboardScreen extends StatelessWidget {
                   const SizedBox(height: 14),
 
                   if (currentUser != null &&
-                      !currentUser.isSuperAdmin &&
-                      !currentUser.isOffice &&
+                      !currentUser.bypassRouteScoping &&
                       provider.routes.isEmpty) ...[
                     Container(
                       padding: const EdgeInsets.all(14),
@@ -1750,6 +1753,7 @@ class HomeDashboardScreen extends StatelessWidget {
 
     final recent = List.of(collections)..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
     final visible = recent.take(3).toList();
+    final provider = context.watch<CollectionProvider>();
 
     return Container(
       decoration: BoxDecoration(
@@ -1786,7 +1790,7 @@ class HomeDashboardScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            visible[i].shopName,
+                            provider.formatOutletDisplay(visible[i].shopName),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.primary),

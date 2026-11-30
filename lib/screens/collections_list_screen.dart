@@ -119,6 +119,10 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 )
               : null,
           actions: [
+            const Padding(
+              padding: EdgeInsets.only(right: 4),
+              child: Center(child: OutletLanguageToggleButton(compact: true)),
+            ),
             IconButton(
               icon: const Icon(Icons.sync_rounded, size: 21),
               tooltip: 'Sync across Devices',
@@ -698,7 +702,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            item.shopName,
+                                            provider.formatOutletDisplay(item.shopName),
                                             style: const TextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w700,
@@ -1602,7 +1606,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        bill.shopName,
+                                        provider.formatOutletDisplay(bill.shopName),
                                         style: const TextStyle(
                                           fontSize: 15,
                                           fontWeight: FontWeight.bold,

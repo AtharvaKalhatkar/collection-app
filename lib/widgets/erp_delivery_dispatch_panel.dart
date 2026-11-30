@@ -20,7 +20,7 @@ class ErpDeliveryDispatchPanel extends StatefulWidget {
 
 class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
   DateTime _selectedDate = DateTime.now();
-  bool _allDates = false;
+  bool _allDates = true;
   String _selectedFirm = 'All';
   String _selectedRouteId = 'All';
   String _assignFilter = 'Unassigned'; // 'Unassigned', 'Dispatched', 'All'
@@ -63,7 +63,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     };
 
     final filteredBills = provider.allPendingBills.where((bill) {
-      if (bill.isPaid) return false;
+      if (bill.status == 'paid' || bill.isPaid) return false;
       if (!_allDates &&
           !_isSameDay(bill.invoiceDate, _selectedDate) &&
           !_isSameDay(bill.deliveryDate, _selectedDate)) {
@@ -81,8 +81,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
         if (!MarathiSearchHelper.matches(bill.shopName, q) &&
+            !provider.formatOutletDisplay(bill.shopName).toLowerCase().contains(q) &&
             !bill.billNumber.toLowerCase().contains(q) &&
-            !bill.routeName.toLowerCase().contains(q)) {
+            !MarathiSearchHelper.matches(bill.routeName, q)) {
           return false;
         }
       }
@@ -217,7 +218,10 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           const DropdownMenuItem(value: 'All', child: Text('All Routes')),
                           ...provider.allRoutes.map((r) => DropdownMenuItem(
                                 value: r.id,
-                                child: Text(r.name, overflow: TextOverflow.ellipsis),
+                                child: Text(
+                                  r.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               )),
                         ],
                         onChanged: (v) =>
@@ -470,7 +474,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      bill.shopName,
+                                      provider.formatOutletDisplay(bill.shopName),
                                       style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 13.5),

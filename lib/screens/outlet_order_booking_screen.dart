@@ -809,7 +809,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.shop.name.toUpperCase(),
+              provider.formatOutletDisplay(widget.shop.name).toUpperCase(),
               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white),
               overflow: TextOverflow.ellipsis,
             ),
@@ -821,6 +821,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ],
         ),
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           if (_tabController.index == 0)
             IconButton(
               icon: Icon(_showSearchBar ? Icons.search_off_rounded : Icons.search_rounded),

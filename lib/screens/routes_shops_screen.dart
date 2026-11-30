@@ -769,7 +769,9 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
       }
       if (_shopSearch.isNotEmpty) {
         final q = _shopSearch.trim();
+        final qLower = q.toLowerCase();
         return MarathiSearchHelper.matches(s.name, q) ||
+            provider.formatOutletDisplay(s.name).toLowerCase().contains(qLower) ||
             MarathiSearchHelper.matches(s.address, q) ||
             (s.ownerName != null && MarathiSearchHelper.matches(s.ownerName!, q)) ||
             s.mobileNumber.contains(q);
@@ -794,6 +796,10 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
               )
             : null,
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           IconButton(
             icon: const Icon(Icons.add_business_outlined, size: 20),
             tooltip: 'Add Outlet',
@@ -1157,7 +1163,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                   Expanded(
                                     child: Text.rich(
                                       TextSpan(
-                                        text: s.name,
+                                        text: provider.formatOutletDisplay(s.name),
                                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
                                         children: [
                                           if (s.address.trim().isNotEmpty)
@@ -1221,7 +1227,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                s.name,
+                                                provider.formatOutletDisplay(s.name),
                                                 style: const TextStyle(
                                                   fontSize: 13,
                                                   fontWeight: FontWeight.w600,
@@ -1296,8 +1302,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
           Expanded(
             child: (routes.isEmpty &&
                     currentUser != null &&
-                    !currentUser.isSuperAdmin &&
-                    !currentUser.isOffice)
+                    !currentUser.bypassRouteScoping)
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
@@ -1378,7 +1383,9 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                     ),
                                     child: Center(
                                       child: Text(
-                                        shop.name.isNotEmpty ? shop.name[0].toUpperCase() : 'S',
+                                        provider.formatOutletDisplay(shop.name).isNotEmpty
+                                            ? provider.formatOutletDisplay(shop.name)[0].toUpperCase()
+                                            : 'S',
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: AppTheme.primary),
                                       ),
                                     ),
@@ -1389,7 +1396,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          shop.name,
+                                          provider.formatOutletDisplay(shop.name),
                                           style: const TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,

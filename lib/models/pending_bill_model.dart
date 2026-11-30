@@ -48,7 +48,8 @@ class PendingBillModel {
   DateTime get billDate => invoiceDate;
   double get billAmount => totalAmount;
 
-  bool get isPaid => balanceDue <= 0.001;
+  bool get isPaid =>
+      status == 'paid' || (totalAmount > 0 && balanceDue <= 0.001);
 
   bool get isPartial => collectedAmount > 0 && balanceDue > 0.001;
 

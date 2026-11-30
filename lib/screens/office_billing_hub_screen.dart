@@ -12,12 +12,18 @@ import '../utils/theme.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
 import '../widgets/erp_purchase_bill_panel.dart';
+import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/erp_stock_allocation_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
 
-/// Laptop-first Billing, Purchase, Stock Allocation & Delivery Dispatch ERP Hub
-/// dedicated to Office Staff & Super Admin without disrupting mobile field roles.
+enum _SalesSubMode { orderToBill, manualBill, register }
+
+/// Billing-centric Laptop ERP workspace for Office Staff & Super Admin:
+/// 1. Sales Billing: Order -> Bill (Remove Zeros & Shortage Allocation) | Manual Bill | Sales Register
+/// 2. Purchase: Manual Entry | Import Excel (.xlsx) | Purchase Register
+/// 3. Delivery Dispatch: Select pending bills -> Assign Driver & Route
+/// 4. Stock & Catalog: Company / Category / Subcategory inventory & live rate control
 class OfficeBillingHubScreen extends StatefulWidget {
   final int initialTab;
   final bool isEmbedded;
@@ -37,6 +43,7 @@ class OfficeBillingHubScreen extends StatefulWidget {
 class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     with TickerProviderStateMixin {
   late TabController _tabController;
+  _SalesSubMode _salesMode = _SalesSubMode.orderToBill;
 
   // Orders -> Billing state
   DateTime _orderDate = DateTime.now();
@@ -45,24 +52,32 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   String _ordersFirm = 'ALL';
   final Set<String> _selectedOrderIds = {};
 
+  // Sales Register filter
+  final TextEditingController _salesRegSearchCtrl = TextEditingController();
+  String _salesRegSearch = '';
+
   // Stock master state
-  final _stockSearchCtrl = TextEditingController();
+  final TextEditingController _stockSearchCtrl = TextEditingController();
   String _stockQuery = '';
   String _stockFirmFilter = 'All';
+  String _stockCompanyFilter = 'All Companies';
+  String _stockCategoryFilter = 'All Category';
+  String _stockSubcategoryFilter = 'All Subcategory';
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 5,
+      length: 4,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 4),
+      initialIndex: widget.initialTab.clamp(0, 3),
     );
   }
 
   @override
   void dispose() {
     _tabController.dispose();
+    _salesRegSearchCtrl.dispose();
     _stockSearchCtrl.dispose();
     super.dispose();
   }
@@ -87,9 +102,26 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     final bookedCount =
         provider.salesOrders.where((o) => o.status == 'Booked').length;
-    final assignedDispatchCount = provider.deliveryDispatches
+    final salesBills = provider.salesBills;
+    final purchaseBills = provider.purchaseBills;
+    final dispatchMap = {
+      for (final d in provider.deliveryDispatches) d.pendingBillId: d,
+    };
+    final readyForDispatchCount = provider.allPendingBills
+        .where((b) =>
+            b.status != 'paid' && !b.isPaid && dispatchMap[b.id] == null)
+        .length;
+    final activeDispatchCount = provider.deliveryDispatches
         .where((d) => d.isActiveForDriver)
         .length;
+
+    final totalSalesVal =
+        salesBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
+    final totalPurchaseVal =
+        purchaseBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
+    final totalPendingCol = provider.allPendingBills
+        .where((b) => b.status != 'paid' && !b.isPaid)
+        .fold<double>(0.0, (s, b) => s + b.balanceDue);
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -98,25 +130,85 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         backgroundColor: Colors.white,
         foregroundColor: AppTheme.textPrimary,
         elevation: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        toolbarHeight: 58,
+        title: Row(
           children: [
-            const Text(
-              'Office Billing, Purchase & Dispatch ERP',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryLight,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: const Icon(
+                Icons.point_of_sale_rounded,
+                color: AppTheme.primary,
+                size: 20,
+              ),
             ),
-            Text(
-              '${user?.plainName ?? "Office Staff"} • Laptop Operations Console',
-              style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Purva & Manas • Accounting & Billing ERP',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                  ),
+                  Text(
+                    '${user?.plainName ?? "Office Staff"} • Laptop Billing Workspace',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
+          if (MediaQuery.sizeOf(context).width >= 820) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: FilledButton.icon(
+                key: const ValueKey('erp_quick_manual_sales_btn'),
+                onPressed: () {
+                  _tabController.animateTo(0);
+                  setState(() => _salesMode = _SalesSubMode.manualBill);
+                },
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text('Manual Sales Bill', style: TextStyle(fontSize: 12)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: OutlinedButton.icon(
+                onPressed: () => _tabController.animateTo(1),
+                icon: const Icon(Icons.add_shopping_cart_rounded, size: 15),
+                label: const Text('Purchase / Excel', style: TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+              ),
+            ),
+          ],
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4),
+            child: Center(child: OutletLanguageToggleButton()),
+          ),
           if (widget.onOpenOverview != null)
-            TextButton.icon(
+            IconButton(
+              tooltip: 'Collection Overview',
+              icon: const Icon(Icons.analytics_outlined),
               onPressed: widget.onOpenOverview,
-              icon: const Icon(Icons.analytics_outlined, size: 18),
-              label: const Text('Collection Overview'),
             ),
           IconButton(
             tooltip: 'Tally Prime XML / Stock Sync',
@@ -128,32 +220,186 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             icon: const Icon(Icons.cloud_sync_outlined),
             onPressed: () => provider.syncAllWithCloud(notify: true),
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
         ],
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
-          labelColor: AppTheme.purvaPrimary,
+          labelColor: AppTheme.primary,
           unselectedLabelColor: AppTheme.textSecondary,
-          indicatorColor: AppTheme.purvaPrimary,
+          indicatorColor: AppTheme.primary,
           labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
           tabs: [
-            Tab(text: 'Orders → Billing ($bookedCount)'),
-            const Tab(text: 'Purchase Bill (Stock In)'),
-            Tab(text: 'Sales Bills (${provider.salesBills.length})'),
-            Tab(text: 'Delivery Dispatch ($assignedDispatchCount)'),
-            const Tab(text: 'Stock & Rates'),
+            Tab(text: 'Sales Billing (${salesBills.length})'),
+            Tab(text: 'Purchase (${purchaseBills.length})'),
+            Tab(
+              text: readyForDispatchCount > 0
+                  ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
+                  : 'Delivery Dispatch ($activeDispatchCount Active)',
+            ),
+            const Tab(text: 'Stock & Catalog'),
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
-          _buildOrdersToBillingTab(provider),
-          const ErpPurchaseBillPanel(),
-          _buildSalesBillsTab(provider),
-          const ErpDeliveryDispatchPanel(),
-          _buildStockMasterTab(provider),
+          // Compact Billing KPI Strip across desktop screen
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _KpiChipTile(
+                    icon: Icons.pending_actions_rounded,
+                    color: AppTheme.primary,
+                    label: 'Booked Orders',
+                    value: '$bookedCount Pending',
+                    onTap: () {
+                      _tabController.animateTo(0);
+                      setState(() => _salesMode = _SalesSubMode.orderToBill);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _KpiChipTile(
+                    icon: Icons.receipt_long_rounded,
+                    color: const Color(0xFF15803D),
+                    label: 'Sales Register',
+                    value:
+                        '${CurrencyFormatter.format(totalSalesVal)} (${salesBills.length})',
+                    onTap: () {
+                      _tabController.animateTo(0);
+                      setState(() => _salesMode = _SalesSubMode.register);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  _KpiChipTile(
+                    icon: Icons.inventory_rounded,
+                    color: const Color(0xFF0F766E),
+                    label: 'Purchase Inward',
+                    value:
+                        '${CurrencyFormatter.format(totalPurchaseVal)} (${purchaseBills.length})',
+                    onTap: () => _tabController.animateTo(1),
+                  ),
+                  const SizedBox(width: 8),
+                  _KpiChipTile(
+                    icon: Icons.local_shipping_rounded,
+                    color: const Color(0xFF0284C7),
+                    label: 'Ready for Dispatch',
+                    value: '$readyForDispatchCount Ready • $activeDispatchCount Out',
+                    onTap: () => _tabController.animateTo(2),
+                  ),
+                  const SizedBox(width: 8),
+                  _KpiChipTile(
+                    icon: Icons.account_balance_wallet_outlined,
+                    color: const Color(0xFFD97706),
+                    label: 'Pending Collection',
+                    value: CurrencyFormatter.format(totalPendingCol),
+                    onTap: widget.onOpenOverview,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: TabBarView(
+              controller: _tabController,
+              children: [
+                _buildSalesBillingWorkspace(provider, bookedCount),
+                const ErpPurchaseBillPanel(),
+                const ErpDeliveryDispatchPanel(),
+                _buildStockMasterTab(provider),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSalesBillingWorkspace(
+    CollectionProvider provider,
+    int bookedCount,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryLight,
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: const Icon(
+                        Icons.receipt_long_rounded,
+                        color: AppTheme.primary,
+                        size: 16,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Sales Billing (Order → Bill & Manual GST)',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                SegmentedButton<_SalesSubMode>(
+                  key: const ValueKey('sales_mode_selector'),
+                  segments: [
+                    ButtonSegment(
+                      value: _SalesSubMode.orderToBill,
+                      icon: const Icon(Icons.sync_alt_rounded, size: 17),
+                      label: Text('Order → Bill ($bookedCount)'),
+                    ),
+                    const ButtonSegment(
+                      value: _SalesSubMode.manualBill,
+                      icon: Icon(Icons.edit_note_rounded, size: 17),
+                      label: Text('Manual Sales Bill'),
+                    ),
+                    ButtonSegment(
+                      value: _SalesSubMode.register,
+                      icon: const Icon(Icons.list_alt_rounded, size: 17),
+                      label: Text('Register (${provider.salesBills.length})'),
+                    ),
+                  ],
+                  selected: {_salesMode},
+                  onSelectionChanged: (s) => setState(() => _salesMode = s.first),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: switch (_salesMode) {
+              _SalesSubMode.orderToBill => _buildOrdersToBillingTab(provider),
+              _SalesSubMode.manualBill => const ErpSalesInvoiceBuilder(),
+              _SalesSubMode.register => _buildSalesRegisterTab(provider),
+            },
+          ),
         ],
       ),
     );
@@ -168,10 +414,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     }).toList();
 
     final selectedOrders = orders
-        .where((o) => _selectedOrderIds.contains(o.id) && o.status != 'Billed' && o.status != 'Cancelled')
+        .where((o) =>
+            _selectedOrderIds.contains(o.id) &&
+            o.status != 'Billed' &&
+            o.status != 'Cancelled')
         .toList();
 
-    // Detect shortages across visible booked orders
     final demandMap = <String, double>{};
     final stockMap = <String, double>{};
     int zeroLineCount = 0;
@@ -193,370 +441,393 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       if (stk > 0 && req > stk) shortageSkuCount++;
     });
 
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.border),
-            ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                ChoiceChip(
-                  label: const Text('All Dates'),
-                  selected: _ordersAllDates,
-                  onSelected: (v) => setState(() => _ordersAllDates = v),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.border),
+          ),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ChoiceChip(
+                label: const Text('All Dates'),
+                selected: _ordersAllDates,
+                onSelected: (v) => setState(() => _ordersAllDates = v),
+              ),
+              if (!_ordersAllDates)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _orderDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2035),
+                    );
+                    if (picked != null) setState(() => _orderDate = picked);
+                  },
+                  icon: const Icon(Icons.calendar_today, size: 15),
+                  label: Text(DateFormat('dd MMM yyyy').format(_orderDate)),
                 ),
-                if (!_ordersAllDates)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _orderDate,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2035),
-                      );
-                      if (picked != null) setState(() => _orderDate = picked);
-                    },
-                    icon: const Icon(Icons.calendar_today, size: 15),
-                    label: Text(DateFormat('dd MMM yyyy').format(_orderDate)),
-                  ),
-                Wrap(
-                  spacing: 6,
-                  children: ['Booked', 'Billed', 'ALL']
-                      .map((st) => ChoiceChip(
-                            label: Text(st),
-                            selected: _ordersStatus == st,
-                            onSelected: (_) => setState(() => _ordersStatus = st),
-                          ))
-                      .toList(),
-                ),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    ('ALL', 'All Firms'),
-                    (OrderCatalogService.purva, 'Purva'),
-                    (OrderCatalogService.manas, 'Manas'),
-                  ]
-                      .map((e) => ChoiceChip(
-                            label: Text(e.$2),
-                            selected: _ordersFirm == e.$1,
-                            onSelected: (_) => setState(() => _ordersFirm = e.$1),
-                          ))
-                      .toList(),
-                ),
-                if (zeroLineCount > 0)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFDC2626),
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: () async {
-                      final targetIds = selectedOrders.isNotEmpty
-                          ? selectedOrders.map((o) => o.id).toList()
-                          : orders
-                              .where((o) => o.status == 'Booked')
-                              .map((o) => o.id)
-                              .toList();
-                      final removed = await provider
-                          .removeZeroStockItemsFromOrders(targetIds);
-                      if (!mounted) return;
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Remove Zeros: removed $removed out-of-stock line(s).',
-                            ),
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.cleaning_services_rounded, size: 16),
-                    label: Text('Remove Zeros ($zeroLineCount)'),
-                  ),
+              Wrap(
+                spacing: 6,
+                children: ['Booked', 'Billed', 'ALL']
+                    .map((st) => ChoiceChip(
+                          label: Text(st),
+                          selected: _ordersStatus == st,
+                          onSelected: (_) => setState(() => _ordersStatus = st),
+                        ))
+                    .toList(),
+              ),
+              Wrap(
+                spacing: 6,
+                children: [
+                  ('ALL', 'All Firms'),
+                  (OrderCatalogService.purva, 'Purva'),
+                  (OrderCatalogService.manas, 'Manas'),
+                ]
+                    .map((e) => ChoiceChip(
+                          label: Text(e.$2),
+                          selected: _ordersFirm == e.$1,
+                          onSelected: (_) => setState(() => _ordersFirm = e.$1),
+                        ))
+                    .toList(),
+              ),
+              if (zeroLineCount > 0)
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: shortageSkuCount > 0
-                        ? const Color(0xFFD97706)
-                        : AppTheme.purvaPrimary,
+                    backgroundColor: const Color(0xFFDC2626),
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: orders.where((o) => o.status == 'Booked').isEmpty
-                      ? null
-                      : () async {
-                          final batch = selectedOrders.isNotEmpty
-                              ? selectedOrders
-                              : orders
-                                  .where((o) => o.status == 'Booked')
-                                  .toList();
-                          final messenger = ScaffoldMessenger.of(context);
-                          final bills = await ErpStockAllocationDialog.show(
-                            context,
-                            orders: batch,
-                          );
-                          if (bills != null && bills.isNotEmpty && mounted) {
-                            setState(() => _selectedOrderIds.clear());
-                            messenger.showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Converted ${bills.length} order(s) to Sales Bills & updated stock!',
-                                ),
-                                backgroundColor: const Color(0xFF15803D),
+                  onPressed: () async {
+                    final targetIds = selectedOrders.isNotEmpty
+                        ? selectedOrders.map((o) => o.id).toList()
+                        : orders
+                            .where((o) => o.status == 'Booked')
+                            .map((o) => o.id)
+                            .toList();
+                    final removed = await provider
+                        .removeZeroStockItemsFromOrders(targetIds);
+                    if (!mounted) return;
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Remove Zeros: removed $removed out-of-stock line(s).',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.cleaning_services_rounded, size: 16),
+                  label: Text('Remove Zeros ($zeroLineCount)'),
+                ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: shortageSkuCount > 0
+                      ? const Color(0xFFD97706)
+                      : AppTheme.purvaPrimary,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: orders.where((o) => o.status == 'Booked').isEmpty
+                    ? null
+                    : () async {
+                        final batch = selectedOrders.isNotEmpty
+                            ? selectedOrders
+                            : orders
+                                .where((o) => o.status == 'Booked')
+                                .toList();
+                        final messenger = ScaffoldMessenger.of(context);
+                        final bills = await ErpStockAllocationDialog.show(
+                          context,
+                          orders: batch,
+                        );
+                        if (bills != null && bills.isNotEmpty && mounted) {
+                          setState(() => _selectedOrderIds.clear());
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Converted ${bills.length} order(s) to Sales Bills & updated stock!',
                               ),
-                            );
-                          }
-                        },
-                  icon: const Icon(Icons.balance_rounded, size: 17),
-                  label: Text(
-                    shortageSkuCount > 0
-                        ? 'Allocate Shortages ($shortageSkuCount) & Batch Bill'
-                        : 'Batch Allocate & Convert Bills',
+                              backgroundColor: const Color(0xFF15803D),
+                            ),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.balance_rounded, size: 17),
+                label: Text(
+                  shortageSkuCount > 0
+                      ? 'Allocate Shortages ($shortageSkuCount) & Batch Bill'
+                      : 'Batch Allocate & Convert Bills',
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: orders.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.inbox_outlined, size: 40, color: Color(0xFF94A3B8)),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'No Booked Orders in this filter.',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed: () =>
+                            setState(() => _salesMode = _SalesSubMode.manualBill),
+                        icon: const Icon(Icons.edit_note_rounded, size: 17),
+                        label: const Text('Create Manual Sales Bill Instead'),
+                      ),
+                    ],
                   ),
+                )
+              : ListView.separated(
+                  itemCount: orders.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (ctx, i) {
+                    final ord = orders[i];
+                    final isChecked = _selectedOrderIds.contains(ord.id);
+                    final zeroItems = ord.items
+                        .where((it) =>
+                            OrderCatalogService.getLiveStock(
+                              it.productId,
+                              variantLabel: it.variantLabel,
+                            ) <=
+                            0.0001)
+                        .length;
+                    final shortItems = ord.items
+                        .where((it) {
+                          final stk = OrderCatalogService.getLiveStock(
+                            it.productId,
+                            variantLabel: it.variantLabel,
+                          );
+                          return stk > 0 && it.totalUnits > stk;
+                        })
+                        .length;
+
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isChecked
+                              ? AppTheme.purvaPrimary
+                              : AppTheme.border,
+                        ),
+                      ),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (ord.status == 'Booked')
+                            Checkbox(
+                              value: isChecked,
+                              onChanged: (v) {
+                                setState(() {
+                                  if (v == true) {
+                                    _selectedOrderIds.add(ord.id);
+                                  } else {
+                                    _selectedOrderIds.remove(ord.id);
+                                  }
+                                });
+                              },
+                            ),
+                          SizedBox(
+                            width: 280,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${provider.formatOutletDisplay(ord.shopName)} • #${ord.orderNumber}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5),
+                                ),
+                                Text(
+                                  '${ord.firm} • Route: ${ord.routeName} • By ${ord.salesmanName} • ${DateFormat('dd MMM').format(ord.orderDate)}',
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${ord.items.length} SKUs • ${ord.totalCases}C ${ord.totalLooseUnits}U',
+                              style: const TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          if (zeroItems > 0)
+                            ActionChip(
+                              backgroundColor: const Color(0xFFFEE2E2),
+                              label: Text(
+                                'Remove $zeroItems Zeros',
+                                style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFB91C1C)),
+                              ),
+                              onPressed: () => provider
+                                  .removeZeroStockItemsFromOrder(ord.id),
+                            ),
+                          if (shortItems > 0)
+                            Chip(
+                              backgroundColor: const Color(0xFFFEF3C7),
+                              label: Text(
+                                '$shortItems Low Stk',
+                                style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFB45309)),
+                              ),
+                            ),
+                          if (ord.status == 'Billed')
+                            const Chip(
+                              backgroundColor: Color(0xFFDCFCE7),
+                              label: Text(
+                                'Converted to Bill',
+                                style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF15803D)),
+                              ),
+                            )
+                          else if (ord.status != 'Cancelled')
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primary,
+                                foregroundColor: Colors.white,
+                              ),
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final sb = await ErpSalesInvoiceEditorDialog.show(
+                                  context,
+                                  sourceOrder: ord,
+                                );
+                                if (sb != null && mounted) {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Invoice #${sb.billNumber} generated (${CurrencyFormatter.format(sb.grandTotal)})!',
+                                      ),
+                                      backgroundColor: const Color(0xFF15803D),
+                                    ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.receipt_long_rounded, size: 16),
+                              label: const Text('Convert Order to Bill'),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSalesRegisterTab(CollectionProvider provider) {
+    final bills = provider.salesBills.where((sb) {
+      if (_salesRegSearch.trim().isEmpty) return true;
+      final q = _salesRegSearch.toLowerCase().trim();
+      return sb.billNumber.toLowerCase().contains(q) ||
+          sb.shopName.toLowerCase().contains(q) ||
+          provider.formatOutletDisplay(sb.shopName).toLowerCase().contains(q) ||
+          sb.routeName.toLowerCase().contains(q);
+    }).toList();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _salesRegSearchCtrl,
+                    onChanged: (v) => setState(() => _salesRegSearch = v),
+                    decoration: InputDecoration(
+                      hintText: 'Search Sales Register by Bill No, Outlet or Route...',
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FilledButton.icon(
+                  onPressed: () =>
+                      setState(() => _salesMode = _SalesSubMode.manualBill),
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('New Manual Sales Bill'),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: orders.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No orders matching these filters.',
-                      style: TextStyle(color: Color(0xFF64748B)),
-                    ),
-                  )
-                : ListView.separated(
-                    itemCount: orders.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (ctx, i) {
-                      final ord = orders[i];
-                      final isChecked = _selectedOrderIds.contains(ord.id);
-                      final zeroItems = ord.items
-                          .where((it) =>
-                              OrderCatalogService.getLiveStock(
-                                it.productId,
-                                variantLabel: it.variantLabel,
-                              ) <=
-                              0.0001)
-                          .length;
-                      final shortItems = ord.items
-                          .where((it) {
-                            final stk = OrderCatalogService.getLiveStock(
-                              it.productId,
-                              variantLabel: it.variantLabel,
-                            );
-                            return stk > 0 && it.totalUnits > stk;
-                          })
-                          .length;
-
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isChecked
-                                ? AppTheme.purvaPrimary
-                                : AppTheme.border,
-                          ),
-                        ),
-                        child: Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (ord.status == 'Booked')
-                              Checkbox(
-                                value: isChecked,
-                                onChanged: (v) {
-                                  setState(() {
-                                    if (v == true) {
-                                      _selectedOrderIds.add(ord.id);
-                                    } else {
-                                      _selectedOrderIds.remove(ord.id);
-                                    }
-                                  });
-                                },
-                              ),
-                            SizedBox(
-                              width: 280,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${ord.shopName} • #${ord.orderNumber}',
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 13.5),
-                                  ),
-                                  Text(
-                                    '${ord.firm} • Route: ${ord.routeName} • By ${ord.salesmanName} • ${DateFormat('dd MMM').format(ord.orderDate)}',
-                                    style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: Color(0xFF64748B)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Chip(
-                              visualDensity: VisualDensity.compact,
-                              label: Text(
-                                '${ord.items.length} SKUs • ${ord.totalCases}C ${ord.totalLooseUnits}U',
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            if (zeroItems > 0)
-                              ActionChip(
-                                backgroundColor: const Color(0xFFFEE2E2),
-                                label: Text(
-                                  'Remove $zeroItems Zeros',
-                                  style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFFB91C1C)),
-                                ),
-                                onPressed: () => provider
-                                    .removeZeroStockItemsFromOrder(ord.id),
-                              ),
-                            if (shortItems > 0)
-                              Chip(
-                                backgroundColor: const Color(0xFFFEF3C7),
-                                label: Text(
-                                  '$shortItems Low Stk',
-                                  style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFFB45309)),
-                                ),
-                              ),
-                            if (ord.status == 'Billed')
-                              const Chip(
-                                backgroundColor: Color(0xFFDCFCE7),
-                                label: Text(
-                                  'Converted to Bill',
-                                  style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF15803D)),
-                                ),
-                              )
-                            else if (ord.status != 'Cancelled')
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.primary,
-                                  foregroundColor: Colors.white,
-                                ),
-                                onPressed: () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  final sb = await ErpSalesInvoiceEditorDialog.show(
-                                    context,
-                                    sourceOrder: ord,
-                                  );
-                                  if (sb != null && mounted) {
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Invoice #${sb.billNumber} generated (${CurrencyFormatter.format(sb.grandTotal)})!',
-                                        ),
-                                        backgroundColor: const Color(0xFF15803D),
-                                      ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(Icons.receipt_long_rounded, size: 16),
-                                label: const Text('Convert Order to Bill'),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSalesBillsTab(CollectionProvider provider) {
-    final bills = provider.salesBills;
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Generated Sales Bills & GST Invoices',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                ),
-              ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.purvaPrimary,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () async {
-                  final sb = await ErpSalesInvoiceEditorDialog.show(context);
-                  if (sb != null && mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Direct Sales Bill #${sb.billNumber} created!'),
-                        backgroundColor: const Color(0xFF15803D),
-                      ),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('New Direct Sales Bill'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+          const Divider(height: 1),
           Expanded(
             child: bills.isEmpty
                 ? const Center(
                     child: Text(
-                      'No Sales Bills created yet.\nConvert a Booked Order or click "+ New Direct Sales Bill".',
+                      'No Sales Bills created yet.\nConvert a Booked Order or create a Manual Sales Bill.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Color(0xFF64748B)),
                     ),
                   )
                 : ListView.separated(
+                    padding: const EdgeInsets.all(12),
                     itemCount: bills.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (ctx, i) {
                       final sb = bills[i];
                       final disp = provider.getDispatchForBill(sb.pendingBillId);
-                      return Card(
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: const BorderSide(color: AppTheme.border),
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.border),
                         ),
                         child: ExpansionTile(
                           title: Row(
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${sb.shopName} • #${sb.billNumber}',
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                                  '${provider.formatOutletDisplay(sb.shopName)} • #${sb.billNumber}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w800, fontSize: 13.5),
                                 ),
                               ),
                               Text(
                                 CurrencyFormatter.format(sb.grandTotal),
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFF15803D)),
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF15803D),
+                                ),
                               ),
                             ],
                           ),
@@ -564,16 +835,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             '${sb.firm} • ${DateFormat('dd MMM yyyy').format(sb.billDate)} • Route: ${sb.routeName} • ${sb.items.length} items (${sb.totalUnits} UT)${disp != null ? " • Driver: ${disp.driverName}" : " • Ready for Dispatch"}',
                             style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                           ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: () => SalesInvoicePdfService
-                                    .printOrDownloadSalesInvoice(context, sb),
-                                icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                                label: const Text('GST Invoice PDF'),
-                              ),
-                            ],
+                          trailing: OutlinedButton.icon(
+                            onPressed: () => SalesInvoicePdfService
+                                .printOrDownloadSalesInvoice(context, sb),
+                            icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                            label: const Text('GST Invoice PDF'),
                           ),
                           children: [
                             Padding(
@@ -595,7 +861,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                           ),
                                           Text(
                                             'Rate ${it.rate.toStringAsFixed(2)} • GST ${it.gstPercent.toInt()}% • ${CurrencyFormatter.format(it.lineTotal)}',
-                                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                            style: const TextStyle(
+                                                fontSize: 12, fontWeight: FontWeight.w600),
                                           ),
                                         ],
                                       ),
@@ -615,12 +882,34 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Widget _buildStockMasterTab(CollectionProvider provider) {
+    final effectiveFirm = _stockFirmFilter == 'All' ? null : _stockFirmFilter;
+    final companies = ['All Companies', ...OrderCatalogService.getCompanies(effectiveFirm)];
+    if (!companies.contains(_stockCompanyFilter)) {
+      _stockCompanyFilter = 'All Companies';
+    }
+    final effComp = _stockCompanyFilter == 'All Companies' ? null : _stockCompanyFilter;
+    final categories = ['All Category', ...OrderCatalogService.getCategories(effectiveFirm, effComp)];
+    if (!categories.contains(_stockCategoryFilter)) {
+      _stockCategoryFilter = 'All Category';
+    }
+    final effCat = _stockCategoryFilter == 'All Category' ? null : _stockCategoryFilter;
+    final subcategories = [
+      'All Subcategory',
+      ...OrderCatalogService.getSubcategories(effectiveFirm, effComp, effCat),
+    ];
+    if (!subcategories.contains(_stockSubcategoryFilter)) {
+      _stockSubcategoryFilter = 'All Subcategory';
+    }
+    final effSub = _stockSubcategoryFilter == 'All Subcategory' ? null : _stockSubcategoryFilter;
+
     final all = OrderCatalogService.getProducts(
-      firm: _stockFirmFilter == 'All' ? null : _stockFirmFilter,
+      firm: effectiveFirm,
+      company: effComp,
+      category: effCat,
+      subcategory: effSub,
       query: _stockQuery,
     );
 
-    // Flatten products into rows (one row per variant for Dabur multi-pack SKUs, one row for standalone SKUs)
     final flatRows = <({
       CatalogProduct product,
       ProductPackVariant? variant,
@@ -658,45 +947,107 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       }
     }
 
-    final displayRows = flatRows.take(150).toList();
+    final displayRows = flatRows.take(200).toList();
 
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 280,
-                child: TextField(
-                  controller: _stockSearchCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Search Dabur / SKU stock & rates...',
-                    prefixIcon: Icon(Icons.search, size: 18),
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                    filled: true,
-                    fillColor: Colors.white,
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    controller: _stockSearchCtrl,
+                    decoration: const InputDecoration(
+                      hintText: 'Search SKU stock & rates...',
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setState(() => _stockQuery = v),
                   ),
-                  onChanged: (v) => setState(() => _stockQuery = v),
                 ),
-              ),
-              ...['All', OrderCatalogService.purva, OrderCatalogService.manas].map(
-                (f) => ChoiceChip(
-                  label: Text(f == 'All' ? 'All Firms' : f),
-                  selected: _stockFirmFilter == f,
-                  onSelected: (_) => setState(() => _stockFirmFilter = f),
+                SizedBox(
+                  width: 160,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _stockCompanyFilter,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Company',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: companies
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (v) => setState(() {
+                      _stockCompanyFilter = v ?? 'All Companies';
+                      _stockCategoryFilter = 'All Category';
+                      _stockSubcategoryFilter = 'All Subcategory';
+                    }),
+                  ),
                 ),
-              ),
-              Text(
-                'Showing ${displayRows.length} of ${flatRows.length} SKU packs',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-              ),
-            ],
+                SizedBox(
+                  width: 160,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _stockCategoryFilter,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: categories
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (v) => setState(() {
+                      _stockCategoryFilter = v ?? 'All Category';
+                      _stockSubcategoryFilter = 'All Subcategory';
+                    }),
+                  ),
+                ),
+                SizedBox(
+                  width: 160,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _stockSubcategoryFilter,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Subcategory',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: subcategories
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setState(() => _stockSubcategoryFilter = v ?? 'All Subcategory'),
+                  ),
+                ),
+                ...['All', OrderCatalogService.purva, OrderCatalogService.manas].map(
+                  (f) => ChoiceChip(
+                    label: Text(f == 'All' ? 'All Firms' : f),
+                    selected: _stockFirmFilter == f,
+                    onSelected: (_) => setState(() => _stockFirmFilter = f),
+                  ),
+                ),
+                Text(
+                  '${displayRows.length} of ${flatRows.length} packs',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Expanded(
@@ -740,7 +1091,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                             ),
                             Text(
-                              '${item.product.firm} • ${item.product.company} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%',
+                              '${item.product.firm} • ${item.product.company} › ${item.product.category} › ${item.product.subcategory} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%',
                               style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                             ),
                           ],
@@ -899,6 +1250,66 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 if (dlgCtx.mounted) Navigator.pop(dlgCtx);
               },
               child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KpiChipTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+
+  const _KpiChipTile({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.22)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 17, color: color),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                ),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+              ],
             ),
           ],
         ),

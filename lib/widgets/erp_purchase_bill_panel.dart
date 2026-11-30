@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -8,10 +9,13 @@ import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
-import 'clean_ui.dart';
+import 'erp_catalog_browser_pane.dart';
+
+enum _PurchaseMode { manual, importExcel, register }
 
 class ErpPurchaseBillPanel extends StatefulWidget {
   const ErpPurchaseBillPanel({super.key});
@@ -21,703 +25,1292 @@ class ErpPurchaseBillPanel extends StatefulWidget {
 }
 
 class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
-  final _billNoCtrl = TextEditingController();
-  final _supplierCtrl = TextEditingController();
-  final _supplierPhoneCtrl = TextEditingController();
-  final _supplierGstCtrl = TextEditingController();
-  final _notesCtrl = TextEditingController();
-  final _productSearchCtrl = TextEditingController();
+  _PurchaseMode _mode = _PurchaseMode.manual;
 
+  // Manual entry state
   String _firm = OrderCatalogService.purva;
+  final TextEditingController _billNoController = TextEditingController();
+  final TextEditingController _supplierController = TextEditingController();
+  final TextEditingController _gstinController = TextEditingController();
+  final TextEditingController _notesController = TextEditingController();
   DateTime _purchaseDate = DateTime.now();
-  String _searchQuery = '';
+  final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
-  final List<_PurchaseDraftRow> _rows = [];
+  bool _mobileShowCatalog = true;
+
+  // Excel import state
+  String _importFirm = OrderCatalogService.purva;
+  double _importMarkupPct = 10.0;
+  bool _isParsingExcel = false;
+  bool _isPostingExcel = false;
+  String? _importedFileName;
+  PurchaseExcelImportResult? _excelResult;
+  final Set<String> _selectedVoucherIds = {};
+
+  // Register filter
+  final TextEditingController _registerSearchCtrl = TextEditingController();
+  String _registerSearch = '';
 
   @override
   void initState() {
     super.initState();
-    _billNoCtrl.text = 'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+    _billNoController.text =
+        'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
   }
 
   @override
   void dispose() {
-    _billNoCtrl.dispose();
-    _supplierCtrl.dispose();
-    _supplierPhoneCtrl.dispose();
-    _supplierGstCtrl.dispose();
-    _notesCtrl.dispose();
-    _productSearchCtrl.dispose();
-    for (final r in _rows) {
-      r.dispose();
+    _billNoController.dispose();
+    _supplierController.dispose();
+    _gstinController.dispose();
+    _notesController.dispose();
+    _registerSearchCtrl.dispose();
+    for (final l in _lines) {
+      l.dispose();
     }
     super.dispose();
   }
 
-  void _addProductToDraft(CatalogProduct base, [ProductPackVariant? variant]) {
-    final chosen = base.hasVariants ? (variant ?? base.variants.first) : null;
-    final resolved = base.resolveVariant(chosen);
-    final key = OrderItem.cartKeyFor(base.id, chosen?.label);
-    final existingIdx = _rows.indexWhere((r) => r.itemKey == key);
+  void _addCatalogItemToPurchase(CatalogProduct p, ProductPackVariant? v) {
+    final pricing =
+        OrderCatalogService.getLivePricing(p.id, variantLabel: v?.label);
+    final key = OrderItem.cartKeyFor(p.id, v?.label);
+    final existingIdx = _lines.indexWhere((l) => l.itemKey == key);
     if (existingIdx != -1) {
-      setState(() {
-        final curCases = int.tryParse(_rows[existingIdx].csCtrl.text) ?? 0;
-        _rows[existingIdx].csCtrl.text = '${curCases + 1}';
-      });
+      final existing = _lines[existingIdx];
+      final curCs = int.tryParse(existing.csCtrl.text) ?? 0;
+      existing.csCtrl.text = '${curCs + 1}';
+      setState(() {});
       return;
     }
 
     setState(() {
-      _rows.add(_PurchaseDraftRow(
-        productId: base.id,
-        productName: base.name,
-        variantLabel: chosen?.label,
-        availableVariants: base.variants,
-        company: base.company,
-        category: base.category,
-        subcategory: base.subcategory,
-        packing: resolved.packing,
-        unit: resolved.defaultUnit,
-        unitsPerCase: resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 24,
-        purchaseRate: resolved.purchaseRate > 0 ? resolved.purchaseRate : 0.0,
-        saleRate: resolved.rate > 0 ? resolved.rate : 0.0,
-        mrp: resolved.mrp > 0 ? resolved.mrp : 0.0,
-        gstPercent: resolved.gstPercent,
-        initialCases: 1,
-      ));
+      _lines.add(
+        _PurchaseDraftRow(
+          productId: p.id,
+          productName: p.name,
+          variantLabel: v?.label,
+          company: p.company,
+          category: p.category,
+          subcategory: p.subcategory,
+          packing: v?.label ?? p.packing,
+          unit: pricing.unit,
+          unitsPerCase: pricing.unitsPerCase,
+          cases: 1,
+          units: 0,
+          mrp: pricing.mrp,
+          purchaseRate: pricing.purchaseRate,
+          saleRate: pricing.rate,
+          gstPercent: pricing.gstPercent,
+        ),
+      );
+      if (_supplierController.text.trim().isEmpty && p.company.isNotEmpty) {
+        _supplierController.text = p.company;
+      }
+      _mobileShowCatalog = false;
     });
   }
 
-  Future<void> _savePurchaseBill() async {
-    if (_rows.isEmpty) {
+  double get _draftSubtotal =>
+      _lines.fold<double>(0.0, (s, l) => s + l.taxableAmount);
+  double get _draftGst => _lines.fold<double>(0.0, (s, l) => s + l.gstAmount);
+  double get _draftGrandTotal => _draftSubtotal + _draftGst;
+
+  Future<void> _saveManualPurchaseBill() async {
+    if (_lines.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least one item to save Purchase Bill.')),
+        const SnackBar(
+          content: Text('Add at least 1 product from the catalog first.'),
+        ),
       );
       return;
     }
-    final supplier = _supplierCtrl.text.trim().isEmpty
-        ? 'Company Direct Supplier'
-        : _supplierCtrl.text.trim();
-    final billNo = _billNoCtrl.text.trim().isEmpty
-        ? 'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}'
-        : _billNoCtrl.text.trim();
-
-    final items = <ErpBillLineItem>[];
-    final saleRateOverrides = <String, double>{};
-    final mrpOverrides = <String, double>{};
-
-    for (final row in _rows) {
-      final line = row.toLineItem();
-      if (line.totalUnits <= 0) continue;
-      items.add(line);
-      final sRate = double.tryParse(row.sRateCtrl.text.trim()) ?? 0.0;
-      final mrpVal = double.tryParse(row.mrpCtrl.text.trim()) ?? 0.0;
-      if (sRate > 0) saleRateOverrides[line.itemKey] = sRate;
-      if (mrpVal > 0) mrpOverrides[line.itemKey] = mrpVal;
-    }
-
-    if (items.isEmpty) {
+    final validItems =
+        _lines.map((l) => l.toLineItem()).where((i) => i.totalUnits > 0).toList();
+    if (validItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter Cases or Units (> 0) for at least one item.')),
+        const SnackBar(content: Text('Enter Cases or Units (> 0) for items.')),
       );
       return;
     }
 
     setState(() => _saving = true);
     try {
-      final subtotal = items.fold<double>(0.0, (s, i) => s + i.taxableAmount);
-      final totalGst = items.fold<double>(0.0, (s, i) => s + i.gstAmount);
-      final exactTotal = subtotal + totalGst;
-      final roundedTotal = exactTotal.roundToDouble();
-      final roundOff = roundedTotal - exactTotal;
-
-      final auth = context.read<AuthProvider>();
       final provider = context.read<CollectionProvider>();
-      final draft = PurchaseBillModel(
-        id: 'pbill_${const Uuid().v4()}',
-        billNumber: billNo,
-        firm: _firm,
-        supplierName: supplier,
-        supplierGst: _supplierGstCtrl.text.trim(),
-        supplierPhone: _supplierPhoneCtrl.text.trim(),
-        purchaseDate: _purchaseDate,
-        items: items,
-        subtotal: subtotal,
-        totalGst: totalGst,
-        roundOff: roundOff,
-        grandTotal: roundedTotal,
-        notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
-        createdBy: auth.currentUser?.plainName ?? 'Office Staff',
-        stockPosted: true,
-      );
+      final auth = context.read<AuthProvider>();
+      final Map<String, double> saleOverrides = {};
+      final Map<String, double> mrpOverrides = {};
+      for (final row in _lines) {
+        final sRate = double.tryParse(row.saleRateCtrl.text.trim()) ?? 0.0;
+        final mrpVal = double.tryParse(row.mrpCtrl.text.trim()) ?? 0.0;
+        if (sRate > 0) saleOverrides[row.itemKey] = sRate;
+        if (mrpVal > 0) mrpOverrides[row.itemKey] = mrpVal;
+      }
 
-      await provider.savePurchaseBill(
-        draft,
-        saleRateOverridesByItemKey: saleRateOverrides,
+      final billNo = _billNoController.text.trim().isEmpty
+          ? 'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}'
+          : _billNoController.text.trim();
+      final supplier = _supplierController.text.trim().isEmpty
+          ? 'Supplier Purchase'
+          : _supplierController.text.trim();
+
+      final saved = await provider.savePurchaseBill(
+        PurchaseBillModel(
+          id: 'pb_${const Uuid().v4()}',
+          billNumber: billNo,
+          firm: _firm,
+          supplierName: supplier,
+          supplierGst: _gstinController.text.trim(),
+          purchaseDate: _purchaseDate,
+          items: validItems,
+          subtotal: double.parse(_draftSubtotal.toStringAsFixed(2)),
+          totalGst: double.parse(_draftGst.toStringAsFixed(2)),
+          grandTotal: double.parse(_draftGrandTotal.toStringAsFixed(2)),
+          notes: _notesController.text.trim().isEmpty
+              ? null
+              : _notesController.text.trim(),
+          createdBy: auth.currentUser?.plainName ?? 'Office Staff',
+          stockPosted: true,
+        ),
+        saleRateOverridesByItemKey: saleOverrides,
         mrpOverridesByItemKey: mrpOverrides,
       );
 
-      if (!mounted) return;
-      for (final r in _rows) {
-        r.dispose();
+      for (final l in _lines) {
+        l.dispose();
       }
-      setState(() {
-        _rows.clear();
-        _supplierCtrl.clear();
-        _supplierPhoneCtrl.clear();
-        _supplierGstCtrl.clear();
-        _notesCtrl.clear();
-        _billNoCtrl.text = 'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
-        _saving = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Purchase Bill #$billNo saved • +${draft.totalUnits} units added to stock!',
+      _lines.clear();
+      _billNoController.text =
+          'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+      _supplierController.clear();
+      _gstinController.clear();
+      _notesController.clear();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.success,
+            content: Text(
+              'Purchase ${saved.billNumber} saved! Stock increased by ${saved.totalUnits} units.',
+            ),
           ),
-          backgroundColor: const Color(0xFF15803D),
-        ),
+        );
+        setState(() {});
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _pickAndParseExcel() async {
+    final createdBy =
+        context.read<AuthProvider>().currentUser?.plainName ?? 'Office Staff';
+    setState(() => _isParsingExcel = true);
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xlsx', 'xls'],
       );
+      if (files.isEmpty) {
+        setState(() => _isParsingExcel = false);
+        return;
+      }
+
+      final file = files.first;
+      final bytes = await file.xFile.readAsBytes();
+      if (bytes.isEmpty) {
+        throw Exception('Uploaded Excel file appears empty.');
+      }
+
+      final parsed = TallyIntegrationService.parsePurchaseBillsFromExcel(
+        bytes: bytes,
+        defaultFirm: _importFirm,
+        createdBy: createdBy,
+      );
+
+      setState(() {
+        _importedFileName = file.name;
+        _excelResult = parsed;
+        _selectedVoucherIds
+          ..clear()
+          ..addAll(parsed.bills.map((b) => b.id));
+      });
     } catch (e) {
       if (mounted) {
-        setState(() => _saving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving purchase bill: $e')),
+          SnackBar(
+            backgroundColor: AppTheme.balanceDueColor,
+            content: Text('Excel read error: $e'),
+          ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isParsingExcel = false);
+    }
+  }
+
+  Future<void> _postSelectedExcelVouchers() async {
+    final result = _excelResult;
+    if (result == null || !result.success) return;
+    final selectedBills = result.bills
+        .where((b) => _selectedVoucherIds.contains(b.id))
+        .map((b) => b.copyWith(firm: _importFirm))
+        .toList();
+    if (selectedBills.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select at least 1 Purchase Voucher to post.')),
+      );
+      return;
+    }
+
+    setState(() => _isPostingExcel = true);
+    try {
+      final provider = context.read<CollectionProvider>();
+      final updatedNewProducts = result.newProducts
+          .map((p) => p.copyWith(firm: _importFirm))
+          .toList();
+      final saved = await provider.importPurchaseVouchersBatch(
+        bills: selectedBills,
+        newCatalogProducts: updatedNewProducts,
+        defaultSaleMarkupPercent: _importMarkupPct,
+      );
+      final totalUnits = saved.fold<int>(0, (s, b) => s + b.totalUnits);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.success,
+            content: Text(
+              'Imported ${saved.length} Purchase Vouchers ($totalUnits UT stock in) & ${updatedNewProducts.length} SKUs!',
+            ),
+          ),
+        );
+        setState(() {
+          _mode = _PurchaseMode.register;
+          _excelResult = null;
+          _importedFileName = null;
+          _selectedVoucherIds.clear();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _isPostingExcel = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final catalogItems = OrderCatalogService.getProducts(
-      firm: _firm,
-      query: _searchQuery,
-    );
-    final quickPickItems = catalogItems.take(18).toList();
 
-    final subtotal = _rows.fold<double>(0.0, (s, r) => s + r.taxableAmount);
-    final gstSum = _rows.fold<double>(0.0, (s, r) => s + r.gstAmount);
-    final totalAmt = (subtotal + gstSum).roundToDouble();
-    final totalUnits = _rows.fold<int>(0, (s, r) => s + r.totalUnits);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 980;
-        final historyList = _buildPurchaseHistory(provider);
-        final editorCard = _buildEditorCard(
-          quickPickItems: quickPickItems,
-          subtotal: subtotal,
-          gstSum: gstSum,
-          totalAmt: totalAmt,
-          totalUnits: totalUnits,
-        );
-
-        if (isWide) {
-          return Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Top Mode Selector Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Expanded(flex: 7, child: editorCard),
-                const SizedBox(width: 14),
-                Expanded(flex: 4, child: historyList),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFCCFBF1),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: const Icon(
+                        Icons.add_shopping_cart_rounded,
+                        color: Color(0xFF0F766E),
+                        size: 16,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Purchase & Stock Inward',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                SegmentedButton<_PurchaseMode>(
+                  key: const ValueKey('purchase_mode_selector'),
+                  segments: [
+                    const ButtonSegment(
+                      value: _PurchaseMode.manual,
+                      icon: Icon(Icons.edit_note_rounded, size: 17),
+                      label: Text('Manual Entry'),
+                    ),
+                    const ButtonSegment(
+                      value: _PurchaseMode.importExcel,
+                      icon: Icon(Icons.upload_file_rounded, size: 17),
+                      label: Text('Import Excel'),
+                    ),
+                    ButtonSegment(
+                      value: _PurchaseMode.register,
+                      icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                      label: Text('Register (${provider.purchaseBills.length})'),
+                    ),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: (s) => setState(() => _mode = s.first),
+                ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+
+          // Main Content Area
+          Expanded(
+            child: switch (_mode) {
+              _PurchaseMode.manual => _buildManualPurchaseWorkspace(context),
+              _PurchaseMode.importExcel => _buildImportExcelWorkspace(context),
+              _PurchaseMode.register => _buildPurchaseRegister(context, provider),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildManualPurchaseWorkspace(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+        if (isWide) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: (constraints.maxWidth * 0.37).clamp(320.0, 440.0),
+                child: ErpCatalogBrowserPane(
+                  defaultFirm: _firm,
+                  isSalesMode: false,
+                  onAddNewProduct: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => AddProductDialog(
+                      initialFirm: _firm,
+                      enableSchemeAndStock: true,
+                    ),
+                  ),
+                  onAddItem: _addCatalogItemToPurchase,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: _buildManualInvoiceSheet(context)),
+            ],
           );
         }
 
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            children: [
-              editorCard,
-              const SizedBox(height: 14),
-              historyList,
-            ],
-          ),
+        return Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => setState(() => _mobileShowCatalog = true),
+                    icon: const Icon(Icons.grid_view_rounded, size: 16),
+                    label: const Text('Browse Catalog'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _mobileShowCatalog
+                          ? const Color(0xFFCCFBF1)
+                          : const Color(0xFFF1F5F9),
+                      foregroundColor: _mobileShowCatalog
+                          ? const Color(0xFF0F766E)
+                          : AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => setState(() => _mobileShowCatalog = false),
+                    icon: const Icon(Icons.list_alt_rounded, size: 16),
+                    label: Text('Purchase Bill (${_lines.length})'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: !_mobileShowCatalog
+                          ? const Color(0xFFCCFBF1)
+                          : const Color(0xFFF1F5F9),
+                      foregroundColor: !_mobileShowCatalog
+                          ? const Color(0xFF0F766E)
+                          : AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _mobileShowCatalog
+                  ? ErpCatalogBrowserPane(
+                      defaultFirm: _firm,
+                      isSalesMode: false,
+                      onAddNewProduct: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => AddProductDialog(
+                          initialFirm: _firm,
+                          enableSchemeAndStock: true,
+                        ),
+                      ),
+                      onAddItem: _addCatalogItemToPurchase,
+                    )
+                  : _buildManualInvoiceSheet(context),
+            ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildEditorCard({
-    required List<CatalogProduct> quickPickItems,
-    required double subtotal,
-    required double gstSum,
-    required double totalAmt,
-    required int totalUnits,
-  }) {
+  Widget _buildManualInvoiceSheet(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.border),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.add_shopping_cart_rounded, color: AppTheme.purvaPrimary),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'New Purchase Bill (Stock Inward & Rates)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  await showDialog(
-                    context: context,
-                    builder: (_) => const AddProductDialog(),
-                  );
-                  if (mounted) setState(() {});
-                },
-                icon: const Icon(Icons.add_box_outlined, size: 18),
-                label: const Text('New Product'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 205,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _firm,
-                  isExpanded: true,
-                  isDense: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Firm',
-                    border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: OrderCatalogService.purva, child: Text('Purva Enterprises', overflow: TextOverflow.ellipsis)),
-                    DropdownMenuItem(value: OrderCatalogService.manas, child: Text('Manas Sales', overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _firm = v);
-                  },
-                ),
-              ),
-              SizedBox(
-                width: 185,
-                child: TextField(
-                  controller: _billNoCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Purchase Invoice No',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 220,
-                child: TextField(
-                  controller: _supplierCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Supplier / Company Name',
-                    hintText: 'e.g. Dabur India / Wipro',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 155,
-                child: InkWell(
-                  onTap: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: _purchaseDate,
-                      firstDate: DateTime(2020),
-                      lastDate: DateTime(2035),
-                    );
-                    if (picked != null) setState(() => _purchaseDate = picked);
-                  },
-                  child: InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: 'Bill Date',
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                    child: Text(DateFormat('dd MMM yyyy').format(_purchaseDate)),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 160,
-                child: TextField(
-                  controller: _supplierGstCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Supplier GSTIN (Opt)',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _productSearchCtrl,
-            decoration: InputDecoration(
-              hintText: 'Search SKU or Dabur item (e.g. dabur amla, santoor, fena) to add to Purchase...',
-              prefixIcon: const Icon(Icons.search, size: 19),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear, size: 18),
-                      onPressed: () {
-                        _productSearchCtrl.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-              filled: true,
-              fillColor: const Color(0xFFF8FAFC),
-              isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            onChanged: (v) => setState(() => _searchQuery = v),
-          ),
-          const SizedBox(height: 8),
+          // Invoice Header Metadata
           Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+            padding: const EdgeInsets.all(12),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
             ),
-            child: quickPickItems.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(8.0),
-                    child: Text('No products match search query.'),
-                  )
-                : Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: quickPickItems.map((p) {
-                      final stockTag = p.hasVariants
-                          ? p.variants.fold<double>(0.0, (s, v) => s + v.stock).toInt()
-                          : p.stock.toInt();
-                      return ActionChip(
-                        avatar: SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: CatalogProductImage(
-                              photoBase64: p.photoBase64,
-                              photoUrl: p.photoUrl,
-                              cacheWidth: 64,
-                              iconSize: 16,
-                            ),
-                          ),
-                        ),
-                        label: Text(
-                          '${p.name} (Stk: $stockTag)',
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
-                        onPressed: () => _addProductToDraft(p),
-                      );
-                    }).toList(),
-                  ),
-          ),
-          const SizedBox(height: 12),
-          if (_rows.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: const Column(
-                children: [
-                  Icon(Icons.inventory_2_outlined, size: 36, color: Color(0xFF94A3B8)),
-                  SizedBox(height: 6),
-                  Text(
-                    'Click any product chip above to add line items, enter Cases/Units, Purchase Rate, Sale Rate & GST%',
-                    style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            )
-          else ...[
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columnSpacing: 12,
-                headingRowHeight: 38,
-                dataRowMinHeight: 48,
-                dataRowMaxHeight: 58,
-                headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
-                columns: const [
-                  DataColumn(label: Text('Product & Pack', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('CS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('UT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Tot UT', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('P.Rate', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('MRP', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Sale Rate', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('GST%', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('Line Total', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
-                ],
-                rows: [
-                  for (int idx = 0; idx < _rows.length; idx++)
-                    _buildPurchaseDataRow(idx, _rows[idx]),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FDF4),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFBBF7D0)),
-              ),
-              child: Wrap(
-                spacing: 16,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    'Total Stock In: +$totalUnits Units (${_rows.length} lines)',
-                    style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF166534)),
-                  ),
-                  Text(
-                    'Taxable: ${CurrencyFormatter.format(subtotal)}  •  GST: ${CurrencyFormatter.format(gstSum)}  •  Grand Total: ${CurrencyFormatter.format(totalAmt)}',
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF14532D)),
-                  ),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF15803D),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'Purchase Invoice Entry (Manual)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: AppTheme.textPrimary,
+                      ),
                     ),
-                    onPressed: _saving ? null : _savePurchaseBill,
-                    icon: const Icon(Icons.save_rounded, size: 18),
-                    label: Text(
-                      _saving ? 'Saving...' : 'Save Purchase Bill & Stock In',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  DataRow _buildPurchaseDataRow(int index, _PurchaseDraftRow row) {
-    return DataRow(
-      cells: [
-        DataCell(
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 170,
-                child: Text(
-                  row.productName,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                    const Spacer(),
+                    if (_lines.isNotEmpty)
+                      TextButton.icon(
+                        onPressed: () {
+                          for (final l in _lines) {
+                            l.dispose();
+                          }
+                          setState(() => _lines.clear());
+                        },
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 15),
+                        label: const Text('Clear Lines', style: TextStyle(fontSize: 11.5)),
+                      ),
+                  ],
                 ),
-              ),
-              if (row.availableVariants.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                DropdownButton<String>(
-                  value: row.variantLabel ?? row.availableVariants.first.label,
-                  isDense: true,
-                  items: row.availableVariants
-                      .map((v) => DropdownMenuItem(
-                            value: v.label,
-                            child: Text('${v.label} (${v.unitsPerCase}U)', style: const TextStyle(fontSize: 11)),
-                          ))
-                      .toList(),
-                  onChanged: (val) {
-                    if (val == null) return;
-                    final v = row.availableVariants.firstWhere((e) => e.label == val);
-                    setState(() {
-                      row.variantLabel = v.label;
-                      row.unitsPerCase = v.unitsPerCase > 0 ? v.unitsPerCase : 24;
-                      row.packing = v.label;
-                      if (v.purchaseRate > 0) row.pRateCtrl.text = v.purchaseRate.toStringAsFixed(2);
-                      if (v.rate > 0) row.sRateCtrl.text = v.rate.toStringAsFixed(2);
-                      if (v.mrp > 0) row.mrpCtrl.text = v.mrp.toStringAsFixed(2);
-                      if (v.gstPercent > 0) row.gstPercent = v.gstPercent;
-                    });
-                  },
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    SizedBox(
+                      width: 185,
+                      child: DropdownButtonFormField<String>(
+                        initialValue: _firm,
+                        isExpanded: true,
+                        decoration: _fieldDecoration('Billing Firm'),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'Purva Enterprises',
+                            child: Text('Purva Enterprises', style: TextStyle(fontSize: 12.5)),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Manas Sales',
+                            child: Text('Manas Sales', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        ],
+                        onChanged: (v) => setState(() => _firm = v ?? OrderCatalogService.purva),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 165,
+                      child: TextField(
+                        controller: _billNoController,
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        decoration: _fieldDecoration('Purchase Invoice No'),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 210,
+                      child: TextField(
+                        controller: _supplierController,
+                        style: const TextStyle(fontSize: 12.5),
+                        decoration: _fieldDecoration('Supplier / Company Name'),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _purchaseDate,
+                          firstDate: DateTime(2023),
+                          lastDate: DateTime(2030),
+                        );
+                        if (picked != null) setState(() => _purchaseDate = picked);
+                      },
+                      child: InputDecorator(
+                        decoration: _fieldDecoration('Invoice Date'),
+                        child: Text(
+                          DateFormat('dd MMM yyyy').format(_purchaseDate),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 155,
+                      child: TextField(
+                        controller: _gstinController,
+                        style: const TextStyle(fontSize: 12.5),
+                        decoration: _fieldDecoration('Supplier GSTIN (Opt.)'),
+                      ),
+                    ),
+                  ],
                 ),
               ],
-            ],
+            ),
           ),
-        ),
-        DataCell(_numField(row.csCtrl, width: 52)),
-        DataCell(_numField(row.utCtrl, width: 52)),
-        DataCell(Text('${row.totalUnits}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
-        DataCell(_numField(row.pRateCtrl, width: 68, decimal: true)),
-        DataCell(_numField(row.mrpCtrl, width: 62, decimal: true)),
-        DataCell(_numField(row.sRateCtrl, width: 68, decimal: true)),
-        DataCell(
-          DropdownButton<double>(
-            value: const [0.0, 5.0, 12.0, 18.0, 28.0].contains(row.gstPercent)
-                ? row.gstPercent
-                : 0.0,
-            isDense: true,
-            items: const [0.0, 5.0, 12.0, 18.0, 28.0]
-                .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%', style: const TextStyle(fontSize: 11.5))))
-                .toList(),
-            onChanged: (v) {
-              if (v != null) setState(() => row.gstPercent = v);
-            },
-          ),
-        ),
-        DataCell(Text(CurrencyFormatter.format(row.lineTotal), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12))),
-        DataCell(
-          IconButton(
-            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-            onPressed: () {
-              setState(() {
-                _rows[index].dispose();
-                _rows.removeAt(index);
-              });
-            },
-          ),
-        ),
-      ],
-    );
-  }
 
-  Widget _numField(TextEditingController ctrl, {double width = 60, bool decimal = false}) {
-    return SizedBox(
-      width: width,
-      child: TextField(
-        controller: ctrl,
-        keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        decoration: const InputDecoration(
-          isDense: true,
-          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-          border: OutlineInputBorder(),
-        ),
-        onChanged: (_) => setState(() {}),
+          // Invoice Lines Grid
+          Expanded(
+            child: _lines.isEmpty
+                ? const Center(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.all(14),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.playlist_add_rounded, size: 32, color: Color(0xFF94A3B8)),
+                          SizedBox(height: 6),
+                          Text(
+                            'No items added to Purchase Bill yet',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            'Select Company, Category, Subcategory & Pack Variant on the left and click "+ Add".',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.all(10),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowHeight: 36,
+                        dataRowMinHeight: 46,
+                        dataRowMaxHeight: 54,
+                        columnSpacing: 12,
+                        headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
+                        columns: const [
+                          DataColumn(label: Text('#', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Item & Pack', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Live Stk', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Cases', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Loose UT', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Tot UT', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Pur Rate ₹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('MRP ₹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Sale Rate ₹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('GST%', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Amount', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('', style: TextStyle(fontSize: 11.5))),
+                        ],
+                        rows: List.generate(_lines.length, (idx) {
+                          final row = _lines[idx];
+                          final curStk = OrderCatalogService.getLiveStock(
+                            row.productId,
+                            variantLabel: row.variantLabel,
+                          );
+                          return DataRow(
+                            cells: [
+                              DataCell(Text('${idx + 1}', style: const TextStyle(fontSize: 11.5))),
+                              DataCell(
+                                SizedBox(
+                                  width: 195,
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        row.displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                      ),
+                                      Text(
+                                        '${row.company} • ${row.unitsPerCase} UT/CS',
+                                        style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                Text(
+                                  '${curStk.toInt()} UT',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF0F766E),
+                                  ),
+                                ),
+                              ),
+                              DataCell(_gridInput(row.csCtrl, 54)),
+                              DataCell(_gridInput(row.utCtrl, 54)),
+                              DataCell(
+                                Text(
+                                  '${row.totalUnits}',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                                ),
+                              ),
+                              DataCell(_gridInput(row.pRateCtrl, 68, decimal: true)),
+                              DataCell(_gridInput(row.mrpCtrl, 62, decimal: true)),
+                              DataCell(_gridInput(row.saleRateCtrl, 68, decimal: true)),
+                              DataCell(
+                                DropdownButton<double>(
+                                  value: [0.0, 5.0, 12.0, 18.0, 28.0].contains(row.gstPercent)
+                                      ? row.gstPercent
+                                      : 0.0,
+                                  underline: const SizedBox.shrink(),
+                                  isDense: true,
+                                  style: const TextStyle(fontSize: 11.5, color: Colors.black),
+                                  items: const [0.0, 5.0, 12.0, 18.0, 28.0]
+                                      .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%')))
+                                      .toList(),
+                                  onChanged: (g) => setState(() => row.gstPercent = g ?? 0.0),
+                                ),
+                              ),
+                              DataCell(
+                                Text(
+                                  CurrencyFormatter.format(row.lineTotal),
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                                ),
+                              ),
+                              DataCell(
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 17),
+                                  onPressed: () {
+                                    setState(() {
+                                      row.dispose();
+                                      _lines.removeAt(idx);
+                                    });
+                                  },
+                                ),
+                              ),
+                            ],
+                          );
+                        }),
+                      ),
+                    ),
+                  ),
+          ),
+
+          // Footer Summary Bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(11)),
+              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+            ),
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Items: ${_lines.length} • Taxable: ${CurrencyFormatter.format(_draftSubtotal)} • GST: ${CurrencyFormatter.format(_draftGst)} • Grand Total: ${CurrencyFormatter.format(_draftGrandTotal)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: _saving ? null : _saveManualPurchaseBill,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.check_circle_outline, size: 17),
+                  label: const Text('Save Purchase Bill & Post Stock'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F766E),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildPurchaseHistory(CollectionProvider provider) {
-    final list = provider.purchaseBills;
+  Widget _buildImportExcelWorkspace(BuildContext context) {
+    final result = _excelResult;
+    final selectedBills = result == null
+        ? const <PurchaseBillModel>[]
+        : result.bills.where((b) => _selectedVoucherIds.contains(b.id)).toList();
+    final selectedUnits =
+        selectedBills.fold<int>(0, (s, b) => s + b.totalUnits);
+    final selectedTotal =
+        selectedBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
+
     return Container(
-      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.border),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.history_rounded, color: AppTheme.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Purchase Register (${list.length})',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (list.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 28),
-              child: Center(
-                child: Text(
-                  'No purchase bills recorded yet.\nSave your first Purchase Bill to post stock!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
-                ),
-              ),
-            )
-          else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: list.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (ctx, i) {
-                final b = list[i];
-                return Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${b.supplierName} • #${b.billNumber}',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Text(
-                            CurrencyFormatter.format(b.grandTotal),
-                            style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF15803D)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${b.firm} • ${DateFormat('dd MMM yyyy').format(b.purchaseDate)} • +${b.totalUnits} UT (${b.items.length} SKUs)',
-                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Delete & Reverse Stock',
-                            icon: const Icon(Icons.delete_outline, size: 17, color: Colors.red),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            onPressed: () => provider.deletePurchaseBill(b.id, reverseStock: true),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              },
+          // Import Controls Bar
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
             ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 195,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _importFirm,
+                    isExpanded: true,
+                    decoration: _fieldDecoration('Post Stock Under Firm'),
+                    items: const [
+                      DropdownMenuItem(value: 'Purva Enterprises', child: Text('Purva Enterprises')),
+                      DropdownMenuItem(value: 'Manas Sales', child: Text('Manas Sales')),
+                    ],
+                    onChanged: (v) => setState(() => _importFirm = v ?? 'Purva Enterprises'),
+                  ),
+                ),
+                SizedBox(
+                  width: 195,
+                  child: DropdownButtonFormField<double>(
+                    initialValue: _importMarkupPct,
+                    isExpanded: true,
+                    decoration: _fieldDecoration('Default Initial Sale Markup'),
+                    items: const [
+                      DropdownMenuItem(value: 0.0, child: Text('0% (Keep Cost Rate)')),
+                      DropdownMenuItem(value: 5.0, child: Text('+5% over Pur Rate')),
+                      DropdownMenuItem(value: 10.0, child: Text('+10% over Pur Rate')),
+                      DropdownMenuItem(value: 15.0, child: Text('+15% over Pur Rate')),
+                      DropdownMenuItem(value: 20.0, child: Text('+20% over Pur Rate')),
+                    ],
+                    onChanged: (v) => setState(() => _importMarkupPct = v ?? 10.0),
+                  ),
+                ),
+                FilledButton.icon(
+                  key: const ValueKey('pick_purchase_excel_button'),
+                  onPressed: _isParsingExcel ? null : _pickAndParseExcel,
+                  icon: _isParsingExcel
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.upload_file_rounded, size: 17),
+                  label: Text(
+                    _importedFileName == null
+                        ? 'Upload Purchase Excel (.xlsx)'
+                        : 'Change File ($_importedFileName)',
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: result == null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFEEF2FF),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.table_chart_outlined,
+                              size: 40,
+                              color: AppTheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          const Text(
+                            'Bulk Import Tally Purchase Register (.xlsx)',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Supports Tally Sales/Purchase item exports like Purchase-with-2026.xlsx\nColumns detected automatically: INVOICE DATE, Voucher No, PARTY A/C NAME, PURCHASE LEDGER, NAME OF ITEM, QUANTITY, RATE, Discount %, SGST, CGST, Total Amt.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : !result.success
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            result.message,
+                            style: const TextStyle(color: AppTheme.balanceDueColor, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            color: const Color(0xFFF0FDF4),
+                            child: Wrap(
+                              spacing: 14,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _SummaryPill('Vouchers: ${result.bills.length}', const Color(0xFF15803D)),
+                                _SummaryPill('Rows: ${result.totalRowsParsed}', const Color(0xFF0F766E)),
+                                _SummaryPill('New SKUs to Add: ${result.newCreatedSkus}', AppTheme.primary),
+                                _SummaryPill('Total UT: ${result.totalUnits}', const Color(0xFF334155)),
+                                _SummaryPill(
+                                  'Total Value: ${CurrencyFormatter.format(result.totalValue)}',
+                                  const Color(0xFF0F172A),
+                                ),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    if (_selectedVoucherIds.length == result.bills.length) {
+                                      _selectedVoucherIds.clear();
+                                    } else {
+                                      _selectedVoucherIds
+                                          .addAll(result.bills.map((b) => b.id));
+                                    }
+                                  }),
+                                  child: Text(
+                                    _selectedVoucherIds.length == result.bills.length
+                                        ? 'Deselect All'
+                                        : 'Select All',
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Expanded(
+                            child: ListView.separated(
+                              padding: const EdgeInsets.all(12),
+                              itemCount: result.bills.length,
+                              separatorBuilder: (_, _) => const SizedBox(height: 8),
+                              itemBuilder: (context, idx) {
+                                final b = result.bills[idx];
+                                final checked = _selectedVoucherIds.contains(b.id);
+                                return Container(
+                                  decoration: BoxDecoration(
+                                    color: checked ? const Color(0xFFF8FAFC) : Colors.white,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: checked ? AppTheme.primary : const Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                  child: ExpansionTile(
+                                    leading: Checkbox(
+                                      value: checked,
+                                      onChanged: (v) => setState(() {
+                                        if (v == true) {
+                                          _selectedVoucherIds.add(b.id);
+                                        } else {
+                                          _selectedVoucherIds.remove(b.id);
+                                        }
+                                      }),
+                                    ),
+                                    title: Text(
+                                      'Voucher #${b.billNumber} • ${b.supplierName}',
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                    ),
+                                    subtitle: Text(
+                                      '${DateFormat('dd MMM yyyy').format(b.purchaseDate)} • ${b.items.length} lines • ${b.totalUnits} UT',
+                                      style: const TextStyle(fontSize: 11.5),
+                                    ),
+                                    trailing: Text(
+                                      CurrencyFormatter.format(b.grandTotal),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 13.5,
+                                        color: Color(0xFF0F766E),
+                                      ),
+                                    ),
+                                    children: [
+                                      const Divider(height: 1),
+                                      Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: Column(
+                                          children: b.items
+                                              .take(15)
+                                              .map(
+                                                (it) => Padding(
+                                                  padding: const EdgeInsets.symmetric(vertical: 2),
+                                                  child: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: Text(
+                                                          it.displayName,
+                                                          style: const TextStyle(fontSize: 11.5),
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        '${it.totalUnits} UT × ₹${it.rate.toStringAsFixed(2)} (GST ${it.gstPercent.toInt()}%)',
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight: FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              )
+                                              .toList()
+                                            ..addAll([
+                                              if (b.items.length > 15)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(top: 4),
+                                                  child: Text(
+                                                    '+ ${b.items.length - 15} more items in this voucher',
+                                                    style: const TextStyle(
+                                                      fontSize: 11,
+                                                      color: AppTheme.textSecondary,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ]),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF8FAFC),
+                              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Selected: ${selectedBills.length} Vouchers • $selectedUnits UT • ${CurrencyFormatter.format(selectedTotal)}',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                                ),
+                                FilledButton.icon(
+                                  key: const ValueKey('post_imported_excel_vouchers_btn'),
+                                  onPressed:
+                                      _isPostingExcel ? null : _postSelectedExcelVouchers,
+                                  icon: _isPostingExcel
+                                      ? const SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                        )
+                                      : const Icon(Icons.inventory_rounded, size: 17),
+                                  label: Text(
+                                    'Post ${selectedBills.length} Vouchers & Add Stock',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F766E),
+                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPurchaseRegister(
+    BuildContext context,
+    CollectionProvider provider,
+  ) {
+    final bills = provider.purchaseBills.where((b) {
+      if (_registerSearch.trim().isEmpty) return true;
+      final q = _registerSearch.toLowerCase().trim();
+      return b.billNumber.toLowerCase().contains(q) ||
+          b.supplierName.toLowerCase().contains(q) ||
+          b.firm.toLowerCase().contains(q);
+    }).toList();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              controller: _registerSearchCtrl,
+              onChanged: (v) => setState(() => _registerSearch = v),
+              decoration: InputDecoration(
+                hintText: 'Search Purchase Register by voucher no, supplier or firm...',
+                prefixIcon: const Icon(Icons.search, size: 18),
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: bills.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No Purchase Bills recorded yet.\nUse Manual Entry or Import Excel to add stock.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: bills.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, idx) {
+                      final pb = bills[idx];
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${pb.supplierName} • #${pb.billNumber}',
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '${pb.firm} • ${DateFormat('dd MMM yyyy').format(pb.purchaseDate)} • ${pb.items.length} lines (${pb.totalUnits} UT)',
+                                    style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  CurrencyFormatter.format(pb.grandTotal),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 13.5,
+                                    color: Color(0xFF0F766E),
+                                  ),
+                                ),
+                                const Text(
+                                  'Stock Posted',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: AppTheme.success,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              tooltip: 'View Items',
+                              icon: const Icon(Icons.visibility_outlined, size: 19),
+                              onPressed: () => _showPurchaseItemsDialog(context, pb),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete Purchase Bill',
+                              icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 19),
+                              onPressed: () => _confirmDelete(context, provider, pb),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPurchaseItemsDialog(BuildContext context, PurchaseBillModel pb) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${pb.supplierName} • #${pb.billNumber}'),
+        content: SizedBox(
+          width: 520,
+          height: 360,
+          child: ListView.separated(
+            itemCount: pb.items.length,
+            separatorBuilder: (_, _) => const Divider(height: 8),
+            itemBuilder: (_, i) {
+              final it = pb.items[i];
+              return Row(
+                children: [
+                  Expanded(
+                    child: Text(it.displayName, style: const TextStyle(fontSize: 12.5)),
+                  ),
+                  Text(
+                    '${it.totalUnits} UT × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    CollectionProvider provider,
+    PurchaseBillModel pb,
+  ) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reverse & Delete Purchase Bill?'),
+        content: Text(
+          'This removes ${pb.billNumber} and deducts ${pb.totalUnits} UT back from live stock.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
+            child: const Text('Delete & Reverse Stock'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      await provider.deletePurchaseBill(pb.id, reverseStock: true);
+    }
+  }
+
+  InputDecoration _fieldDecoration(String label) => InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(fontSize: 11),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+      );
+
+  Widget _gridInput(
+    TextEditingController ctrl,
+    double width, {
+    bool decimal = false,
+  }) =>
+      SizedBox(
+        width: width,
+        height: 34,
+        child: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+          onChanged: (_) => setState(() {}),
+          textAlign: TextAlign.right,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+          ),
+        ),
+      );
+}
+
+class _SummaryPill extends StatelessWidget {
+  final String text;
+  final Color color;
+  const _SummaryPill(this.text, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: color),
       ),
     );
   }
@@ -726,51 +1319,59 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
 class _PurchaseDraftRow {
   final String productId;
   final String productName;
-  String? variantLabel;
-  final List<ProductPackVariant> availableVariants;
+  final String? variantLabel;
   final String company;
   final String category;
   final String subcategory;
-  String packing;
+  final String packing;
   final String unit;
-  int unitsPerCase;
+  final int unitsPerCase;
   double gstPercent;
 
   final TextEditingController csCtrl;
   final TextEditingController utCtrl;
   final TextEditingController pRateCtrl;
   final TextEditingController mrpCtrl;
-  final TextEditingController sRateCtrl;
+  final TextEditingController saleRateCtrl;
 
   _PurchaseDraftRow({
     required this.productId,
     required this.productName,
     this.variantLabel,
-    this.availableVariants = const [],
     required this.company,
     required this.category,
     required this.subcategory,
     required this.packing,
     required this.unit,
     required this.unitsPerCase,
+    required int cases,
+    required int units,
+    required double mrp,
     required double purchaseRate,
     required double saleRate,
-    required double mrp,
     required this.gstPercent,
-    int initialCases = 1,
-  })  : csCtrl = TextEditingController(text: '$initialCases'),
-        utCtrl = TextEditingController(text: '0'),
-        pRateCtrl = TextEditingController(text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : ''),
-        mrpCtrl = TextEditingController(text: mrp > 0 ? mrp.toStringAsFixed(2) : ''),
-        sRateCtrl = TextEditingController(text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '');
+  })  : csCtrl = TextEditingController(text: '$cases'),
+        utCtrl = TextEditingController(text: '$units'),
+        pRateCtrl = TextEditingController(
+            text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : '0'),
+        mrpCtrl = TextEditingController(text: mrp > 0 ? mrp.toStringAsFixed(2) : '0'),
+        saleRateCtrl = TextEditingController(
+            text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '0');
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel);
+  String get displayName =>
+      (variantLabel != null &&
+              variantLabel!.trim().isNotEmpty &&
+              !productName.contains('(${variantLabel!.trim()})'))
+          ? '$productName ($variantLabel)'
+          : productName;
+
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * (unitsPerCase > 0 ? unitsPerCase : 1)) + units;
-  double get pRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
+  double get purchaseRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
   double get mrp => double.tryParse(mrpCtrl.text.trim()) ?? 0.0;
-  double get taxableAmount => totalUnits * pRate;
+  double get taxableAmount => totalUnits * purchaseRate;
   double get gstAmount => taxableAmount * (gstPercent / 100.0);
   double get lineTotal => taxableAmount + gstAmount;
 
@@ -787,7 +1388,7 @@ class _PurchaseDraftRow {
         cases: cases,
         units: units,
         mrp: mrp,
-        rate: pRate,
+        rate: purchaseRate,
         gstPercent: gstPercent,
       );
 
@@ -796,6 +1397,6 @@ class _PurchaseDraftRow {
     utCtrl.dispose();
     pRateCtrl.dispose();
     mrpCtrl.dispose();
-    sRateCtrl.dispose();
+    saleRateCtrl.dispose();
   }
 }

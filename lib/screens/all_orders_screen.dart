@@ -13,6 +13,7 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import 'outlet_order_booking_screen.dart';
 import '../widgets/tally_sync_dialog.dart';
+import '../widgets/clean_ui.dart';
 
 class AllOrdersScreen extends StatefulWidget {
   final DateTime? initialDate;
@@ -256,6 +257,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       if (_searchQuery.trim().isEmpty) return true;
       final q = _searchQuery.toLowerCase().trim();
       return MarathiSearchHelper.matches(o.shopName, q) ||
+          provider.formatOutletDisplay(o.shopName).toLowerCase().contains(q) ||
           o.orderNumber.toLowerCase().contains(q) ||
           o.routeName.toLowerCase().contains(q) ||
           o.salesmanName.toLowerCase().contains(q);
@@ -275,6 +277,10 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
         elevation: 0,
         title: const Text('Orders Master'),
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           if (filteredOrders.isNotEmpty) ...[
             if (auth.currentUser?.canAccessTally == true)
               IconButton(
@@ -757,6 +763,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
   }
 
   Widget _buildOrderCard(SalesOrderModel order) {
+    final provider = context.watch<CollectionProvider>();
     final staffColor = _getStaffColor(order.salesmanName);
     final staffIcon = _getStaffIcon(order.salesmanName);
     final isPurva = order.firm == 'Purva Enterprises';
@@ -791,7 +798,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           children: [
             Expanded(
               child: Text(
-                order.shopName,
+                provider.formatOutletDisplay(order.shopName),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                 overflow: TextOverflow.ellipsis,
               ),

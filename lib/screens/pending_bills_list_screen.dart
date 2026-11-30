@@ -171,6 +171,10 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           if (context.watch<AuthProvider>().currentUser?.canAccessTally == true)
             IconButton(
               icon: const Icon(Icons.swap_horiz_rounded),
@@ -692,7 +696,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      bill.shopName,
+                                      provider.formatOutletDisplay(bill.shopName),
                                       style: const TextStyle(
                                         fontSize: 14.5,
                                         fontWeight: FontWeight.w700,

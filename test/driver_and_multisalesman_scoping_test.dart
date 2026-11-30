@@ -227,24 +227,41 @@ void main() {
       await provider.addPendingBill(b1);
       await provider.addPendingBill(b2);
 
-      // 1. Unassigned salesman login sees empty routes, shops & pending bills
-      final unassignedSalesman = UserModel(
+      // 1. Akash (Salesman with bypassRouteScoping) sees ALL routes, shops & bills without manual route assignment
+      final akashSalesman = UserModel(
         id: 'user_sales_akash',
         phone: '9309862465',
         name: 'Akash',
         role: UserRole.salesman,
         password: 'pass123',
       );
-      provider.setCurrentUser(unassignedSalesman);
+      expect(akashSalesman.isAkashUser, isTrue);
+      expect(akashSalesman.bypassRouteScoping, isTrue);
+      expect(akashSalesman.canAssignRoutes, isTrue);
+      provider.setCurrentUser(akashSalesman);
+      expect(provider.routes.length, 2);
+      expect(provider.pendingBills.length, 2);
+      expect(provider.shops.length, 2);
+
+      // 1b. Non-Akash salesman remains strictly empty until Super Admin / Akash assigns routes
+      final unassignedOtherSalesman = UserModel(
+        id: 'user_sales_atharva',
+        phone: '8765432109',
+        name: 'Atharva',
+        role: UserRole.salesman,
+        password: 'pass123',
+      );
+      expect(unassignedOtherSalesman.bypassRouteScoping, isFalse);
+      provider.setCurrentUser(unassignedOtherSalesman);
       expect(provider.routes, isEmpty);
       expect(provider.pendingBills, isEmpty);
       expect(provider.shops, isEmpty);
 
-      // 1b. Assigned salesman sees only assigned routes, shops & pending bills
-      final assignedSalesman = unassignedSalesman.copyWith(
+      // 1c. Assigned non-Akash salesman sees only assigned routes, shops & pending bills
+      final assignedOtherSalesman = unassignedOtherSalesman.copyWith(
         assignedRouteIds: [r1.id],
       );
-      provider.setCurrentUser(assignedSalesman);
+      provider.setCurrentUser(assignedOtherSalesman);
       expect(provider.routes.length, 1);
       expect(provider.pendingBills.length, 1);
       expect(provider.shops.length, 1);

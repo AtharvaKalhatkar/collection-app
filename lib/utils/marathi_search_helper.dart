@@ -69,9 +69,177 @@ class MarathiSearchHelper {
     'अरिहंत': ['arihant'],
     'सतीश': ['satish', 'sateesh'],
     'गणेश': ['ganesh', 'ganpati'],
-    'ओम': ['om'],
+    'आळंदी': ['alandi'],
+    'चाकण': ['chakan'],
+    'खेड': ['khed'],
+    'राजगुरूनगर': ['rajgurunagar'],
+    'भोसरी': ['bhosari'],
+    'राहुल': ['rahul'],
+    'तुषार': ['tushar'],
+    'निलेश': ['nilesh'],
+    'हरी': ['hari'],
+    'जावेद': ['javed'],
+    'दुकान': ['dukan', 'shop'],
     'मल्हार': ['malhar', 'khandoba'],
   };
+
+  /// Clean readable Title-Case English display map for Devanagari shop/route/address words.
+  static const Map<String, String> _displayWordMap = {
+    'तुषार': 'Tushar',
+    'राहुल': 'Rahul',
+    'निलेश': 'Nilesh',
+    'हरी': 'Hari',
+    'जावेद': 'Javed',
+    'प्रकाश': 'Prakash',
+    'विशाल': 'Vishal',
+    'साई': 'Sai',
+    'श्री': 'Shree',
+    'ओम': 'Om',
+    'राम': 'Ram',
+    'रामदेव': 'Ramdev',
+    'राजेश्वर': 'Rajeshwar',
+    'युवराज': 'Yuvraj',
+    'यश': 'Yash',
+    'निखिल': 'Nikhil',
+    'सतीश': 'Satish',
+    'गणेश': 'Ganesh',
+    'कृष्णकला': 'Krishnakala',
+    'कृष्णा': 'Krishna',
+    'काव्या': 'Kavya',
+    'आर्यन': 'Aryan',
+    'साहिल': 'Sahil',
+    'सहारा': 'Sahara',
+    'संगम': 'Sangam',
+    'श्रुती': 'Shruti',
+    'मल्हार': 'Malhar',
+    'मल्लिनाथजी': 'Mallinathji',
+    'नागेश्वर': 'Nageshwar',
+    'तुळजाभवानी': 'Tuljabhavani',
+    'तुळजा': 'Tulja',
+    'तुलसी': 'Tulsi',
+    'भवानी': 'Bhavani',
+    'लक्ष्मी': 'Laxmi',
+    'भाग्यलक्ष्मी': 'Bhagyalaxmi',
+    'बालाजी': 'Balaji',
+    'हनुमान': 'Hanuman',
+    'महादेव': 'Mahadev',
+    'पुरबजी': 'Purabji',
+    'छत्रपती': 'Chhatrapati',
+    'चौधरी': 'Chaudhary',
+    'अरिहंत': 'Arihant',
+    'वाघजाई': 'Waghjai',
+    'प्रोव्हिजन': 'Provision',
+    'प्रोविजन': 'Provision',
+    'स्टोअर्स': 'Stores',
+    'स्टोअर': 'Store',
+    'स्टोर': 'Store',
+    'किराणा': 'Kirana',
+    'सुपर': 'Super',
+    'मार्केट': 'Market',
+    'यार्ड': 'Yard',
+    'ट्रेडर्स': 'Traders',
+    'ट्रेडर': 'Trader',
+    'ट्रेडिंग': 'Trading',
+    'जनरल': 'General',
+    'मार्ट': 'Mart',
+    'मॉल': 'Mall',
+    'डेअरी': 'Dairy',
+    'शॉपी': 'Shopee',
+    'शॉप': 'Shop',
+    'व्हरायटी': 'Variety',
+    'कंपनी': 'Company',
+    'मेडिकल': 'Medical',
+    'फार्मसी': 'Pharmacy',
+    'बेकरी': 'Bakery',
+    'हॉटेल': 'Hotel',
+    'नॅशनल': 'National',
+    'स्मार्ट': 'Smart',
+    'न्यू': 'New',
+    'कृपा': 'Krupa',
+    'माता': 'Mata',
+    'माऊली': 'Mauli',
+    'मांजरे': 'Manjare',
+    'इलेक्ट्रिकल': 'Electrical',
+    'समोर': 'Opposite',
+    'रोड': 'Road',
+    'चौक': 'Chowk',
+    'नगर': 'Nagar',
+    'गाव': 'Gaon',
+    'चाकण': 'Chakan',
+    'खेड': 'Khed',
+    'राजगुरूनगर': 'Rajgurunagar',
+    'आळंदी': 'Alandi',
+    'भोसरी': 'Bhosari',
+    'पुणे': 'Pune',
+    'वाघोली': 'Wagholi',
+    'मोशी': 'Moshi',
+    'पिंपरी': 'Pimpri',
+    'चिंचवड': 'Chinchwad',
+    'राक्षेवाडी': 'Rakshewadi',
+    'खराबवाडी': 'Kharabwadi',
+    'म्हाळुंगे': 'Mhalunge',
+    'शिक्रापूर': 'Shikrapur',
+    'तळेगाव': 'Talegaon',
+    'महाळुंगे': 'Mahalunge',
+    'पाईट': 'Pait',
+    'कडूस': 'Kadus',
+    'पाबळ': 'Pabal',
+    'जवळ': 'Near',
+    'मागे': 'Behind',
+    'अँड': '&',
+    'एंड': '&',
+    'आणि': '&',
+  };
+
+  static final RegExp _devanagariRegex = RegExp(r'[\u0900-\u097F]');
+
+  static bool hasDevanagari(String text) => _devanagariRegex.hasMatch(text);
+
+  static String _capitalize(String s) {
+    if (s.isEmpty) return s;
+    return s[0].toUpperCase() + s.substring(1);
+  }
+
+  static String _transliterateDevanagariWord(String word) {
+    if (word.isEmpty || !hasDevanagari(word)) return word;
+    final clean = word.replaceAll(RegExp(r'[^\u0900-\u097Fa-zA-Z0-9-]'), '');
+    if (_displayWordMap.containsKey(clean)) {
+      return word.replaceFirst(clean, _displayWordMap[clean]!);
+    }
+    var raw = toLatinPhonetic(word)
+        .replaceAll('vha', 'v')
+        .replaceAll('vh', 'vh');
+    // Trim natural Hindi/Marathi trailing schwa on consonant-ending words > 2 chars
+    if (raw.length > 3 && raw.endsWith('a') && !raw.endsWith('aa')) {
+      final before = raw[raw.length - 2];
+      if (!'aeiou'.contains(before)) {
+        raw = raw.substring(0, raw.length - 1);
+      }
+    }
+    return _capitalize(raw);
+  }
+
+  /// Converts Marathi/Devanagari shop, route, or address names into clean readable English.
+  static String toEnglishDisplay(String text) {
+    if (text.trim().isEmpty || !hasDevanagari(text)) return text;
+    final parts = text.split(RegExp(r'(\s+|[(),./-])'));
+    // Token-preserving conversion keeping punctuation/parens cleanly
+    final matches = RegExp(r'[\u0900-\u097F]+|[^\u0900-\u097F]+').allMatches(text);
+    if (parts.isEmpty) return text;
+    final out = StringBuffer();
+    for (final m in matches) {
+      final seg = m.group(0)!;
+      if (hasDevanagari(seg)) {
+        out.write(_transliterateDevanagariWord(seg));
+      } else {
+        out.write(seg);
+      }
+    }
+    return out.toString();
+  }
+
+  static String formatDisplay(String text, {required bool englishMode}) =>
+      englishMode ? toEnglishDisplay(text) : text;
 
   static const Map<String, String> _consonants = {
     'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',

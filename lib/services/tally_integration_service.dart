@@ -5,10 +5,12 @@ import 'package:xml/xml.dart' as xml;
 import 'package:uuid/uuid.dart';
 
 import '../models/collection_model.dart';
+import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/shop_model.dart';
 import '../models/route_model.dart';
+import 'order_catalog_service.dart';
 import '../utils/file_download/file_download.dart';
 
 /// Result summary for Tally data import
@@ -27,6 +29,33 @@ class TallyImportResult {
     this.warnings = const [],
     required this.success,
     required this.message,
+  });
+}
+
+/// Summary of parsing a multi-voucher Tally Purchase Excel workbook (e.g. Purchase-with-2026.xlsx).
+class PurchaseExcelImportResult {
+  final List<PurchaseBillModel> bills;
+  final List<CatalogProduct> newProducts;
+  final List<String> warnings;
+  final bool success;
+  final String message;
+  final int totalRowsParsed;
+  final int matchedExistingSkus;
+  final int newCreatedSkus;
+  final int totalUnits;
+  final double totalValue;
+
+  const PurchaseExcelImportResult({
+    required this.bills,
+    required this.newProducts,
+    this.warnings = const [],
+    required this.success,
+    required this.message,
+    this.totalRowsParsed = 0,
+    this.matchedExistingSkus = 0,
+    this.newCreatedSkus = 0,
+    this.totalUnits = 0,
+    this.totalValue = 0.0,
   });
 }
 
@@ -1324,6 +1353,473 @@ class TallyIntegrationService {
         bytes: bytes,
         fileName: 'Tally_Stock_Summary_Template.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+    }
+  }
+
+  static String _cellText(xl.Data? cell) {
+    final val = cell?.value;
+    if (val == null) return '';
+    if (val is xl.TextCellValue) {
+      return (val.value.text ?? '').trim();
+    }
+    return val.toString().trim();
+  }
+
+  static double _cellDouble(xl.Data? cell) {
+    final val = cell?.value;
+    if (val == null) return 0.0;
+    if (val is xl.DoubleCellValue) return val.value;
+    if (val is xl.IntCellValue) return val.value.toDouble();
+    final raw = _cellText(cell).replaceAll(',', '').replaceAll('₹', '').trim();
+    final clean = raw.replaceAll(RegExp(r'[^0-9.\-]'), '');
+    return double.tryParse(clean) ?? 0.0;
+  }
+
+  static DateTime _cellDate(xl.Data? cell, DateTime fallback) {
+    final val = cell?.value;
+    if (val == null) return fallback;
+    if (val is xl.DateCellValue) return val.asDateTimeLocal();
+    if (val is xl.DateTimeCellValue) return val.asDateTimeLocal();
+    if (val is xl.IntCellValue || val is xl.DoubleCellValue) {
+      final serial = val is xl.IntCellValue
+          ? val.value.toDouble()
+          : (val as xl.DoubleCellValue).value;
+      if (serial > 20000 && serial < 70000) {
+        return DateTime(1899, 12, 30).add(Duration(days: serial.round()));
+      }
+    }
+    final raw = _cellText(cell);
+    if (raw.isEmpty) return fallback;
+    final iso = DateTime.tryParse(raw);
+    if (iso != null) return iso;
+    final formats = [
+      'dd-MM-yyyy',
+      'dd/MM/yyyy',
+      'dd-MMM-yyyy',
+      'dd-MMM-yy',
+      'yyyy-MM-dd',
+      'MM/dd/yyyy',
+    ];
+    for (final fmt in formats) {
+      try {
+        return DateFormat(fmt).parseStrict(raw);
+      } catch (_) {}
+    }
+    return fallback;
+  }
+
+  static double _snapGstSlab(double rawPct) {
+    if (rawPct <= 0.1) return 0.0;
+    const slabs = [0.0, 5.0, 12.0, 18.0, 28.0];
+    double best = rawPct;
+    double bestDiff = 999.0;
+    for (final slab in slabs) {
+      final diff = (rawPct - slab).abs();
+      if (diff < bestDiff && diff <= 1.2) {
+        bestDiff = diff;
+        best = slab;
+      }
+    }
+    return double.parse(best.toStringAsFixed(2));
+  }
+
+  static double _inferPurchaseGstPercent({
+    required double taxable,
+    required double taxRs,
+    required String ledgerText,
+  }) {
+    if (taxable > 0.01 && taxRs > 0.001) {
+      return _snapGstSlab((taxRs / taxable) * 100.0);
+    }
+    final lower = ledgerText.toLowerCase();
+    if (lower.contains('nill') || lower.contains('nil') || lower.contains('exempt')) {
+      return 0.0;
+    }
+    final pctMatch = RegExp(r'(\d+(?:\.\d+)?)\s*%').firstMatch(lower);
+    if (pctMatch != null) {
+      return double.tryParse(pctMatch.group(1)!) ?? 0.0;
+    }
+    return 0.0;
+  }
+
+  static String _slugifySku(String raw) {
+    final norm = raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    return norm.replaceAll(RegExp(r'^_+|_+$'), '');
+  }
+
+  static ({String company, String category, String subcategory, String packing})
+      _inferProductMetadata(String itemName, String supplierName) {
+    final lowerItem = itemName.toLowerCase();
+    final lowerSup = supplierName.toLowerCase();
+
+    String company = 'General';
+    if (lowerItem.contains('suhana') || lowerSup.contains('suhana') || lowerSup.contains('pravin')) {
+      company = 'Suhana';
+    } else if (lowerItem.contains('dabur') || lowerSup.contains('dabur')) {
+      company = 'Dabur';
+    } else if (lowerItem.contains('ambari')) {
+      company = 'Ambari';
+    } else if (lowerItem.contains('fena') || lowerSup.contains('fena')) {
+      company = 'Fena';
+    } else if (lowerItem.contains('santoor') || lowerItem.contains('wipro')) {
+      company = 'Wipro';
+    } else if (supplierName.trim().isNotEmpty) {
+      company = supplierName.trim().split(RegExp(r'\s+')).first;
+    }
+
+    String category = 'FMCG';
+    String subcategory = 'General';
+    if (company == 'Suhana' || company == 'Ambari' || lowerItem.contains('masala') || lowerItem.contains('powder')) {
+      category = 'Spices & Masala';
+      if (lowerItem.contains('hing')) {
+        subcategory = 'Hing';
+      } else if (lowerItem.contains('mirchi') || lowerItem.contains('chilli') || lowerItem.contains('haldi') || lowerItem.contains('turmeric') || lowerItem.contains('coriander') || lowerItem.contains('dhana')) {
+        subcategory = 'Spice Powders';
+      } else if (lowerItem.contains('papad')) {
+        subcategory = 'Papad & Snacks';
+      } else {
+        subcategory = 'Blended Spices';
+      }
+    } else if (lowerItem.contains('oil') || lowerItem.contains('shampoo') || lowerItem.contains('paste') || lowerItem.contains('soap')) {
+      category = 'Personal Care';
+      if (lowerItem.contains('oil')) subcategory = 'Hair Oils';
+      if (lowerItem.contains('soap')) subcategory = 'Soaps';
+    }
+
+    final packMatch = RegExp(r'(\d+(?:\.\d+)?\s*(?:kg|gm|g|ml|l|pcs|pc|pkts|pkt|rs)\b)', caseSensitive: false)
+        .allMatches(itemName)
+        .map((m) => m.group(1)!.trim())
+        .join(' ');
+
+    return (
+      company: company,
+      category: category,
+      subcategory: subcategory,
+      packing: packMatch.isNotEmpty ? packMatch : '1 Pcs',
+    );
+  }
+
+  /// Parses multi-voucher Tally Purchase Excel sheets (like `Purchase-with-2026.xlsx`)
+  /// into grouped [PurchaseBillModel] vouchers + any newly discovered [CatalogProduct] SKUs.
+  static PurchaseExcelImportResult parsePurchaseBillsFromExcel({
+    required List<int> bytes,
+    String defaultFirm = 'Purva Enterprises',
+    String createdBy = 'Office Staff',
+  }) {
+    try {
+      final excel = xl.Excel.decodeBytes(bytes);
+      if (excel.tables.isEmpty) {
+        return const PurchaseExcelImportResult(
+          bills: [],
+          newProducts: [],
+          success: false,
+          message: 'No worksheets found inside the uploaded Excel file.',
+        );
+      }
+
+      xl.Sheet? targetSheet;
+      int headerRowIdx = -1;
+      int colDate = -1;
+      int colVoucher = -1;
+      int colParty = -1;
+      int colLedger = -1;
+      int colItem = -1;
+      int colQty = -1;
+      int colRate = -1;
+      int colAmount = -1;
+      int colDisc = -1;
+      int colSgst = -1;
+      int colCgst = -1;
+      int colTotal = -1;
+
+      for (final entry in excel.tables.entries) {
+        final table = entry.value;
+        for (int r = 0; r < table.rows.length && r < 15; r++) {
+          final row = table.rows[r];
+          int d = -1, v = -1, p = -1, l = -1, it = -1, q = -1, rt = -1, am = -1, dc = -1, sg = -1, cg = -1, tot = -1;
+          for (int c = 0; c < row.length; c++) {
+            final h = _cellText(row[c]).toLowerCase();
+            if (h.isEmpty) continue;
+            if ((h.contains('invoice date') || h == 'date') && d == -1) d = c;
+            if ((h.contains('voucher') || h.contains('bill no') || h.contains('inv no')) && v == -1) v = c;
+            if ((h.contains('party') || h.contains('supplier') || h.contains('vendor')) && p == -1) p = c;
+            if ((h.contains('ledger') || h.contains('gst slab')) && l == -1) l = c;
+            if ((h.contains('name of item') || h.contains('item name') || h.contains('product') || h.contains('particulars')) && it == -1) it = c;
+            if ((h.contains('qty') || h.contains('quantity')) && q == -1) q = c;
+            if ((h == 'rate' || h.contains('p.rate') || h.contains('purchase rate')) && rt == -1) rt = c;
+            if ((h == 'amount' || h.contains('taxable')) && am == -1) am = c;
+            if (h.contains('disc') && dc == -1) dc = c;
+            if (h.contains('sgst') && sg == -1) sg = c;
+            if (h.contains('cgst') && cg == -1) cg = c;
+            if ((h.contains('total amt') || h == 'total' || h.contains('grand total')) && tot == -1) tot = c;
+          }
+          if (it != -1 && q != -1 && (v != -1 || p != -1)) {
+            targetSheet = table;
+            headerRowIdx = r;
+            colDate = d;
+            colVoucher = v;
+            colParty = p;
+            colLedger = l;
+            colItem = it;
+            colQty = q;
+            colRate = rt;
+            colAmount = am;
+            colDisc = dc;
+            colSgst = sg;
+            colCgst = cg;
+            colTotal = tot;
+            break;
+          }
+        }
+        if (targetSheet != null) break;
+      }
+
+      if (targetSheet == null) {
+        return const PurchaseExcelImportResult(
+          bills: [],
+          newProducts: [],
+          success: false,
+          message:
+              'Could not find Purchase columns ("Voucher No", "PARTY A/C NAME", "NAME OF ITEM", "QUANTITY", "RATE").',
+        );
+      }
+
+      // Fast lookup map of existing catalog products by normalized name
+      final existingCatalog = OrderCatalogService.getProducts();
+      final Map<String, ({CatalogProduct product, String? variantLabel})> catalogLookup = {};
+      for (final prod in existingCatalog) {
+        catalogLookup[_slugifySku(prod.name)] = (product: prod, variantLabel: null);
+        for (final v in prod.variants) {
+          catalogLookup[_slugifySku('${prod.name} ${v.label}')] = (
+            product: prod,
+            variantLabel: v.label,
+          );
+        }
+      }
+
+      final Map<String, CatalogProduct> discoveredNewProducts = {};
+      final Map<String, List<ErpBillLineItem>> voucherItems = {};
+      final Map<String, DateTime> voucherDates = {};
+      final Map<String, String> voucherSuppliers = {};
+      final Map<String, String> voucherRawLabels = {};
+      final Map<String, double> voucherSubtotals = {};
+      final Map<String, double> voucherGstTotals = {};
+      final Map<String, double> voucherGrandTotals = {};
+      final Set<String> voucherLedgers = {};
+      final Set<String> matchedSkuSlugs = {};
+      final List<String> warnings = [];
+
+      int totalRowsParsed = 0;
+      int totalUnitsParsed = 0;
+      double totalValueParsed = 0.0;
+
+      for (int r = headerRowIdx + 1; r < targetSheet.rows.length; r++) {
+        final row = targetSheet.rows[r];
+        if (row.isEmpty) continue;
+
+        final itemName = colItem < row.length ? _cellText(row[colItem]) : '';
+        if (itemName.isEmpty) continue;
+        if (itemName.toLowerCase().contains('grand total')) continue;
+
+        final qtyRaw = colQty < row.length ? _cellDouble(row[colQty]) : 0.0;
+        final qty = qtyRaw.round();
+        if (qty <= 0) {
+          warnings.add('Row ${r + 1}: Skipped "$itemName" with 0 quantity.');
+          continue;
+        }
+
+        final voucherNoRaw = colVoucher != -1 && colVoucher < row.length
+            ? _cellText(row[colVoucher])
+            : '';
+        final voucherNo = voucherNoRaw.isNotEmpty ? voucherNoRaw : 'IMP-SHEET-1';
+        final partyRaw = colParty != -1 && colParty < row.length
+            ? _cellText(row[colParty])
+            : '';
+        final supplierName = partyRaw.isNotEmpty ? partyRaw : 'Purchase Supplier';
+        final ledger = colLedger != -1 && colLedger < row.length
+            ? _cellText(row[colLedger])
+            : '';
+        if (ledger.isNotEmpty) voucherLedgers.add(ledger);
+
+        final invoiceDate = colDate != -1 && colDate < row.length
+            ? _cellDate(row[colDate], DateTime.now())
+            : DateTime.now();
+
+        final rate = colRate != -1 && colRate < row.length ? _cellDouble(row[colRate]) : 0.0;
+        final discPct = colDisc != -1 && colDisc < row.length ? _cellDouble(row[colDisc]) : 0.0;
+        final sgst = colSgst != -1 && colSgst < row.length ? _cellDouble(row[colSgst]) : 0.0;
+        final cgst = colCgst != -1 && colCgst < row.length ? _cellDouble(row[colCgst]) : 0.0;
+        final amountCell = colAmount != -1 && colAmount < row.length ? _cellDouble(row[colAmount]) : 0.0;
+        final totalCell = colTotal != -1 && colTotal < row.length ? _cellDouble(row[colTotal]) : 0.0;
+
+        final effectiveRate = rate > 0
+            ? rate
+            : (amountCell > 0 && qty > 0 ? amountCell / qty : 0.0);
+        final taxable = amountCell > 0
+            ? amountCell
+            : (qty * effectiveRate * (1 - discPct.clamp(0.0, 100.0) / 100.0));
+        final rowGstRs = sgst + cgst;
+        final gstPct = _inferPurchaseGstPercent(
+          taxable: taxable,
+          taxRs: rowGstRs,
+          ledgerText: ledger,
+        );
+        final rowTotalAmt = totalCell > 0 ? totalCell : (taxable + rowGstRs);
+
+        // Resolve or create SKU
+        final itemSlug = _slugifySku(itemName);
+        final existing = catalogLookup[itemSlug];
+        String productId;
+        String? variantLabel;
+        String company;
+        String category;
+        String subcategory;
+        String packing;
+        int unitsPerCase;
+
+        if (existing != null) {
+          final prod = existing.product;
+          productId = prod.id;
+          variantLabel = existing.variantLabel;
+          company = prod.company;
+          category = prod.category;
+          subcategory = prod.subcategory;
+          packing = prod.packing;
+          unitsPerCase = prod.unitsPerCase;
+          matchedSkuSlugs.add(itemSlug);
+        } else {
+          final existingNew = discoveredNewProducts[itemSlug];
+          if (existingNew != null) {
+            productId = existingNew.id;
+            variantLabel = null;
+            company = existingNew.company;
+            category = existingNew.category;
+            subcategory = existingNew.subcategory;
+            packing = existingNew.packing;
+            unitsPerCase = existingNew.unitsPerCase;
+          } else {
+            final meta = _inferProductMetadata(itemName, supplierName);
+            productId = 'custom_imp_$itemSlug';
+            variantLabel = null;
+            company = meta.company;
+            category = meta.category;
+            subcategory = meta.subcategory;
+            packing = meta.packing;
+            unitsPerCase = 1;
+            discoveredNewProducts[itemSlug] = CatalogProduct(
+              id: productId,
+              name: itemName,
+              company: company,
+              category: category,
+              subcategory: subcategory,
+              firm: defaultFirm,
+              packing: packing,
+              mrp: 0.0,
+              rate: 0.0,
+              purchaseRate: effectiveRate >= 1.0 ? effectiveRate : 0.0,
+              gstPercent: gstPct,
+              defaultUnit: 'Pcs',
+              unitsPerCase: 1,
+              availability: 'In Stock',
+              stock: 0.0,
+            );
+          }
+        }
+
+        final vKey = '${_slugifySku(supplierName)}__${_slugifySku(voucherNo)}';
+        voucherItems.putIfAbsent(vKey, () => []);
+        voucherDates.putIfAbsent(vKey, () => invoiceDate);
+        voucherSuppliers.putIfAbsent(vKey, () => supplierName);
+        voucherRawLabels.putIfAbsent(vKey, () => voucherNo);
+
+        voucherItems[vKey]!.add(
+          ErpBillLineItem(
+            productId: productId,
+            productName: itemName,
+            variantLabel: variantLabel,
+            company: company,
+            category: category,
+            subcategory: subcategory,
+            packing: packing,
+            unit: 'Pcs',
+            unitsPerCase: unitsPerCase,
+            cases: 0,
+            units: qty,
+            mrp: 0.0,
+            rate: effectiveRate,
+            discountPercent: discPct,
+            gstPercent: gstPct,
+          ),
+        );
+
+        voucherSubtotals[vKey] = (voucherSubtotals[vKey] ?? 0.0) + taxable;
+        voucherGstTotals[vKey] = (voucherGstTotals[vKey] ?? 0.0) + rowGstRs;
+        voucherGrandTotals[vKey] = (voucherGrandTotals[vKey] ?? 0.0) + rowTotalAmt;
+        totalRowsParsed++;
+        totalUnitsParsed += qty;
+        totalValueParsed += rowTotalAmt;
+      }
+
+      if (voucherItems.isEmpty) {
+        return PurchaseExcelImportResult(
+          bills: const [],
+          newProducts: const [],
+          warnings: warnings,
+          success: false,
+          message: 'No valid purchase rows with Quantity > 0 found in this Excel sheet.',
+        );
+      }
+
+      final bills = <PurchaseBillModel>[];
+      for (final entry in voucherItems.entries) {
+        final vKey = entry.key;
+        final items = entry.value;
+        final sub = double.parse((voucherSubtotals[vKey] ?? 0.0).toStringAsFixed(2));
+        final gst = double.parse((voucherGstTotals[vKey] ?? 0.0).toStringAsFixed(2));
+        final grand = double.parse((voucherGrandTotals[vKey] ?? 0.0).toStringAsFixed(2));
+        final roundOff = double.parse((grand - (sub + gst)).toStringAsFixed(2));
+        final voucherNo = vKey.split('__').last.toUpperCase();
+        bills.add(
+          PurchaseBillModel(
+            id: 'imp_pb_$vKey',
+            billNumber: voucherRawLabels[vKey] ?? voucherNo,
+            firm: defaultFirm,
+            supplierName: voucherSuppliers[vKey] ?? 'Supplier',
+            purchaseDate: voucherDates[vKey] ?? DateTime.now(),
+            items: items,
+            subtotal: sub,
+            totalGst: gst,
+            roundOff: roundOff,
+            grandTotal: grand,
+            notes: 'Imported from Tally Purchase Excel (${voucherLedgers.isNotEmpty ? voucherLedgers.join(', ') : 'Excel'})',
+            createdBy: createdBy,
+            stockPosted: true,
+          ),
+        );
+      }
+      bills.sort((a, b) => b.purchaseDate.compareTo(a.purchaseDate));
+
+      return PurchaseExcelImportResult(
+        bills: bills,
+        newProducts: discoveredNewProducts.values.toList(),
+        warnings: warnings,
+        success: true,
+        totalRowsParsed: totalRowsParsed,
+        matchedExistingSkus: matchedSkuSlugs.length,
+        newCreatedSkus: discoveredNewProducts.length,
+        totalUnits: totalUnitsParsed,
+        totalValue: double.parse(totalValueParsed.toStringAsFixed(2)),
+        message:
+            'Parsed ${bills.length} vouchers ($totalRowsParsed item lines, $totalUnitsParsed UT, ₹${totalValueParsed.toStringAsFixed(0)}). ${discoveredNewProducts.length} new SKUs ready to add.',
+      );
+    } catch (e) {
+      return PurchaseExcelImportResult(
+        bills: const [],
+        newProducts: const [],
+        warnings: [e.toString()],
+        success: false,
+        message: 'Failed to parse Purchase Excel: $e',
       );
     }
   }

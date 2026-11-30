@@ -359,7 +359,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     final user = auth.currentUser;
 
     // Field roles only see routes actively assigned to them (empty if unassigned or expired after 10 PM).
-    final bool hasFullRouteAccess = user == null || user.isSuperAdmin || user.isOffice;
+    // Akash / Super Admin / Office Staff see all routes unrestricted.
+    final bool hasFullRouteAccess = user == null || user.bypassRouteScoping;
     final List<RouteModel> availableRoutes;
     if (hasFullRouteAccess) {
       availableRoutes = provider.allRoutes;
@@ -400,8 +401,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
         .toList()
       ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
 
-    // Staff visibility: non-admin/office see own orders on Transactions tab
-    final userDateOrders = (user != null && !user.isSuperAdmin && !user.isOffice)
+    // Staff visibility: non-admin/office/Akash see own orders on Transactions tab
+    final userDateOrders = (user != null && !user.bypassRouteScoping)
         ? allDateOrders.where((o) {
             final staff = o.salesmanName.toLowerCase().trim();
             return staff == user.plainName.toLowerCase().trim() ||
@@ -487,6 +488,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           ],
         ),
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           if (_currentBottomNavIndex == 0)
             IconButton(
               visualDensity: VisualDensity.compact,
@@ -957,8 +962,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     if (filtered.isEmpty) {
       final authUser = context.read<AuthProvider>().currentUser;
       final isUnassignedFieldStaff = authUser != null &&
-          !authUser.isSuperAdmin &&
-          !authUser.isOffice &&
+          !authUser.bypassRouteScoping &&
           authUser.effectiveAssignedRouteIds.isEmpty;
       return Center(
         child: Padding(
@@ -1113,7 +1117,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  shop.name.toUpperCase(),
+                                  provider.formatOutletDisplay(shop.name).toUpperCase(),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -1285,11 +1289,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     List<ShopModel> completedShops,
     Set<String> bookedShopIds,
   ) {
+    final provider = context.watch<CollectionProvider>();
     final authUser = context.watch<AuthProvider>().currentUser;
     final shopsWithLoc = allRouteShops.where((s) => s.hasLocation).toList();
     final isUnassignedFieldStaff = authUser != null &&
-        !authUser.isSuperAdmin &&
-        !authUser.isOffice &&
+        !authUser.bypassRouteScoping &&
         authUser.effectiveAssignedRouteIds.isEmpty;
 
     LatLng initialCenter = const LatLng(18.8567, 73.8847); // Default Khed / Pune
@@ -1369,7 +1373,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           child: GestureDetector(
                             onTap: () => _showShopMapBottomSheet(s, hasOrder),
                             child: buildGoogleStyleShopPin(
-                              name: s.name,
+                              name: provider.formatOutletDisplay(s.name),
                               zoom: zoom,
                               isSelected: false,
                               isCompleted: hasOrder,

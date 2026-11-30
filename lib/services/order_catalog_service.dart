@@ -78,12 +78,29 @@ class OrderCatalogService {
   }
 
   static List<String> getCompanies([String? firm]) {
-    final base = List<String>.from(companiesByFirm[firm] ?? defaultCompanies);
-    for (final p in _customProducts) {
-      if (firm == null || p.firm.toLowerCase() == firm.toLowerCase()) {
-        if (!base.any((c) => c.toLowerCase() == p.company.toLowerCase())) {
-          base.add(p.company);
-        }
+    final bool allFirms = firm == null || firm.trim().isEmpty || firm == 'All';
+    final List<String> base = allFirms
+        ? <String>[
+            for (final list in companiesByFirm.values) ...list,
+          ]
+        : List<String>.from(companiesByFirm[firm] ?? defaultCompanies);
+
+    void addUnique(String comp) {
+      final trimmed = comp.trim();
+      if (trimmed.isEmpty) return;
+      if (!base.any((c) => c.toLowerCase() == trimmed.toLowerCase())) {
+        base.add(trimmed);
+      }
+    }
+
+    if (allFirms) {
+      for (final c in defaultCompanies) {
+        addUnique(c);
+      }
+    }
+    for (final p in allProducts) {
+      if (allFirms || p.firm.toLowerCase() == firm.toLowerCase()) {
+        addUnique(p.company);
       }
     }
     return base;

@@ -15,6 +15,7 @@ import '../utils/theme.dart';
 import '../utils/marathi_search_helper.dart';
 import '../widgets/payment_receipt_dialog.dart';
 import '../widgets/payment_qr_dialog.dart';
+import '../widgets/clean_ui.dart';
 import '../utils/firm_details.dart';
 import '../utils/qr_data.dart';
 import '../services/location_tracking_service.dart';
@@ -1027,31 +1028,38 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         backgroundColor: Colors.white,
         foregroundColor: AppTheme.primary,
         elevation: 0,
+        titleSpacing: 10,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                const Icon(Icons.local_shipping_outlined, size: 18, color: Color(0xFF0284C7)),
-                const SizedBox(width: 8),
-                Flexible(
+                const Icon(Icons.local_shipping_outlined, size: 17, color: Color(0xFF0284C7)),
+                const SizedBox(width: 5),
+                Expanded(
                   child: Text(
                     user.name,
-                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE0F2FE),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: const Color(0xFFBAE6FD)),
-                  ),
-                  child: const Text(
-                    'DRIVER',
-                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF0369A1)),
+                const SizedBox(width: 5),
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0F2FE),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: const Color(0xFFBAE6FD)),
+                      ),
+                      child: const Text(
+                        'DRIVER',
+                        style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: Color(0xFF0369A1)),
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -1065,19 +1073,32 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ],
         ),
         actions: [
+          const Padding(
+            padding: EdgeInsets.only(right: 2),
+            child: Center(child: OutletLanguageToggleButton(compact: true)),
+          ),
           IconButton(
             tooltip: 'Payment QR',
-            icon: const Icon(Icons.qr_code_2_rounded, color: AppTheme.primary),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.qr_code_2_rounded, size: 20, color: AppTheme.primary),
             onPressed: () => PaymentQrDialog.show(context),
           ),
           IconButton(
             tooltip: 'Bank Details',
-            icon: const Icon(Icons.account_balance_outlined, color: AppTheme.primary),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.account_balance_outlined, size: 19, color: AppTheme.primary),
             onPressed: () => FirmDetailsHelper.showQuickShareModal(context),
           ),
           IconButton(
             tooltip: 'Sync Data',
-            icon: const Icon(Icons.sync, color: AppTheme.primary),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.sync, size: 19, color: AppTheme.primary),
             onPressed: () async {
               await auth.initialize();
               provider.setCurrentUser(auth.currentUser);
@@ -1091,7 +1112,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
           IconButton(
             tooltip: 'Logout',
-            icon: const Icon(Icons.logout, color: AppTheme.balanceDueColor),
+            padding: const EdgeInsets.all(4),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.logout, size: 19, color: AppTheme.balanceDueColor),
             onPressed: () async {
               final confirm = await showDialog<bool>(
                 context: context,
@@ -1324,6 +1348,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             itemCount: bills.length,
             separatorBuilder: (_, _) => const SizedBox(height: 10),
             itemBuilder: (ctx, idx) {
+              final provider = ctx.watch<CollectionProvider>();
               final bill = bills[idx];
               final dateStr = DateFormat('dd MMM yyyy').format(bill.invoiceDate);
 
@@ -1346,7 +1371,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  bill.shopName,
+                                  provider.formatOutletDisplay(bill.shopName),
                                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                                 ),
                                 const SizedBox(height: 2),
@@ -1472,6 +1497,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       itemCount: shops.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (ctx, idx) {
+        final provider = ctx.watch<CollectionProvider>();
         final shop = shops[idx];
 
         return Card(
@@ -1502,7 +1528,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            shop.name,
+                            provider.formatOutletDisplay(shop.name),
                             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                           ),
                           if (shop.ownerName != null && shop.ownerName!.isNotEmpty)
@@ -1645,6 +1671,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             itemCount: collections.length,
             separatorBuilder: (_, _) => const SizedBox(height: 8),
             itemBuilder: (ctx, idx) {
+              final provider = ctx.watch<CollectionProvider>();
               final c = collections[idx];
               final timeStr = DateFormat('hh:mm a').format(c.collectedAt);
 
@@ -1660,7 +1687,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
-                        child: Text(c.shopName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                        child: Text(provider.formatOutletDisplay(c.shopName), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                       ),
                       Text(
                         CurrencyFormatter.format(c.collectedAmount),

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/collection_provider.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 
@@ -333,5 +335,68 @@ class CatalogProductImage extends StatelessWidget {
       );
     }
     return Icon(Icons.inventory_2_outlined, size: iconSize, color: iconColor);
+  }
+}
+
+/// Global 1-tap corner toggle switching displayed outlet / route / customer names
+/// between original Marathi script and readable phonetic English without modifying stored DB values.
+class OutletLanguageToggleButton extends StatelessWidget {
+  final bool compact;
+
+  const OutletLanguageToggleButton({
+    super.key,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<CollectionProvider>();
+    final isEn = provider.preferEnglishOutlets;
+    return Tooltip(
+      message: isEn
+          ? 'Switch outlet names back to Marathi (मराठी)'
+          : 'Convert outlet names to English',
+      child: Material(
+        color: isEn ? AppTheme.primary : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          key: const ValueKey('outlet_language_toggle_button'),
+          onTap: () => provider.togglePreferEnglishOutlets(),
+          borderRadius: BorderRadius.circular(999),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 8 : 10,
+              vertical: compact ? 4.5 : 6,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isEn ? AppTheme.primary : const Color(0xFFCBD5E1),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.translate_rounded,
+                  size: compact ? 13 : 14,
+                  color: isEn ? Colors.white : const Color(0xFF334155),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  isEn ? 'EN' : 'मर → EN',
+                  style: TextStyle(
+                    fontSize: compact ? 10.5 : 11,
+                    fontWeight: FontWeight.w800,
+                    color: isEn ? Colors.white : const Color(0xFF0F172A),
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

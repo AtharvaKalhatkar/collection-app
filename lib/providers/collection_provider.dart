@@ -76,6 +76,9 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDeletedPurchaseBills = 'deleted_purchase_bill_ids_v1';
   static const String _keyDeletedSalesBills = 'deleted_sales_bill_ids_v1';
   static const String _keyDeletedDispatches = 'deleted_dispatch_ids_v1';
+  static const String _keyPreferEnglishOutlets = 'prefer_english_outlets_v1';
+
+  bool _preferEnglishOutlets = false;
 
   Set<String> _dirtyRouteIds = {};
   Set<String> _dirtyShopIds = {};
@@ -137,6 +140,7 @@ class CollectionProvider extends ChangeNotifier {
     _locallyDeletedDispatchIds =
         await _storage.loadIdSet(_keyDeletedDispatches);
     _routeOutletOrders = await _storage.loadRouteOutletOrders();
+    _preferEnglishOutlets = await _storage.loadBoolFlag(_keyPreferEnglishOutlets);
   }
 
   /// Merges an authoritative cloud list [cloudItems] with [localItems] using
@@ -252,6 +256,20 @@ class CollectionProvider extends ChangeNotifier {
 
   UserModel? get currentUser => _currentUser;
   String? get selectedStaffFilter => _selectedStaffFilter;
+  bool get preferEnglishOutlets => _preferEnglishOutlets;
+
+  Future<void> setPreferEnglishOutlets(bool value) async {
+    if (_preferEnglishOutlets == value) return;
+    _preferEnglishOutlets = value;
+    notifyListeners();
+    await _storage.saveBoolFlag(_keyPreferEnglishOutlets, value);
+  }
+
+  Future<void> togglePreferEnglishOutlets() =>
+      setPreferEnglishOutlets(!_preferEnglishOutlets);
+
+  String formatOutletDisplay(String text) =>
+      MarathiSearchHelper.formatDisplay(text, englishMode: _preferEnglishOutlets);
 
   void setCurrentUser(UserModel? user) {
     _currentUser = user;
@@ -286,7 +304,7 @@ class CollectionProvider extends ChangeNotifier {
 
   bool get _shouldFilterByAssignedRoutes {
     if (_currentUser == null) return false;
-    if (_currentUser!.isSuperAdmin || _currentUser!.isOffice) return false;
+    if (_currentUser!.bypassRouteScoping) return false;
     return true;
   }
 
@@ -3782,17 +3800,24 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
-  /// Saves a Purchase Bill and posts net stock + rate updates into inventory.
-  Future<PurchaseBillModel> savePurchaseBill(
+  Future<Set<String>> _applySinglePurchaseBillToInventory(
     PurchaseBillModel bill, {
+    PurchaseBillModel? oldBill,
     Map<String, double>? saleRateOverridesByItemKey,
     Map<String, double>? mrpOverridesByItemKey,
   }) async {
-    final oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
-    final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
+    final Map<
+        String,
+        ({
+          String productId,
+          String? variantLabel,
+          double deltaUnits,
+          double? pRate,
+          double? sRate,
+          double? mrp,
+          double? gst
+        })> adjustments = {};
 
-    // Calculate net unit deltas cleanly so editing a purchase bill never double-adds stock
-    final Map<String, ({String productId, String? variantLabel, double deltaUnits, double? pRate, double? sRate, double? mrp, double? gst})> adjustments = {};
     if (oldBill != null && oldBill.stockPosted) {
       for (final oldIt in oldBill.items) {
         final key = oldIt.itemKey;
@@ -3810,11 +3835,18 @@ _Daily Collection Pro Cash Verification_
     for (final it in bill.items) {
       final key = it.itemKey;
       final prevDelta = adjustments[key]?.deltaUnits ?? 0.0;
+      // Preserve real billing rate over Rs 0.05-0.20 promo/scheme lines in Excel imports
+      final existingRate = adjustments[key]?.pRate;
+      final double? chosenPurchaseRate = it.rate > 0
+          ? (existingRate != null && existingRate > it.rate && it.rate < 1.0
+              ? existingRate
+              : it.rate)
+          : existingRate;
       adjustments[key] = (
         productId: it.productId,
         variantLabel: it.variantLabel,
         deltaUnits: prevDelta + it.totalUnits.toDouble(),
-        pRate: it.rate > 0 ? it.rate : null,
+        pRate: chosenPurchaseRate,
         sRate: saleRateOverridesByItemKey?[key],
         mrp: mrpOverridesByItemKey?[key] ?? (it.mrp > 0 ? it.mrp : null),
         gst: it.gstPercent,
@@ -3837,6 +3869,24 @@ _Daily Collection Pro Cash Verification_
         touchedProductIds.add(updated.id);
       }
     }
+    return touchedProductIds;
+  }
+
+  /// Saves a Purchase Bill and posts net stock + rate updates into inventory.
+  Future<PurchaseBillModel> savePurchaseBill(
+    PurchaseBillModel bill, {
+    Map<String, double>? saleRateOverridesByItemKey,
+    Map<String, double>? mrpOverridesByItemKey,
+  }) async {
+    final oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
+    final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
+
+    final touchedProductIds = await _applySinglePurchaseBillToInventory(
+      bill,
+      oldBill: oldBill,
+      saleRateOverridesByItemKey: saleRateOverridesByItemKey,
+      mrpOverridesByItemKey: mrpOverridesByItemKey,
+    );
 
     final savedBill = bill.copyWith(stockPosted: true);
     _locallyDeletedPurchaseBillIds.remove(savedBill.id);
@@ -3862,6 +3912,91 @@ _Daily Collection Pro Cash Verification_
       );
     }
     return savedBill;
+  }
+
+  /// Bulk-imports Purchase Vouchers (e.g. from Excel) and creates any missing SKUs in 1 atomic flush.
+  Future<List<PurchaseBillModel>> importPurchaseVouchersBatch({
+    required List<PurchaseBillModel> bills,
+    List<CatalogProduct> newCatalogProducts = const [],
+    double defaultSaleMarkupPercent = 10.0,
+  }) async {
+    if (bills.isEmpty) return const [];
+
+    final touchedProductIds = <String>{};
+    for (final prod in newCatalogProducts) {
+      if (OrderCatalogService.findProductById(prod.id) == null) {
+        OrderCatalogService.addCustomProduct(prod);
+      }
+      await _upsertUpdatedProductOverride(prod);
+      touchedProductIds.add(prod.id);
+    }
+
+    final savedBills = <PurchaseBillModel>[];
+    for (final bill in bills) {
+      // Idempotently match existing voucher by ID or (firm + supplier + voucher number)
+      var oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
+      if (oldIdx == -1 && bill.billNumber.trim().isNotEmpty) {
+        final normVoucher = bill.billNumber.trim().toLowerCase();
+        final normSupplier = bill.supplierName.trim().toLowerCase();
+        oldIdx = _purchaseBills.indexWhere(
+          (b) =>
+              b.firm == bill.firm &&
+              b.billNumber.trim().toLowerCase() == normVoucher &&
+              b.supplierName.trim().toLowerCase() == normSupplier,
+        );
+      }
+      final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
+      final normalizedBill = oldBill != null ? bill.copyWith(id: oldBill.id) : bill;
+
+      final Map<String, double> saleRateOverrides = {};
+      if (defaultSaleMarkupPercent >= 0) {
+        for (final it in normalizedBill.items) {
+          final existingProd = OrderCatalogService.findProductById(it.productId);
+          final resolved = existingProd?.resolveVariant(
+            existingProd.variantByLabel(it.variantLabel),
+          );
+          final double currentSaleRate = resolved?.rate ?? 0.0;
+          if (currentSaleRate <= 0 && it.rate >= 1.0) {
+            saleRateOverrides[it.itemKey] = double.parse(
+              (it.rate * (1 + defaultSaleMarkupPercent / 100.0)).toStringAsFixed(2),
+            );
+          }
+        }
+      }
+
+      final touched = await _applySinglePurchaseBillToInventory(
+        normalizedBill,
+        oldBill: oldBill,
+        saleRateOverridesByItemKey: saleRateOverrides.isEmpty ? null : saleRateOverrides,
+      );
+      touchedProductIds.addAll(touched);
+
+      final saved = normalizedBill.copyWith(stockPosted: true);
+      _locallyDeletedPurchaseBillIds.remove(saved.id);
+      if (oldIdx != -1) {
+        _purchaseBills[oldIdx] = saved;
+      } else {
+        _purchaseBills.insert(0, saved);
+      }
+      _dirtyPurchaseBillIds.add(saved.id);
+      savedBills.add(saved);
+    }
+
+    _purchaseBills.sort((a, b) => b.purchaseDate.compareTo(a.purchaseDate));
+    await _storage.savePurchaseBills(_purchaseBills);
+    await _storage.saveIdSet(_keyDeletedPurchaseBills, _locallyDeletedPurchaseBillIds);
+    await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+    notifyListeners();
+
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (savedBills.isNotEmpty && await _supabase.savePurchaseBillsBulk(savedBills)) {
+      await _clearDirty(
+        _dirtyPurchaseBillIds,
+        _keyDirtyPurchaseBills,
+        savedBills.map((b) => b.id).toList(),
+      );
+    }
+    return savedBills;
   }
 
   Future<void> deletePurchaseBill(String billId, {bool reverseStock = true}) async {
