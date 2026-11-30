@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../models/order_model.dart';
+import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
@@ -71,6 +73,9 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
 
   @override
   Widget build(BuildContext context) {
+    // Watch CollectionProvider so items/stock/rates added from Super Admin
+    // or synced via Supabase Realtime immediately appear here.
+    context.watch<CollectionProvider>();
     final companies = ['All Companies', ...OrderCatalogService.getCompanies(_effectiveFirm)];
     if (!companies.contains(_selectedCompany)) {
       _selectedCompany = 'All Companies';

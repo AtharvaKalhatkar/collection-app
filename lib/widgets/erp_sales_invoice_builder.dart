@@ -14,6 +14,7 @@ import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
+import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
 import 'erp_catalog_browser_pane.dart';
 import 'tally_voucher_widgets.dart';
@@ -44,6 +45,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   final TextEditingController _billNoCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
   final TextEditingController _shopSearchCtrl = TextEditingController();
+  final FocusNode _billNoFocus = FocusNode();
+  final FocusNode _shopSearchFocus = FocusNode();
+  final FocusNode _itemSearchFocus = FocusNode();
 
   late String _firm;
   DateTime _billDate = DateTime.now();
@@ -101,10 +105,26 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     _billNoCtrl.dispose();
     _notesCtrl.dispose();
     _shopSearchCtrl.dispose();
+    _billNoFocus.dispose();
+    _shopSearchFocus.dispose();
+    _itemSearchFocus.dispose();
     for (final r in _rows) {
       r.dispose();
     }
     super.dispose();
+  }
+
+  void _focusAndSelect(FocusNode target, [TextEditingController? ctrl]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      target.requestFocus();
+      if (ctrl != null && ctrl.text.isNotEmpty) {
+        ctrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: ctrl.text.length,
+        );
+      }
+    });
   }
 
   void _resetForNextManualBill(CollectionProvider provider) {
@@ -149,30 +169,31 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         final cur = int.tryParse(_rows[idx].csCtrl.text) ?? 0;
         _rows[idx].csCtrl.text = '${cur + 1}';
       });
+      _focusAndSelect(_rows[idx].csFocus, _rows[idx].csCtrl);
       return;
     }
+    final newRow = _SalesDraftRow(
+      productId: base.id,
+      productName: base.name,
+      variantLabel: chosen?.label,
+      company: base.company,
+      category: base.category,
+      subcategory: base.subcategory,
+      packing: resolved.packing,
+      unit: resolved.defaultUnit,
+      unitsPerCase: resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 24,
+      cases: 1,
+      units: 0,
+      mrp: resolved.mrp,
+      rate: resolved.rate,
+      gstPercent: TallyLedgerCatalog.fixedGstForLedger(_salesLedger) ??
+          resolved.gstPercent,
+    );
     setState(() {
-      _rows.add(
-        _SalesDraftRow(
-          productId: base.id,
-          productName: base.name,
-          variantLabel: chosen?.label,
-          company: base.company,
-          category: base.category,
-          subcategory: base.subcategory,
-          packing: resolved.packing,
-          unit: resolved.defaultUnit,
-          unitsPerCase: resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 24,
-          cases: 1,
-          units: 0,
-          mrp: resolved.mrp,
-          rate: resolved.rate,
-          gstPercent: TallyLedgerCatalog.fixedGstForLedger(_salesLedger) ??
-              resolved.gstPercent,
-        ),
-      );
+      _rows.add(newRow);
       _mobileShowCatalog = false;
     });
+    _focusAndSelect(newRow.csFocus, newRow.csCtrl);
   }
 
   Future<void> _saveBill() async {
@@ -388,6 +409,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
           if (!_saving) _saveBill();
         },
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (!_saving) _saveBill();
+        },
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () {
+          if (!_saving) _saveBill();
+        },
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -524,9 +551,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: LayoutBuilder(
+        builder: (context, sheetConstraints) {
+          final isCompactHeight = sheetConstraints.maxHeight.isFinite &&
+              sheetConstraints.maxHeight < 560;
+          Widget gridSlot(Widget child) => isCompactHeight
+              ? SizedBox(height: _rows.isEmpty ? 120 : 210, child: child)
+              : Expanded(child: child);
+
+          final sheetColumn = Column(
+            mainAxisSize:
+                isCompactHeight ? MainAxisSize.min : MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           // Authentic Tally F8: SALES Voucher Header Ribbon
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -654,6 +691,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                       width: 130,
                       child: TextField(
                         controller: _billNoCtrl,
+                        focusNode: _billNoFocus,
+                        textInputAction: TextInputAction.next,
+                        onSubmitted: (_) => _focusAndSelect(
+                          widget.sourceOrder == null
+                              ? _shopSearchFocus
+                              : _itemSearchFocus,
+                          widget.sourceOrder == null ? _shopSearchCtrl : null,
+                        ),
                         onChanged: (_) => _billNoManuallyEdited = true,
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Voucher / Bill No'),
@@ -742,6 +787,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         width: 135,
                         child: TextField(
                           controller: _shopSearchCtrl,
+                          focusNode: _shopSearchFocus,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) {
+                            if (dropdownShops.isNotEmpty) {
+                              setState(() => _selectedShop = dropdownShops.first);
+                            }
+                            _focusAndSelect(_itemSearchFocus);
+                          },
                           onChanged: (v) => setState(() => _shopSearch = v),
                           style: const TextStyle(fontSize: 11.5),
                           decoration: _fieldDecoration('Search Outlet...'),
@@ -772,6 +825,40 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                               )
                               .toList(),
                           onChanged: (s) => setState(() => _selectedShop = s),
+                        ),
+                      ),
+                      Tooltip(
+                        message: 'Add Sales Party / Outlet',
+                        child: OutlinedButton.icon(
+                          key: const ValueKey('sales_add_outlet_btn'),
+                          onPressed: () async {
+                            final res = await AddPartyDialog.show(
+                              context,
+                              initialType: PartyCreationType.salesOutlet,
+                              initialFirm: _firm,
+                              allowTypeSwitch: false,
+                              initialRouteId: _selectedRouteId,
+                            );
+                            if (res?.shop != null && mounted) {
+                              setState(() {
+                                _selectedRouteId = res!.shop!.routeId;
+                                _shopSearch = '';
+                                _shopSearchCtrl.clear();
+                                _selectedShop = res.shop;
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.person_add_alt_1_outlined, size: 15),
+                          label: const Text(
+                            '+ Outlet',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF0F766E),
+                            side: const BorderSide(color: Color(0xFF5EEAD4)),
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                            visualDensity: VisualDensity.compact,
+                          ),
                         ),
                       ),
                     ] else
@@ -812,8 +899,25 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                 TallyStockItemAutocompleteBar(
                   isSales: true,
                   preferredFirm: _firm,
+                  focusNode: _itemSearchFocus,
+                  refocusOnSelect: false,
                   onItemSelected: _addCatalogItem,
                   showCatalogPane: _showDesktopCatalog,
+                  addNewItemKey: const ValueKey('sales_add_item_btn'),
+                  onAddNewItem: () async {
+                    final created = await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        initialFirm: _firm,
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (created != null && mounted) {
+                      _addCatalogItem(created, null);
+                    } else if (mounted) {
+                      setState(() {});
+                    }
+                  },
                   onToggleCatalogPane: isWide
                       ? () => setState(
                             () => _showDesktopCatalog = !_showDesktopCatalog,
@@ -853,8 +957,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
           ),
 
           // Invoice Lines Grid
-          Expanded(
-            child: _rows.isEmpty
+          gridSlot(
+            _rows.isEmpty
                 ? const Center(
                     child: SingleChildScrollView(
                       padding: EdgeInsets.all(14),
@@ -956,8 +1060,22 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                   ),
                                 ),
                               ),
-                              DataCell(_gridInput(r.csCtrl, 52)),
-                              DataCell(_gridInput(r.utCtrl, 52)),
+                              DataCell(
+                                _gridInput(
+                                  r.csCtrl,
+                                  52,
+                                  focusNode: r.csFocus,
+                                  onSubmitted: () => _focusAndSelect(r.utFocus, r.utCtrl),
+                                ),
+                              ),
+                              DataCell(
+                                _gridInput(
+                                  r.utCtrl,
+                                  52,
+                                  focusNode: r.utFocus,
+                                  onSubmitted: () => _focusAndSelect(r.rateFocus, r.rateCtrl),
+                                ),
+                              ),
                               DataCell(
                                 Text(
                                   '${r.totalUnits}',
@@ -968,8 +1086,26 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                   ),
                                 ),
                               ),
-                              DataCell(_gridInput(r.rateCtrl, 68, decimal: true, warnZero: r.rate <= 0)),
-                              DataCell(_gridInput(r.discCtrl, 52, decimal: true)),
+                              DataCell(
+                                _gridInput(
+                                  r.rateCtrl,
+                                  68,
+                                  decimal: true,
+                                  warnZero: r.rate <= 0,
+                                  focusNode: r.rateFocus,
+                                  onSubmitted: () => _focusAndSelect(r.discFocus, r.discCtrl),
+                                ),
+                              ),
+                              DataCell(
+                                _gridInput(
+                                  r.discCtrl,
+                                  52,
+                                  decimal: true,
+                                  focusNode: r.discFocus,
+                                  nextAction: TextInputAction.done,
+                                  onSubmitted: () => _focusAndSelect(_itemSearchFocus),
+                                ),
+                              ),
                               DataCell(
                                 DropdownButton<double>(
                                   value: [0.0, 5.0, 12.0, 18.0, 28.0].contains(r.gstPercent)
@@ -1054,6 +1190,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
             ),
           ),
         ],
+          );
+
+          return isCompactHeight
+              ? SingleChildScrollView(child: sheetColumn)
+              : sheetColumn;
+        },
       ),
     );
   }
@@ -1073,14 +1215,20 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     double width, {
     bool decimal = false,
     bool warnZero = false,
+    FocusNode? focusNode,
+    TextInputAction nextAction = TextInputAction.next,
+    VoidCallback? onSubmitted,
   }) =>
       SizedBox(
         width: width,
         height: 34,
         child: TextField(
           controller: ctrl,
+          focusNode: focusNode,
+          textInputAction: nextAction,
           keyboardType: TextInputType.numberWithOptions(decimal: decimal),
           onChanged: (_) => setState(() {}),
+          onSubmitted: (_) => onSubmitted?.call(),
           textAlign: TextAlign.right,
           style: TextStyle(
             fontSize: 12,
@@ -1115,6 +1263,10 @@ class _SalesDraftRow {
   final TextEditingController utCtrl;
   final TextEditingController rateCtrl;
   final TextEditingController discCtrl;
+  final FocusNode csFocus = FocusNode();
+  final FocusNode utFocus = FocusNode();
+  final FocusNode rateFocus = FocusNode();
+  final FocusNode discFocus = FocusNode();
 
   _SalesDraftRow({
     required this.productId,
@@ -1197,5 +1349,9 @@ class _SalesDraftRow {
     utCtrl.dispose();
     rateCtrl.dispose();
     discCtrl.dispose();
+    csFocus.dispose();
+    utFocus.dispose();
+    rateFocus.dispose();
+    discFocus.dispose();
   }
 }

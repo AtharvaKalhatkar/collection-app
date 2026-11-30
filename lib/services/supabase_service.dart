@@ -1840,6 +1840,30 @@ using (bucket_id = 'product-images');
   Future<bool> saveManagedEmployees(List<String> employees) =>
       saveStringListConfig('cfg_employees', 'Managed Employees', employees);
 
+  Future<CloudFetchResult<PurchasePartyModel>> fetchPurchasePartiesWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_purchase_parties');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final items = <PurchasePartyModel>[];
+    for (final raw in res.items) {
+      try {
+        final p = PurchasePartyModel.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        if (p.name.trim().isNotEmpty) items.add(p);
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: items);
+  }
+
+  Future<bool> savePurchaseParties(List<PurchasePartyModel> parties) =>
+      saveStringListConfig(
+        'cfg_purchase_parties',
+        'Purchase Suppliers',
+        parties.map((p) => jsonEncode(p.toJson())).toList(),
+      );
+
   // --- Laptop Office ERP: Purchase Bills (pbill_), Sales Bills (sbill_), Delivery Dispatches (disp_) ---
   Future<CloudFetchResult<T>> _fetchAppUsersJsonEntities<T>({
     required String prefix,

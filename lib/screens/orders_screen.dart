@@ -270,12 +270,16 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
 
   // Open Add Product Dialog
   Future<void> _openAddProductDialog() async {
+    final cur = context.read<CollectionProvider>().currentUser;
+    final canManageStock =
+        cur?.isSuperAdmin == true || cur?.canAccessBillingErp == true;
     final newProduct = await showDialog<CatalogProduct>(
       context: context,
       builder: (ctx) => AddProductDialog(
         initialFirm: _selectedFirm,
         initialCompany: _selectedCompany,
         initialCategory: _selectedCategory,
+        enableSchemeAndStock: canManageStock,
       ),
     );
 

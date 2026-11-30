@@ -34,6 +34,7 @@ class StorageService {
   static const String _keyVehicleCollections = 'app_vehicle_collections_v1';
   static const String _keyVehicles = 'app_managed_vehicles_v1';
   static const String _keyEmployees = 'app_managed_employees_v1';
+  static const String _keyPurchaseParties = 'app_purchase_parties_v1';
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
 
   Future<bool> isFirstLaunch() async {
@@ -441,6 +442,36 @@ class StorageService {
   Future<void> saveEmployees(List<String> list) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyEmployees, list);
+  }
+
+  // --- Purchase Suppliers / Creditors Master ---
+  Future<List<PurchasePartyModel>> loadPurchaseParties() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawList = prefs.getStringList(_keyPurchaseParties) ?? [];
+    return rawList
+        .map((s) {
+          try {
+            return PurchasePartyModel.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            );
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<PurchasePartyModel>()
+        .toList();
+  }
+
+  Future<void> savePurchaseParties(List<PurchasePartyModel> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.setStringList(
+        _keyPurchaseParties,
+        list.map((p) => jsonEncode(p.toJson())).toList(),
+      );
+    } catch (e) {
+      debugPrint('LocalStorage purchase parties save notice: $e');
+    }
   }
 
   // --- Location Timeline (Today-only: automatically clears at midnight 12:00 AM) ---

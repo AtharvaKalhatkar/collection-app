@@ -43,14 +43,6 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        final p = context.read<CollectionProvider>();
-        if (p.filterBusiness == null) {
-          p.setFilterBusiness('Purva Enterprises');
-        }
-      }
-    });
   }
 
   Color _getModeColor(PaymentMode mode) {
@@ -226,11 +218,12 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
     );
   }
 
-  // --- DUAL-FIRM QUICK SWITCHER (PURVA VS MANAS) ---
+  // --- DUAL-FIRM QUICK SWITCHER (ALL / PURVA / MANAS) ---
   Widget _buildFirmFilterBar(CollectionProvider provider) {
     final purvaTotal = provider.getTotalCollectionForBusiness('Purva Enterprises');
     final manasTotal = provider.getTotalCollectionForBusiness('Manas Sales');
-    final selectedFirm = provider.filterBusiness ?? 'Purva Enterprises';
+    final allTotal = purvaTotal + manasTotal;
+    final selectedFirm = provider.filterBusiness;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -242,10 +235,62 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
       ),
       child: Row(
         children: [
+          // ALL FIRMS
+          Expanded(
+            child: InkWell(
+              onTap: () => provider.setFilterBusiness(null),
+              borderRadius: BorderRadius.circular(7),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: selectedFirm == null
+                      ? AppTheme.primary
+                      : Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(
+                    color: selectedFirm == null
+                        ? AppTheme.primary
+                        : AppTheme.border,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'ALL',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                        color: selectedFirm == null
+                            ? Colors.white
+                            : AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      CurrencyFormatter.format(allTotal),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: selectedFirm == null
+                            ? Colors.white
+                            : AppTheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+
           // PURVA
           Expanded(
             child: InkWell(
-              onTap: () => provider.setFilterBusiness('Purva Enterprises'),
+              onTap: () => provider.setFilterBusiness(
+                selectedFirm == 'Purva Enterprises' ? null : 'Purva Enterprises',
+              ),
               borderRadius: BorderRadius.circular(7),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -295,7 +340,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
           // MANAS
           Expanded(
             child: InkWell(
-              onTap: () => provider.setFilterBusiness('Manas Sales'),
+              onTap: () => provider.setFilterBusiness(
+                selectedFirm == 'Manas Sales' ? null : 'Manas Sales',
+              ),
               borderRadius: BorderRadius.circular(7),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -407,17 +454,30 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                   const Spacer(),
                   InkWell(
                     onTap: () {
-                      final current = provider.filterBusiness ?? 'Purva Enterprises';
-                      final next = current == 'Purva Enterprises' ? 'Manas Sales' : 'Purva Enterprises';
+                      final current = provider.filterBusiness;
+                      final String? next;
+                      if (current == null) {
+                        next = 'Purva Enterprises';
+                      } else if (current == 'Purva Enterprises') {
+                        next = 'Manas Sales';
+                      } else {
+                        next = null;
+                      }
                       provider.setFilterBusiness(next);
                     },
                     borderRadius: BorderRadius.circular(6),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: AppTheme.getBusinessLightColor(provider.filterBusiness ?? 'Purva Enterprises'),
+                        color: provider.filterBusiness == null
+                            ? Colors.grey.shade100
+                            : AppTheme.getBusinessLightColor(provider.filterBusiness!),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: AppTheme.getBusinessBorderColor(provider.filterBusiness ?? 'Purva Enterprises')),
+                        border: Border.all(
+                          color: provider.filterBusiness == null
+                              ? AppTheme.border
+                              : AppTheme.getBusinessBorderColor(provider.filterBusiness!),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -425,19 +485,31 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                           Icon(
                             Icons.check_circle_rounded,
                             size: 12,
-                            color: AppTheme.getBusinessTextColor(provider.filterBusiness ?? 'Purva Enterprises'),
+                            color: provider.filterBusiness == null
+                                ? AppTheme.primary
+                                : AppTheme.getBusinessTextColor(provider.filterBusiness!),
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            (provider.filterBusiness ?? 'Purva Enterprises') == 'Purva Enterprises' ? 'PURVA' : 'MANAS',
+                            provider.filterBusiness == null
+                                ? 'ALL'
+                                : (provider.filterBusiness == 'Purva Enterprises' ? 'PURVA' : 'MANAS'),
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
-                              color: AppTheme.getBusinessTextColor(provider.filterBusiness ?? 'Purva Enterprises'),
+                              color: provider.filterBusiness == null
+                                  ? AppTheme.primary
+                                  : AppTheme.getBusinessTextColor(provider.filterBusiness!),
                             ),
                           ),
                           const SizedBox(width: 4),
-                          Icon(Icons.swap_horiz, size: 12, color: AppTheme.getBusinessTextColor(provider.filterBusiness ?? 'Purva Enterprises')),
+                          Icon(
+                            Icons.swap_horiz,
+                            size: 12,
+                            color: provider.filterBusiness == null
+                                ? AppTheme.primary
+                                : AppTheme.getBusinessTextColor(provider.filterBusiness!),
+                          ),
                         ],
                       ),
                     ),
@@ -588,7 +660,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
                     final billSummary = provider.getBillSummary(item.shopId, item.billNumber);
                     final currentBillDue = billSummary != null ? billSummary.balanceDue : (item.balanceRemaining ?? 0.0);
-                    final isBillPending = currentBillDue > 0.001;
+                    final isBillPending = currentBillDue > 0.50;
                     final billPhotos = item.allPhotoSources.isNotEmpty
                         ? item.allPhotoSources
                         : provider.getPhotosForBill(item.billNumber, shopId: item.shopId, shopName: item.shopName);
@@ -1153,7 +1225,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
 
   // --- TAB 2: INVOICE STATUS TRACKER (PENDING VS PAID) ---
   Widget _buildInvoiceStatusTab(BuildContext context, CollectionProvider provider) {
-    final activeFirm = provider.filterBusiness ?? 'Purva Enterprises';
+    final activeFirm = provider.filterBusiness;
     var allSummaries = provider.getAllBillSummaries(forBusiness: activeFirm);
 
     // Apply Route filter
@@ -1439,11 +1511,13 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    activeFirm,
+                    activeFirm ?? 'All Firms (Purva & Manas)',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: AppTheme.getBusinessColor(activeFirm),
+                      color: activeFirm == null
+                          ? AppTheme.primary
+                          : AppTheme.getBusinessColor(activeFirm),
                     ),
                   ),
                   Container(

@@ -142,7 +142,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   void _openSearchablePendingBillPicker(List<PendingBillModel> bills) {
     final provider = context.read<CollectionProvider>();
     final allBizBills = provider.pendingBills
-        .where((b) => !b.isPaid && b.balanceDue > 0.001 && b.businessName == _selectedBusiness)
+        .where((b) => !b.isPaid && b.balanceDue > 0.50 && b.businessName == _selectedBusiness)
         .toList();
 
     showModalBottomSheet(

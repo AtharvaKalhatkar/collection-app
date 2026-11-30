@@ -195,8 +195,12 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
   final bool isSales;
   final String preferredFirm;
   final void Function(CatalogProduct product, ProductPackVariant? variant) onItemSelected;
+  final FocusNode? focusNode;
+  final bool refocusOnSelect;
   final bool showCatalogPane;
   final VoidCallback? onToggleCatalogPane;
+  final VoidCallback? onAddNewItem;
+  final Key? addNewItemKey;
   final String accentLabel;
 
   const TallyStockItemAutocompleteBar({
@@ -204,8 +208,12 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
     required this.isSales,
     required this.preferredFirm,
     required this.onItemSelected,
+    this.focusNode,
+    this.refocusOnSelect = true,
     this.showCatalogPane = true,
     this.onToggleCatalogPane,
+    this.onAddNewItem,
+    this.addNewItemKey,
     this.accentLabel = 'Name of Item (Type & Enter)',
   });
 
@@ -217,12 +225,36 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
 class _TallyStockItemAutocompleteBarState
     extends State<TallyStockItemAutocompleteBar> {
   final TextEditingController _controller = TextEditingController();
-  final FocusNode _focusNode = FocusNode();
+  FocusNode? _ownedFocusNode;
+  bool _handledSubmitSelection = false;
+
+  FocusNode get _effectiveFocus =>
+      widget.focusNode ?? (_ownedFocusNode ??= FocusNode());
+
+  Iterable<TallyStockItemOption> _matchingOptions(String rawText) {
+    final q = rawText.trim().toLowerCase();
+    final all = TallyStockItemOption.buildOptions(
+      preferredFirm: widget.preferredFirm,
+    );
+    if (q.isEmpty) return all.take(20);
+    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
+    return all
+        .where((opt) => tokens.every(opt.searchIndex.contains))
+        .take(30);
+  }
+
+  void _commitSelection(TallyStockItemOption option) {
+    widget.onItemSelected(option.product, option.variant);
+    _controller.clear();
+    if (widget.refocusOnSelect) {
+      _effectiveFocus.requestFocus();
+    }
+  }
 
   @override
   void dispose() {
     _controller.dispose();
-    _focusNode.dispose();
+    _ownedFocusNode?.dispose();
     super.dispose();
   }
 
@@ -269,23 +301,13 @@ class _TallyStockItemAutocompleteBarState
               builder: (context, constraints) =>
                   RawAutocomplete<TallyStockItemOption>(
                 textEditingController: _controller,
-                focusNode: _focusNode,
+                focusNode: _effectiveFocus,
                 displayStringForOption: (opt) => opt.displayName,
-                optionsBuilder: (TextEditingValue textValue) {
-                  final q = textValue.text.trim().toLowerCase();
-                  final all = TallyStockItemOption.buildOptions(
-                    preferredFirm: widget.preferredFirm,
-                  );
-                  if (q.isEmpty) return all.take(20);
-                  final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
-                  return all
-                      .where((opt) => tokens.every(opt.searchIndex.contains))
-                      .take(30);
-                },
+                optionsBuilder: (TextEditingValue textValue) =>
+                    _matchingOptions(textValue.text),
                 onSelected: (option) {
-                  widget.onItemSelected(option.product, option.variant);
-                  _controller.clear();
-                  _focusNode.requestFocus();
+                  _handledSubmitSelection = true;
+                  _commitSelection(option);
                 },
                 fieldViewBuilder: (
                   context,
@@ -301,7 +323,19 @@ class _TallyStockItemAutocompleteBarState
                     ),
                     controller: textController,
                     focusNode: focusNode,
-                    onSubmitted: (_) => onFieldSubmitted(),
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) {
+                      _handledSubmitSelection = false;
+                      onFieldSubmitted();
+                      if (!_handledSubmitSelection &&
+                          textController.text.trim().isNotEmpty) {
+                        final matches =
+                            _matchingOptions(textController.text).toList();
+                        if (matches.isNotEmpty) {
+                          _commitSelection(matches.first);
+                        }
+                      }
+                    },
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -506,6 +540,30 @@ class _TallyStockItemAutocompleteBarState
               ),
             ),
           ),
+          if (widget.onAddNewItem != null) ...[
+            const SizedBox(width: 8),
+            Tooltip(
+              message: 'Add Dedicated New Item / SKU to Catalog',
+              child: FilledButton.tonalIcon(
+                key: widget.addNewItemKey,
+                onPressed: widget.onAddNewItem,
+                icon: const Icon(Icons.add_box_outlined, size: 15),
+                label: const Text(
+                  '+ Add Item',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                ),
+                style: FilledButton.styleFrom(
+                  backgroundColor: accent.withValues(alpha: 0.12),
+                  foregroundColor: accent,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
+          ],
           if (widget.onToggleCatalogPane != null) ...[
             const SizedBox(width: 8),
             Tooltip(

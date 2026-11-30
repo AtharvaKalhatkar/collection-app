@@ -140,7 +140,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
       }
 
       // Status filter
-      if (_statusFilter == 'pending' && (b.isPaid || b.balanceDue <= 0.001)) {
+      if (_statusFilter == 'pending' && (b.isPaid || b.balanceDue <= 0.50)) {
         return false;
       }
       if (_statusFilter == 'paid' && !b.isPaid) return false;
@@ -163,10 +163,10 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
     final totalBilledAmount = filteredBills.fold(0.0, (sum, b) => sum + b.totalAmount);
 
     final purvaPendingCount = allBills
-        .where((b) => b.firmName == 'Purva Enterprises' && !b.isPaid && b.balanceDue > 0.001)
+        .where((b) => b.firmName == 'Purva Enterprises' && !b.isPaid && b.balanceDue > 0.50)
         .length;
     final manasPendingCount = allBills
-        .where((b) => b.firmName == 'Manas Sales' && !b.isPaid && b.balanceDue > 0.001)
+        .where((b) => b.firmName == 'Manas Sales' && !b.isPaid && b.balanceDue > 0.50)
         .length;
 
     return Scaffold(
@@ -588,7 +588,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                       final bill = filteredBills[index];
                       final isPurva = bill.firmName == 'Purva Enterprises';
                       final isPaid = bill.isPaid;
-                      final isPartial = bill.status == 'partial';
+                      final isPartial = !isPaid && bill.status == 'partial' && bill.balanceDue > 0.50;
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 10),

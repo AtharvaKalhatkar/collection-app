@@ -516,7 +516,7 @@ class _StatementScreenState extends State<StatementScreen> {
                     (() {
                       final bSum = provider.getBillSummary(c.shopId, c.billNumber);
                       final due = bSum != null ? bSum.balanceDue : (c.balanceRemaining ?? 0.0);
-                      return due > 0.001 ? 'INR ${due.toStringAsFixed(0)}' : 'Settled';
+                      return due > 0.50 ? 'INR ${due.toStringAsFixed(0)}' : 'Settled';
                     })(),
                   ];
                 }),
@@ -1333,7 +1333,7 @@ class _StatementScreenState extends State<StatementScreen> {
                       final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
                       final billSummary = provider.getBillSummary(item.shopId, item.billNumber);
                       final currentDue = billSummary != null ? billSummary.balanceDue : (item.balanceRemaining ?? 0.0);
-                      final isPending = currentDue > 0.001;
+                      final isPending = currentDue > 0.50;
 
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),

@@ -7,6 +7,7 @@ import '../widgets/assign_routes_dialog.dart';
 import '../providers/collection_provider.dart';
 import '../providers/auth_provider.dart';
 import '../models/payment_mode.dart';
+import '../models/user_model.dart';
 import '../utils/currency_formatter.dart';
 import 'add_pending_bill_screen.dart';
 import 'pending_bills_list_screen.dart';
@@ -364,6 +365,7 @@ class HomeDashboardScreen extends StatelessWidget {
             : 'TOTAL COLLECTION TODAY');
 
     final isCompactPhone = MediaQuery.sizeOf(context).width < 430;
+    final isDesktop = MediaQuery.sizeOf(context).width >= 960;
 
     return Scaffold(
       appBar: AppBar(
@@ -686,7 +688,7 @@ class HomeDashboardScreen extends StatelessWidget {
         ],
       ),
       body: ResponsiveContent(
-        maxWidth: 860,
+        maxWidth: isDesktop ? 1380 : 860,
         child: Column(
           children: [
           // 1. Integrated Sub-Header Control Bar (Segmented Firm Switcher + Compact Date + Sync)
@@ -830,364 +832,247 @@ class HomeDashboardScreen extends StatelessWidget {
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async => provider.syncAllWithCloud(notify: true),
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                children: [
-                  // 2. Signature White Architectural Summary Card
-                  _buildEditorialSummaryCard(
-                    context: context,
-                    provider: provider,
-                    heroColor: heroColor,
-                    heroLabel: heroLabel,
-                    dateStr: dateStr,
-                    isToday: isToday,
-                  ),
-
-                  // 3. Firm Split Bar (Compact side-by-side when viewing All Firms)
-                  if (provider.filterBusiness == null) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildFirmMiniSplitCard(
-                            tag: 'PURVA',
-                            amount: purvaTotal,
-                            pendingAmount: purvaPending,
-                            billsCount: purvaBills,
-                            accentColor: AppTheme.purvaPrimary,
-                            onTap: () => provider.setFilterBusiness('Purva Enterprises'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _buildFirmMiniSplitCard(
-                            tag: 'MANAS',
-                            amount: manasTotal,
-                            pendingAmount: manasPending,
-                            billsCount: manasBills,
-                            accentColor: AppTheme.manasPrimary,
-                            onTap: () => provider.setFilterBusiness('Manas Sales'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-
-                  if (currentUser != null &&
-                      !currentUser.bypassRouteScoping &&
-                      provider.routes.isEmpty) ...[
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
-                      ),
-                      child: const Row(
+              child: isDesktop
+                  ? SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.route_outlined, color: Color(0xFFD97706), size: 24),
-                          SizedBox(width: 12),
+                          // LEFT COLUMN: Firm Summary + Split KPIs + Primary Actions + 2-Col Tools Grid
                           Expanded(
+                            flex: 6,
                             child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  'No Route Assigned Today',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                    color: Color(0xFF92400E),
+                                _buildEditorialSummaryCard(
+                                  context: context,
+                                  provider: provider,
+                                  heroColor: heroColor,
+                                  heroLabel: heroLabel,
+                                  dateStr: dateStr,
+                                  isToday: isToday,
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _buildFirmMiniSplitCard(
+                                        tag: 'PURVA',
+                                        amount: purvaTotal,
+                                        pendingAmount: purvaPending,
+                                        billsCount: purvaBills,
+                                        accentColor: AppTheme.purvaPrimary,
+                                        isSelected: provider.filterBusiness == 'Purva Enterprises',
+                                        onTap: () => provider.setFilterBusiness(
+                                          provider.filterBusiness == 'Purva Enterprises'
+                                              ? null
+                                              : 'Purva Enterprises',
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: _buildFirmMiniSplitCard(
+                                        tag: 'MANAS',
+                                        amount: manasTotal,
+                                        pendingAmount: manasPending,
+                                        billsCount: manasBills,
+                                        accentColor: AppTheme.manasPrimary,
+                                        isSelected: provider.filterBusiness == 'Manas Sales',
+                                        onTap: () => provider.setFilterBusiness(
+                                          provider.filterBusiness == 'Manas Sales'
+                                              ? null
+                                              : 'Manas Sales',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                if (currentUser != null &&
+                                    !currentUser.bypassRouteScoping &&
+                                    provider.routes.isEmpty) ...[
+                                  _buildNoRouteBanner(),
+                                  const SizedBox(height: 14),
+                                ],
+                                _buildPrimaryCtaRow(context, provider, heroColor),
+                                const SizedBox(height: 20),
+                                const CleanSectionHeader(title: 'Operations & Modules'),
+                                const SizedBox(height: 8),
+                                _buildFieldToolsContainer(
+                                  context: context,
+                                  provider: provider,
+                                  currentUser: currentUser,
+                                  canOrders: canOrders,
+                                  canAssign: canAssign,
+                                  canTally: canTally,
+                                  isDesktopGrid: true,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          // RIGHT COLUMN: Live Collections & Payment Feed
+                          Expanded(
+                            flex: 5,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                CleanSectionHeader(
+                                  title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
+                                  trailing: TextButton(
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    onPressed: onNavigateToCollections,
+                                    child: Text(
+                                      'View Ledger',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: heroColor,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                SizedBox(height: 2),
-                                Text(
-                                  'Your route list and outlets stay empty until Super Admin assigns your route (active until 10:00 PM).',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: Color(0xFFB45309),
+                                const SizedBox(height: 8),
+                                if (todayCollections.isEmpty &&
+                                    provider.filterBusiness != null &&
+                                    (purvaTotal + manasTotal) > 0) ...[
+                                  _buildOtherFirmCollectionsBanner(
+                                    context,
+                                    provider,
+                                    purvaTotal + manasTotal,
                                   ),
+                                  const SizedBox(height: 10),
+                                ],
+                                _buildRecentReceiptsCard(
+                                  context,
+                                  todayCollections,
+                                  heroColor,
+                                  maxItems: 10,
                                 ),
                               ],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 14),
-                  ],
-
-                  // 4. Primary Split CTA Row (Pending Bills Forward, Collection Backward)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Material(
-                          color: heroColor,
-                          borderRadius: BorderRadius.circular(12),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const PendingBillsListScreen()),
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Icon(Icons.receipt_long_outlined, color: Colors.white, size: 19),
-                                  const SizedBox(width: 7),
-                                  const Flexible(
-                                    child: Text(
-                                      'Pending Bills',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.22),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '${provider.pendingBills.where((b) => !b.isPaid && b.balanceDue > 0.001).length}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Material(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const MakeCollectionScreen()),
-                              );
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: heroColor, width: 1.4),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.payments_outlined, color: heroColor, size: 19),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      'Collection',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: heroColor,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14.5,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 5. Grouped Field Operations List Card (Zero Subheadings, Clean Hairlines)
-                  const CleanSectionHeader(title: 'Field Tools'),
-                  const SizedBox(height: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.border),
-                    ),
-                    child: Column(
+                    )
+                  : ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                       children: [
-                        _buildToolRow(
-                          title: 'Upload Bill',
-                          icon: Icons.add_photo_alternate_outlined,
-                          color: const Color(0xFF0284C7),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const AddPendingBillScreen()),
-                            );
-                          },
+                        // 2. Signature White Architectural Summary Card
+                        _buildEditorialSummaryCard(
+                          context: context,
+                          provider: provider,
+                          heroColor: heroColor,
+                          heroLabel: heroLabel,
+                          dateStr: dateStr,
+                          isToday: isToday,
                         ),
-                        const Divider(height: 1),
-                        _buildToolRow(
-                          title: 'Statement',
-                          icon: Icons.assessment_outlined,
-                          color: const Color(0xFF4F46E5),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const StatementScreen()),
-                            );
-                          },
-                        ),
-                        const Divider(height: 1),
-                        _buildToolRow(
-                          title: 'Cash Counter',
-                          icon: Icons.payments_rounded,
-                          color: AppTheme.manasPrimary,
-                          trailingValue: CurrencyFormatter.format(provider.totalCash),
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => CashHandoverScreen(
-                                  initialDate: provider.selectedDate,
-                                  initialBusiness: provider.filterBusiness,
+
+                        // 3. Firm Split Bar (Always visible so neither firm's totals are ever hidden)
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _buildFirmMiniSplitCard(
+                                tag: 'PURVA',
+                                amount: purvaTotal,
+                                pendingAmount: purvaPending,
+                                billsCount: purvaBills,
+                                accentColor: AppTheme.purvaPrimary,
+                                isSelected: provider.filterBusiness == 'Purva Enterprises',
+                                onTap: () => provider.setFilterBusiness(
+                                  provider.filterBusiness == 'Purva Enterprises'
+                                      ? null
+                                      : 'Purva Enterprises',
                                 ),
                               ),
-                            );
-                          },
-                        ),
-                        if (canOrders) ...[
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'Book Orders',
-                            icon: Icons.shopping_bag_outlined,
-                            color: AppTheme.purvaPrimary,
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'All Booked Orders',
-                            icon: Icons.receipt_long_outlined,
-                            color: AppTheme.purvaPrimary,
-                            trailingValue: '${provider.getAccessibleSalesOrders(currentUser).length}',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const AllOrdersScreen()),
-                              );
-                            },
-                          ),
-                        ],
-                        if (currentUser?.isSuperAdmin == true) ...[
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'Live Staff Tracking',
-                            icon: Icons.share_location_outlined,
-                            color: const Color(0xFF2563EB),
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'Products & Schemes',
-                            icon: Icons.inventory_2_outlined,
-                            color: const Color(0xFFD97706),
-                            trailingValue: '${provider.customProducts.length}',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(builder: (_) => const AdminProductsScreen()),
-                              );
-                            },
-                          ),
-                        ],
-                        if (canAssign) ...[
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'Assign Routes',
-                            icon: Icons.alt_route_rounded,
-                            color: AppTheme.manasPrimary,
-                            onTap: () => AssignRoutesDialog.show(context),
-                          ),
-                        ],
-                        if (canTally) ...[
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'Billing, Purchase & Dispatch ERP',
-                            icon: Icons.point_of_sale_rounded,
-                            color: AppTheme.purvaPrimary,
-                            trailingValue: '${provider.salesBills.length}',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const OfficeBillingHubScreen(),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _buildFirmMiniSplitCard(
+                                tag: 'MANAS',
+                                amount: manasTotal,
+                                pendingAmount: manasPending,
+                                billsCount: manasBills,
+                                accentColor: AppTheme.manasPrimary,
+                                isSelected: provider.filterBusiness == 'Manas Sales',
+                                onTap: () => provider.setFilterBusiness(
+                                  provider.filterBusiness == 'Manas Sales'
+                                      ? null
+                                      : 'Manas Sales',
                                 ),
-                              );
-                            },
-                          ),
-                          const Divider(height: 1),
-                          _buildToolRow(
-                            title: 'Tally Hub',
-                            icon: Icons.swap_horiz_rounded,
-                            color: const Color(0xFF0284C7),
-                            onTap: () => TallySyncDialog.show(context),
-                          ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+
+                        if (currentUser != null &&
+                            !currentUser.bypassRouteScoping &&
+                            provider.routes.isEmpty) ...[
+                          _buildNoRouteBanner(),
+                          const SizedBox(height: 14),
                         ],
+
+                        // 4. Primary Split CTA Row (Pending Bills Forward, Collection Backward)
+                        _buildPrimaryCtaRow(context, provider, heroColor),
+                        const SizedBox(height: 18),
+
+                        // 5. Grouped Field Operations List Card (Zero Subheadings, Clean Hairlines)
+                        const CleanSectionHeader(title: 'Field Tools'),
+                        const SizedBox(height: 8),
+                        _buildFieldToolsContainer(
+                          context: context,
+                          provider: provider,
+                          currentUser: currentUser,
+                          canOrders: canOrders,
+                          canAssign: canAssign,
+                          canTally: canTally,
+                          isDesktopGrid: false,
+                        ),
+                        const SizedBox(height: 18),
+
+                        // 6. Recent Receipts Feed on Home Dashboard
+                        CleanSectionHeader(
+                          title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
+                          trailing: TextButton(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: onNavigateToCollections,
+                            child: Text(
+                              'View Ledger',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: heroColor,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (todayCollections.isEmpty &&
+                            provider.filterBusiness != null &&
+                            (purvaTotal + manasTotal) > 0) ...[
+                          _buildOtherFirmCollectionsBanner(
+                            context,
+                            provider,
+                            purvaTotal + manasTotal,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        _buildRecentReceiptsCard(context, todayCollections, heroColor),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // 6. Recent Receipts Feed on Home Dashboard
-                  CleanSectionHeader(
-                    title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
-                    trailing: TextButton(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: onNavigateToCollections,
-                      child: Text(
-                        'View Ledger',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: heroColor,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildRecentReceiptsCard(context, todayCollections, heroColor),
-                ],
-              ),
             ),
           ),
         ],
@@ -1243,6 +1128,7 @@ class HomeDashboardScreen extends StatelessWidget {
     final cheque = provider.totalCheque;
     final netBank = provider.totalNetBanking;
     final invoiced = provider.totalBillAmount;
+    final pendingDue = provider.getPendingBalanceForBusiness(provider.filterBusiness ?? 'All');
     final recoveryPct = invoiced > 0 ? ((total / invoiced) * 100).clamp(0, 100).round() : 0;
 
     return Container(
@@ -1436,10 +1322,10 @@ class HomeDashboardScreen extends StatelessWidget {
                               fit: BoxFit.scaleDown,
                               alignment: Alignment.centerLeft,
                               child: Text(
-                                CurrencyFormatter.format(provider.totalBalanceDue),
+                                CurrencyFormatter.format(pendingDue),
                                 style: AppTheme.tabularAmount(
                                   fontSize: 14,
-                                  color: provider.totalBalanceDue > 0 ? AppTheme.balanceDueColor : AppTheme.cashColor,
+                                  color: pendingDue > 0.50 ? AppTheme.balanceDueColor : AppTheme.cashColor,
                                 ),
                               ),
                             ),
@@ -1576,9 +1462,10 @@ class HomeDashboardScreen extends StatelessWidget {
     required int billsCount,
     required Color accentColor,
     required VoidCallback onTap,
+    bool isSelected = false,
   }) {
     return Material(
-      color: Colors.white,
+      color: isSelected ? accentColor.withValues(alpha: 0.05) : Colors.white,
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
@@ -1587,7 +1474,10 @@ class HomeDashboardScreen extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.border),
+            border: Border.all(
+              color: isSelected ? accentColor : AppTheme.border,
+              width: isSelected ? 1.8 : 1.0,
+            ),
           ),
           child: Row(
             children: [
@@ -1672,6 +1562,403 @@ class HomeDashboardScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildNoRouteBanner() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.route_outlined, color: Color(0xFFD97706), size: 24),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'No Route Assigned Today',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13.5,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'Your route list and outlets stay empty until Super Admin assigns your route (active until 10:00 PM).',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOtherFirmCollectionsBanner(
+    BuildContext context,
+    CollectionProvider provider,
+    double allFirmsTotal,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.notifications_active_outlined, size: 18, color: AppTheme.manasPrimary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Other firm collected ${CurrencyFormatter.format(allFirmsTotal)} on this date.',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF166534),
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => provider.setFilterBusiness(null),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: const Text(
+              'Show All',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrimaryCtaRow(
+    BuildContext context,
+    CollectionProvider provider,
+    Color heroColor,
+  ) {
+    final pendingCount = provider.pendingBills
+        .where((b) =>
+            !provider.isBillAwaitingDelivery(b) &&
+            !b.isPaid &&
+            b.balanceDue > 0.50)
+        .length;
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            color: heroColor,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const PendingBillsListScreen()),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.receipt_long_outlined, color: Colors.white, size: 19),
+                    const SizedBox(width: 7),
+                    const Flexible(
+                      child: Text(
+                        'Pending Bills',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '$pendingCount',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const MakeCollectionScreen()),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: heroColor, width: 1.4),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.payments_outlined, color: heroColor, size: 19),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Collection',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: heroColor,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFieldToolsContainer({
+    required BuildContext context,
+    required CollectionProvider provider,
+    required UserModel? currentUser,
+    required bool canOrders,
+    required bool canAssign,
+    required bool canTally,
+    required bool isDesktopGrid,
+  }) {
+    final specs = <_HomeToolSpec>[
+      _HomeToolSpec(
+        title: 'Upload Bill',
+        icon: Icons.add_photo_alternate_outlined,
+        color: const Color(0xFF0284C7),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AddPendingBillScreen()),
+          );
+        },
+      ),
+      _HomeToolSpec(
+        title: 'Statement',
+        icon: Icons.assessment_outlined,
+        color: const Color(0xFF4F46E5),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const StatementScreen()),
+          );
+        },
+      ),
+      _HomeToolSpec(
+        title: 'Cash Counter',
+        icon: Icons.payments_rounded,
+        color: AppTheme.manasPrimary,
+        trailingValue: CurrencyFormatter.format(provider.totalCash),
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CashHandoverScreen(
+                initialDate: provider.selectedDate,
+                initialBusiness: provider.filterBusiness,
+              ),
+            ),
+          );
+        },
+      ),
+      if (canOrders) ...[
+        _HomeToolSpec(
+          title: 'Book Orders',
+          icon: Icons.shopping_bag_outlined,
+          color: AppTheme.purvaPrimary,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+            );
+          },
+        ),
+        _HomeToolSpec(
+          title: 'All Booked Orders',
+          icon: Icons.receipt_long_outlined,
+          color: AppTheme.purvaPrimary,
+          trailingValue: '${provider.getAccessibleSalesOrders(currentUser).length}',
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AllOrdersScreen()),
+            );
+          },
+        ),
+      ],
+      if (currentUser?.isSuperAdmin == true) ...[
+        _HomeToolSpec(
+          title: 'Live Staff Tracking',
+          icon: Icons.share_location_outlined,
+          color: const Color(0xFF2563EB),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
+            );
+          },
+        ),
+        _HomeToolSpec(
+          title: 'Products & Schemes',
+          icon: Icons.inventory_2_outlined,
+          color: const Color(0xFFD97706),
+          trailingValue: '${provider.customProducts.length}',
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AdminProductsScreen()),
+            );
+          },
+        ),
+      ],
+      if (canAssign)
+        _HomeToolSpec(
+          title: 'Assign Routes',
+          icon: Icons.alt_route_rounded,
+          color: AppTheme.manasPrimary,
+          onTap: () => AssignRoutesDialog.show(context),
+        ),
+      if (canTally) ...[
+        _HomeToolSpec(
+          title: 'Billing, Purchase & Dispatch ERP',
+          icon: Icons.point_of_sale_rounded,
+          color: AppTheme.purvaPrimary,
+          trailingValue: '${provider.salesBills.length}',
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const OfficeBillingHubScreen()),
+            );
+          },
+        ),
+        _HomeToolSpec(
+          title: 'Tally Hub',
+          icon: Icons.swap_horiz_rounded,
+          color: const Color(0xFF0284C7),
+          onTap: () => TallySyncDialog.show(context),
+        ),
+      ],
+    ];
+
+    if (!isDesktopGrid) {
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Column(
+          children: [
+            for (int i = 0; i < specs.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              _buildToolRow(
+                title: specs[i].title,
+                icon: specs[i].icon,
+                color: specs[i].color,
+                trailingValue: specs[i].trailingValue,
+                onTap: specs[i].onTap,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final rows = <Widget>[];
+    for (int i = 0; i < specs.length; i += 2) {
+      final left = specs[i];
+      final right = i + 1 < specs.length ? specs[i + 1] : null;
+      if (i > 0) rows.add(const SizedBox(height: 10));
+      rows.add(
+        Row(
+          children: [
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: _buildToolRow(
+                  title: left.title,
+                  icon: left.icon,
+                  color: left.color,
+                  trailingValue: left.trailingValue,
+                  onTap: left.onTap,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: right == null
+                  ? const SizedBox.shrink()
+                  : Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: _buildToolRow(
+                        title: right.title,
+                        icon: right.icon,
+                        color: right.color,
+                        trailingValue: right.trailingValue,
+                        onTap: right.onTap,
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+
   Widget _buildToolRow({
     required String title,
     required IconData icon,
@@ -1720,7 +2007,12 @@ class HomeDashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildRecentReceiptsCard(BuildContext context, List<dynamic> collections, Color heroColor) {
+  Widget _buildRecentReceiptsCard(
+    BuildContext context,
+    List<dynamic> collections,
+    Color heroColor, {
+    int maxItems = 3,
+  }) {
     if (collections.isEmpty) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
@@ -1752,7 +2044,7 @@ class HomeDashboardScreen extends StatelessWidget {
     }
 
     final recent = List.of(collections)..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
-    final visible = recent.take(3).toList();
+    final visible = recent.take(maxItems).toList();
     final provider = context.watch<CollectionProvider>();
 
     return Container(
@@ -1818,6 +2110,22 @@ class HomeDashboardScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _HomeToolSpec {
+  final String title;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+  final String? trailingValue;
+
+  const _HomeToolSpec({
+    required this.title,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+    this.trailingValue,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

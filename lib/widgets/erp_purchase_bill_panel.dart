@@ -13,6 +13,7 @@ import '../services/order_catalog_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
+import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
 import 'erp_catalog_browser_pane.dart';
 import 'tally_voucher_widgets.dart';
@@ -32,8 +33,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   // Manual entry state
   String _firm = OrderCatalogService.purva;
   final TextEditingController _billNoController = TextEditingController();
+  final FocusNode _billNoFocus = FocusNode();
   final TextEditingController _supplierController = TextEditingController();
+  final FocusNode _supplierFocus = FocusNode();
   final TextEditingController _gstinController = TextEditingController();
+  final FocusNode _gstinFocus = FocusNode();
+  final FocusNode _itemSearchFocus = FocusNode();
   final TextEditingController _notesController = TextEditingController();
   DateTime _purchaseDate = DateTime.now();
   final List<_PurchaseDraftRow> _lines = [];
@@ -69,14 +74,31 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   @override
   void dispose() {
     _billNoController.dispose();
+    _billNoFocus.dispose();
     _supplierController.dispose();
+    _supplierFocus.dispose();
     _gstinController.dispose();
+    _gstinFocus.dispose();
+    _itemSearchFocus.dispose();
     _notesController.dispose();
     _registerSearchCtrl.dispose();
     for (final l in _lines) {
       l.dispose();
     }
     super.dispose();
+  }
+
+  void _focusAndSelect(FocusNode target, [TextEditingController? ctrl]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      target.requestFocus();
+      if (ctrl != null && ctrl.text.isNotEmpty) {
+        ctrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: ctrl.text.length,
+        );
+      }
+    });
   }
 
   void _addCatalogItemToPurchase(CatalogProduct p, ProductPackVariant? v) {
@@ -89,35 +111,36 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       final curCs = int.tryParse(existing.csCtrl.text) ?? 0;
       existing.csCtrl.text = '${curCs + 1}';
       setState(() {});
+      _focusAndSelect(existing.csFocus, existing.csCtrl);
       return;
     }
 
+    final newRow = _PurchaseDraftRow(
+      productId: p.id,
+      productName: p.name,
+      variantLabel: v?.label,
+      company: p.company,
+      category: p.category,
+      subcategory: p.subcategory,
+      packing: v?.label ?? p.packing,
+      unit: pricing.unit,
+      unitsPerCase: pricing.unitsPerCase,
+      cases: 1,
+      units: 0,
+      mrp: pricing.mrp,
+      purchaseRate: pricing.purchaseRate,
+      saleRate: pricing.rate,
+      gstPercent: TallyLedgerCatalog.fixedGstForLedger(_purchaseLedger) ??
+          pricing.gstPercent,
+    );
     setState(() {
-      _lines.add(
-        _PurchaseDraftRow(
-          productId: p.id,
-          productName: p.name,
-          variantLabel: v?.label,
-          company: p.company,
-          category: p.category,
-          subcategory: p.subcategory,
-          packing: v?.label ?? p.packing,
-          unit: pricing.unit,
-          unitsPerCase: pricing.unitsPerCase,
-          cases: 1,
-          units: 0,
-          mrp: pricing.mrp,
-          purchaseRate: pricing.purchaseRate,
-          saleRate: pricing.rate,
-          gstPercent: TallyLedgerCatalog.fixedGstForLedger(_purchaseLedger) ??
-              pricing.gstPercent,
-        ),
-      );
+      _lines.add(newRow);
       if (_supplierController.text.trim().isEmpty && p.company.isNotEmpty) {
         _supplierController.text = p.company;
       }
       _mobileShowCatalog = false;
     });
+    _focusAndSelect(newRow.csFocus, newRow.csCtrl);
   }
 
   void _loadPurchaseForEdit(PurchaseBillModel pb) {
@@ -474,6 +497,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
           if (!_saving) _saveManualPurchaseBill();
         },
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (!_saving) _saveManualPurchaseBill();
+        },
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): () {
+          if (!_saving) _saveManualPurchaseBill();
+        },
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -573,15 +602,27 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   }
 
   Widget _buildManualInvoiceSheet(BuildContext context, {bool isWide = true}) {
+    final knownSuppliers =
+        context.watch<CollectionProvider>().allKnownPurchaseParties;
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+      child: LayoutBuilder(
+        builder: (context, sheetConstraints) {
+          final isCompactHeight = sheetConstraints.maxHeight.isFinite &&
+              sheetConstraints.maxHeight < 560;
+          Widget gridSlot(Widget child) => isCompactHeight
+              ? SizedBox(height: _lines.isEmpty ? 120 : 210, child: child)
+              : Expanded(child: child);
+
+          final sheetColumn = Column(
+            mainAxisSize:
+                isCompactHeight ? MainAxisSize.min : MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           // Authentic Tally F9: PURCHASE Voucher Header Ribbon
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -702,16 +743,151 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       width: 145,
                       child: TextField(
                         controller: _billNoController,
+                        focusNode: _billNoFocus,
+                        textInputAction: TextInputAction.next,
+                        onSubmitted: (_) => _focusAndSelect(_supplierFocus, _supplierController),
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Purchase Invoice No'),
                       ),
                     ),
                     SizedBox(
-                      width: 185,
-                      child: TextField(
-                        controller: _supplierController,
-                        style: const TextStyle(fontSize: 12),
-                        decoration: _fieldDecoration('Party A/c / Supplier'),
+                      width: 195,
+                      child: RawAutocomplete<PurchasePartyModel>(
+                        textEditingController: _supplierController,
+                        focusNode: _supplierFocus,
+                        displayStringForOption: (p) => p.name,
+                        optionsBuilder: (textValue) {
+                          final q = textValue.text.trim().toLowerCase();
+                          if (q.isEmpty) return knownSuppliers.take(25);
+                          return knownSuppliers
+                              .where((p) => p.name.toLowerCase().contains(q))
+                              .take(25);
+                        },
+                        onSelected: (party) {
+                          _supplierController.text = party.name;
+                          if (party.gstin.isNotEmpty) {
+                            _gstinController.text = party.gstin;
+                          }
+                          setState(() {});
+                        },
+                        fieldViewBuilder: (
+                          context,
+                          textController,
+                          focusNode,
+                          onFieldSubmitted,
+                        ) {
+                          return TextField(
+                            key: const ValueKey('purchase_supplier_field'),
+                            controller: textController,
+                            focusNode: focusNode,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) {
+                              onFieldSubmitted();
+                              _focusAndSelect(_gstinFocus, _gstinController);
+                            },
+                            style: const TextStyle(fontSize: 12),
+                            decoration: _fieldDecoration('Party A/c / Supplier'),
+                          );
+                        },
+                        optionsViewBuilder: (context, onSelected, options) {
+                          final list = options.toList();
+                          if (list.isEmpty) return const SizedBox.shrink();
+                          return Align(
+                            alignment: Alignment.topLeft,
+                            child: Material(
+                              elevation: 6,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                width: 255,
+                                constraints: const BoxConstraints(maxHeight: 200),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFF94A3B8)),
+                                ),
+                                child: ListView.separated(
+                                  padding: EdgeInsets.zero,
+                                  shrinkWrap: true,
+                                  itemCount: list.length,
+                                  separatorBuilder: (_, _) =>
+                                      const Divider(height: 1),
+                                  itemBuilder: (context, idx) {
+                                    final p = list[idx];
+                                    return InkWell(
+                                      onTap: () => onSelected(p),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 7,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              p.name,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            if (p.gstin.isNotEmpty ||
+                                                p.firm.isNotEmpty)
+                                              Text(
+                                                [
+                                                  p.firm,
+                                                  if (p.gstin.isNotEmpty)
+                                                    'GSTIN: ${p.gstin}',
+                                                ].join(' • '),
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Tooltip(
+                      message: 'Add Purchase Party / Supplier',
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('purchase_add_supplier_btn'),
+                        onPressed: () async {
+                          final res = await AddPartyDialog.show(
+                            context,
+                            initialType: PartyCreationType.purchaseSupplier,
+                            initialFirm: _firm,
+                            allowTypeSwitch: false,
+                          );
+                          if (res?.supplier != null && mounted) {
+                            setState(() {
+                              _supplierController.text = res!.supplier!.name;
+                              if (res.supplier!.gstin.isNotEmpty) {
+                                _gstinController.text = res.supplier!.gstin;
+                              }
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.person_add_alt_1_outlined, size: 15),
+                        label: const Text(
+                          '+ Party',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1D4ED8),
+                          side: const BorderSide(color: Color(0xFF93C5FD)),
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
                       ),
                     ),
                     SizedBox(
@@ -769,6 +945,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       width: 145,
                       child: TextField(
                         controller: _gstinController,
+                        focusNode: _gstinFocus,
+                        textInputAction: TextInputAction.next,
+                        onSubmitted: (_) => _focusAndSelect(_itemSearchFocus),
                         style: const TextStyle(fontSize: 12),
                         decoration: _fieldDecoration('Supplier GSTIN (Opt.)'),
                       ),
@@ -779,8 +958,25 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 TallyStockItemAutocompleteBar(
                   isSales: false,
                   preferredFirm: _firm,
+                  focusNode: _itemSearchFocus,
+                  refocusOnSelect: false,
                   onItemSelected: _addCatalogItemToPurchase,
                   showCatalogPane: _showDesktopCatalog,
+                  addNewItemKey: const ValueKey('purchase_add_item_btn'),
+                  onAddNewItem: () async {
+                    final created = await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        initialFirm: _firm,
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (created != null && mounted) {
+                      _addCatalogItemToPurchase(created, null);
+                    } else if (mounted) {
+                      setState(() {});
+                    }
+                  },
                   onToggleCatalogPane: isWide
                       ? () => setState(
                             () => _showDesktopCatalog = !_showDesktopCatalog,
@@ -792,8 +988,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           ),
 
           // Invoice Lines Grid
-          Expanded(
-            child: _lines.isEmpty
+          gridSlot(
+            _lines.isEmpty
                 ? const Center(
                     child: SingleChildScrollView(
                       padding: EdgeInsets.all(14),
@@ -884,17 +1080,56 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                   ),
                                 ),
                               ),
-                              DataCell(_gridInput(row.csCtrl, 54)),
-                              DataCell(_gridInput(row.utCtrl, 54)),
+                              DataCell(
+                                _gridInput(
+                                  row.csCtrl,
+                                  54,
+                                  focusNode: row.csFocus,
+                                  onSubmitted: () => _focusAndSelect(row.utFocus, row.utCtrl),
+                                ),
+                              ),
+                              DataCell(
+                                _gridInput(
+                                  row.utCtrl,
+                                  54,
+                                  focusNode: row.utFocus,
+                                  onSubmitted: () => _focusAndSelect(row.pRateFocus, row.pRateCtrl),
+                                ),
+                              ),
                               DataCell(
                                 Text(
                                   '${row.totalUnits}',
                                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                                 ),
                               ),
-                              DataCell(_gridInput(row.pRateCtrl, 68, decimal: true)),
-                              DataCell(_gridInput(row.mrpCtrl, 62, decimal: true)),
-                              DataCell(_gridInput(row.saleRateCtrl, 68, decimal: true)),
+                              DataCell(
+                                _gridInput(
+                                  row.pRateCtrl,
+                                  68,
+                                  decimal: true,
+                                  focusNode: row.pRateFocus,
+                                  onSubmitted: () => _focusAndSelect(row.mrpFocus, row.mrpCtrl),
+                                ),
+                              ),
+                              DataCell(
+                                _gridInput(
+                                  row.mrpCtrl,
+                                  62,
+                                  decimal: true,
+                                  focusNode: row.mrpFocus,
+                                  onSubmitted: () => _focusAndSelect(row.saleRateFocus, row.saleRateCtrl),
+                                ),
+                              ),
+                              DataCell(
+                                _gridInput(
+                                  row.saleRateCtrl,
+                                  68,
+                                  decimal: true,
+                                  focusNode: row.saleRateFocus,
+                                  nextAction: TextInputAction.done,
+                                  onSubmitted: () => _focusAndSelect(_itemSearchFocus),
+                                ),
+                              ),
                               DataCell(
                                 DropdownButton<double>(
                                   value: [0.0, 5.0, 12.0, 18.0, 28.0].contains(row.gstPercent)
@@ -982,6 +1217,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
             },
           ),
         ],
+          );
+
+          return isCompactHeight
+              ? SingleChildScrollView(child: sheetColumn)
+              : sheetColumn;
+        },
       ),
     );
   }
@@ -1661,14 +1902,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     TextEditingController ctrl,
     double width, {
     bool decimal = false,
+    FocusNode? focusNode,
+    TextInputAction nextAction = TextInputAction.next,
+    VoidCallback? onSubmitted,
   }) =>
       SizedBox(
         width: width,
         height: 34,
         child: TextField(
           controller: ctrl,
+          focusNode: focusNode,
+          textInputAction: nextAction,
           keyboardType: TextInputType.numberWithOptions(decimal: decimal),
           onChanged: (_) => setState(() {}),
+          onSubmitted: (_) => onSubmitted?.call(),
           textAlign: TextAlign.right,
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           decoration: InputDecoration(
@@ -1719,6 +1966,11 @@ class _PurchaseDraftRow {
   final TextEditingController pRateCtrl;
   final TextEditingController mrpCtrl;
   final TextEditingController saleRateCtrl;
+  final FocusNode csFocus = FocusNode();
+  final FocusNode utFocus = FocusNode();
+  final FocusNode pRateFocus = FocusNode();
+  final FocusNode mrpFocus = FocusNode();
+  final FocusNode saleRateFocus = FocusNode();
 
   _PurchaseDraftRow({
     required this.productId,
@@ -1784,5 +2036,10 @@ class _PurchaseDraftRow {
     pRateCtrl.dispose();
     mrpCtrl.dispose();
     saleRateCtrl.dispose();
+    csFocus.dispose();
+    utFocus.dispose();
+    pRateFocus.dispose();
+    mrpFocus.dispose();
+    saleRateFocus.dispose();
   }
 }

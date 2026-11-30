@@ -16,7 +16,9 @@ import 'package:daily_collection_app/models/shop_model.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/collections_list_screen.dart';
 import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
+import 'package:daily_collection_app/screens/home_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/main_navigation_shell.dart';
 import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
@@ -24,6 +26,7 @@ import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
+import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/utils/currency_formatter.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
@@ -1344,7 +1347,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify Tally Gateway Key strip & Day Book tab exist cleanly
-      expect(find.text('GATEWAY KEYS:'), findsOneWidget);
+      expect(find.text('GATEWAY:'), findsOneWidget);
       expect(find.text('Day Book (F10)'), findsOneWidget);
 
       // Switch to Manual Sales Bill (F8)
@@ -1513,6 +1516,411 @@ void main() {
         provider.allPendingBills.firstWhere((b) => b.id == sb.pendingBillId).isAwaitingDelivery,
         isTrue,
       );
+    });
+
+    testWidgets('Billing ERP provides Add Party (Outlet & Purchase Supplier) and dedicated Add Item buttons across F8 Sales, F9 Purchase & Stock',
+        (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r_chakan', name: 'चाकण');
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. From Gateway Bar: tap Add Party -> create Purchase Supplier master
+      expect(find.byKey(const ValueKey('erp_add_party_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('erp_add_item_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('erp_add_party_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Purchase Party'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('add_party_name_field')),
+        'Balaji Distributors',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('add_party_gstin_field')),
+        '27balaj1234f1z2',
+      );
+      await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+      await tester.pumpAndSettle();
+
+      expect(
+        provider.purchaseParties.any(
+          (p) => p.name == 'Balaji Distributors' && p.gstin == '27BALAJ1234F1Z2',
+        ),
+        isTrue,
+      );
+
+      // 2. Switch to Manual Sales Bill -> test inline + Outlet & dedicated + Add Item
+      await tester.tap(find.text('Manual Sales Bill').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sales_add_outlet_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('add_party_name_field')),
+        'Shree Laxmi Mart',
+      );
+      await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+      await tester.pumpAndSettle();
+
+      expect(provider.allShops.any((s) => s.name == 'Shree Laxmi Mart'), isTrue);
+      expect(find.textContaining('Shree Laxmi Mart'), findsWidgets);
+
+      // Tap dedicated + Add Item inside Sales Voucher
+      await tester.tap(find.byKey(const ValueKey('sales_add_item_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('add_prod_name_field')),
+        'Dabur Protein Bar',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('add_prod_pur_rate')),
+        '40',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('add_prod_sale_rate')),
+        '55',
+      );
+      await tester.tap(find.text('Save Product'));
+      await tester.pumpAndSettle();
+
+      expect(
+        OrderCatalogService.allProducts.any((p) => p.name == 'Dabur Protein Bar'),
+        isTrue,
+      );
+      // Verify newly created item auto-added to Sales Voucher lines!
+      expect(find.textContaining('Dabur Protein Bar'), findsWidgets);
+
+      // 3. Switch to Purchase tab -> test inline + Party & dedicated + Add Item presence
+      await tester.tap(find.text('Purchase (0)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('purchase_add_supplier_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('purchase_add_item_btn')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('purchase_add_supplier_btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('add_party_name_field')),
+        'Suhana Spices Agency',
+      );
+      await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        provider.purchaseParties.any((p) => p.name == 'Suhana Spices Agency'),
+        isTrue,
+      );
+
+      // 4. Stock & Catalog tab also exposes dedicated Add New Item button
+      await tester.tap(find.text('Stock & Catalog'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stock_tab_add_item_btn')), findsOneWidget);
+
+      // 5. Cross-login persistence check: item added by Super Admin syncs into fresh Office login
+      final superAdmin = UserModel.getInitialUsers().firstWhere((u) => u.isSuperAdmin);
+      provider.setCurrentUser(superAdmin);
+      await provider.addCustomProduct(
+        const CatalogProduct(
+          id: 'cust_superadmin_sync_1',
+          name: 'SuperAdmin Mango Juice 1L',
+          company: 'Dabar',
+          category: 'Food',
+          subcategory: 'Juice',
+          firm: OrderCatalogService.purva,
+          purchaseRate: 72.0,
+          rate: 88.0,
+          mrp: 110.0,
+          gstPercent: 12.0,
+          stock: 60.0,
+          defaultUnit: 'Pcs',
+          unitsPerCase: 12,
+        ),
+      );
+
+      // Simulate fresh provider session initialized as Office Staff
+      OrderCatalogService.setCustomProducts(const []);
+      final officeProvider = CollectionProvider();
+      await officeProvider.initialize();
+      addTearDown(officeProvider.dispose);
+      officeProvider.setCurrentUser(office);
+
+      expect(
+        OrderCatalogService.allProducts.any((p) => p.name == 'SuperAdmin Mango Juice 1L'),
+        isTrue,
+      );
+      final syncedPricing = OrderCatalogService.getLivePricing('cust_superadmin_sync_1');
+      expect(syncedPricing.purchaseRate, equals(72.0));
+      expect(syncedPricing.rate, equals(88.0));
+      expect(syncedPricing.gstPercent, equals(12.0));
+      expect(OrderCatalogService.getLiveStock('cust_superadmin_sync_1'), equals(60.0));
+      expect(
+        officeProvider.purchaseParties.any((p) => p.name == 'Balaji Distributors'),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'Paise-settled PARTIAL bill heals to PAID on initialize, Overview Laptop shows All Firms & Pending Due without CollectionsListScreen hijack',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+      });
+      final storage = StorageService();
+      await storage.saveRoutes([
+        RouteModel(id: 'r_chakan', name: 'Chakan'),
+      ]);
+      await storage.saveShops([
+        ShopModel(
+          id: 's_rahul',
+          name: 'Rahul Provision Stores',
+          address: 'Chakan',
+          mobileNumber: '9999999901',
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+        ),
+        ShopModel(
+          id: 's_purva_due',
+          name: 'Balaji Super Market',
+          address: 'Chakan',
+          mobileNumber: '9999999902',
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+        ),
+      ]);
+      await storage.savePendingBills([
+        // Bug reproduction: 17400.40 total vs 17400 collected -> <= ₹0.50 residual stuck as 'partial'
+        PendingBillModel(
+          id: 'pb_ms_003',
+          businessName: OrderCatalogService.manas,
+          shopId: 's_rahul',
+          shopName: 'Rahul Provision Stores',
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          billNumber: 'MS-2611-003',
+          invoiceDate: DateTime(2026, 11, 30),
+          deliveryDate: DateTime(2026, 11, 30),
+          totalAmount: 17400.40,
+          collectedAmount: 17400.0,
+          status: 'partial',
+        ),
+        PendingBillModel(
+          id: 'pb_purva_due',
+          businessName: OrderCatalogService.purva,
+          shopId: 's_purva_due',
+          shopName: 'Balaji Super Market',
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          billNumber: 'PE-2611-010',
+          invoiceDate: DateTime(2026, 11, 30),
+          deliveryDate: DateTime(2026, 11, 30),
+          totalAmount: 5000.0,
+          collectedAmount: 0.0,
+          status: 'pending',
+        ),
+      ]);
+      await storage.saveCollections([
+        CollectionModel(
+          id: 'col_ms_003',
+          businessName: OrderCatalogService.manas,
+          shopId: 's_rahul',
+          shopName: 'Rahul Provision Stores',
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          billNumber: 'MS-2611-003',
+          billAmount: 17400.40,
+          collectedAmount: 17400.0,
+          balanceRemaining: 0.40,
+          paymentMode: PaymentMode.upi,
+          salesmanName: 'Office Staff 1',
+          collectedAt: DateTime.now(),
+          billDate: DateTime(2026, 11, 30),
+        ),
+        CollectionModel(
+          id: 'col_ms_001',
+          businessName: OrderCatalogService.manas,
+          shopId: 's_rahul',
+          shopName: 'Rahul Provision Stores',
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          billNumber: 'MS-2611-001',
+          billAmount: 2.0,
+          collectedAmount: 2.0,
+          balanceRemaining: 0.0,
+          paymentMode: PaymentMode.cash,
+          salesmanName: 'Driver',
+          collectedAt: DateTime.now(),
+          billDate: DateTime(2026, 11, 30),
+        ),
+      ]);
+
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      final authProvider = AuthProvider();
+      await authProvider.initialize();
+      provider.setCurrentUser(office);
+
+      // 1. MS-2611-003 automatically healed to PAID on startup!
+      final healed = provider.getPendingBillById('pb_ms_003')!;
+      expect(healed.isPaid, isTrue);
+      expect(healed.isPartial, isFalse);
+      expect(healed.status, equals('paid'));
+
+      // 2. Mount CollectionsListScreen alongside HomeDashboardScreen (like NavigationShell)
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: MaterialApp(
+            home: IndexedStack(
+              index: 0,
+              children: [
+                HomeDashboardScreen(
+                  onNavigateToRoutes: () {},
+                  onNavigateToCollections: () {},
+                ),
+                const CollectionsListScreen(),
+                const PendingBillsListScreen(),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // CollectionsListScreen MUST NOT hijack filterBusiness away from null (All Firms)
+      expect(provider.filterBusiness, isNull);
+      // Overview shows total across All firms (₹17,402), non-zero Pending Due (₹5,000), & both cards
+      expect(find.textContaining('TOTAL COLLECTION TODAY'), findsOneWidget);
+      expect(find.textContaining('17,402'), findsWidgets);
+      expect(find.textContaining('5,000'), findsWidgets);
+      expect(find.text('PURVA'), findsWidgets);
+      expect(find.text('MANAS'), findsWidgets);
+      expect(find.text('OPERATIONS & MODULES'), findsOneWidget);
+
+      // 3. PendingBillsListScreen defaults to Pending Only: MS-2611-003 hidden, PE-2611-010 visible
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: PendingBillsListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PE-2611-010'), findsOneWidget);
+      expect(find.textContaining('MS-2611-003'), findsNothing);
+    });
+
+    testWidgets(
+        'Tally / Marg Enter-key chain in F8 Sales selects item & advances CS -> UT -> Rate -> Disc -> Search',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r_key', name: 'Route K');
+      final shop = ShopModel(
+        id: 's_key',
+        name: 'Sharma Store',
+        address: 'Main Market',
+        mobileNumber: '9888888888',
+        routeId: 'r_key',
+        routeName: 'Route K',
+      );
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      final authProvider = AuthProvider();
+      await authProvider.initialize();
+      provider.setCurrentUser(office);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Manual Sales Bill workspace
+      await tester.tap(find.text('Manual Sales Bill').last);
+      await tester.pumpAndSettle();
+
+      // Type 'Dabur Amla' in F8 Item Entry and press Enter -> auto-adds item & focuses CS!
+      final searchFinder = find.byKey(const ValueKey('tally_sales_item_search'));
+      await tester.tap(searchFinder);
+      await tester.enterText(searchFinder, 'Dabur Amla');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Dabur Amla'), findsWidgets);
+      expect(find.text('UT'), findsWidgets);
+
+      // Step via Enter across grid fields (CS -> UT -> Rate -> Disc -> returns cleanly to search)
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      // Search box regains primary focus ready for next item entry
+      final searchEditable = tester.widget<EditableText>(
+        find.descendant(of: searchFinder, matching: find.byType(EditableText)),
+      );
+      expect(searchEditable.focusNode.hasFocus, isTrue);
     });
   });
 }

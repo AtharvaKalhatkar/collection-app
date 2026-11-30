@@ -596,3 +596,65 @@ class DeliveryDispatchModel {
         'createdAt': assignedAt.toIso8601String(),
       };
 }
+
+/// Saved Purchase Supplier / Creditor party master created directly in Billing ERP.
+class PurchasePartyModel {
+  final String id;
+  final String name;
+  final String firm;
+  final String gstin;
+  final String mobileNumber;
+  final String address;
+  final DateTime createdAt;
+
+  PurchasePartyModel({
+    required this.id,
+    required this.name,
+    this.firm = 'Purva Enterprises',
+    this.gstin = '',
+    this.mobileNumber = '',
+    this.address = '',
+    DateTime? createdAt,
+  }) : createdAt = createdAt ?? DateTime.now();
+
+  PurchasePartyModel copyWith({
+    String? id,
+    String? name,
+    String? firm,
+    String? gstin,
+    String? mobileNumber,
+    String? address,
+    DateTime? createdAt,
+  }) =>
+      PurchasePartyModel(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        firm: firm ?? this.firm,
+        gstin: gstin ?? this.gstin,
+        mobileNumber: mobileNumber ?? this.mobileNumber,
+        address: address ?? this.address,
+        createdAt: createdAt ?? this.createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'firm': firm,
+        'gstin': gstin,
+        'mobileNumber': mobileNumber,
+        'address': address,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory PurchasePartyModel.fromJson(Map<String, dynamic> json) =>
+      PurchasePartyModel(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        firm: json['firm'] as String? ?? 'Purva Enterprises',
+        gstin: json['gstin'] as String? ?? '',
+        mobileNumber: json['mobileNumber'] as String? ?? '',
+        address: json['address'] as String? ?? '',
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+            DateTime.now(),
+      );
+}

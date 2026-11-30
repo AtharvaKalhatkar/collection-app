@@ -228,7 +228,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   }
 
   Future<void> _openAddProduct() async {
-    final isAdmin = context.read<AuthProvider>().currentUser?.isSuperAdmin == true;
+    final cur = context.read<AuthProvider>().currentUser;
+    final canManageStock = cur?.isSuperAdmin == true || cur?.canAccessBillingErp == true;
     final added = await showDialog<CatalogProduct>(
       context: context,
       builder: (_) => AddProductDialog(
@@ -236,7 +237,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         initialCompany: _selectedCompany != 'All Companies' ? _selectedCompany : null,
         initialCategory: _selectedCategory != 'All Category' ? _selectedCategory : null,
         initialSubcategory: _selectedSubcategory != 'All Subcategory' ? _selectedSubcategory : null,
-        enableSchemeAndStock: isAdmin,
+        enableSchemeAndStock: canManageStock,
       ),
     );
     if (added != null) {

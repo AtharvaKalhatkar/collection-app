@@ -110,9 +110,12 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   }
 
   Future<void> _openAddProduct() async {
+    final user = context.read<AuthProvider>().currentUser;
+    final enableErpFields =
+        user?.isSuperAdmin == true || user?.canAccessBillingErp == true;
     await showDialog(
       context: context,
-      builder: (_) => const AddProductDialog(),
+      builder: (_) => AddProductDialog(enableSchemeAndStock: enableErpFields),
     );
     if (mounted) setState(() {});
   }

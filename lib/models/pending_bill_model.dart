@@ -51,9 +51,10 @@ class PendingBillModel {
   bool get isAwaitingDelivery => status == 'awaiting_delivery';
 
   bool get isPaid =>
-      status == 'paid' || (totalAmount > 0 && balanceDue <= 0.001);
+      status == 'paid' || (totalAmount > 0 && balanceDue <= 0.50);
 
-  bool get isPartial => collectedAmount > 0 && balanceDue > 0.001;
+  bool get isPartial =>
+      !isPaid && collectedAmount > 0 && balanceDue > 0.50;
 
   List<String> get allPhotos => photosBase64.isNotEmpty
       ? photosBase64

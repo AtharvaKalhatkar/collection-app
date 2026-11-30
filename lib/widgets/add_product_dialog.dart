@@ -52,6 +52,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
   final _schemeController = TextEditingController();
   final _marginController = TextEditingController();
   final _stockController = TextEditingController(text: '0');
+  final _purchaseRateController = TextEditingController();
+  final _saleRateController = TextEditingController();
+  final _mrpController = TextEditingController();
+  double _gstPercent = 0.0;
 
   bool _isNewCompany = false;
   bool _isNewCategory = false;
@@ -84,6 +88,16 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _schemeController.text = existing.scheme;
       _marginController.text = existing.margin;
       _stockController.text = existing.stock > 0 ? existing.formattedStock : '0';
+      if (existing.purchaseRate > 0) {
+        _purchaseRateController.text = existing.purchaseRate.toStringAsFixed(2);
+      }
+      if (existing.rate > 0) {
+        _saleRateController.text = existing.rate.toStringAsFixed(2);
+      }
+      if (existing.mrp > 0) {
+        _mrpController.text = existing.mrp.toStringAsFixed(2);
+      }
+      _gstPercent = existing.gstPercent;
       _initFromExisting(existing);
     } else {
       _firm = widget.initialFirm ?? OrderCatalogService.purva;
@@ -184,6 +198,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _schemeController.dispose();
     _marginController.dispose();
     _stockController.dispose();
+    _purchaseRateController.dispose();
+    _saleRateController.dispose();
+    _mrpController.dispose();
     super.dispose();
   }
 
@@ -280,6 +297,20 @@ class _AddProductDialogState extends State<AddProductDialog> {
       final margin = _showSchemeAndStock
           ? _marginController.text.trim()
           : (existing?.margin ?? '');
+      final parsedPurchaseRate = _showSchemeAndStock
+          ? (double.tryParse(_purchaseRateController.text.trim()) ??
+              (existing?.purchaseRate ?? 0.0))
+          : (existing?.purchaseRate ?? 0.0);
+      final parsedSaleRate = _showSchemeAndStock
+          ? (double.tryParse(_saleRateController.text.trim()) ??
+              (existing?.rate ?? 0.0))
+          : (existing?.rate ?? 0.0);
+      final parsedMrp = _showSchemeAndStock
+          ? (double.tryParse(_mrpController.text.trim()) ??
+              (existing?.mrp ?? 0.0))
+          : (existing?.mrp ?? 0.0);
+      final resolvedGst =
+          _showSchemeAndStock ? _gstPercent : (existing?.gstPercent ?? 0.0);
 
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
@@ -289,15 +320,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
         company: company,
         firm: _firm,
         packing: _selectedUnit,
-        rate: existing?.rate ?? 0.0,
-        mrp: existing?.mrp ?? 0.0,
+        rate: parsedSaleRate < 0 ? 0.0 : parsedSaleRate,
+        purchaseRate: parsedPurchaseRate < 0 ? 0.0 : parsedPurchaseRate,
+        mrp: parsedMrp < 0 ? 0.0 : parsedMrp,
+        gstPercent: resolvedGst,
         defaultUnit: _selectedUnit,
         code: existing?.code,
         unitsPerCase: unitsPerCase,
         weightKg: existing?.weightKg ?? 0.0,
         photoUrl: photoUrl,
         photoBase64: _photoBase64,
-        availability: existing?.availability ?? 'In Stock',
+        availability: stock > 0 ? 'In Stock' : (existing?.availability ?? 'In Stock'),
         stock: _showSchemeAndStock ? stock : (existing?.stock ?? 0.0),
         scheme: scheme,
         margin: margin,
@@ -356,46 +389,51 @@ class _AddProductDialogState extends State<AddProductDialog> {
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 500),
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Title Bar
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.add_shopping_cart_rounded, color: AppTheme.primary, size: 22),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 720),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Title Bar
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primary.withValues(alpha: 0.1),
+                        shape: BoxShape.circle,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          _isEditing ? 'Edit Product / SKU' : 'Add New Product / SKU',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
-                        ),
+                      child: const Icon(Icons.add_shopping_cart_rounded, color: AppTheme.primary, size: 22),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _isEditing ? 'Edit Product / SKU' : 'Add New Product / SKU',
+                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
-                        onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  const Divider(height: 1),
-                  const SizedBox(height: 14),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
+                      onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Divider(height: 1),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(top: 14, bottom: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
 
                   // 1. Select Firm
                   const Text('1. Distributing Firm', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
@@ -669,6 +707,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   const Text('5. Product Name', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
                   const SizedBox(height: 6),
                   TextFormField(
+                    key: const ValueKey('add_prod_name_field'),
                     controller: _productNameController,
                     decoration: InputDecoration(
                       hintText: 'e.g. Santoor White 100g (MRP 40)',
@@ -850,10 +889,79 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   if (_showSchemeAndStock) ...[
                     const SizedBox(height: 14),
                     const Text(
-                      '8. Scheme, Margin & Stock (Admin)',
+                      '8. Rates, GST %, Scheme & Stock (ERP)',
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            key: const ValueKey('add_prod_pur_rate'),
+                            controller: _purchaseRateController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Purchase Rate ₹',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextFormField(
+                            key: const ValueKey('add_prod_sale_rate'),
+                            controller: _saleRateController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'Sale Rate ₹',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            key: const ValueKey('add_prod_mrp'),
+                            controller: _mrpController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: InputDecoration(
+                              labelText: 'MRP ₹',
+                              isDense: true,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<double>(
+                            key: ValueKey('add_prod_gst_$_gstPercent'),
+                            initialValue: [0.0, 5.0, 12.0, 18.0, 28.0].contains(_gstPercent)
+                                ? _gstPercent
+                                : 0.0,
+                            isDense: true,
+                            decoration: InputDecoration(
+                              labelText: 'GST %',
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            ),
+                            items: const [0.0, 5.0, 12.0, 18.0, 28.0]
+                                .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%')))
+                                .toList(),
+                            onChanged: (g) => setState(() => _gstPercent = g ?? 0.0),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     TextFormField(
                       controller: _schemeController,
                       decoration: InputDecoration(
@@ -888,54 +996,58 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 20),
-
-                  // Action Buttons
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                          child: const Text('Cancel'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: ElevatedButton.icon(
-                          onPressed: _isSaving ? null : _onSave,
-                          icon: _isSaving
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                          label: Text(
-                            _isSaving
-                                ? 'Saving...'
-                                : (_isEditing ? 'Update Product' : 'Save Product'),
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primary,
-                            disabledBackgroundColor: AppTheme.primary.withValues(alpha: 0.7),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ],
-              ),
+                ),
+                const Divider(height: 1),
+                const SizedBox(height: 14),
+
+                // Action Buttons
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSaving ? null : _onSave,
+                        icon: _isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                        label: Text(
+                          _isSaving
+                              ? 'Saving...'
+                              : (_isEditing ? 'Update Product' : 'Save Product'),
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primary,
+                          disabledBackgroundColor: AppTheme.primary.withValues(alpha: 0.7),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),

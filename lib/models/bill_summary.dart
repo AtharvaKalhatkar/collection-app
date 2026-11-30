@@ -29,7 +29,7 @@ class BillSummary {
 
   DateTime get billDate => collections.isNotEmpty ? collections.first.billDate : lastPaymentDate;
 
-  bool get isPaid => balanceDue <= 0.0;
+  bool get isPaid => balanceDue <= 0.50;
 
   bool get isPending => !isPaid;
 

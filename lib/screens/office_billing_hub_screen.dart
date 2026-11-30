@@ -11,6 +11,8 @@ import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
+import '../widgets/add_party_dialog.dart';
+import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
 import '../widgets/erp_purchase_bill_panel.dart';
@@ -166,7 +168,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final totalPurchaseVal =
         purchaseBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
     final totalPendingCol = provider.pendingBills
-        .where((b) => b.status != 'paid' && !b.isPaid && b.balanceDue > 0.001)
+        .where((b) => b.status != 'paid' && !b.isPaid && b.balanceDue > 0.50)
         .fold<double>(0.0, (s, b) => s + b.balanceDue);
 
     return CallbackShortcuts(
@@ -369,73 +371,96 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               ),
             ),
           ),
-          // Tally Prime Function-Key Gateway Shortcut Bar
+          // Tally Prime Function-Key Gateway Shortcut & Master Entry Bar
           Container(
             width: double.infinity,
             color: const Color(0xFF0F172A),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  const Text(
-                    'GATEWAY KEYS:',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF94A3B8),
-                      letterSpacing: 0.6,
-                    ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  'GATEWAY:',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF94A3B8),
+                    letterSpacing: 0.6,
                   ),
-                  const SizedBox(width: 8),
-                  TallyKeyHintPill(
-                    keyLabel: 'F8',
-                    actionLabel: 'Sales Voucher',
-                    isActive: _tabController.index == 0,
-                    onTap: () {
-                      _tabController.animateTo(0);
-                      setState(() => _salesMode = _SalesSubMode.manualBill);
-                    },
+                ),
+                TallyKeyHintPill(
+                  key: const ValueKey('erp_add_party_btn'),
+                  keyLabel: '+',
+                  actionLabel: 'Add Party',
+                  isActive: true,
+                  activeColor: const Color(0xFF0F766E),
+                  onTap: () => AddPartyDialog.show(
+                    context,
+                    initialType: _tabController.index == 1
+                        ? PartyCreationType.purchaseSupplier
+                        : PartyCreationType.salesOutlet,
                   ),
-                  const SizedBox(width: 6),
-                  TallyKeyHintPill(
-                    keyLabel: 'F9',
-                    actionLabel: 'Purchase',
-                    isActive: _tabController.index == 1,
-                    activeColor: const Color(0xFF1D4ED8),
-                    onTap: () => _tabController.animateTo(1),
-                  ),
-                  const SizedBox(width: 6),
-                  TallyKeyHintPill(
-                    keyLabel: 'F4',
-                    actionLabel: 'Dispatch',
-                    isActive: _tabController.index == 2,
-                    activeColor: const Color(0xFF0284C7),
-                    onTap: () => _tabController.animateTo(2),
-                  ),
-                  const SizedBox(width: 6),
-                  TallyKeyHintPill(
-                    keyLabel: 'F10',
-                    actionLabel: 'Day Book',
-                    isActive: _tabController.index == 3,
-                    activeColor: const Color(0xFF7C3AED),
-                    onTap: () => _tabController.animateTo(3),
-                  ),
-                  const SizedBox(width: 6),
-                  TallyKeyHintPill(
-                    keyLabel: 'F2',
-                    actionLabel: 'Change Date',
-                    onTap: _pickTallyGlobalDate,
-                  ),
-                  const SizedBox(width: 6),
-                  TallyKeyHintPill(
-                    keyLabel: 'STK',
-                    actionLabel: 'Stock Summary',
-                    isActive: _tabController.index == 4,
-                    onTap: () => _tabController.animateTo(4),
-                  ),
-                ],
-              ),
+                ),
+                TallyKeyHintPill(
+                  key: const ValueKey('erp_add_item_btn'),
+                  keyLabel: '+',
+                  actionLabel: 'Add Item',
+                  isActive: true,
+                  activeColor: const Color(0xFF1D4ED8),
+                  onTap: () async {
+                    await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => const AddProductDialog(
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F8',
+                  actionLabel: 'Sales',
+                  isActive: _tabController.index == 0,
+                  onTap: () {
+                    _tabController.animateTo(0);
+                    setState(() => _salesMode = _SalesSubMode.manualBill);
+                  },
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F9',
+                  actionLabel: 'Purchase',
+                  isActive: _tabController.index == 1,
+                  activeColor: const Color(0xFF1D4ED8),
+                  onTap: () => _tabController.animateTo(1),
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F4',
+                  actionLabel: 'Dispatch',
+                  isActive: _tabController.index == 2,
+                  activeColor: const Color(0xFF0284C7),
+                  onTap: () => _tabController.animateTo(2),
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F10',
+                  actionLabel: 'Day Book',
+                  isActive: _tabController.index == 3,
+                  activeColor: const Color(0xFF7C3AED),
+                  onTap: () => _tabController.animateTo(3),
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F2',
+                  actionLabel: 'Date',
+                  onTap: _pickTallyGlobalDate,
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'STK',
+                  actionLabel: 'Stock',
+                  isActive: _tabController.index == 4,
+                  onTap: () => _tabController.animateTo(4),
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -1450,6 +1475,27 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       fontWeight: FontWeight.w800,
                       color: Color(0xFF0F766E),
                     ),
+                  ),
+                ),
+                FilledButton.icon(
+                  key: const ValueKey('stock_tab_add_item_btn'),
+                  onPressed: () async {
+                    await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        initialFirm: _stockFirmFilter == 'All'
+                            ? OrderCatalogService.purva
+                            : _stockFirmFilter,
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                  icon: const Icon(Icons.add_box_outlined, size: 16),
+                  label: const Text('Add New Item'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F766E),
+                    visualDensity: VisualDensity.compact,
                   ),
                 ),
               ],
