@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +8,7 @@ import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
+import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import '../widgets/clean_ui.dart';
@@ -15,15 +17,18 @@ import '../widgets/erp_purchase_bill_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/erp_stock_allocation_panel.dart';
+import '../widgets/tally_day_book_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
+import '../widgets/tally_voucher_widgets.dart';
 
 enum _SalesSubMode { orderToBill, manualBill, register }
 
 /// Billing-centric Laptop ERP workspace for Office Staff & Super Admin:
-/// 1. Sales Billing: Order -> Bill (Remove Zeros & Shortage Allocation) | Manual Bill | Sales Register
-/// 2. Purchase: Manual Entry | Import Excel (.xlsx) | Purchase Register
-/// 3. Delivery Dispatch: Select pending bills -> Assign Driver & Route
-/// 4. Stock & Catalog: Company / Category / Subcategory inventory & live rate control
+/// 1. Sales Billing (F8): Order -> Bill | Manual Bill | Sales Register
+/// 2. Purchase (F9): Manual Entry | Import Excel (.xlsx) | Purchase Register
+/// 3. Delivery Dispatch (F4): Select pending bills -> Assign Driver & Route
+/// 4. Day Book (F10): Chronological Sales, Purchase & Receipt vouchers
+/// 5. Stock & Catalog: Tally Stock Summary (Inward, Outward, Closing Value)
 class OfficeBillingHubScreen extends StatefulWidget {
   final int initialTab;
   final bool isEmbedded;
@@ -59,6 +64,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   DateTime _salesRegDate = DateTime.now();
   String _salesRegFirm = 'ALL';
 
+  // Tally Day Book (F10) date filter notifier
+  final ValueNotifier<DateTime?> _dayBookDateNotifier =
+      ValueNotifier<DateTime?>(null);
+
   // Stock master state
   final TextEditingController _stockSearchCtrl = TextEditingController();
   String _stockQuery = '';
@@ -71,15 +80,46 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 4,
+      length: 5,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 3),
+      initialIndex: widget.initialTab.clamp(0, 4),
     );
+    _tabController.addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (mounted && !_tabController.indexIsChanging) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _pickTallyGlobalDate() async {
+    final initial = _tabController.index == 0 && _salesMode == _SalesSubMode.register
+        ? _salesRegDate
+        : (_dayBookDateNotifier.value ?? DateTime.now());
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked == null || !mounted) return;
+    if (_tabController.index == 0 && _salesMode == _SalesSubMode.register) {
+      setState(() {
+        _salesRegAllDates = false;
+        _salesRegDate = picked;
+      });
+    } else {
+      _dayBookDateNotifier.value = picked;
+      _tabController.animateTo(3);
+    }
   }
 
   @override
   void dispose() {
+    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
+    _dayBookDateNotifier.dispose();
     _salesRegSearchCtrl.dispose();
     _stockSearchCtrl.dispose();
     super.dispose();
@@ -126,8 +166,28 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         .where((b) => b.status != 'paid' && !b.isPaid && b.balanceDue > 0.001)
         .fold<double>(0.0, (s, b) => s + b.balanceDue);
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f8): () {
+          _tabController.animateTo(0);
+          setState(() => _salesMode = _SalesSubMode.manualBill);
+        },
+        const SingleActivator(LogicalKeyboardKey.f9): () {
+          _tabController.animateTo(1);
+          setState(() {});
+        },
+        const SingleActivator(LogicalKeyboardKey.f4): () {
+          _tabController.animateTo(2);
+          setState(() {});
+        },
+        const SingleActivator(LogicalKeyboardKey.f10): () {
+          _tabController.animateTo(3);
+          setState(() {});
+        },
+        const SingleActivator(LogicalKeyboardKey.f2): _pickTallyGlobalDate,
+      },
+      child: Scaffold(
+        backgroundColor: AppTheme.background,
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isEmbedded,
         backgroundColor: Colors.white,
@@ -240,6 +300,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
                   : 'Delivery Dispatch ($activeDispatchCount Active)',
             ),
+            const Tab(text: 'Day Book (F10)'),
             const Tab(text: 'Stock & Catalog'),
           ],
         ),
@@ -305,7 +366,75 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               ),
             ),
           ),
-          const Divider(height: 1),
+          // Tally Prime Function-Key Gateway Shortcut Bar
+          Container(
+            width: double.infinity,
+            color: const Color(0xFF0F172A),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  const Text(
+                    'GATEWAY KEYS:',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF94A3B8),
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TallyKeyHintPill(
+                    keyLabel: 'F8',
+                    actionLabel: 'Sales Voucher',
+                    isActive: _tabController.index == 0,
+                    onTap: () {
+                      _tabController.animateTo(0);
+                      setState(() => _salesMode = _SalesSubMode.manualBill);
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  TallyKeyHintPill(
+                    keyLabel: 'F9',
+                    actionLabel: 'Purchase',
+                    isActive: _tabController.index == 1,
+                    activeColor: const Color(0xFF1D4ED8),
+                    onTap: () => _tabController.animateTo(1),
+                  ),
+                  const SizedBox(width: 6),
+                  TallyKeyHintPill(
+                    keyLabel: 'F4',
+                    actionLabel: 'Dispatch',
+                    isActive: _tabController.index == 2,
+                    activeColor: const Color(0xFF0284C7),
+                    onTap: () => _tabController.animateTo(2),
+                  ),
+                  const SizedBox(width: 6),
+                  TallyKeyHintPill(
+                    keyLabel: 'F10',
+                    actionLabel: 'Day Book',
+                    isActive: _tabController.index == 3,
+                    activeColor: const Color(0xFF7C3AED),
+                    onTap: () => _tabController.animateTo(3),
+                  ),
+                  const SizedBox(width: 6),
+                  TallyKeyHintPill(
+                    keyLabel: 'F2',
+                    actionLabel: 'Change Date',
+                    onTap: _pickTallyGlobalDate,
+                  ),
+                  const SizedBox(width: 6),
+                  TallyKeyHintPill(
+                    keyLabel: 'STK',
+                    actionLabel: 'Stock Summary',
+                    isActive: _tabController.index == 4,
+                    onTap: () => _tabController.animateTo(4),
+                  ),
+                ],
+              ),
+            ),
+          ),
           Expanded(
             child: TabBarView(
               controller: _tabController,
@@ -313,11 +442,20 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 _buildSalesBillingWorkspace(provider, bookedCount),
                 const ErpPurchaseBillPanel(),
                 const ErpDeliveryDispatchPanel(),
+                TallyDayBookPanel(
+                  dateFilterNotifier: _dayBookDateNotifier,
+                  onSwitchToSales: () {
+                    _tabController.animateTo(0);
+                    setState(() => _salesMode = _SalesSubMode.manualBill);
+                  },
+                  onSwitchToPurchase: () => _tabController.animateTo(1),
+                ),
                 _buildStockMasterTab(provider),
               ],
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -882,6 +1020,63 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF15803D)),
                   ),
                 ),
+                OutlinedButton.icon(
+                  key: const ValueKey('export_sales_tally_xml_btn'),
+                  onPressed: bills.isEmpty
+                      ? null
+                      : () async {
+                          final firmLabel = _salesRegFirm == 'ALL'
+                              ? 'Purva_Manas'
+                              : _salesRegFirm;
+                          await TallyIntegrationService.exportSalesBillsToTallyXml(
+                            bills: bills,
+                            companyName: firmLabel,
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Exported ${bills.length} Sales vouchers to Tally XML',
+                              ),
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.code_rounded, size: 15),
+                  label: const Text('Export Tally XML', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFF0F766E),
+                    side: const BorderSide(color: Color(0xFF5EEAD4)),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('export_sales_excel_btn'),
+                  onPressed: bills.isEmpty
+                      ? null
+                      : () async {
+                          await TallyIntegrationService
+                              .exportSalesAndPurchaseRegisterExcel(
+                            salesBills: bills,
+                            fileNamePrefix: 'Tally_Sales_Register',
+                            sheetTitle: 'Sales_Register',
+                          );
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Exported ${bills.length} Sales vouchers to Excel',
+                              ),
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.table_view_outlined, size: 15),
+                  label: const Text('Export Excel', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFF15803D),
+                    side: const BorderSide(color: Color(0xFF86EFAC)),
+                  ),
+                ),
                 FilledButton.icon(
                   onPressed: () =>
                       setState(() => _salesMode = _SalesSubMode.manualBill),
@@ -1073,6 +1268,20 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       query: _stockQuery,
     );
 
+    // Aggregate Tally Stock Summary Inward (Purchase) & Outward (Sales) per SKU+pack
+    final inwardByKey = <String, int>{};
+    for (final pb in provider.purchaseBills) {
+      for (final it in pb.items) {
+        inwardByKey[it.itemKey] = (inwardByKey[it.itemKey] ?? 0) + it.totalUnits;
+      }
+    }
+    final outwardByKey = <String, int>{};
+    for (final sb in provider.salesBills) {
+      for (final it in sb.items) {
+        outwardByKey[it.itemKey] = (outwardByKey[it.itemKey] ?? 0) + it.totalUnits;
+      }
+    }
+
     final flatRows = <({
       CatalogProduct product,
       ProductPackVariant? variant,
@@ -1081,12 +1290,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       double sRate,
       double mrp,
       double gst,
+      int inwardUnits,
+      int outwardUnits,
+      double closingValue,
     })>[];
 
     for (final p in all) {
       if (p.hasVariants) {
         for (final v in p.variants) {
           final res = p.resolveVariant(v);
+          final k = OrderItem.cartKeyFor(p.id, v.label);
+          final valRate = res.purchaseRate > 0 ? res.purchaseRate : res.rate;
           flatRows.add((
             product: p,
             variant: v,
@@ -1095,9 +1309,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             sRate: res.rate,
             mrp: res.mrp,
             gst: res.gstPercent,
+            inwardUnits: inwardByKey[k] ?? 0,
+            outwardUnits: outwardByKey[k] ?? 0,
+            closingValue: (v.stock > 0 ? v.stock : 0.0) * valRate,
           ));
         }
       } else {
+        final k = OrderItem.cartKeyFor(p.id, null);
+        final valRate = p.purchaseRate > 0 ? p.purchaseRate : p.rate;
         flatRows.add((
           product: p,
           variant: null,
@@ -1106,9 +1325,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           sRate: p.rate,
           mrp: p.mrp,
           gst: p.gstPercent,
+          inwardUnits: inwardByKey[k] ?? 0,
+          outwardUnits: outwardByKey[k] ?? 0,
+          closingValue: (p.stock > 0 ? p.stock : 0.0) * valRate,
         ));
       }
     }
+
+    final sumInward = flatRows.fold<int>(0, (s, r) => s + r.inwardUnits);
+    final sumOutward = flatRows.fold<int>(0, (s, r) => s + r.outwardUnits);
+    final sumClosingUnits =
+        flatRows.fold<int>(0, (s, r) => s + (r.stock > 0 ? r.stock.toInt() : 0));
+    final sumClosingValue =
+        flatRows.fold<double>(0.0, (s, r) => s + r.closingValue);
 
     final displayRows = flatRows.take(200).toList();
 
@@ -1208,9 +1437,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     onSelected: (_) => setState(() => _stockFirmFilter = f),
                   ),
                 ),
-                Text(
-                  '${displayRows.length} of ${flatRows.length} packs',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: const Color(0xFFF0FDFA),
+                  label: Text(
+                    'Tally Stock Summary • In: $sumInward UT • Out: $sumOutward UT • Cls: $sumClosingUnits UT • Val: ${CurrencyFormatter.format(sumClosingValue)} (${displayRows.length}/${flatRows.length})',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F766E),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -1263,34 +1500,54 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           ],
                         ),
                       ),
-                      Chip(
-                        backgroundColor: hasStk
-                            ? const Color(0xFFDCFCE7)
-                            : const Color(0xFFFEE2E2),
-                        label: Text(
-                          'Stk: ${item.stock.toInt()}',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: hasStk
-                                ? const Color(0xFF15803D)
-                                : const Color(0xFFB91C1C),
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'In ${item.inwardUnits} | Out ${item.outwardUnits}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1E3A8A),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      OutlinedButton(
-                        onPressed: () => _showQuickStockRateDialog(
-                          provider,
-                          item.product,
-                          item.variant,
-                          item.stock,
-                          item.pRate,
-                          item.sRate,
-                          item.mrp,
-                          item.gst,
-                        ),
-                        child: const Text('Edit Stk / Rate', style: TextStyle(fontSize: 11.5)),
+                          Chip(
+                            backgroundColor: hasStk
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFFEE2E2),
+                            label: Text(
+                              'Cls Stk: ${item.stock.toInt()} (${CurrencyFormatter.format(item.closingValue)})',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: hasStk
+                                    ? const Color(0xFF15803D)
+                                    : const Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ),
+                          OutlinedButton(
+                            onPressed: () => _showQuickStockRateDialog(
+                              provider,
+                              item.product,
+                              item.variant,
+                              item.stock,
+                              item.pRate,
+                              item.sRate,
+                              item.mrp,
+                              item.gst,
+                            ),
+                            child: const Text('Edit Stk / Rate', style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ],
                       ),
                     ],
                   ),

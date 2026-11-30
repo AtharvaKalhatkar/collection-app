@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:excel/excel.dart' as xl;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart' as xml;
 
+import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
@@ -22,6 +25,7 @@ import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
+import 'package:daily_collection_app/utils/currency_formatter.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
 
 void main() {
@@ -1084,6 +1088,299 @@ void main() {
       expect(find.text('Pick Date'), findsOneWidget);
       expect(find.byKey(const ValueKey('edit_purchase_bill_pur_edit_1')), findsOneWidget);
       expect(find.byKey(const ValueKey('delete_purchase_bill_pur_edit_1')), findsOneWidget);
+    });
+  });
+
+  group('Tally Prime Billing Mode, XML/Excel Exports, Day Book & Stock Summary', () {
+    test('CurrencyFormatter.toIndianWords converts INR Crores/Lakhs/Thousands & Paise cleanly', () {
+      expect(CurrencyFormatter.toIndianWords(0), equals('INR Zero Only'));
+      expect(
+        CurrencyFormatter.toIndianWords(1250),
+        equals('INR One Thousand Two Hundred Fifty Only'),
+      );
+      expect(
+        CurrencyFormatter.toIndianWords(123456),
+        equals('INR One Lakh Twenty Three Thousand Four Hundred Fifty Six Only'),
+      );
+      expect(
+        CurrencyFormatter.toIndianWords(10000000),
+        equals('INR One Crore Only'),
+      );
+      expect(
+        CurrencyFormatter.toIndianWords(150.50),
+        equals('INR One Hundred Fifty and Fifty Paise Only'),
+      );
+      expect(
+        CurrencyFormatter.toIndianWords(-500),
+        equals('Minus INR Five Hundred Only'),
+      );
+    });
+
+    test('TallyIntegrationService generates valid Sales/Purchase XML & 12-col Excel register', () {
+      final salesBill = SalesBillModel(
+        id: 'sb_xml_1',
+        billNumber: 'PE-2611-001',
+        firm: 'Purva Enterprises',
+        routeId: 'r_ckn',
+        routeName: 'चाकण',
+        shopId: 's_rahul',
+        shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
+        billDate: DateTime(2026, 11, 30),
+        items: const [
+          ErpBillLineItem(
+            productId: 'dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil',
+            variantLabel: '30 ml',
+            unit: 'Pcs',
+            unitsPerCase: 24,
+            cases: 1,
+            units: 0,
+            rate: 100.0,
+            gstPercent: 18.0,
+          ),
+        ],
+        subtotal: 2400.0,
+        totalGst: 432.0,
+        roundOff: 0.0,
+        grandTotal: 2832.0,
+        pendingBillId: 'pb_xml_1',
+      );
+
+      final purchaseBill = PurchaseBillModel(
+        id: 'pb_xml_1',
+        billNumber: 'PUR-001',
+        firm: 'Purva Enterprises',
+        supplierName: 'Dabur India Ltd',
+        purchaseDate: DateTime(2026, 11, 29),
+        items: const [
+          ErpBillLineItem(
+            productId: 'dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil',
+            variantLabel: '30 ml',
+            unit: 'Pcs',
+            unitsPerCase: 24,
+            cases: 2,
+            units: 0,
+            rate: 80.0,
+            gstPercent: 18.0,
+          ),
+        ],
+        subtotal: 3840.0,
+        totalGst: 691.2,
+        roundOff: -0.2,
+        grandTotal: 4531.0,
+      );
+
+      final salesXml = TallyIntegrationService.generateSalesBillsXml(
+        bills: [salesBill],
+        companyName: 'Purva Enterprises',
+      );
+      final salesDoc = xml.XmlDocument.parse(salesXml);
+      expect(salesDoc.findAllElements('VOUCHER').first.getAttribute('VCHTYPE'), equals('Sales'));
+      expect(salesXml, contains('<LEDGERNAME>Output CGST</LEDGERNAME>'));
+      expect(salesXml, contains('<LEDGERNAME>Output SGST</LEDGERNAME>'));
+      expect(salesXml, contains('<LEDGERNAME>Sales GST 18%</LEDGERNAME>'));
+      expect(salesXml, contains('<AMOUNT>-2832.00</AMOUNT>'));
+
+      final purchaseXml = TallyIntegrationService.generatePurchaseBillsXml(
+        bills: [purchaseBill],
+        companyName: 'Purva Enterprises',
+      );
+      final purchaseDoc = xml.XmlDocument.parse(purchaseXml);
+      expect(purchaseDoc.findAllElements('VOUCHER').first.getAttribute('VCHTYPE'), equals('Purchase'));
+      expect(purchaseXml, contains('<LEDGERNAME>Input CGST</LEDGERNAME>'));
+      expect(purchaseXml, contains('<LEDGERNAME>Input SGST</LEDGERNAME>'));
+      expect(purchaseXml, contains('<LEDGERNAME>Purchases GST 18 %</LEDGERNAME>'));
+      expect(purchaseXml, contains('<LEDGERNAME>Round Off</LEDGERNAME>'));
+
+      final excelBytes = TallyIntegrationService.buildSalesAndPurchaseRegisterExcelBytes(
+        salesBills: [salesBill],
+        purchaseBills: [purchaseBill],
+        sheetTitle: 'Day_Book',
+      );
+      final decoded = xl.Excel.decodeBytes(excelBytes);
+      final rows = decoded['Day_Book'].rows;
+      expect(rows.length, equals(3)); // Header + 1 Sales row + 1 Purchase row
+      expect(rows[0][0]?.value.toString(), equals('INVOICE DATE'));
+      expect(rows[0][11]?.value.toString(), equals('Total Amt'));
+      expect(rows[1][1]?.value.toString(), equals('PE-2611-001'));
+      expect(rows[2][1]?.value.toString(), equals('PUR-001'));
+    });
+
+    testWidgets('OfficeBillingHubScreen renders Tally Gateway Keys, F8 Item Autocomplete, Day Book (F10) & Stock Summary', (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r_ckn', name: 'चाकण');
+      final shop = ShopModel(
+        id: 's_rahul',
+        name: 'राहुल प्रोव्हिजन स्टोअर्स',
+        address: 'चाकण',
+        mobileNumber: '9999999999',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      final existingBalBill = PendingBillModel(
+        id: 'pb_open_bal',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime(2026, 11, 25),
+        deliveryDate: DateTime(2026, 11, 26),
+        billNumber: 'PE-OPEN-1',
+        totalAmount: 2500.0,
+        collectedAmount: 0.0,
+        status: 'pending',
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+        'app_pending_bills_v1': [jsonEncode(existingBalBill.toJson())],
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      await provider.savePurchaseBill(
+        PurchaseBillModel(
+          id: 'pb_tally_1',
+          billNumber: 'PUR-T1',
+          firm: 'Purva Enterprises',
+          supplierName: 'Dabur Depot',
+          purchaseDate: DateTime(2026, 11, 29),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 100,
+              rate: 38.0,
+              gstPercent: 18.0,
+            ),
+          ],
+          subtotal: 3800,
+          totalGst: 684,
+          grandTotal: 4484,
+        ),
+      );
+
+      await provider.createSalesBill(
+        SalesBillModel(
+          id: 'sb_tally_1',
+          billNumber: 'PE-T1',
+          firm: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          billDate: DateTime(2026, 11, 30),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 20,
+              rate: 45.0,
+              gstPercent: 18.0,
+            ),
+          ],
+          subtotal: 900,
+          totalGst: 162,
+          grandTotal: 1062,
+          pendingBillId: 'pb_sb_tally_1',
+        ),
+      );
+
+      await provider.addCollection(
+        CollectionModel(
+          id: 'col_tally_1',
+          businessName: 'Purva Enterprises',
+          shopId: shop.id,
+          shopName: shop.name,
+          routeId: route.id,
+          routeName: route.name,
+          billNumber: 'PE-OLD-1',
+          billAmount: 500,
+          collectedAmount: 500,
+          paymentMode: PaymentMode.cash,
+          salesmanName: 'Akash',
+          collectedAt: DateTime(2026, 11, 30),
+        ),
+      );
+
+      OrderCatalogService.applyStockAndRates(
+        productId: 'dabur_dabur_amla_hair_oil',
+        variantLabel: '30 ml',
+        absoluteStockUnits: 80,
+        purchaseRate: 38.0,
+        saleRate: 45.0,
+      );
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify Tally Gateway Key strip & Day Book tab exist cleanly
+      expect(find.text('GATEWAY KEYS:'), findsOneWidget);
+      expect(find.text('Day Book (F10)'), findsOneWidget);
+
+      // Switch to Manual Sales Bill (F8)
+      await tester.tap(find.text('Manual Sales Bill').last);
+      await tester.pumpAndSettle();
+      expect(find.text('F8 : SALES'), findsOneWidget);
+      expect(find.textContaining('Cur Bal: ₹2,500'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tally_sales_item_search')), findsOneWidget);
+
+      // Type stock item into Tally inline autocomplete and select from overlay
+      await tester.enterText(
+        find.byKey(const ValueKey('tally_sales_item_search')),
+        'Dabur Amla Hair Oil 30 ml',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Dabur Amla Hair Oil (30 ml)').last);
+      await tester.pumpAndSettle();
+
+      // Line should be added with live units & Indian words footer updated
+      expect(find.text('432'), findsOneWidget);
+      expect(find.textContaining('INR '), findsWidgets);
+
+      // Open Tally Day Book (F10)
+      await tester.tap(find.text('Day Book (F10)'));
+      await tester.pumpAndSettle();
+      expect(find.text('F10 : DAY BOOK'), findsOneWidget);
+      expect(find.textContaining('Total Sales (Dr): ₹1,062'), findsOneWidget);
+      expect(find.textContaining('Total Purchase / Receipt (Cr): ₹4,984'), findsOneWidget);
+      expect(find.text('F8 Sales'), findsOneWidget);
+      expect(find.text('F9 Purchase'), findsOneWidget);
+      expect(find.text('F6 Receipt'), findsOneWidget);
+
+      // Open Stock Summary tab
+      await tester.tap(find.text('Stock & Catalog'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Tally Stock Summary'), findsOneWidget);
+      expect(find.textContaining('In 100 | Out 20'), findsOneWidget);
     });
   });
 }

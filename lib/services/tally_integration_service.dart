@@ -500,6 +500,394 @@ class TallyIntegrationService {
   }
 
   // ===========================================================================
+  // 4B. EXPORT: Sales (F8) & Purchase (F9) Vouchers -> Tally Prime XML & Excel
+  // ===========================================================================
+
+  /// Returns canonical Tally GST ledger name matching Purchase-with-2026 slabs.
+  static String ledgerNameForGst({required double gstPercent, required bool isSales}) {
+    final g = gstPercent.round();
+    if (g <= 0) return isSales ? 'Sales GST Nil' : 'Purchase GST Nill';
+    return isSales ? 'Sales GST $g%' : 'Purchases GST $g %';
+  }
+
+  static void _writeInventoryVoucherXml({
+    required StringBuffer buffer,
+    required bool isSales,
+    required String billNumber,
+    required DateTime billDate,
+    required String partyName,
+    required String firmName,
+    required List<ErpBillLineItem> items,
+    required double subtotal,
+    required double totalGst,
+    required double roundOff,
+    required double grandTotal,
+    required String narration,
+  }) {
+    final vchType = isSales ? 'Sales' : 'Purchase';
+    final tallyDate = formatTallyDate(billDate);
+    final escapedVchNo = xmlEscape(billNumber.trim());
+    final escapedParty = xmlEscape(partyName.trim());
+    final escapedNarration = xmlEscape(narration.trim());
+
+    // Tally sign convention:
+    // Sales   -> Party Debit (-), Sales Ledger Credit (+), GST Credit (+), Inventory OUT (No, +taxable)
+    // Purchase -> Party Credit (+), Purchase Ledger Debit (-), GST Debit (-), Inventory IN (Yes, -taxable)
+    final partyDeemedPos = isSales ? 'Yes' : 'No';
+    final acctDeemedPos = isSales ? 'No' : 'Yes';
+    final partyAmount = (isSales ? -grandTotal : grandTotal).toStringAsFixed(2);
+
+    String signedAcctAmount(double v) =>
+        (isSales ? v : -v).toStringAsFixed(2);
+
+    buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
+    buffer.writeln(
+        '        <VOUCHER VCHTYPE="$vchType" ACTION="Create" OBJVIEW="Invoice Voucher View">');
+    buffer.writeln('          <DATE>$tallyDate</DATE>');
+    buffer.writeln('          <EFFECTIVEDATE>$tallyDate</EFFECTIVEDATE>');
+    buffer.writeln('          <VOUCHERTYPENAME>$vchType</VOUCHERTYPENAME>');
+    buffer.writeln('          <VOUCHERNUMBER>$escapedVchNo</VOUCHERNUMBER>');
+    buffer.writeln('          <REFERENCE>$escapedVchNo</REFERENCE>');
+    buffer.writeln('          <PARTYNAME>$escapedParty</PARTYNAME>');
+    buffer.writeln('          <PARTYLEDGERNAME>$escapedParty</PARTYLEDGERNAME>');
+    buffer.writeln('          <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>');
+    buffer.writeln('          <ISINVOICE>Yes</ISINVOICE>');
+    buffer.writeln('          <NARRATION>$escapedNarration</NARRATION>');
+
+    // 1. Party Ledger (Sundry Debtors / Creditors) with Bill Allocation
+    buffer.writeln('          <LEDGERENTRIES.LIST>');
+    buffer.writeln('            <LEDGERNAME>$escapedParty</LEDGERNAME>');
+    buffer.writeln('            <ISDEEMEDPOSITIVE>$partyDeemedPos</ISDEEMEDPOSITIVE>');
+    buffer.writeln('            <ISPARTYLEDGER>Yes</ISPARTYLEDGER>');
+    buffer.writeln('            <AMOUNT>$partyAmount</AMOUNT>');
+    if (escapedVchNo.isNotEmpty) {
+      buffer.writeln('            <BILLALLOCATIONS.LIST>');
+      buffer.writeln('              <NAME>$escapedVchNo</NAME>');
+      buffer.writeln('              <BILLTYPE>New Ref</BILLTYPE>');
+      buffer.writeln('              <AMOUNT>$partyAmount</AMOUNT>');
+      buffer.writeln('            </BILLALLOCATIONS.LIST>');
+    }
+    buffer.writeln('          </LEDGERENTRIES.LIST>');
+
+    // 2. GST Duty Ledgers (CGST + SGST)
+    final cgstTotal = totalGst / 2.0;
+    final sgstTotal = totalGst - cgstTotal;
+    if (cgstTotal.abs() > 0.005) {
+      final cgstName = isSales ? 'Output CGST' : 'Input CGST';
+      buffer.writeln('          <LEDGERENTRIES.LIST>');
+      buffer.writeln('            <LEDGERNAME>$cgstName</LEDGERNAME>');
+      buffer.writeln('            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
+      buffer.writeln('            <AMOUNT>${signedAcctAmount(cgstTotal)}</AMOUNT>');
+      buffer.writeln('          </LEDGERENTRIES.LIST>');
+    }
+    if (sgstTotal.abs() > 0.005) {
+      final sgstName = isSales ? 'Output SGST' : 'Input SGST';
+      buffer.writeln('          <LEDGERENTRIES.LIST>');
+      buffer.writeln('            <LEDGERNAME>$sgstName</LEDGERNAME>');
+      buffer.writeln('            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
+      buffer.writeln('            <AMOUNT>${signedAcctAmount(sgstTotal)}</AMOUNT>');
+      buffer.writeln('          </LEDGERENTRIES.LIST>');
+    }
+
+    // 3. Round Off ledger if present
+    if (roundOff.abs() > 0.005) {
+      final roundAmt = isSales ? roundOff : -roundOff;
+      final roundPos = roundAmt < 0 ? 'Yes' : 'No';
+      buffer.writeln('          <LEDGERENTRIES.LIST>');
+      buffer.writeln('            <LEDGERNAME>Round Off</LEDGERNAME>');
+      buffer.writeln('            <ISDEEMEDPOSITIVE>$roundPos</ISDEEMEDPOSITIVE>');
+      buffer.writeln('            <AMOUNT>${roundAmt.toStringAsFixed(2)}</AMOUNT>');
+      buffer.writeln('          </LEDGERENTRIES.LIST>');
+    }
+
+    // 4. Inventory entries + mapped Sales/Purchase GST accounting allocations
+    for (final item in items) {
+      final itemLedger = xmlEscape(
+        ledgerNameForGst(gstPercent: item.gstPercent, isSales: isSales),
+      );
+      final stockName = xmlEscape(item.displayName);
+      final qtyStr = '${item.totalUnits} ${xmlEscape(item.unit)}';
+      final taxableStr = signedAcctAmount(item.taxableAmount);
+
+      buffer.writeln('          <ALLINVENTORYENTRIES.LIST>');
+      buffer.writeln('            <STOCKITEMNAME>$stockName</STOCKITEMNAME>');
+      buffer.writeln('            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
+      buffer.writeln('            <RATE>${item.rate.toStringAsFixed(2)}/${xmlEscape(item.unit)}</RATE>');
+      if (item.discountPercent > 0) {
+        buffer.writeln('            <DISCOUNT>${item.discountPercent.toStringAsFixed(2)}</DISCOUNT>');
+      }
+      buffer.writeln('            <AMOUNT>$taxableStr</AMOUNT>');
+      buffer.writeln('            <ACTUALQTY>$qtyStr</ACTUALQTY>');
+      buffer.writeln('            <BILLEDQTY>$qtyStr</BILLEDQTY>');
+      buffer.writeln('            <ACCOUNTINGALLOCATIONS.LIST>');
+      buffer.writeln('              <LEDGERNAME>$itemLedger</LEDGERNAME>');
+      buffer.writeln('              <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
+      buffer.writeln('              <AMOUNT>$taxableStr</AMOUNT>');
+      buffer.writeln('            </ACCOUNTINGALLOCATIONS.LIST>');
+      buffer.writeln('          </ALLINVENTORYENTRIES.LIST>');
+    }
+
+    buffer.writeln('        </VOUCHER>');
+    buffer.writeln('      </TALLYMESSAGE>');
+  }
+
+  /// Generates Tally Prime XML for Sales Tax Invoices (`VCHTYPE="Sales"`).
+  static String generateSalesBillsXml({
+    required List<SalesBillModel> bills,
+    required String companyName,
+  }) {
+    final buffer = StringBuffer();
+    buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
+    buffer.writeln('<ENVELOPE>');
+    buffer.writeln('  <HEADER>');
+    buffer.writeln('    <TALLYREQUEST>Import Data</TALLYREQUEST>');
+    buffer.writeln('  </HEADER>');
+    buffer.writeln('  <BODY>');
+    buffer.writeln('    <IMPORTDATA>');
+    buffer.writeln('      <REQUESTDESC>');
+    buffer.writeln('        <REPORTNAME>Vouchers</REPORTNAME>');
+    buffer.writeln('        <STATICVARIABLES>');
+    buffer.writeln('          <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>');
+    buffer.writeln('        </STATICVARIABLES>');
+    buffer.writeln('      </REQUESTDESC>');
+    buffer.writeln('      <REQUESTDATA>');
+
+    for (final bill in bills) {
+      final narrationParts = <String>[
+        'Firm: ${bill.firm}',
+        'Route: ${bill.routeName}',
+        if (bill.orderNumber != null && bill.orderNumber!.isNotEmpty)
+          'Order: ${bill.orderNumber}',
+        if (bill.notes != null && bill.notes!.trim().isNotEmpty)
+          bill.notes!.trim(),
+      ];
+      _writeInventoryVoucherXml(
+        buffer: buffer,
+        isSales: true,
+        billNumber: bill.billNumber,
+        billDate: bill.billDate,
+        partyName: bill.shopName,
+        firmName: bill.firm,
+        items: bill.items,
+        subtotal: bill.subtotal,
+        totalGst: bill.totalGst,
+        roundOff: bill.roundOff,
+        grandTotal: bill.grandTotal,
+        narration: narrationParts.join(' | '),
+      );
+    }
+
+    buffer.writeln('      </REQUESTDATA>');
+    buffer.writeln('    </IMPORTDATA>');
+    buffer.writeln('  </BODY>');
+    buffer.writeln('</ENVELOPE>');
+    return buffer.toString();
+  }
+
+  static Future<void> exportSalesBillsToTallyXml({
+    required List<SalesBillModel> bills,
+    required String companyName,
+  }) async {
+    final xmlContent = generateSalesBillsXml(bills: bills, companyName: companyName);
+    final bytes = utf8.encode(xmlContent);
+    final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
+    await downloadFile(
+      bytes: bytes,
+      fileName: 'TallyPrime_Sales_${cleanCompany}_$timestamp.xml',
+      mimeType: 'application/xml',
+    );
+  }
+
+  /// Generates Tally Prime XML for Purchase Invoices (`VCHTYPE="Purchase"`).
+  static String generatePurchaseBillsXml({
+    required List<PurchaseBillModel> bills,
+    required String companyName,
+  }) {
+    final buffer = StringBuffer();
+    buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
+    buffer.writeln('<ENVELOPE>');
+    buffer.writeln('  <HEADER>');
+    buffer.writeln('    <TALLYREQUEST>Import Data</TALLYREQUEST>');
+    buffer.writeln('  </HEADER>');
+    buffer.writeln('  <BODY>');
+    buffer.writeln('    <IMPORTDATA>');
+    buffer.writeln('      <REQUESTDESC>');
+    buffer.writeln('        <REPORTNAME>Vouchers</REPORTNAME>');
+    buffer.writeln('        <STATICVARIABLES>');
+    buffer.writeln('          <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>');
+    buffer.writeln('        </STATICVARIABLES>');
+    buffer.writeln('      </REQUESTDESC>');
+    buffer.writeln('      <REQUESTDATA>');
+
+    for (final bill in bills) {
+      final narrationParts = <String>[
+        'Firm: ${bill.firm}',
+        if (bill.supplierGst.isNotEmpty) 'GSTIN: ${bill.supplierGst}',
+        if (bill.notes != null && bill.notes!.trim().isNotEmpty)
+          bill.notes!.trim(),
+      ];
+      _writeInventoryVoucherXml(
+        buffer: buffer,
+        isSales: false,
+        billNumber: bill.billNumber,
+        billDate: bill.purchaseDate,
+        partyName: bill.supplierName,
+        firmName: bill.firm,
+        items: bill.items,
+        subtotal: bill.subtotal,
+        totalGst: bill.totalGst,
+        roundOff: bill.roundOff,
+        grandTotal: bill.grandTotal,
+        narration: narrationParts.join(' | '),
+      );
+    }
+
+    buffer.writeln('      </REQUESTDATA>');
+    buffer.writeln('    </IMPORTDATA>');
+    buffer.writeln('  </BODY>');
+    buffer.writeln('</ENVELOPE>');
+    return buffer.toString();
+  }
+
+  static Future<void> exportPurchaseBillsToTallyXml({
+    required List<PurchaseBillModel> bills,
+    required String companyName,
+  }) async {
+    final xmlContent = generatePurchaseBillsXml(bills: bills, companyName: companyName);
+    final bytes = utf8.encode(xmlContent);
+    final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
+    await downloadFile(
+      bytes: bytes,
+      fileName: 'TallyPrime_Purchase_${cleanCompany}_$timestamp.xml',
+      mimeType: 'application/xml',
+    );
+  }
+
+  /// Builds 12-column Tally-format Excel register bytes matching Purchase-with-2026.xlsx.
+  static List<int> buildSalesAndPurchaseRegisterExcelBytes({
+    List<SalesBillModel> salesBills = const [],
+    List<PurchaseBillModel> purchaseBills = const [],
+    String sheetTitle = 'Tally Register',
+  }) {
+    final excel = xl.Excel.createExcel();
+    final safeSheet = sheetTitle.length > 30 ? sheetTitle.substring(0, 30) : sheetTitle;
+    final sheet = excel[safeSheet];
+    excel.setDefaultSheet(safeSheet);
+
+    final headerStyle = xl.CellStyle(
+      bold: true,
+      fontColorHex: xl.ExcelColor.fromHexString('#FFFFFF'),
+      backgroundColorHex: xl.ExcelColor.fromHexString('#0F172A'),
+      horizontalAlign: xl.HorizontalAlign.Center,
+      verticalAlign: xl.VerticalAlign.Center,
+    );
+
+    const headers = [
+      'INVOICE DATE',
+      'Voucher No',
+      'PARTY A/C NAME',
+      'LEDGER',
+      'NAME OF ITEM',
+      'QUANTITY',
+      'RATE',
+      'AMOUNT',
+      'Discount %',
+      'SGST',
+      'CGST',
+      'Total Amt',
+    ];
+
+    for (var col = 0; col < headers.length; col++) {
+      final cell = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0));
+      cell.value = xl.TextCellValue(headers[col]);
+      cell.cellStyle = headerStyle;
+    }
+
+    var rowIndex = 1;
+    void writeLineRow({
+      required DateTime date,
+      required String voucherNo,
+      required String partyName,
+      required String ledgerName,
+      required ErpBillLineItem item,
+    }) {
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex)).value =
+          xl.TextCellValue(formatDisplayDate(date));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex)).value =
+          xl.TextCellValue(voucherNo);
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value =
+          xl.TextCellValue(partyName);
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value =
+          xl.TextCellValue(ledgerName);
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value =
+          xl.TextCellValue(item.displayName);
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex)).value =
+          xl.TextCellValue('${item.totalUnits} ${item.unit}');
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(item.rate.toStringAsFixed(2)));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(item.taxableAmount.toStringAsFixed(2)));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(item.discountPercent.toStringAsFixed(2)));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(item.sgstAmount.toStringAsFixed(2)));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(item.cgstAmount.toStringAsFixed(2)));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(item.lineTotal.toStringAsFixed(2)));
+      rowIndex++;
+    }
+
+    for (final bill in salesBills) {
+      for (final item in bill.items) {
+        writeLineRow(
+          date: bill.billDate,
+          voucherNo: bill.billNumber,
+          partyName: bill.shopName,
+          ledgerName: ledgerNameForGst(gstPercent: item.gstPercent, isSales: true),
+          item: item,
+        );
+      }
+    }
+
+    for (final bill in purchaseBills) {
+      for (final item in bill.items) {
+        writeLineRow(
+          date: bill.purchaseDate,
+          voucherNo: bill.billNumber,
+          partyName: bill.supplierName,
+          ledgerName: ledgerNameForGst(gstPercent: item.gstPercent, isSales: false),
+          item: item,
+        );
+      }
+    }
+
+    return excel.save() ?? <int>[];
+  }
+
+  static Future<void> exportSalesAndPurchaseRegisterExcel({
+    List<SalesBillModel> salesBills = const [],
+    List<PurchaseBillModel> purchaseBills = const [],
+    required String fileNamePrefix,
+    String sheetTitle = 'Tally Register',
+  }) async {
+    final bytes = buildSalesAndPurchaseRegisterExcelBytes(
+      salesBills: salesBills,
+      purchaseBills: purchaseBills,
+      sheetTitle: sheetTitle,
+    );
+    if (bytes.isEmpty) return;
+    final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    await downloadFile(
+      bytes: bytes,
+      fileName: '${fileNamePrefix}_$timestamp.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  }
+
+  // ===========================================================================
   // 5. IMPORT: Pending Bills from Tally XML
   // ===========================================================================
   /// Parses standard Tally XML (Bills Outstanding or Sales Vouchers) into PendingBillModel list.

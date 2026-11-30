@@ -1,0 +1,773 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/collection_model.dart';
+import '../models/erp_billing_models.dart';
+import '../providers/collection_provider.dart';
+import '../services/order_catalog_service.dart';
+import '../services/sales_invoice_pdf_service.dart';
+import '../services/tally_integration_service.dart';
+import '../utils/currency_formatter.dart';
+import '../utils/theme.dart';
+import 'erp_sales_invoice_editor_dialog.dart';
+
+enum DayBookVoucherType { all, sales, purchase, receipt }
+
+class _DayBookEntry {
+  final DateTime date;
+  final DayBookVoucherType type;
+  final String vchKeyLabel;
+  final String vchTypeName;
+  final String voucherNo;
+  final String partyName;
+  final String firm;
+  final String particulars;
+  final double debit;
+  final double credit;
+  final SalesBillModel? salesBill;
+  final PurchaseBillModel? purchaseBill;
+  final CollectionModel? receipt;
+
+  const _DayBookEntry({
+    required this.date,
+    required this.type,
+    required this.vchKeyLabel,
+    required this.vchTypeName,
+    required this.voucherNo,
+    required this.partyName,
+    required this.firm,
+    required this.particulars,
+    required this.debit,
+    required this.credit,
+    this.salesBill,
+    this.purchaseBill,
+    this.receipt,
+  });
+}
+
+/// Tally Prime Style Day Book (`F10`) aggregating Sales (F8), Purchase (F9),
+/// and Field Receipts (F6) in chronological voucher register order.
+class TallyDayBookPanel extends StatefulWidget {
+  final ValueNotifier<DateTime?>? dateFilterNotifier;
+  final VoidCallback? onSwitchToSales;
+  final VoidCallback? onSwitchToPurchase;
+
+  const TallyDayBookPanel({
+    super.key,
+    this.dateFilterNotifier,
+    this.onSwitchToSales,
+    this.onSwitchToPurchase,
+  });
+
+  @override
+  State<TallyDayBookPanel> createState() => _TallyDayBookPanelState();
+}
+
+class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _search = '';
+  DayBookVoucherType _typeFilter = DayBookVoucherType.all;
+  String _firmFilter = 'ALL';
+  DateTime? _localDateFilter; // null = All Dates
+
+  DateTime? get _effectiveDate =>
+      widget.dateFilterNotifier != null
+          ? widget.dateFilterNotifier!.value
+          : _localDateFilter;
+
+  void _setDateFilter(DateTime? d) {
+    if (widget.dateFilterNotifier != null) {
+      widget.dateFilterNotifier!.value = d;
+    } else {
+      setState(() => _localDateFilter = d);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.dateFilterNotifier?.addListener(_onExternalDateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyDayBookPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dateFilterNotifier != widget.dateFilterNotifier) {
+      oldWidget.dateFilterNotifier?.removeListener(_onExternalDateChanged);
+      widget.dateFilterNotifier?.addListener(_onExternalDateChanged);
+    }
+  }
+
+  void _onExternalDateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.dateFilterNotifier?.removeListener(_onExternalDateChanged);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<CollectionProvider>();
+    final activeDate = _effectiveDate;
+    final allDates = activeDate == null;
+    final pickerDate = activeDate ?? DateTime.now();
+
+    final entries = <_DayBookEntry>[];
+
+    for (final sb in provider.salesBills) {
+      entries.add(
+        _DayBookEntry(
+          date: sb.billDate,
+          type: DayBookVoucherType.sales,
+          vchKeyLabel: 'F8',
+          vchTypeName: 'Sales',
+          voucherNo: sb.billNumber,
+          partyName: provider.formatOutletDisplay(sb.shopName),
+          firm: sb.firm,
+          particulars:
+              '${sb.routeName} • ${sb.items.length} items (${sb.totalUnits} UT)',
+          debit: sb.grandTotal,
+          credit: 0.0,
+          salesBill: sb,
+        ),
+      );
+    }
+
+    for (final pb in provider.purchaseBills) {
+      entries.add(
+        _DayBookEntry(
+          date: pb.purchaseDate,
+          type: DayBookVoucherType.purchase,
+          vchKeyLabel: 'F9',
+          vchTypeName: 'Purchase',
+          voucherNo: pb.billNumber,
+          partyName: pb.supplierName,
+          firm: pb.firm,
+          particulars:
+              '${pb.items.length} items (${pb.totalUnits} UT) • Stock Posted',
+          debit: 0.0,
+          credit: pb.grandTotal,
+          purchaseBill: pb,
+        ),
+      );
+    }
+
+    for (final col in provider.collections) {
+      entries.add(
+        _DayBookEntry(
+          date: col.collectedAt,
+          type: DayBookVoucherType.receipt,
+          vchKeyLabel: 'F6',
+          vchTypeName: 'Receipt',
+          voucherNo: col.billNumber,
+          partyName: provider.formatOutletDisplay(col.shopName),
+          firm: col.businessName,
+          particulars:
+              '${col.paymentMode.displayName} • By ${col.salesmanName}',
+          debit: 0.0,
+          credit: col.collectedAmount,
+          receipt: col,
+        ),
+      );
+    }
+
+    entries.sort((a, b) => b.date.compareTo(a.date));
+
+    final filtered = entries.where((e) {
+      if (!allDates && !_isSameDay(e.date, activeDate)) return false;
+      if (_typeFilter != DayBookVoucherType.all && e.type != _typeFilter) {
+        return false;
+      }
+      if (_firmFilter != 'ALL' && e.firm != _firmFilter) return false;
+      if (_search.trim().isNotEmpty) {
+        final q = _search.trim().toLowerCase();
+        return e.voucherNo.toLowerCase().contains(q) ||
+            e.partyName.toLowerCase().contains(q) ||
+            e.firm.toLowerCase().contains(q) ||
+            e.vchTypeName.toLowerCase().contains(q) ||
+            e.particulars.toLowerCase().contains(q);
+      }
+      return true;
+    }).toList();
+
+    final filteredSales = filtered
+        .where((e) => e.salesBill != null)
+        .map((e) => e.salesBill!)
+        .toList();
+    final filteredPurchases = filtered
+        .where((e) => e.purchaseBill != null)
+        .map((e) => e.purchaseBill!)
+        .toList();
+
+    final totalDebit = filtered.fold<double>(0.0, (s, e) => s + e.debit);
+    final totalCredit = filtered.fold<double>(0.0, (s, e) => s + e.credit);
+
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFCBD5E1)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Tally Day Book Title Banner
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: const BoxDecoration(
+                color: Color(0xFF0F172A),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFACC15),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'F10 : DAY BOOK',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'All Vouchers (Sales • Purchase • Receipts)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    allDates
+                        ? 'Period: All Dates'
+                        : 'Date: ${TallyIntegrationService.formatDisplayDate(pickerDate)}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF99F6E4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Filter & Date Controls + Export Actions
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 230,
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) => setState(() => _search = v),
+                      style: const TextStyle(fontSize: 12),
+                      decoration: InputDecoration(
+                        hintText: 'Search party, voucher no, firm...',
+                        prefixIcon: const Icon(Icons.search, size: 17),
+                        isDense: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                  ),
+                  ChoiceChip(
+                    label: const Text('All Dates', style: TextStyle(fontSize: 11.5)),
+                    selected: allDates,
+                    onSelected: (v) =>
+                        _setDateFilter(v ? null : DateTime.now()),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.chevron_left, size: 19),
+                        tooltip: 'Previous Day',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _setDateFilter(
+                          pickerDate.subtract(const Duration(days: 1)),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: pickerDate,
+                            firstDate: DateTime(2020),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked != null) _setDateFilter(picked);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: allDates
+                                ? const Color(0xFFF1F5F9)
+                                : const Color(0xFFCCFBF1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF99F6E4)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.calendar_today_outlined,
+                                size: 14,
+                                color: Color(0xFF0F766E),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                allDates
+                                    ? 'F2 Pick Date'
+                                    : TallyIntegrationService.formatDisplayDate(
+                                        pickerDate,
+                                      ),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.chevron_right, size: 19),
+                        tooltip: 'Next Day',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _setDateFilter(
+                          pickerDate.add(const Duration(days: 1)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 5,
+                    children: [
+                      (DayBookVoucherType.all, 'All Vch'),
+                      (DayBookVoucherType.sales, 'Sales (F8)'),
+                      (DayBookVoucherType.purchase, 'Purchase (F9)'),
+                      (DayBookVoucherType.receipt, 'Receipt (F6)'),
+                    ]
+                        .map(
+                          (item) => ChoiceChip(
+                            label: Text(
+                              item.$2,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            selected: _typeFilter == item.$1,
+                            onSelected: (_) =>
+                                setState(() => _typeFilter = item.$1),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  Wrap(
+                    spacing: 5,
+                    children: [
+                      ('ALL', 'All Firms'),
+                      (OrderCatalogService.purva, 'Purva'),
+                      (OrderCatalogService.manas, 'Manas'),
+                    ]
+                        .map(
+                          (f) => ChoiceChip(
+                            label: Text(
+                              f.$2,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            selected: _firmFilter == f.$1,
+                            onSelected: (_) =>
+                                setState(() => _firmFilter = f.$1),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('daybook_export_excel_btn'),
+                    onPressed: (filteredSales.isEmpty && filteredPurchases.isEmpty)
+                        ? null
+                        : () async {
+                            await TallyIntegrationService
+                                .exportSalesAndPurchaseRegisterExcel(
+                              salesBills: filteredSales,
+                              purchaseBills: filteredPurchases,
+                              fileNamePrefix: 'Tally_DayBook',
+                              sheetTitle: 'Day_Book',
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Exported ${filteredSales.length} Sales + ${filteredPurchases.length} Purchase vouchers to Excel',
+                                ),
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.table_view_outlined, size: 15),
+                    label: const Text('Export Excel', style: TextStyle(fontSize: 11.5)),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: const Color(0xFF0F766E),
+                      side: const BorderSide(color: Color(0xFF5EEAD4)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Totals Bar
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              color: const Color(0xFFF8FAFC),
+              child: Wrap(
+                spacing: 16,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Showing ${filtered.length} Voucher(s)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 14,
+                    children: [
+                      Text(
+                        'Total Sales (Dr): ${CurrencyFormatter.format(totalDebit)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                      Text(
+                        'Total Purchase / Receipt (Cr): ${CurrencyFormatter.format(totalCredit)}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1E3A8A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+
+            // Voucher Register Rows
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.menu_book_rounded,
+                              size: 36,
+                              color: Color(0xFF94A3B8),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              allDates
+                                  ? 'No vouchers recorded in Day Book yet.'
+                                  : 'No vouchers found for ${TallyIntegrationService.formatDisplayDate(pickerDate)}.',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF64748B),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(10),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 6),
+                      itemBuilder: (context, idx) {
+                        final e = filtered[idx];
+                        final badgeColor = switch (e.type) {
+                          DayBookVoucherType.sales => const Color(0xFF0F766E),
+                          DayBookVoucherType.purchase => const Color(0xFF1D4ED8),
+                          DayBookVoucherType.receipt => const Color(0xFF15803D),
+                          DayBookVoucherType.all => const Color(0xFF334155),
+                        };
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 88,
+                                child: Text(
+                                  TallyIntegrationService.formatDisplayDate(e.date),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                width: 78,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: badgeColor.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(
+                                    color: badgeColor.withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${e.vchKeyLabel} ${e.vchTypeName}',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: badgeColor,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${e.partyName} • #${e.voucherNo}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${e.firm} • ${e.particulars}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              SizedBox(
+                                width: 92,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (e.debit > 0)
+                                      Text(
+                                        'Dr ${CurrencyFormatter.format(e.debit)}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F766E),
+                                        ),
+                                      ),
+                                    if (e.credit > 0)
+                                      Text(
+                                        'Cr ${CurrencyFormatter.format(e.credit)}',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF1E3A8A),
+                                        ),
+                                      ),
+                                    if (e.debit == 0 && e.credit == 0)
+                                      const Text(
+                                        '₹0',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (e.salesBill != null) ...[
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: 'GST Invoice PDF',
+                                  icon: const Icon(
+                                    Icons.picture_as_pdf_outlined,
+                                    size: 18,
+                                    color: Color(0xFF334155),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => SalesInvoicePdfService
+                                      .printOrDownloadSalesInvoice(
+                                    context,
+                                    e.salesBill!,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Edit Sales Bill',
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 18,
+                                    color: AppTheme.purvaPrimary,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      ErpSalesInvoiceEditorDialog.show(
+                                    context,
+                                    existingBill: e.salesBill!,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete Sales Bill & Restore Stock',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: AppTheme.balanceDueColor,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () async {
+                                    final sb = e.salesBill!;
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (dCtx) => AlertDialog(
+                                        title: const Text('Delete Sales Bill?'),
+                                        content: Text(
+                                          'Delete Sales Bill #${sb.billNumber} (${provider.formatOutletDisplay(sb.shopName)}) and restore ${sb.totalUnits} UT back to stock?',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(dCtx, false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          FilledButton(
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor:
+                                                  AppTheme.balanceDueColor,
+                                            ),
+                                            onPressed: () =>
+                                                Navigator.pop(dCtx, true),
+                                            child: const Text(
+                                              'Delete & Restore Stock',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      await provider.deleteSalesBill(
+                                        sb.id,
+                                        restoreStock: true,
+                                      );
+                                    }
+                                  },
+                                ),
+                              ] else if (e.purchaseBill != null) ...[
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: 'Delete Purchase Bill & Reverse Stock',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: AppTheme.balanceDueColor,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () async {
+                                    final pb = e.purchaseBill!;
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (dCtx) => AlertDialog(
+                                        title: const Text('Delete Purchase Bill?'),
+                                        content: Text(
+                                          'Delete Purchase #${pb.billNumber} (${pb.supplierName}) and reverse ${pb.totalUnits} UT from stock?',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(dCtx, false),
+                                            child: const Text('Cancel'),
+                                          ),
+                                          FilledButton(
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor:
+                                                  AppTheme.balanceDueColor,
+                                            ),
+                                            onPressed: () =>
+                                                Navigator.pop(dCtx, true),
+                                            child: const Text(
+                                              'Delete & Reverse Stock',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      await provider.deletePurchaseBill(
+                                        pb.id,
+                                        reverseStock: true,
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

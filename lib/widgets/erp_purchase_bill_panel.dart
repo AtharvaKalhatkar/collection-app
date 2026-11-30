@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
@@ -14,6 +15,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
 import 'erp_catalog_browser_pane.dart';
+import 'tally_voucher_widgets.dart';
 
 enum _PurchaseMode { manual, importExcel, register }
 
@@ -37,6 +39,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
   bool _mobileShowCatalog = true;
+  bool _showDesktopCatalog = true;
+  String _purchaseLedger = TallyLedgerCatalog.autoLedger;
   PurchaseBillModel? _editingBill;
 
   // Excel import state
@@ -105,7 +109,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           mrp: pricing.mrp,
           purchaseRate: pricing.purchaseRate,
           saleRate: pricing.rate,
-          gstPercent: pricing.gstPercent,
+          gstPercent: TallyLedgerCatalog.fixedGstForLedger(_purchaseLedger) ??
+              pricing.gstPercent,
         ),
       );
       if (_supplierController.text.trim().isEmpty && p.company.isNotEmpty) {
@@ -458,36 +463,50 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   }
 
   Widget _buildManualPurchaseWorkspace(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 900;
-        if (isWide) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: (constraints.maxWidth * 0.37).clamp(320.0, 440.0),
-                child: ErpCatalogBrowserPane(
-                  defaultFirm: _firm,
-                  isSalesMode: false,
-                  onAddNewProduct: () async {
-                    await showDialog<void>(
-                      context: context,
-                      builder: (_) => AddProductDialog(
-                        initialFirm: _firm,
-                        enableSchemeAndStock: true,
-                      ),
-                    );
-                    if (mounted) setState(() {});
-                  },
-                  onAddItem: _addCatalogItemToPurchase,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: _buildManualInvoiceSheet(context)),
-            ],
-          );
-        }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f12): () {
+          setState(() => _showDesktopCatalog = !_showDesktopCatalog);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
+          if (!_saving) _saveManualPurchaseBill();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () {
+          if (!_saving) _saveManualPurchaseBill();
+        },
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 900;
+          if (isWide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_showDesktopCatalog) ...[
+                  SizedBox(
+                    width: (constraints.maxWidth * 0.36).clamp(310.0, 420.0),
+                    child: ErpCatalogBrowserPane(
+                      defaultFirm: _firm,
+                      isSalesMode: false,
+                      onAddNewProduct: () async {
+                        await showDialog<void>(
+                          context: context,
+                          builder: (_) => AddProductDialog(
+                            initialFirm: _firm,
+                            enableSchemeAndStock: true,
+                          ),
+                        );
+                        if (mounted) setState(() {});
+                      },
+                      onAddItem: _addCatalogItemToPurchase,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(child: _buildManualInvoiceSheet(context, isWide: true)),
+              ],
+            );
+          }
 
         return Column(
           children: [
@@ -544,74 +563,123 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       },
                       onAddItem: _addCatalogItemToPurchase,
                     )
-                  : _buildManualInvoiceSheet(context),
+                  : _buildManualInvoiceSheet(context, isWide: false),
             ),
           ],
         );
-      },
+        },
+      ),
     );
   }
 
-  Widget _buildManualInvoiceSheet(BuildContext context) {
+  Widget _buildManualInvoiceSheet(BuildContext context, {bool isWide = true}) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Invoice Header Metadata
+          // Authentic Tally F9: PURCHASE Voucher Header Ribbon
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Color(0xFF1E3A8A),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFACC15),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    _editingBill != null ? 'F9 : PURCHASE EDIT' : 'F9 : PURCHASE',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _editingBill != null
+                        ? 'Editing Purchase #${_editingBill!.billNumber} (Net Stock Adjust)'
+                        : 'Purchase Invoice Entry (Manual)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                Text(
+                  TallyIntegrationService.formatDisplayDate(_purchaseDate),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFDBEAFE),
+                  ),
+                ),
+                if (_editingBill != null) ...[
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    onPressed: _cancelPurchaseEdit,
+                    icon: const Icon(Icons.close, size: 14, color: Colors.white),
+                    label: const Text(
+                      'Cancel Edit',
+                      style: TextStyle(fontSize: 11, color: Colors.white),
+                    ),
+                  ),
+                ],
+                if (_lines.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  TextButton.icon(
+                    onPressed: () {
+                      for (final l in _lines) {
+                        l.dispose();
+                      }
+                      setState(() => _lines.clear());
+                    },
+                    icon: const Icon(
+                      Icons.delete_sweep_outlined,
+                      size: 14,
+                      color: Color(0xFFFEE2E2),
+                    ),
+                    label: const Text(
+                      'Clear Lines',
+                      style: TextStyle(fontSize: 11, color: Color(0xFFFEE2E2)),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // Purchase Invoice Header Metadata & Keyboard Item Entry
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: const BoxDecoration(
               color: Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
               border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      _editingBill != null
-                          ? 'Editing Purchase #${_editingBill!.billNumber} (Net Stock Adjust)'
-                          : 'Purchase Invoice Entry (Manual)',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13.5,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (_editingBill != null)
-                      TextButton.icon(
-                        onPressed: _cancelPurchaseEdit,
-                        icon: const Icon(Icons.close, size: 15),
-                        label: const Text('Cancel Edit', style: TextStyle(fontSize: 11.5)),
-                      ),
-                    if (_lines.isNotEmpty)
-                      TextButton.icon(
-                        onPressed: () {
-                          for (final l in _lines) {
-                            l.dispose();
-                          }
-                          setState(() => _lines.clear());
-                        },
-                        icon: const Icon(Icons.delete_sweep_outlined, size: 15),
-                        label: const Text('Clear Lines', style: TextStyle(fontSize: 11.5)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
                 Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     SizedBox(
-                      width: 185,
+                      width: 160,
                       child: DropdownButtonFormField<String>(
                         key: ValueKey('pur_firm_$_firm'),
                         initialValue: _firm,
@@ -620,59 +688,104 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         items: const [
                           DropdownMenuItem(
                             value: 'Purva Enterprises',
-                            child: Text('Purva Enterprises', style: TextStyle(fontSize: 12.5)),
+                            child: Text('Purva Enterprises', style: TextStyle(fontSize: 12)),
                           ),
                           DropdownMenuItem(
                             value: 'Manas Sales',
-                            child: Text('Manas Sales', style: TextStyle(fontSize: 12.5)),
+                            child: Text('Manas Sales', style: TextStyle(fontSize: 12)),
                           ),
                         ],
                         onChanged: (v) => setState(() => _firm = v ?? OrderCatalogService.purva),
                       ),
                     ),
                     SizedBox(
-                      width: 165,
+                      width: 145,
                       child: TextField(
                         controller: _billNoController,
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Purchase Invoice No'),
                       ),
                     ),
                     SizedBox(
-                      width: 210,
+                      width: 185,
                       child: TextField(
                         controller: _supplierController,
-                        style: const TextStyle(fontSize: 12.5),
-                        decoration: _fieldDecoration('Supplier / Company Name'),
+                        style: const TextStyle(fontSize: 12),
+                        decoration: _fieldDecoration('Party A/c / Supplier'),
                       ),
                     ),
-                    InkWell(
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: _purchaseDate,
-                          firstDate: DateTime(2023),
-                          lastDate: DateTime(2030),
-                        );
-                        if (picked != null) setState(() => _purchaseDate = picked);
-                      },
-                      child: InputDecorator(
-                        decoration: _fieldDecoration('Invoice Date'),
-                        child: Text(
-                          DateFormat('dd MMM yyyy').format(_purchaseDate),
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    SizedBox(
+                      width: 126,
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _purchaseDate,
+                            firstDate: DateTime(2023),
+                            lastDate: DateTime(2030),
+                          );
+                          if (picked != null) setState(() => _purchaseDate = picked);
+                        },
+                        child: InputDecorator(
+                          decoration: _fieldDecoration('Invoice Date'),
+                          child: Text(
+                            TallyIntegrationService.formatDisplayDate(_purchaseDate),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ),
                     SizedBox(
-                      width: 155,
+                      width: 165,
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('pur_ledger_$_purchaseLedger'),
+                        initialValue: _purchaseLedger,
+                        isExpanded: true,
+                        decoration: _fieldDecoration('Purchase Ledger'),
+                        items: TallyLedgerCatalog.purchaseLedgers
+                            .map(
+                              (l) => DropdownMenuItem(
+                                value: l,
+                                child: Text(l, style: const TextStyle(fontSize: 11.5)),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          setState(() {
+                            _purchaseLedger = val;
+                            final fixedGst =
+                                TallyLedgerCatalog.fixedGstForLedger(val);
+                            if (fixedGst != null) {
+                              for (final l in _lines) {
+                                l.gstPercent = fixedGst;
+                              }
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                    SizedBox(
+                      width: 145,
                       child: TextField(
                         controller: _gstinController,
-                        style: const TextStyle(fontSize: 12.5),
+                        style: const TextStyle(fontSize: 12),
                         decoration: _fieldDecoration('Supplier GSTIN (Opt.)'),
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 8),
+                TallyStockItemAutocompleteBar(
+                  isSales: false,
+                  preferredFirm: _firm,
+                  onItemSelected: _addCatalogItemToPurchase,
+                  showCatalogPane: _showDesktopCatalog,
+                  onToggleCatalogPane: isWide
+                      ? () => setState(
+                            () => _showDesktopCatalog = !_showDesktopCatalog,
+                          )
+                      : null,
                 ),
               ],
             ),
@@ -821,29 +934,32 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   ),
           ),
 
-          // Footer Summary Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(11)),
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
-            child: Wrap(
-              spacing: 16,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Items: ${_lines.length} • Taxable: ${CurrencyFormatter.format(_draftSubtotal)} • GST: ${CurrencyFormatter.format(_draftGst)} • Grand Total: ${CurrencyFormatter.format(_draftGrandTotal)}',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12.5,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                FilledButton.icon(
+          // Tally Ledger Summary Footer & INR Words
+          Builder(
+            builder: (context) {
+              final subtotal = _draftSubtotal;
+              final gst = _draftGst;
+              final exactTotal = _draftGrandTotal;
+              final roundedTotal = exactTotal.roundToDouble();
+              final totalCs = _lines.fold<int>(
+                0,
+                (s, r) => s + (int.tryParse(r.csCtrl.text) ?? 0),
+              );
+              final totalUt = _lines.fold<int>(
+                0,
+                (s, r) => s + (int.tryParse(r.utCtrl.text) ?? 0),
+              );
+              final sumUnits = _lines.fold<int>(0, (s, r) => s + r.totalUnits);
+              return TallyLedgerSummaryFooter(
+                isSales: false,
+                subtotal: subtotal,
+                totalGst: gst,
+                roundOff: roundedTotal - exactTotal,
+                grandTotal: roundedTotal,
+                totalCases: totalCs,
+                totalLooseUnits: totalUt,
+                totalUnits: sumUnits,
+                primaryAction: FilledButton.icon(
                   onPressed: _saving ? null : _saveManualPurchaseBill,
                   icon: _saving
                       ? const SizedBox(
@@ -859,11 +975,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   ),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF0F766E),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   ),
                 ),
-              ],
-            ),
+              );
+            },
           ),
         ],
       ),
@@ -1314,6 +1430,64 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   label: Text(
                     '${bills.length} Vouchers • $totalUnits UT • ${CurrencyFormatter.format(totalAmount)}',
                     style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0F766E)),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('export_purchase_tally_xml_btn'),
+                  onPressed: bills.isEmpty
+                      ? null
+                      : () async {
+                          final firmLabel = _regFirm == 'ALL'
+                              ? 'Purva_Manas'
+                              : _regFirm;
+                          await TallyIntegrationService
+                              .exportPurchaseBillsToTallyXml(
+                            bills: bills,
+                            companyName: firmLabel,
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Exported ${bills.length} Purchase vouchers to Tally XML',
+                              ),
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.code_rounded, size: 15),
+                  label: const Text('Export Tally XML', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFF1E3A8A),
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('export_purchase_excel_btn'),
+                  onPressed: bills.isEmpty
+                      ? null
+                      : () async {
+                          await TallyIntegrationService
+                              .exportSalesAndPurchaseRegisterExcel(
+                            purchaseBills: bills,
+                            fileNamePrefix: 'Tally_Purchase_Register',
+                            sheetTitle: 'Purchase_Register',
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Exported ${bills.length} Purchase vouchers to Excel',
+                              ),
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.table_view_outlined, size: 15),
+                  label: const Text('Export Excel', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFF0F766E),
+                    side: const BorderSide(color: Color(0xFF5EEAD4)),
                   ),
                 ),
               ],
