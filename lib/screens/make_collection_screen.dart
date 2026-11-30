@@ -163,6 +163,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
               final q = query.toLowerCase();
               return b.billNumber.toLowerCase().contains(q) ||
                   MarathiSearchHelper.matches(b.shopName, q) ||
+                  provider.formatOutletDisplay(b.shopName).toLowerCase().contains(q) ||
                   MarathiSearchHelper.matches(b.routeName, q);
             }).toList();
 

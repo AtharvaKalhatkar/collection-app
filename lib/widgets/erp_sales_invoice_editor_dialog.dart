@@ -6,23 +6,27 @@ import 'erp_sales_invoice_builder.dart';
 
 class ErpSalesInvoiceEditorDialog extends StatelessWidget {
   final SalesOrderModel? sourceOrder;
+  final SalesBillModel? existingBill;
   final Map<String, int>? initialAllocatedUnits;
 
   const ErpSalesInvoiceEditorDialog({
     super.key,
     this.sourceOrder,
+    this.existingBill,
     this.initialAllocatedUnits,
   });
 
   static Future<SalesBillModel?> show(
     BuildContext context, {
     SalesOrderModel? sourceOrder,
+    SalesBillModel? existingBill,
     Map<String, int>? initialAllocatedUnits,
   }) {
     return showDialog<SalesBillModel>(
       context: context,
       builder: (_) => ErpSalesInvoiceEditorDialog(
         sourceOrder: sourceOrder,
+        existingBill: existingBill,
         initialAllocatedUnits: initialAllocatedUnits,
       ),
     );
@@ -47,6 +51,7 @@ class ErpSalesInvoiceEditorDialog extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: ErpSalesInvoiceBuilder(
             sourceOrder: sourceOrder,
+            existingBill: existingBill,
             initialAllocatedUnits: initialAllocatedUnits,
             onClose: () => Navigator.pop(context),
             onBillSaved: (savedBill) => Navigator.pop(context, savedBill),

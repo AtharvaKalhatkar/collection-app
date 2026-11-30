@@ -55,6 +55,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   // Sales Register filter
   final TextEditingController _salesRegSearchCtrl = TextEditingController();
   String _salesRegSearch = '';
+  bool _salesRegAllDates = true;
+  DateTime _salesRegDate = DateTime.now();
+  String _salesRegFirm = 'ALL';
 
   // Stock master state
   final TextEditingController _stockSearchCtrl = TextEditingController();
@@ -119,8 +122,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         salesBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
     final totalPurchaseVal =
         purchaseBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
-    final totalPendingCol = provider.allPendingBills
-        .where((b) => b.status != 'paid' && !b.isPaid)
+    final totalPendingCol = provider.pendingBills
+        .where((b) => b.status != 'paid' && !b.isPaid && b.balanceDue > 0.001)
         .fold<double>(0.0, (s, b) => s + b.balanceDue);
 
     return Scaffold(
@@ -747,6 +750,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
   Widget _buildSalesRegisterTab(CollectionProvider provider) {
     final bills = provider.salesBills.where((sb) {
+      if (!_salesRegAllDates && !_isSameDay(sb.billDate, _salesRegDate)) {
+        return false;
+      }
+      if (_salesRegFirm != 'ALL' && sb.firm != _salesRegFirm) {
+        return false;
+      }
       if (_salesRegSearch.trim().isEmpty) return true;
       final q = _salesRegSearch.toLowerCase().trim();
       return sb.billNumber.toLowerCase().contains(q) ||
@@ -754,6 +763,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           provider.formatOutletDisplay(sb.shopName).toLowerCase().contains(q) ||
           sb.routeName.toLowerCase().contains(q);
     }).toList();
+
+    final filteredTotalUnits = bills.fold<int>(0, (s, b) => s + b.totalUnits);
+    final filteredTotalAmount = bills.fold<double>(0.0, (s, b) => s + b.grandTotal);
 
     return Container(
       decoration: BoxDecoration(
@@ -765,21 +777,111 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
+                SizedBox(
+                  width: 260,
                   child: TextField(
                     controller: _salesRegSearchCtrl,
                     onChanged: (v) => setState(() => _salesRegSearch = v),
                     decoration: InputDecoration(
-                      hintText: 'Search Sales Register by Bill No, Outlet or Route...',
+                      hintText: 'Search Bill No, Outlet or Route...',
                       prefixIcon: const Icon(Icons.search, size: 18),
                       isDense: true,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                ChoiceChip(
+                  label: const Text('All Dates', style: TextStyle(fontSize: 12)),
+                  selected: _salesRegAllDates,
+                  onSelected: (v) => setState(() => _salesRegAllDates = v),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left, size: 19),
+                      tooltip: 'Previous Date',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        _salesRegAllDates = false;
+                        _salesRegDate = _salesRegDate.subtract(const Duration(days: 1));
+                      }),
+                    ),
+                    InkWell(
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _salesRegDate,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            _salesRegAllDates = false;
+                            _salesRegDate = picked;
+                          });
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _salesRegAllDates ? const Color(0xFFF1F5F9) : AppTheme.purvaLight,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppTheme.purvaBorder),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.purvaPrimary),
+                            const SizedBox(width: 5),
+                            Text(
+                              _salesRegAllDates
+                                  ? 'Pick Date'
+                                  : DateFormat('dd MMM yyyy').format(_salesRegDate),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right, size: 19),
+                      tooltip: 'Next Date',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        _salesRegAllDates = false;
+                        _salesRegDate = _salesRegDate.add(const Duration(days: 1));
+                      }),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    ('ALL', 'All Firms'),
+                    (OrderCatalogService.purva, 'Purva'),
+                    (OrderCatalogService.manas, 'Manas'),
+                  ]
+                      .map((f) => ChoiceChip(
+                            label: Text(f.$2, style: const TextStyle(fontSize: 11.5)),
+                            selected: _salesRegFirm == f.$1,
+                            onSelected: (_) => setState(() => _salesRegFirm = f.$1),
+                          ))
+                      .toList(),
+                ),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: const Color(0xFFF0FDF4),
+                  label: Text(
+                    '${bills.length} Bills • $filteredTotalUnits UT • ${CurrencyFormatter.format(filteredTotalAmount)}',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF15803D)),
+                  ),
+                ),
                 FilledButton.icon(
                   onPressed: () =>
                       setState(() => _salesMode = _SalesSubMode.manualBill),
@@ -792,11 +894,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           const Divider(height: 1),
           Expanded(
             child: bills.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
-                      'No Sales Bills created yet.\nConvert a Booked Order or create a Manual Sales Bill.',
+                      _salesRegAllDates
+                          ? 'No Sales Bills created yet.\nConvert a Booked Order or create a Manual Sales Bill.'
+                          : 'No Sales Bills found for ${DateFormat('dd MMM yyyy').format(_salesRegDate)}.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xFF64748B)),
+                      style: const TextStyle(color: Color(0xFF64748B)),
                     ),
                   )
                 : ListView.separated(
@@ -806,12 +910,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     itemBuilder: (ctx, i) {
                       final sb = bills[i];
                       final disp = provider.getDispatchForBill(sb.pendingBillId);
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
+                      return Material(
+                        color: const Color(0xFFF8FAFC),
+                        shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppTheme.border),
+                          side: const BorderSide(color: AppTheme.border),
                         ),
+                        clipBehavior: Clip.antiAlias,
                         child: ExpansionTile(
                           title: Row(
                             children: [
@@ -835,11 +940,69 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             '${sb.firm} • ${DateFormat('dd MMM yyyy').format(sb.billDate)} • Route: ${sb.routeName} • ${sb.items.length} items (${sb.totalUnits} UT)${disp != null ? " • Driver: ${disp.driverName}" : " • Ready for Dispatch"}',
                             style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                           ),
-                          trailing: OutlinedButton.icon(
-                            onPressed: () => SalesInvoicePdfService
-                                .printOrDownloadSalesInvoice(context, sb),
-                            icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                            label: const Text('GST Invoice PDF'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () => SalesInvoicePdfService
+                                    .printOrDownloadSalesInvoice(context, sb),
+                                icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                                label: const Text('GST Invoice PDF'),
+                              ),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                key: ValueKey('edit_sales_bill_${sb.id}'),
+                                tooltip: 'Edit Sales Bill & Adjust Stock',
+                                icon: const Icon(Icons.edit_outlined, color: AppTheme.purvaPrimary, size: 19),
+                                onPressed: () async {
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  final updated = await ErpSalesInvoiceEditorDialog.show(
+                                    context,
+                                    existingBill: sb,
+                                  );
+                                  if (updated != null && mounted) {
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        backgroundColor: AppTheme.success,
+                                        content: Text(
+                                          'Sales Bill #${updated.billNumber} updated (${updated.totalUnits} UT, ${CurrencyFormatter.format(updated.grandTotal)})!',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                key: ValueKey('delete_sales_bill_${sb.id}'),
+                                tooltip: 'Delete Sales Bill & Restore Stock',
+                                icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 19),
+                                onPressed: () async {
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (dlgCtx) => AlertDialog(
+                                      title: const Text('Delete Sales Bill?'),
+                                      content: Text(
+                                        'Delete Sales Bill #${sb.billNumber} (${provider.formatOutletDisplay(sb.shopName)}), restore ${sb.totalUnits} UT back to stock, and remove linked Dispatch / Pending entries?',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(dlgCtx, false),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
+                                          onPressed: () => Navigator.pop(dlgCtx, true),
+                                          child: const Text('Delete & Restore Stock'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirm == true) {
+                                    await provider.deleteSalesBill(sb.id, restoreStock: true);
+                                  }
+                                },
+                              ),
+                            ],
                           ),
                           children: [
                             Padding(
@@ -982,6 +1145,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 SizedBox(
                   width: 160,
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('stk_comp_${_stockCompanyFilter}_${companies.length}'),
                     initialValue: _stockCompanyFilter,
                     isExpanded: true,
                     isDense: true,
@@ -1002,6 +1166,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 SizedBox(
                   width: 160,
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('stk_cat_${_stockCategoryFilter}_${categories.length}'),
                     initialValue: _stockCategoryFilter,
                     isExpanded: true,
                     isDense: true,
@@ -1021,6 +1186,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 SizedBox(
                   width: 160,
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('stk_sub_${_stockSubcategoryFilter}_${subcategories.length}'),
                     initialValue: _stockSubcategoryFilter,
                     isExpanded: true,
                     isDense: true,

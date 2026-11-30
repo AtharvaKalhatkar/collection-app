@@ -37,6 +37,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
   bool _mobileShowCatalog = true;
+  PurchaseBillModel? _editingBill;
 
   // Excel import state
   String _importFirm = OrderCatalogService.purva;
@@ -50,6 +51,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   // Register filter
   final TextEditingController _registerSearchCtrl = TextEditingController();
   String _registerSearch = '';
+  bool _regAllDates = true;
+  DateTime _regDate = DateTime.now();
+  String _regFirm = 'ALL';
 
   @override
   void initState() {
@@ -111,6 +115,64 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     });
   }
 
+  void _loadPurchaseForEdit(PurchaseBillModel pb) {
+    for (final l in _lines) {
+      l.dispose();
+    }
+    _lines.clear();
+    for (final it in pb.items) {
+      final pricing = OrderCatalogService.getLivePricing(
+        it.productId,
+        variantLabel: it.variantLabel,
+      );
+      _lines.add(
+        _PurchaseDraftRow(
+          productId: it.productId,
+          productName: it.productName,
+          variantLabel: it.variantLabel,
+          company: it.company,
+          category: it.category,
+          subcategory: it.subcategory,
+          packing: it.packing,
+          unit: it.unit,
+          unitsPerCase: it.unitsPerCase,
+          cases: it.cases,
+          units: it.units,
+          mrp: it.mrp > 0 ? it.mrp : pricing.mrp,
+          purchaseRate: it.rate,
+          saleRate: pricing.rate,
+          gstPercent: it.gstPercent,
+        ),
+      );
+    }
+    setState(() {
+      _editingBill = pb;
+      _firm = pb.firm;
+      _billNoController.text = pb.billNumber;
+      _supplierController.text = pb.supplierName;
+      _gstinController.text = pb.supplierGst;
+      _notesController.text = pb.notes ?? '';
+      _purchaseDate = pb.purchaseDate;
+      _mode = _PurchaseMode.manual;
+      _mobileShowCatalog = false;
+    });
+  }
+
+  void _cancelPurchaseEdit() {
+    for (final l in _lines) {
+      l.dispose();
+    }
+    _lines.clear();
+    _editingBill = null;
+    _billNoController.text =
+        'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+    _supplierController.clear();
+    _gstinController.clear();
+    _notesController.clear();
+    _purchaseDate = DateTime.now();
+    setState(() {});
+  }
+
   double get _draftSubtotal =>
       _lines.fold<double>(0.0, (s, l) => s + l.taxableAmount);
   double get _draftGst => _lines.fold<double>(0.0, (s, l) => s + l.gstAmount);
@@ -153,10 +215,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       final supplier = _supplierController.text.trim().isEmpty
           ? 'Supplier Purchase'
           : _supplierController.text.trim();
+      final wasEditing = _editingBill != null;
 
       final saved = await provider.savePurchaseBill(
         PurchaseBillModel(
-          id: 'pb_${const Uuid().v4()}',
+          id: _editingBill?.id ?? 'pb_${const Uuid().v4()}',
           billNumber: billNo,
           firm: _firm,
           supplierName: supplier,
@@ -169,8 +232,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           notes: _notesController.text.trim().isEmpty
               ? null
               : _notesController.text.trim(),
-          createdBy: auth.currentUser?.plainName ?? 'Office Staff',
+          createdBy: _editingBill?.createdBy ??
+              auth.currentUser?.plainName ??
+              'Office Staff',
           stockPosted: true,
+          createdAt: _editingBill?.createdAt,
         ),
         saleRateOverridesByItemKey: saleOverrides,
         mrpOverridesByItemKey: mrpOverrides,
@@ -180,22 +246,28 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         l.dispose();
       }
       _lines.clear();
+      _editingBill = null;
       _billNoController.text =
           'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
       _supplierController.clear();
       _gstinController.clear();
       _notesController.clear();
+      _purchaseDate = DateTime.now();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppTheme.success,
             content: Text(
-              'Purchase ${saved.billNumber} saved! Stock increased by ${saved.totalUnits} units.',
+              wasEditing
+                  ? 'Purchase ${saved.billNumber} updated (${saved.totalUnits} UT, net stock adjusted)!'
+                  : 'Purchase ${saved.billNumber} saved! Stock increased by ${saved.totalUnits} units.',
             ),
           ),
         );
-        setState(() {});
+        setState(() {
+          if (wasEditing) _mode = _PurchaseMode.register;
+        });
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -398,13 +470,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 child: ErpCatalogBrowserPane(
                   defaultFirm: _firm,
                   isSalesMode: false,
-                  onAddNewProduct: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => AddProductDialog(
-                      initialFirm: _firm,
-                      enableSchemeAndStock: true,
-                    ),
-                  ),
+                  onAddNewProduct: () async {
+                    await showDialog<void>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        initialFirm: _firm,
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
                   onAddItem: _addCatalogItemToPurchase,
                 ),
               ),
@@ -457,13 +532,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   ? ErpCatalogBrowserPane(
                       defaultFirm: _firm,
                       isSalesMode: false,
-                      onAddNewProduct: () => showDialog<void>(
-                        context: context,
-                        builder: (_) => AddProductDialog(
-                          initialFirm: _firm,
-                          enableSchemeAndStock: true,
-                        ),
-                      ),
+                      onAddNewProduct: () async {
+                        await showDialog<void>(
+                          context: context,
+                          builder: (_) => AddProductDialog(
+                            initialFirm: _firm,
+                            enableSchemeAndStock: true,
+                          ),
+                        );
+                        if (mounted) setState(() {});
+                      },
                       onAddItem: _addCatalogItemToPurchase,
                     )
                   : _buildManualInvoiceSheet(context),
@@ -497,15 +575,23 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
               children: [
                 Row(
                   children: [
-                    const Text(
-                      'Purchase Invoice Entry (Manual)',
-                      style: TextStyle(
+                    Text(
+                      _editingBill != null
+                          ? 'Editing Purchase #${_editingBill!.billNumber} (Net Stock Adjust)'
+                          : 'Purchase Invoice Entry (Manual)',
+                      style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 13.5,
                         color: AppTheme.textPrimary,
                       ),
                     ),
                     const Spacer(),
+                    if (_editingBill != null)
+                      TextButton.icon(
+                        onPressed: _cancelPurchaseEdit,
+                        icon: const Icon(Icons.close, size: 15),
+                        label: const Text('Cancel Edit', style: TextStyle(fontSize: 11.5)),
+                      ),
                     if (_lines.isNotEmpty)
                       TextButton.icon(
                         onPressed: () {
@@ -527,6 +613,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     SizedBox(
                       width: 185,
                       child: DropdownButtonFormField<String>(
+                        key: ValueKey('pur_firm_$_firm'),
                         initialValue: _firm,
                         isExpanded: true,
                         decoration: _fieldDecoration('Billing Firm'),
@@ -765,7 +852,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
                       : const Icon(Icons.check_circle_outline, size: 17),
-                  label: const Text('Save Purchase Bill & Post Stock'),
+                  label: Text(
+                    _editingBill != null
+                        ? 'Update Purchase Bill & Adjust Stock'
+                        : 'Save Purchase Bill & Post Stock',
+                  ),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF0F766E),
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
@@ -814,6 +905,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 SizedBox(
                   width: 195,
                   child: DropdownButtonFormField<String>(
+                    key: ValueKey('pur_imp_firm_$_importFirm'),
                     initialValue: _importFirm,
                     isExpanded: true,
                     decoration: _fieldDecoration('Post Stock Under Firm'),
@@ -827,6 +919,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 SizedBox(
                   width: 195,
                   child: DropdownButtonFormField<double>(
+                    key: ValueKey('pur_imp_markup_$_importMarkupPct'),
                     initialValue: _importMarkupPct,
                     isExpanded: true,
                     decoration: _fieldDecoration('Default Initial Sale Markup'),
@@ -954,14 +1047,15 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               itemBuilder: (context, idx) {
                                 final b = result.bills[idx];
                                 final checked = _selectedVoucherIds.contains(b.id);
-                                return Container(
-                                  decoration: BoxDecoration(
-                                    color: checked ? const Color(0xFFF8FAFC) : Colors.white,
+                                return Material(
+                                  color: checked ? const Color(0xFFF8FAFC) : Colors.white,
+                                  shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
+                                    side: BorderSide(
                                       color: checked ? AppTheme.primary : const Color(0xFFE2E8F0),
                                     ),
                                   ),
+                                  clipBehavior: Clip.antiAlias,
                                   child: ExpansionTile(
                                     leading: Checkbox(
                                       value: checked,
@@ -1083,17 +1177,29 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     );
   }
 
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
   Widget _buildPurchaseRegister(
     BuildContext context,
     CollectionProvider provider,
   ) {
     final bills = provider.purchaseBills.where((b) {
+      if (!_regAllDates && !_isSameDay(b.purchaseDate, _regDate)) {
+        return false;
+      }
+      if (_regFirm != 'ALL' && b.firm != _regFirm) {
+        return false;
+      }
       if (_registerSearch.trim().isEmpty) return true;
       final q = _registerSearch.toLowerCase().trim();
       return b.billNumber.toLowerCase().contains(q) ||
           b.supplierName.toLowerCase().contains(q) ||
           b.firm.toLowerCase().contains(q);
     }).toList();
+
+    final totalUnits = bills.fold<int>(0, (s, b) => s + b.totalUnits);
+    final totalAmount = bills.fold<double>(0.0, (s, b) => s + b.grandTotal);
 
     return Container(
       decoration: BoxDecoration(
@@ -1105,25 +1211,124 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
-            child: TextField(
-              controller: _registerSearchCtrl,
-              onChanged: (v) => setState(() => _registerSearch = v),
-              decoration: InputDecoration(
-                hintText: 'Search Purchase Register by voucher no, supplier or firm...',
-                prefixIcon: const Icon(Icons.search, size: 18),
-                isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-              ),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 260,
+                  child: TextField(
+                    controller: _registerSearchCtrl,
+                    onChanged: (v) => setState(() => _registerSearch = v),
+                    decoration: InputDecoration(
+                      hintText: 'Search voucher no, supplier or firm...',
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                  ),
+                ),
+                ChoiceChip(
+                  label: const Text('All Dates', style: TextStyle(fontSize: 12)),
+                  selected: _regAllDates,
+                  onSelected: (v) => setState(() => _regAllDates = v),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left, size: 19),
+                      tooltip: 'Previous Date',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        _regAllDates = false;
+                        _regDate = _regDate.subtract(const Duration(days: 1));
+                      }),
+                    ),
+                    InkWell(
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _regDate,
+                          firstDate: DateTime(2020),
+                          lastDate: DateTime(2035),
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            _regAllDates = false;
+                            _regDate = picked;
+                          });
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _regAllDates ? const Color(0xFFF1F5F9) : const Color(0xFFCCFBF1),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFF99F6E4)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.calendar_today_outlined, size: 14, color: Color(0xFF0F766E)),
+                            const SizedBox(width: 5),
+                            Text(
+                              _regAllDates
+                                  ? 'Pick Date'
+                                  : DateFormat('dd MMM yyyy').format(_regDate),
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right, size: 19),
+                      tooltip: 'Next Date',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() {
+                        _regAllDates = false;
+                        _regDate = _regDate.add(const Duration(days: 1));
+                      }),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    ('ALL', 'All Firms'),
+                    (OrderCatalogService.purva, 'Purva'),
+                    (OrderCatalogService.manas, 'Manas'),
+                  ]
+                      .map((f) => ChoiceChip(
+                            label: Text(f.$2, style: const TextStyle(fontSize: 11.5)),
+                            selected: _regFirm == f.$1,
+                            onSelected: (_) => setState(() => _regFirm = f.$1),
+                          ))
+                      .toList(),
+                ),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  backgroundColor: const Color(0xFFF0FDFA),
+                  label: Text(
+                    '${bills.length} Vouchers • $totalUnits UT • ${CurrencyFormatter.format(totalAmount)}',
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0F766E)),
+                  ),
+                ),
+              ],
             ),
           ),
           const Divider(height: 1),
           Expanded(
             child: bills.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
-                      'No Purchase Bills recorded yet.\nUse Manual Entry or Import Excel to add stock.',
+                      _regAllDates
+                          ? 'No Purchase Bills recorded yet.\nUse Manual Entry or Import Excel to add stock.'
+                          : 'No Purchase Bills found for ${DateFormat('dd MMM yyyy').format(_regDate)}.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                      style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
                     ),
                   )
                 : ListView.separated(
@@ -1185,6 +1390,13 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               onPressed: () => _showPurchaseItemsDialog(context, pb),
                             ),
                             IconButton(
+                              key: ValueKey('edit_purchase_bill_${pb.id}'),
+                              tooltip: 'Edit Purchase Bill & Adjust Stock',
+                              icon: const Icon(Icons.edit_outlined, color: Color(0xFF0F766E), size: 19),
+                              onPressed: () => _loadPurchaseForEdit(pb),
+                            ),
+                            IconButton(
+                              key: ValueKey('delete_purchase_bill_${pb.id}'),
                               tooltip: 'Delete Purchase Bill',
                               icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 19),
                               onPressed: () => _confirmDelete(context, provider, pb),

@@ -13,7 +13,7 @@ class PendingBillModel {
   final String? photoBase64;
   final List<String> photosBase64;
   final String? photoPath;
-  final String status; // 'pending', 'partial', 'paid'
+  final String status; // 'awaiting_delivery', 'pending', 'partial', 'paid'
   final DateTime createdAt;
 
   PendingBillModel({
@@ -47,6 +47,8 @@ class PendingBillModel {
   String get firmName => businessName;
   DateTime get billDate => invoiceDate;
   double get billAmount => totalAmount;
+
+  bool get isAwaitingDelivery => status == 'awaiting_delivery';
 
   bool get isPaid =>
       status == 'paid' || (totalAmount > 0 && balanceDue <= 0.001);

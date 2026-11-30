@@ -16,6 +16,7 @@ import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/main_navigation_shell.dart';
 import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
+import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
@@ -814,6 +815,275 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('outlet_language_toggle_button')));
       await tester.pumpAndSettle();
       expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
+    });
+
+    testWidgets('Undelivered Sales Bills stay out of Pending Bills / Collection until Driver marks Pending, and deleteSalesBill restores stock',
+        (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+      final route = RouteModel(id: 'r_chakan', name: 'चाकण');
+      final shop = ShopModel(
+        id: 's_rahul',
+        name: 'राहुल प्रोव्हिजन स्टोअर्स',
+        address: 'चाकण',
+        mobileNumber: '8975780504',
+        routeId: route.id,
+        routeName: route.name,
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      // Seed stock via Purchase Bill first
+      await provider.savePurchaseBill(
+        PurchaseBillModel(
+          id: 'pur_gate_1',
+          billNumber: 'PUR-GATE-1',
+          firm: OrderCatalogService.manas,
+          supplierName: 'Dabur',
+          purchaseDate: DateTime.now(),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 50,
+              rate: 25.0,
+            ),
+          ],
+          subtotal: 1250,
+          totalGst: 0,
+          grandTotal: 1250,
+        ),
+      );
+
+      // Create Sales Bill (MS-GATE-001 for ₹1000) -> status starts as awaiting_delivery
+      final sb = await provider.createSalesBill(
+        SalesBillModel(
+          id: 'sb_gate_1',
+          billNumber: 'MS-GATE-001',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          billDate: DateTime.now(),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 20,
+              rate: 50.0,
+            ),
+          ],
+          subtotal: 1000,
+          totalGst: 0,
+          grandTotal: 1000,
+          pendingBillId: 'pb_sb_gate_1',
+        ),
+      );
+      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(30.0));
+
+      // Before delivery: NOT in collection getters or PendingBillsListScreen!
+      expect(provider.pendingBills, isEmpty);
+      expect(provider.getTotalBalanceForShop(shop.id), equals(0.0));
+      expect(provider.getPendingBalanceForBusiness(OrderCatalogService.manas), equals(0.0));
+      expect(provider.getAllBillSummaries(), isEmpty);
+
+      // Visible in Dispatch (allPendingBills)
+      expect(provider.allPendingBills.map((b) => b.billNumber), equals(['MS-GATE-001']));
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(
+            home: PendingBillsListScreen(initialFirm: 'Manas Sales'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('MS-GATE-001'), findsNothing);
+
+      // Assign to Driver & Driver clicks PENDING -> NOW promotes into Collection!
+      final dispatchBill = provider.allPendingBills.first;
+      await provider.dispatchBillsToDriver(bills: [dispatchBill], driver: driver);
+      await provider.markDeliveryPending(bill: dispatchBill, driver: driver);
+      await tester.pumpAndSettle();
+
+      expect(provider.pendingBills.map((b) => b.billNumber), equals(['MS-GATE-001']));
+      expect(provider.getTotalBalanceForShop(shop.id), equals(1000.0));
+      expect(provider.getAllBillSummaries().map((b) => b.billNumber), equals(['MS-GATE-001']));
+      expect(find.textContaining('MS-GATE-001'), findsOneWidget);
+
+      // Delete Sales Bill -> restores 20 units back (30 -> 50) & cleans up Pending + Dispatch
+      await provider.deleteSalesBill(sb.id, restoreStock: true);
+      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(50.0));
+      expect(provider.pendingBills, isEmpty);
+      expect(provider.allPendingBills, isEmpty);
+      expect(provider.salesBills, isEmpty);
+    });
+
+    testWidgets('Sales & Purchase Registers show Edit, Delete, and Date Filters, and updateSalesBill adjusts net stock',
+        (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r1', name: 'चाकण');
+      final shop = ShopModel(
+        id: 's_edit',
+        name: 'तुषार प्रोव्हिजन स्टोअर्स',
+        address: 'चाकण',
+        mobileNumber: '9921976285',
+        routeId: route.id,
+        routeName: route.name,
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
+
+      final auth = AuthProvider();
+      final provider = CollectionProvider();
+      await auth.initialize();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      provider.setCurrentUser(office);
+
+      await provider.savePurchaseBill(
+        PurchaseBillModel(
+          id: 'pur_edit_1',
+          billNumber: 'PUR-ED-1',
+          firm: OrderCatalogService.manas,
+          supplierName: 'Dabur',
+          purchaseDate: DateTime(2026, 11, 29),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 100,
+              rate: 20.0,
+            ),
+          ],
+          subtotal: 2000,
+          totalGst: 0,
+          grandTotal: 2000,
+        ),
+      );
+
+      final sb = await provider.createSalesBill(
+        SalesBillModel(
+          id: 'sb_edit_1',
+          billNumber: 'MS-ED-001',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          billDate: DateTime(2026, 11, 30),
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 30,
+              rate: 40.0,
+            ),
+          ],
+          subtotal: 1200,
+          totalGst: 0,
+          grandTotal: 1200,
+          pendingBillId: 'pb_sb_edit_1',
+        ),
+      );
+      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(70.0));
+
+      // Edit Sales Bill from 30 units -> 10 units (should restore +20 units => 90 live stock)
+      final updatedSb = await provider.updateSalesBill(
+        existingBill: sb,
+        updatedDraft: sb.copyWith(
+          billNumber: 'MS-ED-001A',
+          items: const [
+            ErpBillLineItem(
+              productId: 'dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '30 ml',
+              unitsPerCase: 432,
+              units: 10,
+              rate: 45.0,
+            ),
+          ],
+          subtotal: 450,
+          totalGst: 0,
+          grandTotal: 450,
+        ),
+      );
+      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(90.0));
+      expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').totalAmount, equals(450.0));
+      expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').billNumber, equals('MS-ED-001A'));
+      expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').isAwaitingDelivery, isTrue);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Sales Register -> verify Date filter, Edit button, and Delete button
+      await tester.tap(find.text('Register (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pick Date'), findsOneWidget);
+      expect(find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')), findsOneWidget);
+      expect(find.byKey(ValueKey('delete_sales_bill_${updatedSb.id}')), findsOneWidget);
+
+      // Tap Edit Sales Bill -> dialog opens prefilled with MS-ED-001A
+      await tester.tap(find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')));
+      await tester.pumpAndSettle();
+      expect(find.text('Edit Sales Bill #MS-ED-001A'), findsOneWidget);
+      expect(find.text('Update Sales Bill & Adjust Stock'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+
+      // Open Purchase -> Register -> verify Date filter, Edit button & Delete button
+      await tester.tap(find.text('Purchase (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Register (1)').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Pick Date'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edit_purchase_bill_pur_edit_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('delete_purchase_bill_pur_edit_1')), findsOneWidget);
     });
   });
 }

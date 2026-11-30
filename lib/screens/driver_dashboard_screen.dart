@@ -857,7 +857,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               ),
                               onPressed: () async {
                                 final amount = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                                if (amount <= 0) {
+                                if (amount < 0 || (bill.totalAmount > 0.001 && amount <= 0)) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(content: Text('Please enter a valid collection amount')),
                                   );
@@ -885,7 +885,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
                                 await PaymentReceiptDialog.show(
                                   context,
-                                  customerName: bill.shopName,
+                                  customerName: provider.formatOutletDisplay(bill.shopName),
                                   customerMobile: shop.mobileNumber,
                                   firmName: bill.businessName,
                                   billNo: bill.billNumber,
@@ -928,7 +928,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Bill #${bill.billNumber} (${bill.shopName}) for ${CurrencyFormatter.format(bill.balanceDue)} will stay in Pending Bills for Collection staff.',
+              'Bill #${bill.billNumber} (${provider.formatOutletDisplay(bill.shopName)}) for ${CurrencyFormatter.format(bill.balanceDue)} will stay in Pending Bills for Collection staff.',
               style: const TextStyle(fontSize: 13),
             ),
             const SizedBox(height: 10),

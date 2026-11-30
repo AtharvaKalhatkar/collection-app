@@ -510,8 +510,10 @@ class _CompactFilterDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final safeValue = items.contains(value) ? value : items.first;
     return DropdownButtonFormField<String>(
-      initialValue: items.contains(value) ? value : items.first,
+      key: ValueKey('erp_dd_${label}_${safeValue}_${items.length}'),
+      initialValue: safeValue,
       isExpanded: true,
       decoration: InputDecoration(
         labelText: label,

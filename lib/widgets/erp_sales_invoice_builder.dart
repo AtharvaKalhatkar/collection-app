@@ -20,6 +20,7 @@ import 'erp_catalog_browser_pane.dart';
 /// tab and in Order-to-Bill modal conversion.
 class ErpSalesInvoiceBuilder extends StatefulWidget {
   final SalesOrderModel? sourceOrder;
+  final SalesBillModel? existingBill;
   final Map<String, int>? initialAllocatedUnits;
   final ValueChanged<SalesBillModel>? onBillSaved;
   final VoidCallback? onClose;
@@ -27,6 +28,7 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
   const ErpSalesInvoiceBuilder({
     super.key,
     this.sourceOrder,
+    this.existingBill,
     this.initialAllocatedUnits,
     this.onBillSaved,
     this.onClose,
@@ -57,9 +59,20 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     super.initState();
     final provider = context.read<CollectionProvider>();
     final order = widget.sourceOrder;
-    _firm = order?.firm ?? OrderCatalogService.purva;
-    _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
-    if (order != null) {
+    final existing = widget.existingBill;
+    _firm = existing?.firm ?? order?.firm ?? OrderCatalogService.purva;
+    if (existing != null) {
+      _billNoCtrl.text = existing.billNumber;
+      _billNoManuallyEdited = true;
+      _billDate = existing.billDate;
+      _selectedRouteId = existing.routeId.isNotEmpty ? existing.routeId : null;
+      _selectedShop = provider.getShopById(existing.shopId);
+      _notesCtrl.text = existing.notes ?? '';
+      for (final it in existing.items) {
+        _rows.add(_SalesDraftRow.fromLineItem(it));
+      }
+    } else if (order != null) {
+      _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
       _selectedShop = provider.getShopById(order.shopId);
       _selectedRouteId = order.routeId;
       _notesCtrl.text = order.notes ?? '';
@@ -71,8 +84,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       for (final it in items) {
         _rows.add(_SalesDraftRow.fromLineItem(it));
       }
-    } else if (provider.allShops.isNotEmpty) {
-      _selectedShop = provider.allShops.first;
+    } else {
+      _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+      if (provider.allShops.isNotEmpty) {
+        _selectedShop = provider.allShops.first;
+      }
     }
   }
 
@@ -171,6 +187,39 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       return;
     }
 
+    final zeroRateCount = validItems.where((i) => i.rate <= 0.0001).length;
+    final previewSub = validItems.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+    final previewGst = validItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
+    final previewRounded = (previewSub + previewGst).roundToDouble();
+    if (previewRounded <= 0.001 || zeroRateCount > 0) {
+      final proceedZero = await showDialog<bool>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          title: Text(
+            previewRounded <= 0.001
+                ? 'Bill Total is ₹0 — Confirm?'
+                : 'Some Items Have ₹0 Sale Rate',
+          ),
+          content: Text(
+            previewRounded <= 0.001
+                ? 'All items currently have ₹0 Sale Rate, so this invoice total is ₹0. Did you forget to enter Sale Rate ₹, or do you want to save a ₹0 invoice?'
+                : '$zeroRateCount item(s) have ₹0 Sale Rate. Enter their Sale Rate ₹ or confirm to save.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dlgCtx, false),
+              child: const Text('Enter Rate ₹'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dlgCtx, true),
+              child: Text(previewRounded <= 0.001 ? 'Save ₹0 Bill' : 'Save Anyway'),
+            ),
+          ],
+        ),
+      );
+      if (proceedZero != true || !mounted) return;
+    }
+
     setState(() => _saving = true);
     try {
       final provider = context.read<CollectionProvider>();
@@ -183,7 +232,41 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       final roundOff = rounded - exact;
 
       SalesBillModel result;
-      if (widget.sourceOrder != null) {
+      if (widget.existingBill != null) {
+        final existing = widget.existingBill!;
+        final s = shop;
+        final draftUpdate = SalesBillModel(
+          id: existing.id,
+          billNumber: _billNoCtrl.text.trim().isEmpty
+              ? existing.billNumber
+              : _billNoCtrl.text.trim(),
+          firm: _firm,
+          orderId: existing.orderId,
+          orderNumber: existing.orderNumber,
+          routeId: s?.routeId ?? existing.routeId,
+          routeName: s?.routeName ?? existing.routeName,
+          shopId: s?.id ?? existing.shopId,
+          shopName: s?.name ?? existing.shopName,
+          shopMobile: s?.mobileNumber ?? existing.shopMobile,
+          shopAddress: s?.address ?? existing.shopAddress,
+          salesmanName: existing.salesmanName,
+          billDate: _billDate,
+          items: validItems,
+          subtotal: subtotal,
+          totalGst: totalGst,
+          roundOff: roundOff,
+          grandTotal: rounded,
+          pendingBillId: existing.pendingBillId,
+          status: existing.status,
+          notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+          createdBy: createdBy,
+          createdAt: existing.createdAt,
+        );
+        result = await provider.updateSalesBill(
+          existingBill: existing,
+          updatedDraft: draftUpdate,
+        );
+      } else if (widget.sourceOrder != null) {
         result = await provider.convertOrderToBill(
           order: widget.sourceOrder!,
           items: validItems,
@@ -230,7 +313,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         if (widget.onBillSaved != null) {
           widget.onBillSaved!(result);
         }
-        if (widget.sourceOrder == null && widget.onClose == null) {
+        if (widget.sourceOrder == null &&
+            widget.existingBill == null &&
+            widget.onClose == null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.success,
@@ -265,18 +350,26 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         return false;
       }
       if (_shopSearch.trim().isNotEmpty) {
-        return MarathiSearchHelper.matches(s.name, _shopSearch) ||
-            MarathiSearchHelper.matches(s.address, _shopSearch) ||
-            s.mobileNumber.toLowerCase().contains(_shopSearch.toLowerCase().trim());
+        final q = _shopSearch.trim();
+        return MarathiSearchHelper.matches(s.name, q) ||
+            provider.formatOutletDisplay(s.name).toLowerCase().contains(q.toLowerCase()) ||
+            MarathiSearchHelper.matches(s.address, q) ||
+            s.mobileNumber.toLowerCase().contains(q.toLowerCase());
       }
       return true;
     }).toList();
 
-    // Ensure currently selected shop stays selectable even if route filter changes
+    // Ensure currently selected shop stays selectable only when no search/route filter hides it
     final dropdownShops = List<ShopModel>.from(routeShops);
     if (_selectedShop != null &&
+        _shopSearch.trim().isEmpty &&
+        _selectedRouteId == null &&
         !dropdownShops.any((s) => s.id == _selectedShop!.id)) {
       dropdownShops.insert(0, _selectedShop!);
+    }
+    if ((_selectedShop == null || !dropdownShops.any((s) => s.id == _selectedShop!.id)) &&
+        dropdownShops.isNotEmpty) {
+      _selectedShop = dropdownShops.first;
     }
 
     return LayoutBuilder(
@@ -291,13 +384,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                 child: ErpCatalogBrowserPane(
                   defaultFirm: _firm,
                   isSalesMode: true,
-                  onAddNewProduct: () => showDialog<void>(
-                    context: context,
-                    builder: (_) => AddProductDialog(
-                      initialFirm: _firm,
-                      enableSchemeAndStock: true,
-                    ),
-                  ),
+                  onAddNewProduct: () async {
+                    await showDialog<void>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        initialFirm: _firm,
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
                   onAddItem: _addCatalogItem,
                 ),
               ),
@@ -346,13 +442,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                   ? ErpCatalogBrowserPane(
                       defaultFirm: _firm,
                       isSalesMode: true,
-                      onAddNewProduct: () => showDialog<void>(
-                        context: context,
-                        builder: (_) => AddProductDialog(
-                          initialFirm: _firm,
-                          enableSchemeAndStock: true,
-                        ),
-                      ),
+                      onAddNewProduct: () async {
+                        await showDialog<void>(
+                          context: context,
+                          builder: (_) => AddProductDialog(
+                            initialFirm: _firm,
+                            enableSchemeAndStock: true,
+                          ),
+                        );
+                        if (mounted) setState(() {});
+                      },
                       onAddItem: _addCatalogItem,
                     )
                   : _buildInvoicePane(context, provider, routes, dropdownShops),
@@ -406,18 +505,22 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                 Row(
                   children: [
                     Icon(
-                      widget.sourceOrder != null
-                          ? Icons.sync_alt_rounded
-                          : Icons.receipt_long_rounded,
+                      widget.existingBill != null
+                          ? Icons.edit_note_rounded
+                          : (widget.sourceOrder != null
+                              ? Icons.sync_alt_rounded
+                              : Icons.receipt_long_rounded),
                       color: AppTheme.primary,
                       size: 18,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        widget.sourceOrder != null
-                            ? 'Convert Order #${widget.sourceOrder!.orderNumber} to Tax Invoice'
-                            : 'New Direct Sales Bill (Tax Invoice)',
+                        widget.existingBill != null
+                            ? 'Edit Sales Bill #${widget.existingBill!.billNumber}'
+                            : (widget.sourceOrder != null
+                                ? 'Convert Order #${widget.sourceOrder!.orderNumber} to Tax Invoice'
+                                : 'New Direct Sales Bill (Tax Invoice)'),
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13.5,
@@ -456,6 +559,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     SizedBox(
                       width: 175,
                       child: DropdownButtonFormField<String>(
+                        key: ValueKey('sales_firm_$_firm'),
                         initialValue: _firm,
                         isExpanded: true,
                         decoration: _fieldDecoration('Billing Firm'),
@@ -514,6 +618,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                       SizedBox(
                         width: 175,
                         child: DropdownButtonFormField<String?>(
+                          key: ValueKey('sales_route_${_selectedRouteId ?? "all"}'),
                           initialValue: _selectedRouteId,
                           isExpanded: true,
                           decoration: _fieldDecoration('Route Filter'),
@@ -550,6 +655,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                       SizedBox(
                         width: 245,
                         child: DropdownButtonFormField<ShopModel>(
+                          key: ValueKey(
+                            'sales_shop_${_selectedShop?.id ?? "none"}_${dropdownShops.length}_${provider.preferEnglishOutlets}',
+                          ),
                           initialValue: _selectedShop != null &&
                                   dropdownShops.any((s) => s.id == _selectedShop!.id)
                               ? dropdownShops.firstWhere((s) => s.id == _selectedShop!.id)
@@ -815,7 +923,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
                       : const Icon(Icons.check_circle_outline, size: 17),
-                  label: const Text('Generate Sales Bill & Deduct Stock'),
+                  label: Text(
+                    widget.existingBill != null
+                        ? 'Update Sales Bill & Adjust Stock'
+                        : 'Generate Sales Bill & Deduct Stock',
+                  ),
                   style: FilledButton.styleFrom(
                     backgroundColor: AppTheme.primary,
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),

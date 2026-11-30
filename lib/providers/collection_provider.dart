@@ -343,12 +343,28 @@ class CollectionProvider extends ChangeNotifier {
 
   List<CollectionModel> get collections => _collections;
 
+  bool isBillAwaitingDelivery(PendingBillModel b) {
+    if (b.isPaid || b.collectedAmount > 0.001) return false;
+    if (b.isAwaitingDelivery) return true;
+    final isErpSalesPending = b.id.startsWith('pb_sb_') ||
+        _salesBills.any((sb) => sb.pendingBillId == b.id);
+    if (!isErpSalesPending) return false;
+    final disp = getDispatchForBill(b.id);
+    if (disp != null &&
+        (disp.status == 'delivered_pending' ||
+            disp.status == 'delivered_paid')) {
+      return false;
+    }
+    return true;
+  }
+
   List<PendingBillModel> get pendingBills {
+    final eligible = _pendingBills.where((b) => !isBillAwaitingDelivery(b));
     if (_shouldFilterByAssignedRoutes) {
       final assigned = _currentUser!.effectiveAssignedRouteIds;
-      return _pendingBills.where((b) => assigned.contains(b.routeId)).toList();
+      return eligible.where((b) => assigned.contains(b.routeId)).toList();
     }
-    return _pendingBills;
+    return eligible.toList();
   }
 
   List<PendingBillModel> get allPendingBills => _pendingBills;
@@ -1778,7 +1794,9 @@ class CollectionProvider extends ChangeNotifier {
       });
 
       // Also include any standalone pending bills from _pendingBills that haven't had collections yet
+      // (excluding undelivered Sales Bills still waiting in Delivery Dispatch).
       for (final pb in _pendingBills) {
+        if (isBillAwaitingDelivery(pb)) continue;
         final key = '${pb.shopId}_${pb.billNumber.trim().toLowerCase()}';
         if (!summaryMap.containsKey(key)) {
           final effectiveRouteId = (pb.routeId.isNotEmpty)
@@ -1970,7 +1988,10 @@ class CollectionProvider extends ChangeNotifier {
 
   double getPendingBalanceForBusiness(String business) {
     return _pendingBills
-        .where((b) => (business == 'All' || b.businessName == business) && !b.isPaid)
+        .where((b) =>
+            !isBillAwaitingDelivery(b) &&
+            (business == 'All' || b.businessName == business) &&
+            !b.isPaid)
         .fold(0.0, (s, b) => s + b.balanceDue);
   }
 
@@ -2696,7 +2717,7 @@ class CollectionProvider extends ChangeNotifier {
     if (_shopBalanceCache == null) {
       final map = <String, double>{};
       for (final b in _pendingBills) {
-        if (!b.isPaid && b.balanceDue > 0) {
+        if (!isBillAwaitingDelivery(b) && !b.isPaid && b.balanceDue > 0) {
           map[b.shopId] = (map[b.shopId] ?? 0.0) + b.balanceDue;
         }
       }
@@ -2947,6 +2968,7 @@ class CollectionProvider extends ChangeNotifier {
 
   List<PendingBillModel> getPendingBillsForRoute(String routeId, {String? businessName}) {
     return _pendingBills.where((b) {
+      if (isBillAwaitingDelivery(b)) return false;
       if (b.routeId != routeId) return false;
       if (businessName != null && businessName.isNotEmpty && businessName != 'All') {
         if (b.businessName != businessName) return false;
@@ -4162,7 +4184,7 @@ _Daily Collection Pro Cash Verification_
       billNumber: finalBill.billNumber,
       totalAmount: finalBill.grandTotal,
       collectedAmount: 0.0,
-      status: 'pending',
+      status: 'awaiting_delivery',
       createdAt: finalBill.createdAt,
     );
     await addPendingBill(pendingBill);
@@ -4173,6 +4195,198 @@ _Daily Collection Pro Cash Verification_
       await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [finalBill.id]);
     }
     return finalBill;
+  }
+
+  /// Cancels/deletes an ERP Sales Bill, restores deducted inventory, cleans up linked
+  /// Delivery Dispatch & PendingBill records, and reverts any linked SalesOrder to Booked.
+  Future<void> deleteSalesBill(
+    String salesBillId, {
+    bool restoreStock = true,
+  }) async {
+    final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
+    if (idx == -1) return;
+    final sb = _salesBills[idx];
+
+    final touchedProductIds = <String>{};
+    if (restoreStock) {
+      for (final it in sb.items) {
+        if (it.totalUnits <= 0) continue;
+        final updated = OrderCatalogService.applyStockAndRates(
+          productId: it.productId,
+          variantLabel: it.variantLabel,
+          stockDeltaUnits: it.totalUnits.toDouble(),
+        );
+        if (updated != null) {
+          await _upsertUpdatedProductOverride(updated);
+          touchedProductIds.add(updated.id);
+        }
+      }
+    }
+
+    _salesBills.removeAt(idx);
+    _dirtySalesBillIds.remove(salesBillId);
+    _locallyDeletedSalesBillIds.add(salesBillId);
+    await _storage.saveSalesBills(_salesBills);
+    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+    await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
+
+    if (sb.pendingBillId.isNotEmpty) {
+      if (getDispatchForBill(sb.pendingBillId) != null) {
+        await unassignDispatch(sb.pendingBillId);
+      }
+      await deletePendingBill(sb.pendingBillId);
+    }
+
+    if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
+      final ordIdx = _salesOrders.indexWhere((o) => o.id == sb.orderId);
+      if (ordIdx != -1 && _salesOrders[ordIdx].status == 'Billed') {
+        await addSalesOrder(
+          _salesOrders[ordIdx].copyWith(
+            status: 'Booked',
+            updatedAt: DateTime.now(),
+          ),
+        );
+      }
+    }
+
+    notifyListeners();
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.deleteSalesBillsBulk([salesBillId])) {
+      _locallyDeletedSalesBillIds.remove(salesBillId);
+      await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
+    }
+  }
+
+  /// Updates an existing Sales Bill with net-delta inventory adjustment, updates
+  /// its linked PendingBill & DeliveryDispatch metadata, and syncs to cloud.
+  Future<SalesBillModel> updateSalesBill({
+    required SalesBillModel existingBill,
+    required SalesBillModel updatedDraft,
+  }) async {
+    final savedBill = updatedDraft.copyWith(
+      id: existingBill.id,
+      orderId: existingBill.orderId,
+      orderNumber: existingBill.orderNumber,
+      pendingBillId: existingBill.pendingBillId.isNotEmpty
+          ? existingBill.pendingBillId
+          : 'pb_sb_${_uuid.v4()}',
+      createdAt: existingBill.createdAt,
+    );
+
+    // Net unit deltas: restore old billed qty and deduct new billed qty
+    final Map<String, ({String productId, String? variantLabel, double deltaUnits})> deltas = {};
+    for (final oldIt in existingBill.items) {
+      if (oldIt.totalUnits <= 0) continue;
+      final key = oldIt.itemKey;
+      deltas[key] = (
+        productId: oldIt.productId,
+        variantLabel: oldIt.variantLabel,
+        deltaUnits: (deltas[key]?.deltaUnits ?? 0.0) + oldIt.totalUnits.toDouble(),
+      );
+    }
+    for (final newIt in savedBill.items) {
+      if (newIt.totalUnits <= 0) continue;
+      final key = newIt.itemKey;
+      deltas[key] = (
+        productId: newIt.productId,
+        variantLabel: newIt.variantLabel,
+        deltaUnits: (deltas[key]?.deltaUnits ?? 0.0) - newIt.totalUnits.toDouble(),
+      );
+    }
+
+    final touchedProductIds = <String>{};
+    for (final d in deltas.values) {
+      if (d.deltaUnits.abs() <= 0.0001) continue;
+      final updated = OrderCatalogService.applyStockAndRates(
+        productId: d.productId,
+        variantLabel: d.variantLabel,
+        stockDeltaUnits: d.deltaUnits,
+      );
+      if (updated != null) {
+        await _upsertUpdatedProductOverride(updated);
+        touchedProductIds.add(updated.id);
+      }
+    }
+
+    final idx = _salesBills.indexWhere((b) => b.id == savedBill.id);
+    if (idx != -1) {
+      _salesBills[idx] = savedBill;
+    } else {
+      _salesBills.insert(0, savedBill);
+    }
+    _salesBills.sort((a, b) => b.billDate.compareTo(a.billDate));
+    _dirtySalesBillIds.add(savedBill.id);
+    await _storage.saveSalesBills(_salesBills);
+    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+
+    final existingPending = getPendingBillById(savedBill.pendingBillId);
+    if (existingPending != null) {
+      final collected = existingPending.collectedAmount;
+      final isWaiting = existingPending.isAwaitingDelivery && collected <= 0.001;
+      final nextStatus = isWaiting
+          ? 'awaiting_delivery'
+          : ((savedBill.grandTotal > 0 && collected >= savedBill.grandTotal - 0.001)
+              ? 'paid'
+              : (collected > 0.001 ? 'partial' : 'pending'));
+      await updatePendingBill(
+        existingPending.copyWith(
+          businessName: savedBill.firm,
+          routeId: savedBill.routeId,
+          routeName: savedBill.routeName,
+          shopId: savedBill.shopId,
+          shopName: savedBill.shopName,
+          invoiceDate: savedBill.billDate,
+          deliveryDate: savedBill.billDate,
+          billNumber: savedBill.billNumber,
+          totalAmount: savedBill.grandTotal,
+          status: nextStatus,
+        ),
+      );
+    }
+
+    final dispIdx = _deliveryDispatches
+        .indexWhere((d) => d.pendingBillId == savedBill.pendingBillId);
+    if (dispIdx != -1) {
+      final prev = _deliveryDispatches[dispIdx];
+      final updatedDisp = DeliveryDispatchModel(
+        pendingBillId: prev.pendingBillId,
+        salesBillId: savedBill.id,
+        billNumber: savedBill.billNumber,
+        businessName: savedBill.firm,
+        shopId: savedBill.shopId,
+        shopName: savedBill.shopName,
+        routeId: savedBill.routeId,
+        routeName: savedBill.routeName,
+        billDate: savedBill.billDate,
+        dispatchDate: prev.dispatchDate,
+        driverId: prev.driverId,
+        driverName: prev.driverName,
+        vehicleNo: prev.vehicleNo,
+        status: prev.status,
+        assignedBy: prev.assignedBy,
+        assignedAt: prev.assignedAt,
+        completedAt: prev.completedAt,
+        note: prev.note,
+      );
+      _deliveryDispatches[dispIdx] = updatedDisp;
+      _dirtyDispatchIds.add(updatedDisp.pendingBillId);
+      await _storage.saveDeliveryDispatches(_deliveryDispatches);
+      await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+      if (await _supabase.saveDeliveryDispatchesBulk([updatedDisp])) {
+        await _clearDirty(
+          _dirtyDispatchIds,
+          _keyDirtyDispatches,
+          [updatedDisp.pendingBillId],
+        );
+      }
+    }
+
+    notifyListeners();
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.saveSalesBillsBulk([savedBill])) {
+      await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [savedBill.id]);
+    }
+    return savedBill;
   }
 
   /// Builds default priced ErpBillLineItems from an order using live catalog Sale Rates & GST%.
@@ -4486,25 +4700,32 @@ _Daily Collection Pro Cash Verification_
     String? bankName,
     String? referenceNumber,
   }) async {
-    await recordCollectionForPendingBill(
-      pendingBill: bill,
-      collectedAmount: collectedAmount,
-      paymentMode: paymentMode,
-      collectionDate: collectionDate,
-      chequeNumber: chequeNumber,
-      bankName: bankName,
-      referenceNumber: referenceNumber,
-    );
+    if (bill.totalAmount <= 0.001 && collectedAmount <= 0.001) {
+      await updatePendingBill(bill.copyWith(status: 'paid'));
+    } else {
+      await recordCollectionForPendingBill(
+        pendingBill: bill,
+        collectedAmount: collectedAmount,
+        paymentMode: paymentMode,
+        collectionDate: collectionDate,
+        chequeNumber: chequeNumber,
+        bankName: bankName,
+        referenceNumber: referenceNumber,
+      );
+    }
     await _updateDispatchStatus(bill.id, 'delivered_paid');
   }
 
-  /// Driver selects PENDING at outlet: leaves bill in Pending Bills for Collection staff
-  /// and completes this delivery stop from the Driver's active delivery queue.
+  /// Driver selects PENDING at outlet: promotes the bill from awaiting_delivery
+  /// into Pending Bills for Collection staff and completes this delivery stop.
   Future<void> markDeliveryPending({
     required PendingBillModel bill,
     required UserModel driver,
     String? note,
   }) async {
+    if (bill.isAwaitingDelivery || bill.status != 'pending') {
+      await updatePendingBill(bill.copyWith(status: 'pending'));
+    }
     await _updateDispatchStatus(
       bill.id,
       'delivered_pending',

@@ -140,7 +140,9 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
       }
 
       // Status filter
-      if (_statusFilter == 'pending' && b.isPaid) return false;
+      if (_statusFilter == 'pending' && (b.isPaid || b.balanceDue <= 0.001)) {
+        return false;
+      }
       if (_statusFilter == 'paid' && !b.isPaid) return false;
 
       // Search query
@@ -148,6 +150,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
         final q = _searchQuery.toLowerCase().trim();
         return b.billNumber.toLowerCase().contains(q) ||
             MarathiSearchHelper.matches(b.shopName, q) ||
+            provider.formatOutletDisplay(b.shopName).toLowerCase().contains(q) ||
             MarathiSearchHelper.matches(b.routeName, q);
       }
 
@@ -159,8 +162,12 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
     final totalPendingAmount = filteredBills.fold(0.0, (sum, b) => sum + b.balanceDue);
     final totalBilledAmount = filteredBills.fold(0.0, (sum, b) => sum + b.totalAmount);
 
-    final purvaPendingCount = allBills.where((b) => b.firmName == 'Purva Enterprises' && !b.isPaid).length;
-    final manasPendingCount = allBills.where((b) => b.firmName == 'Manas Sales' && !b.isPaid).length;
+    final purvaPendingCount = allBills
+        .where((b) => b.firmName == 'Purva Enterprises' && !b.isPaid && b.balanceDue > 0.001)
+        .length;
+    final manasPendingCount = allBills
+        .where((b) => b.firmName == 'Manas Sales' && !b.isPaid && b.balanceDue > 0.001)
+        .length;
 
     return Scaffold(
       appBar: AppBar(

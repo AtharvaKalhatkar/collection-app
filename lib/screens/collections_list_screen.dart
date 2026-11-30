@@ -1195,6 +1195,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
       final q = _invoiceSearchQuery.toLowerCase().trim();
       displayedList = displayedList.where((b) {
         return MarathiSearchHelper.matches(b.shopName, q) ||
+            provider.formatOutletDisplay(b.shopName).toLowerCase().contains(q) ||
             b.billNumber.toLowerCase().contains(q) ||
             MarathiSearchHelper.matches(b.routeName, q);
       }).toList();
