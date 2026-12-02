@@ -55,6 +55,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
   final _purchaseRateController = TextEditingController();
   final _saleRateController = TextEditingController();
   final _mrpController = TextEditingController();
+  final _hsnController = TextEditingController();
   double _gstPercent = 0.0;
 
   bool _isNewCompany = false;
@@ -97,6 +98,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
       if (existing.mrp > 0) {
         _mrpController.text = existing.mrp.toStringAsFixed(2);
       }
+      _hsnController.text = existing.hsnCode;
       _gstPercent = existing.gstPercent;
       _initFromExisting(existing);
     } else {
@@ -201,6 +203,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _purchaseRateController.dispose();
     _saleRateController.dispose();
     _mrpController.dispose();
+    _hsnController.dispose();
     super.dispose();
   }
 
@@ -324,6 +327,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
         purchaseRate: parsedPurchaseRate < 0 ? 0.0 : parsedPurchaseRate,
         mrp: parsedMrp < 0 ? 0.0 : parsedMrp,
         gstPercent: resolvedGst,
+        hsnCode: _showSchemeAndStock
+            ? _hsnController.text.trim()
+            : (existing?.hsnCode ?? ''),
         defaultUnit: _selectedUnit,
         code: existing?.code,
         unitsPerCase: unitsPerCase,
@@ -962,6 +968,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    TextFormField(
+                      controller: _hsnController,
+                      decoration: InputDecoration(
+                        labelText: 'HSN / SAC Code (Optional)',
+                        hintText: 'e.g. 18063200 / 33059011',
+                        prefixIcon: const Icon(Icons.qr_code_2_outlined, size: 18),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     TextFormField(
                       controller: _schemeController,
                       decoration: InputDecoration(

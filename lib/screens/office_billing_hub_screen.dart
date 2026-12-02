@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
@@ -67,9 +68,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   DateTime _salesRegDate = DateTime.now();
   String _salesRegFirm = 'ALL';
 
-  // Tally Day Book (F10) date filter notifier
+  // Tally Day Book (F10) date filter & remote edit handoff notifiers
   final ValueNotifier<DateTime?> _dayBookDateNotifier =
       ValueNotifier<DateTime?>(null);
+  final ValueNotifier<PurchaseBillModel?> _purchaseEditNotifier =
+      ValueNotifier<PurchaseBillModel?>(null);
 
   // Stock master state
   final TextEditingController _stockSearchCtrl = TextEditingController();
@@ -123,6 +126,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _dayBookDateNotifier.dispose();
+    _purchaseEditNotifier.dispose();
     _salesRegSearchCtrl.dispose();
     _stockSearchCtrl.dispose();
     super.dispose();
@@ -190,7 +194,27 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           _tabController.animateTo(3);
           setState(() {});
         },
+        const SingleActivator(LogicalKeyboardKey.f5): () {
+          _tabController.animateTo(4);
+          setState(() {});
+        },
         const SingleActivator(LogicalKeyboardKey.f2): _pickTallyGlobalDate,
+        const SingleActivator(LogicalKeyboardKey.keyP, alt: true): () =>
+            AddPartyDialog.show(
+              context,
+              initialType: _tabController.index == 1
+                  ? PartyCreationType.purchaseSupplier
+                  : PartyCreationType.salesOutlet,
+            ),
+        const SingleActivator(LogicalKeyboardKey.keyI, alt: true): () async {
+          await showDialog<CatalogProduct>(
+            context: context,
+            builder: (_) => const AddProductDialog(
+              enableSchemeAndStock: true,
+            ),
+          );
+          if (mounted) setState(() {});
+        },
       },
       child: Scaffold(
         backgroundColor: AppTheme.background,
@@ -399,35 +423,6 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   ),
                 ),
                 TallyKeyHintPill(
-                  key: const ValueKey('erp_add_party_btn'),
-                  keyLabel: '+',
-                  actionLabel: 'Add Party',
-                  isActive: true,
-                  activeColor: const Color(0xFF0F766E),
-                  onTap: () => AddPartyDialog.show(
-                    context,
-                    initialType: _tabController.index == 1
-                        ? PartyCreationType.purchaseSupplier
-                        : PartyCreationType.salesOutlet,
-                  ),
-                ),
-                TallyKeyHintPill(
-                  key: const ValueKey('erp_add_item_btn'),
-                  keyLabel: '+',
-                  actionLabel: 'Add Item',
-                  isActive: true,
-                  activeColor: const Color(0xFF1D4ED8),
-                  onTap: () async {
-                    await showDialog<CatalogProduct>(
-                      context: context,
-                      builder: (_) => const AddProductDialog(
-                        enableSchemeAndStock: true,
-                      ),
-                    );
-                    if (mounted) setState(() {});
-                  },
-                ),
-                TallyKeyHintPill(
                   keyLabel: 'F8',
                   actionLabel: 'Sales',
                   isActive: _tabController.index == 0,
@@ -458,15 +453,50 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   onTap: () => _tabController.animateTo(3),
                 ),
                 TallyKeyHintPill(
-                  keyLabel: 'F2',
-                  actionLabel: 'Date',
-                  onTap: _pickTallyGlobalDate,
-                ),
-                TallyKeyHintPill(
                   keyLabel: 'STK',
                   actionLabel: 'Stock',
                   isActive: _tabController.index == 4,
                   onTap: () => _tabController.animateTo(4),
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F2',
+                  actionLabel: 'Date',
+                  onTap: _pickTallyGlobalDate,
+                ),
+                Container(
+                  width: 1,
+                  height: 16,
+                  color: const Color(0xFF334155),
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                ),
+                TallyKeyHintPill(
+                  key: const ValueKey('erp_add_party_btn'),
+                  keyLabel: 'Alt+P',
+                  actionLabel: '+ Add Party',
+                  isActive: true,
+                  activeColor: const Color(0xFF0F766E),
+                  onTap: () => AddPartyDialog.show(
+                    context,
+                    initialType: _tabController.index == 1
+                        ? PartyCreationType.purchaseSupplier
+                        : PartyCreationType.salesOutlet,
+                  ),
+                ),
+                TallyKeyHintPill(
+                  key: const ValueKey('erp_add_item_btn'),
+                  keyLabel: 'Alt+I',
+                  actionLabel: '+ Add Item',
+                  isActive: true,
+                  activeColor: const Color(0xFF1D4ED8),
+                  onTap: () async {
+                    await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => const AddProductDialog(
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
                 ),
               ],
             ),
@@ -476,7 +506,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               controller: _tabController,
               children: [
                 _buildSalesBillingWorkspace(provider, bookedCount),
-                const ErpPurchaseBillPanel(),
+                ErpPurchaseBillPanel(editBillNotifier: _purchaseEditNotifier),
                 const ErpDeliveryDispatchPanel(),
                 TallyDayBookPanel(
                   dateFilterNotifier: _dayBookDateNotifier,
@@ -485,6 +515,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     setState(() => _salesMode = _SalesSubMode.manualBill);
                   },
                   onSwitchToPurchase: () => _tabController.animateTo(1),
+                  onEditPurchaseBill: (pb) {
+                    _purchaseEditNotifier.value = pb;
+                    _tabController.animateTo(1);
+                  },
                 ),
                 _buildStockMasterTab(provider),
               ],
@@ -747,7 +781,98 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
+        if (orders.where((o) => o.status == 'Booked').isNotEmpty)
+          Builder(
+            builder: (_) {
+              final bookedInView =
+                  orders.where((o) => o.status == 'Booked').toList();
+              final allSelected = bookedInView.every(
+                (o) => _selectedOrderIds.contains(o.id),
+              );
+              final selectedCases = selectedOrders.fold<int>(
+                0,
+                (s, o) => s + o.totalCases,
+              );
+              final selectedUnits = selectedOrders.fold<int>(
+                0,
+                (s, o) => s + o.totalLooseUnits,
+              );
+              void toggleSelectAll(bool selectAll) {
+                setState(() {
+                  if (selectAll) {
+                    _selectedOrderIds.addAll(bookedInView.map((o) => o.id));
+                  } else {
+                    _selectedOrderIds.removeAll(bookedInView.map((o) => o.id));
+                  }
+                });
+              }
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: allSelected
+                      ? AppTheme.purvaLight
+                      : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: allSelected ? AppTheme.purvaBorder : AppTheme.border,
+                  ),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => toggleSelectAll(!allSelected),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Checkbox(
+                            key: const ValueKey('order_to_bill_select_all_checkbox'),
+                            value: allSelected,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (v) => toggleSelectAll(v == true),
+                          ),
+                          Text(
+                            'Select All (${selectedOrders.length}/${bookedInView.length})',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (selectedOrders.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: AppTheme.purvaBorder),
+                        ),
+                        child: Text(
+                          '${selectedOrders.length} Selected • ${selectedCases}C ${selectedUnits}U',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.purvaPrimary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         Expanded(
           child: orders.isEmpty
               ? Center(
@@ -1171,20 +1296,37 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             '${sb.firm} • ${DateFormat('dd MMM yyyy').format(sb.billDate)} • Route: ${sb.routeName} • ${sb.items.length} items (${sb.totalUnits} UT)${disp != null ? " • Driver: ${disp.driverName}" : " • Ready for Dispatch"}',
                             style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                           ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          trailing: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               OutlinedButton.icon(
+                                key: ValueKey('preview_sales_bill_${sb.id}'),
                                 onPressed: () => SalesInvoicePdfService
-                                    .printOrDownloadSalesInvoice(context, sb),
-                                icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                                label: const Text('GST Invoice PDF'),
+                                    .showSalesInvoicePreviewDialog(context, sb),
+                                icon: const Icon(Icons.visibility_outlined, size: 15),
+                                label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                ),
                               ),
-                              const SizedBox(width: 4),
-                              IconButton(
+                              OutlinedButton.icon(
+                                key: ValueKey('print_sales_bill_${sb.id}'),
+                                onPressed: () => SalesInvoicePdfService
+                                    .printSalesInvoice(context, sb),
+                                icon: const Icon(Icons.print_outlined, size: 15),
+                                label: const Text('Print', style: TextStyle(fontSize: 11.5)),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF0F766E),
+                                  side: const BorderSide(color: Color(0xFF5EEAD4)),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                ),
+                              ),
+                              OutlinedButton.icon(
                                 key: ValueKey('edit_sales_bill_${sb.id}'),
-                                tooltip: 'Edit Sales Bill & Adjust Stock',
-                                icon: const Icon(Icons.edit_outlined, color: AppTheme.purvaPrimary, size: 19),
                                 onPressed: () async {
                                   final messenger = ScaffoldMessenger.of(context);
                                   final updated = await ErpSalesInvoiceEditorDialog.show(
@@ -1202,12 +1344,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                     );
                                   }
                                 },
+                                icon: const Icon(Icons.edit_outlined, size: 15),
+                                label: const Text('Edit', style: TextStyle(fontSize: 11.5)),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppTheme.purvaPrimary,
+                                  side: const BorderSide(color: Color(0xFF93C5FD)),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                ),
                               ),
-                              IconButton(
+                              OutlinedButton.icon(
                                 key: ValueKey('delete_sales_bill_${sb.id}'),
-                                tooltip: 'Delete Sales Bill & Restore Stock',
-                                icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 19),
                                 onPressed: () async {
+                                  final messenger = ScaffoldMessenger.of(context);
                                   final confirm = await showDialog<bool>(
                                     context: context,
                                     builder: (dlgCtx) => AlertDialog(
@@ -1230,8 +1379,26 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   );
                                   if (confirm == true) {
                                     await provider.deleteSalesBill(sb.id, restoreStock: true);
+                                    if (mounted) {
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          backgroundColor: const Color(0xFF15803D),
+                                          content: Text(
+                                            'Sales Bill #${sb.billNumber} deleted, stock restored & synced.',
+                                          ),
+                                        ),
+                                      );
+                                    }
                                   }
                                 },
+                                icon: const Icon(Icons.delete_outline, size: 15),
+                                label: const Text('Delete', style: TextStyle(fontSize: 11.5)),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppTheme.balanceDueColor,
+                                  side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                ),
                               ),
                             ],
                           ),
@@ -1603,6 +1770,59 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               item.gst,
                             ),
                             child: const Text('Edit Stk / Rate', style: TextStyle(fontSize: 11.5)),
+                          ),
+                          IconButton(
+                            tooltip: 'Edit Full Item / HSN',
+                            icon: const Icon(Icons.edit_note_rounded, size: 19, color: Color(0xFF1D4ED8)),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () async {
+                              await showDialog<CatalogProduct>(
+                                context: context,
+                                builder: (_) => AddProductDialog(
+                                  existingProduct: item.product,
+                                  enableSchemeAndStock: true,
+                                ),
+                              );
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                          IconButton(
+                            key: ValueKey('delete_stock_item_${item.product.id}'),
+                            tooltip: 'Delete Item from Catalog',
+                            icon: const Icon(Icons.delete_outline, size: 18, color: AppTheme.balanceDueColor),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () async {
+                              final confirm = await showDialog<bool>(
+                                context: context,
+                                builder: (dlgCtx) => AlertDialog(
+                                  title: const Text('Delete Item?'),
+                                  content: Text(
+                                    'Remove "${item.product.name}" from catalog across all logins & devices?',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(dlgCtx, false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
+                                      onPressed: () => Navigator.pop(dlgCtx, true),
+                                      child: const Text('Delete Item'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirm == true) {
+                                await provider.deleteCustomProduct(item.product.id);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Item "${item.product.name}" deleted & synced.'),
+                                    ),
+                                  );
+                                }
+                              }
+                            },
                           ),
                         ],
                       ),

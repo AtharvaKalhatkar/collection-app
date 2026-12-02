@@ -28,6 +28,7 @@ import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
+import 'package:daily_collection_app/utils/marathi_search_helper.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
@@ -2252,6 +2253,199 @@ void main() {
       );
       expect(pdfBytes.length, greaterThan(500));
       expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
+    });
+
+    testWidgets(
+        'Select All in Order->Bill, English-only Tax Invoice PDF & Preview Dialog, Register Preview/Print/Edit/Delete, Tally Empty-Enter Accept & Hidden Catalog Delete Sync',
+        (tester) async {
+      // 1. Marathi outlet/address/route transliteration for billing PDFs
+      expect(
+        MarathiSearchHelper.toEnglishDisplay('राहुल प्रोव्हिजन स्टोअर्स'),
+        equals('Rahul Provision Stores'),
+      );
+      expect(
+        MarathiSearchHelper.toEnglishDisplay('राजगुरुनगर वाडा चाकण'),
+        equals('Rajgurunagar Wada Chakan'),
+      );
+
+      final mrBill = SalesBillModel(
+        id: 'sb_mr_pdf',
+        billNumber: 'MS-2612-002',
+        firm: OrderCatalogService.manas,
+        routeId: 'r_ch',
+        routeName: 'चाकण',
+        shopId: 's_rahul',
+        shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
+        shopAddress: 'राजगुरुनगर वाडा चाकण',
+        billDate: DateTime(2026, 12, 2),
+        subtotal: 2066.40,
+        totalGst: 103.32,
+        roundOff: 0.28,
+        grandTotal: 2170.0,
+        pendingBillId: 'pb_sb_mr_pdf',
+        items: const [
+          ErpBillLineItem(
+            productId: 'db_amla_35',
+            productName: 'Dabur Badam Amla Hair Oil (35 ml)',
+            gstPercent: 5,
+            unitsPerCase: 24,
+            cases: 10,
+            units: 0,
+            rate: 8.61,
+            unit: 'PCS',
+          ),
+        ],
+      );
+      final mrPdf = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(mrBill);
+      expect(mrPdf.length, greaterThan(500));
+      expect(String.fromCharCodes(mrPdf.take(4)), equals('%PDF'));
+
+      // 2. Setup ERP Office workspace with Booked Orders + Sales Bill
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r_ch', name: 'चाकण');
+      final shop = ShopModel(
+        id: 's_rahul',
+        name: 'राहुल प्रोव्हिजन स्टोअर्स',
+        address: 'राजगुरुनगर वाडा चाकण',
+        mobileNumber: '9876543210',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      final bookedOrder1 = SalesOrderModel(
+        id: 'ord_sel_1',
+        orderNumber: 'ORD-001',
+        firm: OrderCatalogService.manas,
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        shopMobile: shop.mobileNumber,
+        orderDate: DateTime.now(),
+        salesmanName: 'Akash',
+        items: const [],
+        totalAmount: 1000,
+        totalQuantity: 24,
+        status: 'Booked',
+      );
+      final bookedOrder2 = SalesOrderModel(
+        id: 'ord_sel_2',
+        orderNumber: 'ORD-002',
+        firm: OrderCatalogService.manas,
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        shopMobile: shop.mobileNumber,
+        orderDate: DateTime.now(),
+        salesmanName: 'Akash',
+        items: const [],
+        totalAmount: 500,
+        totalQuantity: 12,
+        status: 'Booked',
+      );
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+        'app_sales_orders_v1': [
+          jsonEncode(bookedOrder1.toJson()),
+          jsonEncode(bookedOrder2.toJson()),
+        ],
+        'app_sales_bills_v1': [jsonEncode(mrBill.toJson())],
+      });
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      final authProvider = AuthProvider();
+      await authProvider.initialize();
+      provider.setCurrentUser(office);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify Select All checkbox in Order -> Bill
+      final selectAllFinder =
+          find.byKey(const ValueKey('order_to_bill_select_all_checkbox'));
+      expect(selectAllFinder, findsOneWidget);
+      await tester.tap(selectAllFinder);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('2 Selected'), findsOneWidget);
+
+      // Verify Gateway Bar Tally sequence (F8 Sales before Alt+P Add Party)
+      expect(find.text('Alt+P'), findsOneWidget);
+      expect(find.text('Alt+I'), findsOneWidget);
+
+      // Verify Register has Preview, Print, Edit & Delete and Preview shows English name
+      await tester.tap(find.text('Register (1)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('preview_sales_bill_sb_mr_pdf')), findsOneWidget);
+      expect(find.byKey(const ValueKey('print_sales_bill_sb_mr_pdf')), findsOneWidget);
+      expect(find.byKey(const ValueKey('edit_sales_bill_sb_mr_pdf')), findsOneWidget);
+      expect(find.byKey(const ValueKey('delete_sales_bill_sb_mr_pdf')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('preview_sales_bill_sb_mr_pdf')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Tax Invoice Preview • #MS-2612-002 • Rahul Provision Stores'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Buyer (Bill to): RAHUL PROVISION STORES'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+
+      // Switch to Manual Sales Bill -> add item -> press Empty Enter on search -> Accept dialog saves bill!
+      await tester.tap(find.text('Manual Sales Bill').last);
+      await tester.pumpAndSettle();
+      final itemSearch = find.byKey(const ValueKey('tally_sales_item_search'));
+      await tester.enterText(itemSearch, 'Dabur Amla');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      await tester.tap(itemSearch);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+      await tester.tap(find.text('Yes, Save (Enter)'));
+      await tester.pumpAndSettle();
+      if (find.text('Save ₹0 Bill').evaluate().isNotEmpty) {
+        await tester.tap(find.text('Save ₹0 Bill'));
+        await tester.pumpAndSettle();
+      }
+      expect(provider.salesBills.length, equals(2));
+
+      // Verify deleting a built-in catalog item hides it cleanly & can be restored
+      final builtInSample = OrderCatalogService.catalog.first;
+      expect(
+        OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
+        isTrue,
+      );
+      await provider.deleteCustomProduct(builtInSample.id);
+      expect(
+        OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
+        isFalse,
+      );
+      OrderCatalogService.setHiddenProductIds(const []);
+      expect(
+        OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
+        isTrue,
+      );
     });
   });
 }

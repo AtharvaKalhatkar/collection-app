@@ -20,8 +20,22 @@ class OrderCatalogService {
   // Dynamic custom products added/edited by user (stored locally & synced to Supabase)
   static final List<CatalogProduct> _customProducts = [];
 
+  // Hidden/deleted built-in or catalog product IDs (synced across devices)
+  static final Set<String> _hiddenProductIds = {};
+
   // Built-in Dabur catalog (zero Supabase DB/egress footprint, bundled local images)
   static const List<CatalogProduct> catalog = daburBuiltInCatalog;
+
+  static bool isBuiltInProduct(String productId) =>
+      catalog.any((p) => p.id == productId);
+
+  static Set<String> get hiddenProductIds => Set.unmodifiable(_hiddenProductIds);
+
+  static void setHiddenProductIds(Iterable<String> ids) {
+    _hiddenProductIds
+      ..clear()
+      ..addAll(ids.where((e) => e.trim().isNotEmpty));
+  }
 
   static String skuKey(CatalogProduct p) => [
         p.firm.trim().toLowerCase(),
@@ -46,6 +60,7 @@ class OrderCatalogService {
   }
 
   static void addCustomProduct(CatalogProduct product) {
+    _hiddenProductIds.remove(product.id);
     final key = skuKey(product);
     _customProducts.removeWhere((p) => p.id == product.id || skuKey(p) == key);
     _customProducts.add(product);
@@ -53,6 +68,9 @@ class OrderCatalogService {
 
   static void deleteCustomProduct(String productId) {
     _customProducts.removeWhere((p) => p.id == productId);
+    if (isBuiltInProduct(productId)) {
+      _hiddenProductIds.add(productId);
+    }
   }
 
   static List<CatalogProduct> get customProducts => List.unmodifiable(_customProducts);
@@ -64,12 +82,15 @@ class OrderCatalogService {
     final seenIds = <String>{};
     final merged = <CatalogProduct>[];
     for (final base in catalog) {
+      if (_hiddenProductIds.contains(base.id)) continue;
       final override = customById[base.id];
       final item = override ?? base;
+      if (_hiddenProductIds.contains(item.id)) continue;
       seenIds.add(item.id);
       merged.add(item);
     }
     for (final custom in _customProducts) {
+      if (_hiddenProductIds.contains(custom.id)) continue;
       if (!seenIds.contains(custom.id)) {
         merged.add(custom);
       }

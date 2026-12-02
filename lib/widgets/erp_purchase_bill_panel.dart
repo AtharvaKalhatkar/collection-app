@@ -10,6 +10,7 @@ import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
@@ -21,7 +22,12 @@ import 'tally_voucher_widgets.dart';
 enum _PurchaseMode { manual, importExcel, register }
 
 class ErpPurchaseBillPanel extends StatefulWidget {
-  const ErpPurchaseBillPanel({super.key});
+  final ValueNotifier<PurchaseBillModel?>? editBillNotifier;
+
+  const ErpPurchaseBillPanel({
+    super.key,
+    this.editBillNotifier,
+  });
 
   @override
   State<ErpPurchaseBillPanel> createState() => _ErpPurchaseBillPanelState();
@@ -69,10 +75,28 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     super.initState();
     _billNoController.text =
         'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+    widget.editBillNotifier?.addListener(_onExternalEditRequested);
+    final initialPending = widget.editBillNotifier?.value;
+    if (initialPending != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _loadPurchaseForEdit(initialPending);
+        widget.editBillNotifier?.value = null;
+      });
+    }
+  }
+
+  void _onExternalEditRequested() {
+    final pending = widget.editBillNotifier?.value;
+    if (pending != null && mounted) {
+      _loadPurchaseForEdit(pending);
+      widget.editBillNotifier?.value = null;
+    }
   }
 
   @override
   void dispose() {
+    widget.editBillNotifier?.removeListener(_onExternalEditRequested);
     _billNoController.dispose();
     _billNoFocus.dispose();
     _supplierController.dispose();
@@ -205,6 +229,82 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       _lines.fold<double>(0.0, (s, l) => s + l.taxableAmount);
   double get _draftGst => _lines.fold<double>(0.0, (s, l) => s + l.gstAmount);
   double get _draftGrandTotal => _draftSubtotal + _draftGst;
+
+  PurchaseBillModel? _buildPurchasePreviewDraft(AuthProvider auth) {
+    final validItems =
+        _lines.map((l) => l.toLineItem()).where((i) => i.totalUnits > 0).toList();
+    if (validItems.isEmpty) return null;
+    return PurchaseBillModel(
+      id: _editingBill?.id ?? 'preview_pb',
+      billNumber: _billNoController.text.trim().isEmpty
+          ? 'PUR-DRAFT'
+          : _billNoController.text.trim(),
+      firm: _firm,
+      supplierName: _supplierController.text.trim().isEmpty
+          ? 'Supplier Purchase'
+          : _supplierController.text.trim(),
+      supplierGst: _gstinController.text.trim(),
+      purchaseDate: _purchaseDate,
+      items: validItems,
+      subtotal: double.parse(_draftSubtotal.toStringAsFixed(2)),
+      totalGst: double.parse(_draftGst.toStringAsFixed(2)),
+      grandTotal: double.parse(_draftGrandTotal.toStringAsFixed(2)),
+      notes: _notesController.text.trim().isEmpty
+          ? null
+          : _notesController.text.trim(),
+      createdBy: auth.currentUser?.plainName ?? 'Office Staff',
+      stockPosted: false,
+    );
+  }
+
+  Future<void> _previewCurrentPurchaseBill() async {
+    final auth = context.read<AuthProvider>();
+    final draft = _buildPurchasePreviewDraft(auth);
+    if (draft == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add at least 1 item to preview Purchase Voucher.')),
+      );
+      return;
+    }
+    await SalesInvoicePdfService.showPurchaseVoucherPreviewDialog(context, draft);
+  }
+
+  Future<void> _promptAcceptPurchaseVoucher() async {
+    if (_saving || _lines.isEmpty) return;
+    final roundedGrand = _draftGrandTotal.roundToDouble();
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Accept Purchase Voucher?'),
+        content: Text(
+          'Purchase #${_billNoController.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${_lines.length} items)\nPress Enter to Save & Post Stock now.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, 'cancel'),
+            child: const Text('Back (Esc)'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.pop(dlgCtx, 'preview'),
+            icon: const Icon(Icons.visibility_outlined, size: 16),
+            label: const Text('Preview'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E)),
+            autofocus: true,
+            onPressed: () => Navigator.pop(dlgCtx, 'save'),
+            child: const Text('Yes, Save (Enter)'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'preview') {
+      await _previewCurrentPurchaseBill();
+    } else if (action == 'save') {
+      await _saveManualPurchaseBill();
+    }
+  }
 
   Future<void> _saveManualPurchaseBill() async {
     if (_lines.isEmpty) {
@@ -491,6 +591,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         const SingleActivator(LogicalKeyboardKey.f12): () {
           setState(() => _showDesktopCatalog = !_showDesktopCatalog);
         },
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () {
+          if (!_saving) _previewCurrentPurchaseBill();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () {
+          if (!_saving) _previewCurrentPurchaseBill();
+        },
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
           if (!_saving) _saveManualPurchaseBill();
         },
@@ -718,9 +824,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     SizedBox(
-                      width: 160,
+                      width: 155,
                       child: DropdownButtonFormField<String>(
                         key: ValueKey('pur_firm_$_firm'),
                         initialValue: _firm,
@@ -740,7 +847,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       ),
                     ),
                     SizedBox(
-                      width: 145,
+                      width: 140,
                       child: TextField(
                         controller: _billNoController,
                         focusNode: _billNoFocus,
@@ -751,7 +858,58 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       ),
                     ),
                     SizedBox(
-                      width: 195,
+                      width: 124,
+                      child: InkWell(
+                        onTap: () async {
+                          final picked = await showDatePicker(
+                            context: context,
+                            initialDate: _purchaseDate,
+                            firstDate: DateTime(2023),
+                            lastDate: DateTime(2030),
+                          );
+                          if (picked != null) setState(() => _purchaseDate = picked);
+                        },
+                        child: InputDecorator(
+                          decoration: _fieldDecoration('Invoice Date'),
+                          child: Text(
+                            TallyIntegrationService.formatDisplayDate(_purchaseDate),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 165,
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('pur_ledger_$_purchaseLedger'),
+                        initialValue: _purchaseLedger,
+                        isExpanded: true,
+                        decoration: _fieldDecoration('Purchase Ledger'),
+                        items: TallyLedgerCatalog.purchaseLedgers
+                            .map(
+                              (l) => DropdownMenuItem(
+                                value: l,
+                                child: Text(l, style: const TextStyle(fontSize: 11.5)),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          setState(() {
+                            _purchaseLedger = val;
+                            final fixedGst =
+                                TallyLedgerCatalog.fixedGstForLedger(val);
+                            if (fixedGst != null) {
+                              for (final l in _lines) {
+                                l.gstPercent = fixedGst;
+                              }
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                    SizedBox(
+                      width: 225,
                       child: RawAutocomplete<PurchasePartyModel>(
                         textEditingController: _supplierController,
                         focusNode: _supplierFocus,
@@ -769,6 +927,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                             _gstinController.text = party.gstin;
                           }
                           setState(() {});
+                          _focusAndSelect(_gstinFocus, _gstinController);
                         },
                         fieldViewBuilder: (
                           context,
@@ -785,8 +944,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               onFieldSubmitted();
                               _focusAndSelect(_gstinFocus, _gstinController);
                             },
-                            style: const TextStyle(fontSize: 12),
-                            decoration: _fieldDecoration('Party A/c / Supplier'),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            decoration: _fieldDecoration('Party A/c / Supplier (Enter)'),
                           );
                         },
                         optionsViewBuilder: (context, onSelected, options) {
@@ -798,8 +957,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               elevation: 6,
                               borderRadius: BorderRadius.circular(8),
                               child: Container(
-                                width: 255,
-                                constraints: const BoxConstraints(maxHeight: 200),
+                                width: 265,
+                                constraints: const BoxConstraints(maxHeight: 210),
                                 decoration: BoxDecoration(
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(8),
@@ -813,9 +972,15 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                       const Divider(height: 1),
                                   itemBuilder: (context, idx) {
                                     final p = list[idx];
+                                    final highlighted =
+                                        AutocompleteHighlightedOption.of(context) ==
+                                            idx;
                                     return InkWell(
                                       onTap: () => onSelected(p),
-                                      child: Padding(
+                                      child: Container(
+                                        color: highlighted
+                                            ? const Color(0xFFDBEAFE)
+                                            : null,
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 10,
                                           vertical: 7,
@@ -875,6 +1040,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                 _gstinController.text = res.supplier!.gstin;
                               }
                             });
+                            _focusAndSelect(_itemSearchFocus);
                           }
                         },
                         icon: const Icon(Icons.person_add_alt_1_outlined, size: 15),
@@ -888,57 +1054,6 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
                           visualDensity: VisualDensity.compact,
                         ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 126,
-                      child: InkWell(
-                        onTap: () async {
-                          final picked = await showDatePicker(
-                            context: context,
-                            initialDate: _purchaseDate,
-                            firstDate: DateTime(2023),
-                            lastDate: DateTime(2030),
-                          );
-                          if (picked != null) setState(() => _purchaseDate = picked);
-                        },
-                        child: InputDecorator(
-                          decoration: _fieldDecoration('Invoice Date'),
-                          child: Text(
-                            TallyIntegrationService.formatDisplayDate(_purchaseDate),
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 165,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('pur_ledger_$_purchaseLedger'),
-                        initialValue: _purchaseLedger,
-                        isExpanded: true,
-                        decoration: _fieldDecoration('Purchase Ledger'),
-                        items: TallyLedgerCatalog.purchaseLedgers
-                            .map(
-                              (l) => DropdownMenuItem(
-                                value: l,
-                                child: Text(l, style: const TextStyle(fontSize: 11.5)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (val) {
-                          if (val == null) return;
-                          setState(() {
-                            _purchaseLedger = val;
-                            final fixedGst =
-                                TallyLedgerCatalog.fixedGstForLedger(val);
-                            if (fixedGst != null) {
-                              for (final l in _lines) {
-                                l.gstPercent = fixedGst;
-                              }
-                            }
-                          });
-                        },
                       ),
                     ),
                     SizedBox(
@@ -961,6 +1076,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   focusNode: _itemSearchFocus,
                   refocusOnSelect: false,
                   onItemSelected: _addCatalogItemToPurchase,
+                  onEmptyEnter:
+                      _lines.isEmpty ? null : _promptAcceptPurchaseVoucher,
                   showCatalogPane: _showDesktopCatalog,
                   addNewItemKey: const ValueKey('purchase_add_item_btn'),
                   onAddNewItem: () async {
@@ -1194,6 +1311,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 totalCases: totalCs,
                 totalLooseUnits: totalUt,
                 totalUnits: sumUnits,
+                leadingActions: OutlinedButton.icon(
+                  key: const ValueKey('purchase_builder_preview_btn'),
+                  onPressed: _lines.isEmpty ? null : _previewCurrentPurchaseBill,
+                  icon: const Icon(Icons.visibility_outlined, size: 15),
+                  label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                ),
                 primaryAction: FilledButton.icon(
                   onPressed: _saving ? null : _saveManualPurchaseBill,
                   icon: _saving
@@ -1799,22 +1926,63 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               ],
                             ),
                             const SizedBox(width: 8),
-                            IconButton(
-                              tooltip: 'View Items',
-                              icon: const Icon(Icons.visibility_outlined, size: 19),
-                              onPressed: () => _showPurchaseItemsDialog(context, pb),
-                            ),
-                            IconButton(
-                              key: ValueKey('edit_purchase_bill_${pb.id}'),
-                              tooltip: 'Edit Purchase Bill & Adjust Stock',
-                              icon: const Icon(Icons.edit_outlined, color: Color(0xFF0F766E), size: 19),
-                              onPressed: () => _loadPurchaseForEdit(pb),
-                            ),
-                            IconButton(
-                              key: ValueKey('delete_purchase_bill_${pb.id}'),
-                              tooltip: 'Delete Purchase Bill',
-                              icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 19),
-                              onPressed: () => _confirmDelete(context, provider, pb),
+                            Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                OutlinedButton.icon(
+                                  key: ValueKey('preview_purchase_bill_${pb.id}'),
+                                  onPressed: () => SalesInvoicePdfService
+                                      .showPurchaseVoucherPreviewDialog(
+                                    context,
+                                    pb,
+                                  ),
+                                  icon: const Icon(Icons.visibility_outlined, size: 15),
+                                  label: const Text('Preview', style: TextStyle(fontSize: 11)),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: ValueKey('print_purchase_bill_${pb.id}'),
+                                  onPressed: () => SalesInvoicePdfService
+                                      .printPurchaseVoucher(context, pb),
+                                  icon: const Icon(Icons.print_outlined, size: 15),
+                                  label: const Text('Print', style: TextStyle(fontSize: 11)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF0F766E),
+                                    side: const BorderSide(color: Color(0xFF5EEAD4)),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: ValueKey('edit_purchase_bill_${pb.id}'),
+                                  onPressed: () => _loadPurchaseForEdit(pb),
+                                  icon: const Icon(Icons.edit_outlined, size: 15),
+                                  label: const Text('Edit', style: TextStyle(fontSize: 11)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppTheme.purvaPrimary,
+                                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: ValueKey('delete_purchase_bill_${pb.id}'),
+                                  onPressed: () => _confirmDelete(context, provider, pb),
+                                  icon: const Icon(Icons.delete_outline, size: 15),
+                                  label: const Text('Delete', style: TextStyle(fontSize: 11)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppTheme.balanceDueColor,
+                                    side: const BorderSide(color: Color(0xFFFCA5A5)),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -1827,45 +1995,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     );
   }
 
-  void _showPurchaseItemsDialog(BuildContext context, PurchaseBillModel pb) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${pb.supplierName} • #${pb.billNumber}'),
-        content: SizedBox(
-          width: 520,
-          height: 360,
-          child: ListView.separated(
-            itemCount: pb.items.length,
-            separatorBuilder: (_, _) => const Divider(height: 8),
-            itemBuilder: (_, i) {
-              final it = pb.items[i];
-              return Row(
-                children: [
-                  Expanded(
-                    child: Text(it.displayName, style: const TextStyle(fontSize: 12.5)),
-                  ),
-                  Text(
-                    '${it.totalUnits} UT × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        ],
-      ),
-    );
-  }
-
   Future<void> _confirmDelete(
     BuildContext context,
     CollectionProvider provider,
     PurchaseBillModel pb,
   ) async {
+    final messenger = ScaffoldMessenger.of(context);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1885,6 +2020,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     );
     if (confirm == true) {
       await provider.deletePurchaseBill(pb.id, reverseStock: true);
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF15803D),
+            content: Text(
+              'Purchase #${pb.billNumber} deleted, stock reversed & synced.',
+            ),
+          ),
+        );
+      }
     }
   }
 

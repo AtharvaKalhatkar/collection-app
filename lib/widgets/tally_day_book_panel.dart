@@ -51,12 +51,14 @@ class TallyDayBookPanel extends StatefulWidget {
   final ValueNotifier<DateTime?>? dateFilterNotifier;
   final VoidCallback? onSwitchToSales;
   final VoidCallback? onSwitchToPurchase;
+  final ValueChanged<PurchaseBillModel>? onEditPurchaseBill;
 
   const TallyDayBookPanel({
     super.key,
     this.dateFilterNotifier,
     this.onSwitchToSales,
     this.onSwitchToPurchase,
+    this.onEditPurchaseBill,
   });
 
   @override
@@ -639,15 +641,29 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                               if (e.salesBill != null) ...[
                                 const SizedBox(width: 6),
                                 IconButton(
-                                  tooltip: 'GST Invoice PDF',
+                                  tooltip: 'Preview Tax Invoice',
                                   icon: const Icon(
-                                    Icons.picture_as_pdf_outlined,
+                                    Icons.visibility_outlined,
                                     size: 18,
                                     color: Color(0xFF334155),
                                   ),
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () => SalesInvoicePdfService
-                                      .printOrDownloadSalesInvoice(
+                                      .showSalesInvoicePreviewDialog(
+                                    context,
+                                    e.salesBill!,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Print 2-Up Tax Invoice PDF',
+                                  icon: const Icon(
+                                    Icons.print_outlined,
+                                    size: 18,
+                                    color: Color(0xFF0F766E),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => SalesInvoicePdfService
+                                      .printSalesInvoice(
                                     context,
                                     e.salesBill!,
                                   ),
@@ -713,6 +729,47 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                 ),
                               ] else if (e.purchaseBill != null) ...[
                                 const SizedBox(width: 6),
+                                IconButton(
+                                  tooltip: 'Preview Purchase Voucher',
+                                  icon: const Icon(
+                                    Icons.visibility_outlined,
+                                    size: 18,
+                                    color: Color(0xFF334155),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => SalesInvoicePdfService
+                                      .showPurchaseVoucherPreviewDialog(
+                                    context,
+                                    e.purchaseBill!,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Print Purchase Voucher',
+                                  icon: const Icon(
+                                    Icons.print_outlined,
+                                    size: 18,
+                                    color: Color(0xFF0F766E),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => SalesInvoicePdfService
+                                      .printPurchaseVoucher(
+                                    context,
+                                    e.purchaseBill!,
+                                  ),
+                                ),
+                                if (widget.onEditPurchaseBill != null)
+                                  IconButton(
+                                    tooltip: 'Edit Purchase Bill',
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 18,
+                                      color: Color(0xFF1D4ED8),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => widget.onEditPurchaseBill!(
+                                      e.purchaseBill!,
+                                    ),
+                                  ),
                                 IconButton(
                                   tooltip: 'Delete Purchase Bill & Reverse Stock',
                                   icon: const Icon(

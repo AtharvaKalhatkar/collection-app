@@ -41,6 +41,9 @@ class DailyCollectionApp extends StatefulWidget {
 
 class _DailyCollectionAppState extends State<DailyCollectionApp>
     with WidgetsBindingObserver {
+  CollectionProvider? _collectionProviderRef;
+  DateTime? _lastResumeSyncAt;
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +60,15 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !SupabaseService().isTestMode) {
       LocationTrackingService().onAppResumed();
+      final now = DateTime.now();
+      if (_lastResumeSyncAt == null ||
+          now.difference(_lastResumeSyncAt!).inSeconds >= 12) {
+        _lastResumeSyncAt = now;
+        _collectionProviderRef?.syncAllWithCloud(
+          notify: true,
+          syncShopsAndRoutes: false,
+        );
+      }
     }
   }
 
@@ -69,6 +81,7 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
           create: (_) => CollectionProvider(),
           update: (_, auth, collection) {
             final provider = collection ?? CollectionProvider();
+            _collectionProviderRef = provider;
             provider.onUsersSynced = auth.applySyncedUsers;
             LocationTrackingService().syncWithAuth(
               auth: auth,

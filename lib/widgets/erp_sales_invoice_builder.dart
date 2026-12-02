@@ -60,7 +60,6 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   bool _showDesktopCatalog = true;
   bool _rateIncludesGst = false;
   String _salesLedger = TallyLedgerCatalog.autoLedger;
-  String _shopSearch = '';
   final List<_SalesDraftRow> _rows = [];
 
   @override
@@ -97,6 +96,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
       if (provider.allShops.isNotEmpty) {
         _selectedShop = provider.allShops.first;
+        _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
       }
     }
   }
@@ -136,7 +136,116 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     _notesCtrl.clear();
     _billNoManuallyEdited = false;
     _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+    if (_selectedShop != null) {
+      _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
+    }
     setState(() {});
+    _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
+  }
+
+  SalesBillModel? _buildPreviewDraft(
+    CollectionProvider provider,
+    AuthProvider auth,
+  ) {
+    final shop = _selectedShop;
+    final srcOrder = widget.sourceOrder;
+    final existing = widget.existingBill;
+    final validItems = _rows
+        .map((r) => r.toLineItem(rateIncludesGst: _rateIncludesGst))
+        .where((i) => i.totalUnits > 0)
+        .toList();
+    if (validItems.isEmpty) return null;
+    final subtotal = validItems.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+    final totalGst = validItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
+    final exact = subtotal + totalGst;
+    final rounded = exact.roundToDouble();
+    return SalesBillModel(
+      id: existing?.id ?? 'preview_sb',
+      billNumber: _billNoCtrl.text.trim().isEmpty
+          ? (existing?.billNumber ??
+              provider.generateNextSalesInvoiceNumber(_firm))
+          : _billNoCtrl.text.trim(),
+      firm: _firm,
+      orderId: srcOrder?.id ?? existing?.orderId,
+      orderNumber: srcOrder?.orderNumber ?? existing?.orderNumber,
+      routeId: shop?.routeId ?? srcOrder?.routeId ?? existing?.routeId ?? '',
+      routeName:
+          shop?.routeName ?? srcOrder?.routeName ?? existing?.routeName ?? '',
+      shopId: shop?.id ?? srcOrder?.shopId ?? existing?.shopId ?? '',
+      shopName:
+          shop?.name ?? srcOrder?.shopName ?? existing?.shopName ?? 'Walk-in Party',
+      shopMobile: shop?.mobileNumber ??
+          srcOrder?.shopMobile ??
+          existing?.shopMobile ??
+          '',
+      shopAddress: shop?.address ?? existing?.shopAddress ?? '',
+      salesmanName: srcOrder?.salesmanName ??
+          auth.currentUser?.plainName ??
+          'Office Staff',
+      billDate: _billDate,
+      items: validItems,
+      subtotal: subtotal,
+      totalGst: totalGst,
+      roundOff: rounded - exact,
+      grandTotal: rounded,
+      pendingBillId: existing?.pendingBillId ?? 'pb_preview',
+      notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+      createdBy: auth.currentUser?.plainName ?? 'Office Staff',
+    );
+  }
+
+  Future<void> _previewCurrentBill() async {
+    final provider = context.read<CollectionProvider>();
+    final auth = context.read<AuthProvider>();
+    final draft = _buildPreviewDraft(provider, auth);
+    if (draft == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add at least 1 item to preview Tax Invoice.')),
+      );
+      return;
+    }
+    await SalesInvoicePdfService.showSalesInvoicePreviewDialog(context, draft);
+  }
+
+  Future<void> _promptAcceptVoucher() async {
+    if (_saving || _rows.isEmpty) return;
+    final subtotal = _rows.fold<double>(
+        0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
+    final totalGst =
+        _rows.fold<double>(0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
+    final roundedGrand = (subtotal + totalGst).roundToDouble();
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Accept Sales Voucher?'),
+        content: Text(
+          'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${_rows.length} items)\nPress Enter to Save now, or Preview first.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, 'cancel'),
+            child: const Text('Back (Esc)'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.pop(dlgCtx, 'preview'),
+            icon: const Icon(Icons.visibility_outlined, size: 16),
+            label: const Text('Preview'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E)),
+            autofocus: true,
+            onPressed: () => Navigator.pop(dlgCtx, 'save'),
+            child: const Text('Yes, Save (Enter)'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'preview') {
+      await _previewCurrentBill();
+    } else if (action == 'save') {
+      await _saveBill();
+    }
   }
 
   void _removeZeroStockRows() {
@@ -383,20 +492,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       if (_selectedRouteId != null && s.routeId != _selectedRouteId) {
         return false;
       }
-      if (_shopSearch.trim().isNotEmpty) {
-        final q = _shopSearch.trim();
-        return MarathiSearchHelper.matches(s.name, q) ||
-            provider.formatOutletDisplay(s.name).toLowerCase().contains(q.toLowerCase()) ||
-            MarathiSearchHelper.matches(s.address, q) ||
-            s.mobileNumber.toLowerCase().contains(q.toLowerCase());
-      }
       return true;
     }).toList();
 
-    // Ensure currently selected shop stays selectable only when no search/route filter hides it
     final dropdownShops = List<ShopModel>.from(routeShops);
     if (_selectedShop != null &&
-        _shopSearch.trim().isEmpty &&
         _selectedRouteId == null &&
         !dropdownShops.any((s) => s.id == _selectedShop!.id)) {
       dropdownShops.insert(0, _selectedShop!);
@@ -404,12 +504,21 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     if ((_selectedShop == null || !dropdownShops.any((s) => s.id == _selectedShop!.id)) &&
         dropdownShops.isNotEmpty) {
       _selectedShop = dropdownShops.first;
+      if (_shopSearchCtrl.text.trim().isEmpty) {
+        _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
+      }
     }
 
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.f12): () {
           setState(() => _showDesktopCatalog = !_showDesktopCatalog);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyP, control: true): () {
+          if (!_saving) _previewCurrentBill();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () {
+          if (!_saving) _previewCurrentBill();
         },
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
           if (!_saving) _saveBill();
@@ -812,12 +921,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     ),
                     if (widget.sourceOrder == null) ...[
                       SizedBox(
-                        width: 145,
+                        width: 140,
                         child: DropdownButtonFormField<String?>(
                           key: ValueKey('sales_route_${_selectedRouteId ?? "all"}'),
                           initialValue: _selectedRouteId,
                           isExpanded: true,
-                          decoration: _fieldDecoration('Route Filter'),
+                          decoration: _fieldDecoration('Route / Beat'),
                           items: [
                             const DropdownMenuItem<String?>(
                               value: null,
@@ -834,53 +943,197 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                               ),
                             ),
                           ],
-                          onChanged: (val) => setState(() {
-                            _selectedRouteId = val;
-                          }),
+                          onChanged: (val) {
+                            setState(() {
+                              _selectedRouteId = val;
+                              final matching = provider.allShops.where(
+                                (s) => val == null || s.routeId == val,
+                              );
+                              if (matching.isNotEmpty) {
+                                _selectedShop = matching.first;
+                                _shopSearchCtrl.text = provider.formatOutletDisplay(
+                                  _selectedShop!.name,
+                                );
+                              }
+                            });
+                          },
                         ),
                       ),
                       SizedBox(
-                        width: 135,
-                        child: TextField(
-                          controller: _shopSearchCtrl,
+                        width: 265,
+                        child: RawAutocomplete<ShopModel>(
+                          textEditingController: _shopSearchCtrl,
                           focusNode: _shopSearchFocus,
-                          textInputAction: TextInputAction.next,
-                          onSubmitted: (_) {
-                            if (dropdownShops.isNotEmpty) {
-                              setState(() => _selectedShop = dropdownShops.first);
-                            }
+                          displayStringForOption: (s) =>
+                              provider.formatOutletDisplay(s.name),
+                          optionsBuilder: (textValue) {
+                            final q = textValue.text.trim();
+                            if (q.isEmpty) return dropdownShops.take(30);
+                            return dropdownShops.where((s) {
+                              return MarathiSearchHelper.matches(s.name, q) ||
+                                  provider
+                                      .formatOutletDisplay(s.name)
+                                      .toLowerCase()
+                                      .contains(q.toLowerCase()) ||
+                                  MarathiSearchHelper.matches(s.routeName, q) ||
+                                  s.mobileNumber.contains(q);
+                            }).take(30);
+                          },
+                          onSelected: (shop) {
+                            setState(() {
+                              _selectedShop = shop;
+                              _shopSearchCtrl.text =
+                                  provider.formatOutletDisplay(shop.name);
+                            });
                             _focusAndSelect(_itemSearchFocus);
                           },
-                          onChanged: (v) => setState(() => _shopSearch = v),
-                          style: const TextStyle(fontSize: 11.5),
-                          decoration: _fieldDecoration('Search Outlet...'),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 215,
-                        child: DropdownButtonFormField<ShopModel>(
-                          key: ValueKey(
-                            'sales_shop_${_selectedShop?.id ?? "none"}_${dropdownShops.length}_${provider.preferEnglishOutlets}',
-                          ),
-                          initialValue: _selectedShop != null &&
-                                  dropdownShops.any((s) => s.id == _selectedShop!.id)
-                              ? dropdownShops.firstWhere((s) => s.id == _selectedShop!.id)
-                              : (dropdownShops.isNotEmpty ? dropdownShops.first : null),
-                          isExpanded: true,
-                          decoration: _fieldDecoration('Party A/c Name'),
-                          items: dropdownShops
-                              .map(
-                                (s) => DropdownMenuItem<ShopModel>(
-                                  value: s,
-                                  child: Text(
-                                    '${provider.formatOutletDisplay(s.name)} (${s.routeName})',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 11.5),
+                          fieldViewBuilder: (
+                            context,
+                            textController,
+                            focusNode,
+                            onFieldSubmitted,
+                          ) {
+                            return TextField(
+                              key: const ValueKey('sales_party_autocomplete'),
+                              controller: textController,
+                              focusNode: focusNode,
+                              textInputAction: TextInputAction.next,
+                              onSubmitted: (_) {
+                                onFieldSubmitted();
+                                final q = textController.text.trim();
+                                final firstMatch = q.isEmpty
+                                    ? dropdownShops.firstOrNull
+                                    : dropdownShops.where((s) {
+                                        return MarathiSearchHelper.matches(s.name, q) ||
+                                            provider
+                                                .formatOutletDisplay(s.name)
+                                                .toLowerCase()
+                                                .contains(q.toLowerCase());
+                                      }).firstOrNull;
+                                if (firstMatch != null) {
+                                  setState(() {
+                                    _selectedShop = firstMatch;
+                                    textController.text =
+                                        provider.formatOutletDisplay(firstMatch.name);
+                                  });
+                                }
+                                _focusAndSelect(_itemSearchFocus);
+                              },
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              decoration: _fieldDecoration(
+                                'Party A/c Name (Search & Enter)',
+                              ).copyWith(
+                                suffixIcon: textController.text.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.clear, size: 14),
+                                        onPressed: () {
+                                          textController.clear();
+                                          focusNode.requestFocus();
+                                        },
+                                      )
+                                    : null,
+                              ),
+                            );
+                          },
+                          optionsViewBuilder: (context, onSelected, options) {
+                            final list = options.toList();
+                            if (list.isEmpty) return const SizedBox.shrink();
+                            return Align(
+                              alignment: Alignment.topLeft,
+                              child: Material(
+                                elevation: 6,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  width: 310,
+                                  constraints: const BoxConstraints(maxHeight: 230),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: const Color(0xFF94A3B8),
+                                    ),
+                                  ),
+                                  child: ListView.separated(
+                                    padding: EdgeInsets.zero,
+                                    shrinkWrap: true,
+                                    itemCount: list.length,
+                                    separatorBuilder: (_, _) =>
+                                        const Divider(height: 1),
+                                    itemBuilder: (context, idx) {
+                                      final s = list[idx];
+                                      final highlighted =
+                                          AutocompleteHighlightedOption.of(
+                                                context,
+                                              ) ==
+                                              idx;
+                                      final bal =
+                                          provider.getTotalBalanceForShop(s.id);
+                                      return InkWell(
+                                        onTap: () => onSelected(s),
+                                        child: Container(
+                                          color: highlighted
+                                              ? const Color(0xFFCCFBF1)
+                                              : null,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 7,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      provider
+                                                          .formatOutletDisplay(
+                                                        s.name,
+                                                      ),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      '${s.routeName}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
+                                                      style: const TextStyle(
+                                                        fontSize: 10.5,
+                                                        color:
+                                                            Color(0xFF64748B),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Text(
+                                                '₹${bal.toStringAsFixed(0)} Dr',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: bal > 0
+                                                      ? const Color(0xFFB91C1C)
+                                                      : const Color(0xFF15803D),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
                                 ),
-                              )
-                              .toList(),
-                          onChanged: (s) => setState(() => _selectedShop = s),
+                              ),
+                            );
+                          },
                         ),
                       ),
                       Tooltip(
@@ -898,10 +1151,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                             if (res?.shop != null && mounted) {
                               setState(() {
                                 _selectedRouteId = res!.shop!.routeId;
-                                _shopSearch = '';
-                                _shopSearchCtrl.clear();
                                 _selectedShop = res.shop;
+                                _shopSearchCtrl.text = provider
+                                    .formatOutletDisplay(res.shop!.name);
                               });
+                              _focusAndSelect(_itemSearchFocus);
                             }
                           },
                           icon: const Icon(Icons.person_add_alt_1_outlined, size: 15),
@@ -958,6 +1212,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                   focusNode: _itemSearchFocus,
                   refocusOnSelect: false,
                   onItemSelected: _addCatalogItem,
+                  onEmptyEnter: _rows.isEmpty ? null : _promptAcceptVoucher,
                   showCatalogPane: _showDesktopCatalog,
                   addNewItemKey: const ValueKey('sales_add_item_btn'),
                   onAddNewItem: () async {
@@ -1215,6 +1470,17 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
             leadingActions: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('sales_builder_preview_btn'),
+                  onPressed: _rows.isEmpty ? null : _previewCurrentBill,
+                  icon: const Icon(Icons.visibility_outlined, size: 15),
+                  label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Checkbox(
                   value: _autoPrintPdf,
                   onChanged: (v) => setState(() => _autoPrintPdf = v ?? false),

@@ -65,6 +65,8 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDirtyVehiclesFlag = 'dirty_vehicles_flag_v1';
   static const String _keyDirtyEmployeesFlag = 'dirty_employees_flag_v1';
   static const String _keyDirtyPurchasePartiesFlag = 'dirty_purchase_parties_flag_v1';
+  static const String _keyHiddenProducts = 'hidden_product_ids_v1';
+  static const String _keyDirtyHiddenProductsFlag = 'dirty_hidden_products_flag_v1';
   static const String _keyDirtyPurchaseBills = 'dirty_purchase_bill_ids_v1';
   static const String _keyDirtySalesBills = 'dirty_sales_bill_ids_v1';
   static const String _keyDirtyDispatches = 'dirty_dispatch_ids_v1';
@@ -93,6 +95,8 @@ class CollectionProvider extends ChangeNotifier {
   bool _dirtyVehiclesFlag = false;
   bool _dirtyEmployeesFlag = false;
   bool _dirtyPurchasePartiesFlag = false;
+  bool _dirtyHiddenProductsFlag = false;
+  Set<String> _hiddenProductIds = {};
   Set<String> _dirtyPurchaseBillIds = {};
   Set<String> _dirtySalesBillIds = {};
   Set<String> _dirtyDispatchIds = {};
@@ -109,6 +113,9 @@ class CollectionProvider extends ChangeNotifier {
 
   Map<String, List<String>> _routeOutletOrders = {};
   Future<void>? _activeSyncFuture;
+  bool _pendingResyncRequested = false;
+  bool _pendingResyncNotify = false;
+  bool? _pendingResyncShopsAndRoutes;
   Future<void> Function(List<UserModel>)? onUsersSynced;
 
   Future<void> _loadSyncOutboxes() async {
@@ -126,6 +133,9 @@ class CollectionProvider extends ChangeNotifier {
     _dirtyEmployeesFlag = await _storage.loadBoolFlag(_keyDirtyEmployeesFlag);
     _dirtyPurchasePartiesFlag =
         await _storage.loadBoolFlag(_keyDirtyPurchasePartiesFlag);
+    _dirtyHiddenProductsFlag =
+        await _storage.loadBoolFlag(_keyDirtyHiddenProductsFlag);
+    _hiddenProductIds = await _storage.loadIdSet(_keyHiddenProducts);
     _dirtyPurchaseBillIds = await _storage.loadIdSet(_keyDirtyPurchaseBills);
     _dirtySalesBillIds = await _storage.loadIdSet(_keyDirtySalesBills);
     _dirtyDispatchIds = await _storage.loadIdSet(_keyDirtyDispatches);
@@ -595,10 +605,35 @@ class CollectionProvider extends ChangeNotifier {
       _salesOrders.removeWhere((o) => tombstoned.contains(o.id));
       _dirtyOrderIds.removeAll(tombstoned);
     }
+    if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
+      _purchaseBills.removeWhere(
+        (b) => _locallyDeletedPurchaseBillIds.contains(b.id),
+      );
+      _dirtyPurchaseBillIds.removeAll(_locallyDeletedPurchaseBillIds);
+    }
+    if (_locallyDeletedSalesBillIds.isNotEmpty) {
+      _salesBills.removeWhere(
+        (b) => _locallyDeletedSalesBillIds.contains(b.id),
+      );
+      _dirtySalesBillIds.removeAll(_locallyDeletedSalesBillIds);
+    }
+    if (_locallyDeletedDispatchIds.isNotEmpty) {
+      _deliveryDispatches.removeWhere(
+        (d) => _locallyDeletedDispatchIds.contains(d.pendingBillId),
+      );
+      _dirtyDispatchIds.removeAll(_locallyDeletedDispatchIds);
+    }
 
-    // Load custom products for both fresh and existing setups
+    // Load custom products & hidden catalog IDs for both fresh and existing setups
     _customProducts = await _storage.loadCustomProducts();
+    if (_locallyDeletedProductIds.isNotEmpty) {
+      _customProducts.removeWhere(
+        (p) => _locallyDeletedProductIds.contains(p.id),
+      );
+      _dirtyProductIds.removeAll(_locallyDeletedProductIds);
+    }
     OrderCatalogService.setCustomProducts(_customProducts);
+    OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
 
     _routes.sort((a, b) => a.priority.compareTo(b.priority));
     bool routesResave = false;
@@ -974,20 +1009,42 @@ class CollectionProvider extends ChangeNotifier {
 
   Future<bool> syncAllWithCloud({bool notify = true, bool? syncShopsAndRoutes}) async {
     if (_activeSyncFuture != null) {
+      _pendingResyncRequested = true;
+      _pendingResyncNotify = _pendingResyncNotify || notify;
+      if (syncShopsAndRoutes == true) {
+        _pendingResyncShopsAndRoutes = true;
+      }
       await _activeSyncFuture;
       return true;
     }
+
     final completer = Completer<void>();
     _activeSyncFuture = completer.future;
+    bool nextNotify = notify;
+    bool? nextShopsAndRoutes = syncShopsAndRoutes;
+    bool lastOk = true;
+
     try {
-      return await _runSyncAllWithCloud(
-        notify: notify,
-        syncShopsAndRoutes: syncShopsAndRoutes,
-      );
+      while (true) {
+        lastOk = await _runSyncAllWithCloud(
+          notify: nextNotify,
+          syncShopsAndRoutes: nextShopsAndRoutes,
+        );
+        if (!_pendingResyncRequested) break;
+        nextNotify = _pendingResyncNotify;
+        nextShopsAndRoutes = _pendingResyncShopsAndRoutes;
+        _pendingResyncRequested = false;
+        _pendingResyncNotify = false;
+        _pendingResyncShopsAndRoutes = null;
+      }
     } finally {
       _activeSyncFuture = null;
+      _pendingResyncRequested = false;
+      _pendingResyncNotify = false;
+      _pendingResyncShopsAndRoutes = null;
       if (!completer.isCompleted) completer.complete();
     }
+    return lastOk;
   }
 
   Future<bool> _runSyncAllWithCloud({bool notify = true, bool? syncShopsAndRoutes}) async {
@@ -1359,6 +1416,25 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      if (_dirtyHiddenProductsFlag) {
+        if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
+          _dirtyHiddenProductsFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+        }
+      } else {
+        final hiddenRes = await _supabase.fetchHiddenProductIdsWithStatus();
+        if (hiddenRes.success) {
+          final cloudHidden = hiddenRes.items.toSet();
+          if (cloudHidden.length != _hiddenProductIds.length ||
+              !_hiddenProductIds.containsAll(cloudHidden)) {
+            _hiddenProductIds = cloudHidden;
+            OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+            await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+            hasDataChanged = true;
+          }
+        }
+      }
+
       // 7. Synchronize Cash Handovers
       if (_locallyDeletedHandoverIds.isNotEmpty) {
         final ids = _locallyDeletedHandoverIds.toList();
@@ -1592,12 +1668,8 @@ class CollectionProvider extends ChangeNotifier {
         }
       } else {
         final ppRes = await _supabase.fetchPurchasePartiesWithStatus();
-        if (ppRes.success && ppRes.items.isNotEmpty) {
-          final mergedMap = <String, PurchasePartyModel>{
-            for (final p in ppRes.items) p.name.trim().toLowerCase(): p,
-            for (final p in _purchaseParties) p.name.trim().toLowerCase(): p,
-          };
-          final nextList = mergedMap.values.toList()
+        if (ppRes.success) {
+          final nextList = List<PurchasePartyModel>.from(ppRes.items)
             ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
           if (jsonEncode(nextList.map((e) => e.toJson()).toList()) !=
               jsonEncode(_purchaseParties.map((e) => e.toJson()).toList())) {
@@ -2467,14 +2539,32 @@ class CollectionProvider extends ChangeNotifier {
     _shops.removeWhere((s) => s.id == shopId);
     _dirtyShopIds.remove(shopId);
     _locallyDeletedShopIds.add(shopId);
+    final affectedRoutes = <String>[];
+    for (final entry in _routeOutletOrders.entries) {
+      if (entry.value.remove(shopId)) {
+        affectedRoutes.add(entry.key);
+      }
+    }
     await _storage.saveIdSet(_keyDirtyShops, _dirtyShopIds);
     await _storage.saveDeletedShopIds(_locallyDeletedShopIds);
+    if (affectedRoutes.isNotEmpty) {
+      await _storage.saveRouteOutletOrders(_routeOutletOrders);
+      await _markDirty(_dirtyRouteOrderIds, _keyDirtyRouteOrders, affectedRoutes);
+    }
     await _storage.saveShops(_shops);
     notifyListeners();
 
     if (await _supabase.deleteShop(shopId)) {
       _locallyDeletedShopIds.remove(shopId);
       await _storage.saveDeletedShopIds(_locallyDeletedShopIds);
+    }
+    for (final rId in affectedRoutes) {
+      if (await _supabase.saveRouteOutletOrder(
+        rId,
+        _routeOutletOrders[rId] ?? const [],
+      )) {
+        await _clearDirty(_dirtyRouteOrderIds, _keyDirtyRouteOrders, [rId]);
+      }
     }
   }
 
@@ -3595,6 +3685,21 @@ _Daily Collection Pro Cash Verification_
     return party;
   }
 
+  Future<void> deletePurchaseParty(String partyId) async {
+    final removed = _purchaseParties.any((p) => p.id == partyId);
+    if (!removed) return;
+    _purchaseParties.removeWhere((p) => p.id == partyId);
+    _dirtyPurchasePartiesFlag = true;
+    await _storage.savePurchaseParties(_purchaseParties);
+    await _storage.saveBoolFlag(_keyDirtyPurchasePartiesFlag, true);
+    notifyListeners();
+
+    if (await _supabase.savePurchaseParties(_purchaseParties)) {
+      _dirtyPurchasePartiesFlag = false;
+      await _storage.saveBoolFlag(_keyDirtyPurchasePartiesFlag, false);
+    }
+  }
+
   // --- Sales Order Operations ---
   List<SalesOrderModel> getAccessibleSalesOrders(UserModel? user) {
     if (user == null || user.isSuperAdmin || user.isOffice) {
@@ -3843,6 +3948,13 @@ _Daily Collection Pro Cash Verification_
     OrderCatalogService.addCustomProduct(product);
 
     _locallyDeletedProductIds.remove(product.id);
+    final wasHidden = _hiddenProductIds.remove(product.id);
+    if (wasHidden) {
+      OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+      _dirtyHiddenProductsFlag = true;
+      await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+      await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
+    }
     _dirtyProductIds.add(product.id);
     for (final dupId in duplicateIds) {
       _dirtyProductIds.remove(dupId);
@@ -3877,6 +3989,12 @@ _Daily Collection Pro Cash Verification_
       _dirtyProductIds.remove(readyProduct.id);
       await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
     }
+    if (_dirtyHiddenProductsFlag) {
+      if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
+        _dirtyHiddenProductsFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+      }
+    }
   }
 
   Future<void> deleteCustomProduct(String productId) async {
@@ -3884,6 +4002,13 @@ _Daily Collection Pro Cash Verification_
     OrderCatalogService.deleteCustomProduct(productId);
     _dirtyProductIds.remove(productId);
     _locallyDeletedProductIds.add(productId);
+    final isBuiltIn = OrderCatalogService.isBuiltInProduct(productId);
+    if (isBuiltIn) {
+      _hiddenProductIds.add(productId);
+      _dirtyHiddenProductsFlag = true;
+      await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+      await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
+    }
     await _storage.saveCustomProducts(_customProducts);
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
     await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
@@ -3892,6 +4017,12 @@ _Daily Collection Pro Cash Verification_
     if (await _supabase.deleteCustomProduct(productId)) {
       _locallyDeletedProductIds.remove(productId);
       await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
+    }
+    if (_dirtyHiddenProductsFlag) {
+      if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
+        _dirtyHiddenProductsFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+      }
     }
   }
 
@@ -4500,9 +4631,6 @@ _Daily Collection Pro Cash Verification_
     _salesBills.removeAt(idx);
     _dirtySalesBillIds.remove(salesBillId);
     _locallyDeletedSalesBillIds.add(salesBillId);
-    await _storage.saveSalesBills(_salesBills);
-    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
-    await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
 
     final matchingPendingIds = <String>{
       if (sb.pendingBillId.trim().isNotEmpty) sb.pendingBillId.trim(),
@@ -4514,6 +4642,24 @@ _Daily Collection Pro Cash Verification_
             b.collectedAmount <= 0.001)
           b.id,
     };
+
+    // Pre-mark all linked records as locally deleted BEFORE any async cloud delete
+    // so concurrent Realtime notifications cannot resurrect half-deleted state.
+    for (final pbId in matchingPendingIds) {
+      _dirtyDispatchIds.remove(pbId);
+      _locallyDeletedDispatchIds.add(pbId);
+      _dirtyBillIds.remove(pbId);
+      _locallyDeletedBillIds.add(pbId);
+    }
+
+    await _storage.saveSalesBills(_salesBills);
+    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+    await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+    await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+    await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+
     for (final pbId in matchingPendingIds) {
       if (getDispatchForBill(pbId) != null) {
         await unassignDispatch(pbId);

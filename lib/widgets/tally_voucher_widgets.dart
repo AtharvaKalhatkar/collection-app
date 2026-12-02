@@ -201,6 +201,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
   final VoidCallback? onToggleCatalogPane;
   final VoidCallback? onAddNewItem;
   final Key? addNewItemKey;
+  final VoidCallback? onEmptyEnter;
   final String accentLabel;
 
   const TallyStockItemAutocompleteBar({
@@ -214,6 +215,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
     this.onToggleCatalogPane,
     this.onAddNewItem,
     this.addNewItemKey,
+    this.onEmptyEnter,
     this.accentLabel = 'Name of Item (Type & Enter)',
   });
 
@@ -325,6 +327,10 @@ class _TallyStockItemAutocompleteBarState
                     focusNode: focusNode,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) {
+                      if (textController.text.trim().isEmpty) {
+                        widget.onEmptyEnter?.call();
+                        return;
+                      }
                       _handledSubmitSelection = false;
                       onFieldSubmitted();
                       if (!_handledSubmitSelection &&
@@ -456,13 +462,18 @@ class _TallyStockItemAutocompleteBarState
                                 ),
                                 itemBuilder: (context, idx) {
                                   final opt = list[idx];
+                                  final isHighlighted =
+                                      AutocompleteHighlightedOption.of(context) == idx;
                                   final stk = opt.liveStock;
                                   final rate = widget.isSales
                                       ? opt.saleRate
                                       : opt.purchaseRate;
                                   return InkWell(
                                     onTap: () => onSelected(opt),
-                                    child: Padding(
+                                    child: Container(
+                                      color: isHighlighted
+                                          ? const Color(0xFFDBEAFE)
+                                          : null,
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 10,
                                         vertical: 7,
@@ -487,7 +498,7 @@ class _TallyStockItemAutocompleteBarState
                                                   ),
                                                 ),
                                                 Text(
-                                                  '${opt.product.company} • ${opt.product.category} • GST ${opt.gstPercent.toStringAsFixed(0)}%',
+                                                  '${opt.product.company} • ${opt.product.category} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: const TextStyle(

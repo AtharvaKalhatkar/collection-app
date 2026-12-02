@@ -357,6 +357,8 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                 TextFormField(
                   key: const ValueKey('add_party_name_field'),
                   controller: _nameCtrl,
+                  autofocus: true,
+                  textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     labelText: isSales
                         ? 'Outlet / Party Name *'
@@ -376,6 +378,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                   TextFormField(
                     key: const ValueKey('add_party_gstin_field'),
                     controller: _gstinCtrl,
+                    textInputAction: TextInputAction.next,
                     textCapitalization: TextCapitalization.characters,
                     decoration: const InputDecoration(
                       labelText: 'Supplier GSTIN (Optional)',
@@ -388,6 +391,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                 ] else ...[
                   TextFormField(
                     controller: _ownerCtrl,
+                    textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
                       labelText: 'Owner / Contact Person (Optional)',
                       isDense: true,
@@ -399,6 +403,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                 TextFormField(
                   key: const ValueKey('add_party_mobile_field'),
                   controller: _mobileCtrl,
+                  textInputAction: TextInputAction.next,
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
                     labelText: 'Mobile Number (Optional)',
@@ -410,6 +415,8 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                 TextFormField(
                   key: const ValueKey('add_party_address_field'),
                   controller: _addressCtrl,
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _save(),
                   decoration: const InputDecoration(
                     labelText: 'Address / Area (Optional)',
                     isDense: true,

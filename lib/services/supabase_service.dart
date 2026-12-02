@@ -1840,6 +1840,16 @@ using (bucket_id = 'product-images');
   Future<bool> saveManagedEmployees(List<String> employees) =>
       saveStringListConfig('cfg_employees', 'Managed Employees', employees);
 
+  Future<CloudFetchResult<String>> fetchHiddenProductIdsWithStatus() =>
+      fetchStringListConfigWithStatus('cfg_hidden_products');
+
+  Future<bool> saveHiddenProductIds(List<String> productIds) =>
+      saveStringListConfig(
+        'cfg_hidden_products',
+        'Hidden Catalog Products',
+        productIds,
+      );
+
   Future<CloudFetchResult<PurchasePartyModel>> fetchPurchasePartiesWithStatus() async {
     final res = await fetchStringListConfigWithStatus('cfg_purchase_parties');
     if (!res.success) {
