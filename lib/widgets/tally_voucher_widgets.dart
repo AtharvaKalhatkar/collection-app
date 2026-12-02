@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../services/order_catalog_service.dart';
@@ -819,6 +820,650 @@ class _LedgerChip extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TallyAdvanceFocusIntent extends Intent {
+  const _TallyAdvanceFocusIntent();
+}
+
+/// Intercepts Enter / NumpadEnter on non-text header controls (Dropdowns, Date
+/// pickers) while closed and moves keyboard focus to [nextFocus], just like
+/// Tally/Marg field progression.
+class TallyHeaderEnterScope extends StatelessWidget {
+  final FocusNode nextFocus;
+  final Widget child;
+
+  const TallyHeaderEnterScope({
+    super.key,
+    required this.nextFocus,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Shortcuts(
+      shortcuts: const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.enter): _TallyAdvanceFocusIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter):
+            _TallyAdvanceFocusIntent(),
+      },
+      child: Actions(
+        actions: <Type, Action<Intent>>{
+          _TallyAdvanceFocusIntent: CallbackAction<_TallyAdvanceFocusIntent>(
+            onInvoke: (_) {
+              nextFocus.requestFocus();
+              return null;
+            },
+          ),
+        },
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Tally-style Party / Store selector whose dropdown list opens automatically on
+/// focus, supports arrow-key navigation & typing filter, and advances focus to
+/// the next box on Enter.
+class TallyAutoDropdownAutocomplete<T extends Object> extends StatefulWidget {
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String labelText;
+  final String hintText;
+  final List<T> Function(String query) optionsBuilder;
+  final String Function(T option) displayStringForOption;
+  final Widget Function(BuildContext context, T option, bool isHighlighted)
+  itemBuilder;
+  final ValueChanged<T> onSelected;
+  final VoidCallback? onAdvanceFocus;
+  final VoidCallback? onCleared;
+  final Key? fieldKey;
+  final double dropdownWidth;
+  final double dropdownMaxHeight;
+
+  const TallyAutoDropdownAutocomplete({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.labelText,
+    this.hintText = 'Type to search or press ↑↓...',
+    required this.optionsBuilder,
+    required this.displayStringForOption,
+    required this.itemBuilder,
+    required this.onSelected,
+    this.onAdvanceFocus,
+    this.onCleared,
+    this.fieldKey,
+    this.dropdownWidth = 340,
+    this.dropdownMaxHeight = 250,
+  });
+
+  @override
+  State<TallyAutoDropdownAutocomplete<T>> createState() =>
+      _TallyAutoDropdownAutocompleteState<T>();
+}
+
+class _TallyAutoDropdownAutocompleteState<T extends Object>
+    extends State<TallyAutoDropdownAutocomplete<T>> {
+  final LayerLink _layerLink = LayerLink();
+  final OverlayPortalController _overlayCtrl = OverlayPortalController();
+  int _highlightedIndex = 0;
+  bool _showAllUntilEdited = false;
+  bool _ignoreNextBlurHide = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onFocusChanged);
+    widget.controller.addListener(_onTextChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyAutoDropdownAutocomplete<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChanged);
+      widget.focusNode.addListener(_onFocusChanged);
+    }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChanged);
+      widget.controller.addListener(_onTextChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChanged);
+    widget.controller.removeListener(_onTextChanged);
+    super.dispose();
+  }
+
+  List<T> _currentOptions() {
+    final q = _showAllUntilEdited ? '' : widget.controller.text.trim();
+    final opts = widget.optionsBuilder(q);
+    if (_highlightedIndex >= opts.length) {
+      _highlightedIndex = opts.isEmpty ? 0 : opts.length - 1;
+    }
+    return opts;
+  }
+
+  void _onFocusChanged() {
+    if (widget.focusNode.hasFocus) {
+      _showAllUntilEdited = true;
+      final current = widget.controller.text.trim();
+      final opts = widget.optionsBuilder('');
+      final idx = current.isEmpty
+          ? 0
+          : opts.indexWhere(
+              (o) =>
+                  widget.displayStringForOption(o).toLowerCase() ==
+                  current.toLowerCase(),
+            );
+      _highlightedIndex = idx >= 0 ? idx : 0;
+      if (widget.controller.text.isNotEmpty) {
+        widget.controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.controller.text.length,
+        );
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.focusNode.hasFocus) return;
+        if (!_overlayCtrl.isShowing) {
+          _overlayCtrl.show();
+        }
+        setState(() {});
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (!widget.focusNode.hasFocus && !_ignoreNextBlurHide) {
+          if (_overlayCtrl.isShowing) {
+            _overlayCtrl.hide();
+          }
+        }
+        _ignoreNextBlurHide = false;
+      });
+    }
+  }
+
+  void _onTextChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _pickOption(T option) {
+    _ignoreNextBlurHide = false;
+    final display = widget.displayStringForOption(option);
+    widget.controller.text = display;
+    widget.controller.selection = TextSelection.collapsed(
+      offset: display.length,
+    );
+    _showAllUntilEdited = false;
+    if (_overlayCtrl.isShowing) {
+      _overlayCtrl.hide();
+    }
+    widget.onSelected(option);
+    widget.onAdvanceFocus?.call();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final opts = _currentOptions();
+    if (key == LogicalKeyboardKey.arrowDown) {
+      if (!_overlayCtrl.isShowing) _overlayCtrl.show();
+      if (opts.isNotEmpty) {
+        setState(() {
+          _highlightedIndex = (_highlightedIndex + 1) % opts.length;
+        });
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      if (!_overlayCtrl.isShowing) _overlayCtrl.show();
+      if (opts.isNotEmpty) {
+        setState(() {
+          _highlightedIndex =
+              (_highlightedIndex - 1 + opts.length) % opts.length;
+        });
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (_overlayCtrl.isShowing) {
+        _overlayCtrl.hide();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      if (opts.isNotEmpty) {
+        final safeIdx = _highlightedIndex.clamp(0, opts.length - 1);
+        _pickOption(opts[safeIdx]);
+      } else {
+        if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+        widget.onAdvanceFocus?.call();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OverlayPortal(
+      controller: _overlayCtrl,
+      overlayChildBuilder: (overlayCtx) {
+        final opts = _currentOptions();
+        return Positioned(
+          width: widget.dropdownWidth,
+          child: CompositedTransformFollower(
+            link: _layerLink,
+            showWhenUnlinked: false,
+            offset: const Offset(0, 42),
+            child: Listener(
+              onPointerDown: (_) => _ignoreNextBlurHide = true,
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(10),
+                color: Colors.white,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: widget.dropdownMaxHeight,
+                  ),
+                  child: opts.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text(
+                            'No matching record found',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          shrinkWrap: true,
+                          itemCount: opts.length,
+                          separatorBuilder: (_, _) => const Divider(
+                            height: 1,
+                            color: Color(0xFFF1F5F9),
+                          ),
+                          itemBuilder: (ctx, idx) {
+                            final opt = opts[idx];
+                            final highlighted = idx == _highlightedIndex;
+                            return InkWell(
+                              onTap: () => _pickOption(opt),
+                              child: Container(
+                                color: highlighted
+                                    ? const Color(0xFFE0E7FF)
+                                    : Colors.white,
+                                child: widget.itemBuilder(
+                                  ctx,
+                                  opt,
+                                  highlighted,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      child: CompositedTransformTarget(
+        link: _layerLink,
+        child: Focus(
+          onKeyEvent: _handleKeyEvent,
+          child: TextField(
+            key: widget.fieldKey,
+            controller: widget.controller,
+            focusNode: widget.focusNode,
+            onTap: () {
+              if (!_overlayCtrl.isShowing) {
+                _showAllUntilEdited = true;
+                _overlayCtrl.show();
+                setState(() {});
+              }
+            },
+            onChanged: (_) {
+              _showAllUntilEdited = false;
+              _highlightedIndex = 0;
+              if (!_overlayCtrl.isShowing && widget.focusNode.hasFocus) {
+                _overlayCtrl.show();
+              }
+              setState(() {});
+            },
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            decoration: InputDecoration(
+              labelText: widget.labelText,
+              hintText: widget.hintText,
+              isDense: true,
+              prefixIcon: const Icon(Icons.storefront_outlined, size: 16),
+              suffixIcon: widget.controller.text.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.clear, size: 15),
+                      tooltip: 'Clear & Show All',
+                      onPressed: () {
+                        widget.controller.clear();
+                        _showAllUntilEdited = true;
+                        _highlightedIndex = 0;
+                        widget.onCleared?.call();
+                        widget.focusNode.requestFocus();
+                        if (!_overlayCtrl.isShowing) _overlayCtrl.show();
+                        setState(() {});
+                      },
+                    )
+                  : const Icon(Icons.arrow_drop_down, size: 18),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 9,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Arrow-key operated post-save confirmation asking whether to print the saved
+/// voucher immediately (`Yes`) or move straight into the next fresh bill (`No`).
+class TallyPostSavePrintDialog extends StatefulWidget {
+  final String title;
+  final String message;
+  final String yesLabel;
+  final String noLabel;
+
+  const TallyPostSavePrintDialog({
+    super.key,
+    required this.title,
+    required this.message,
+    this.yesLabel = 'Yes (Print)',
+    this.noLabel = 'No (New Bill)',
+  });
+
+  static Future<bool> show(
+    BuildContext context, {
+    required String title,
+    required String message,
+    String yesLabel = 'Yes (Print)',
+    String noLabel = 'No (New Bill)',
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => TallyPostSavePrintDialog(
+        title: title,
+        message: message,
+        yesLabel: yesLabel,
+        noLabel: noLabel,
+      ),
+    );
+    return result ?? false;
+  }
+
+  @override
+  State<TallyPostSavePrintDialog> createState() =>
+      _TallyPostSavePrintDialogState();
+}
+
+class _TallyPostSavePrintDialogState extends State<TallyPostSavePrintDialog> {
+  bool _yesSelected = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowUp) {
+          setState(() => _yesSelected = true);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.arrowDown ||
+            key == LogicalKeyboardKey.tab) {
+          setState(
+            () => _yesSelected =
+                key == LogicalKeyboardKey.tab ? !_yesSelected : false,
+          );
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.keyY) {
+          Navigator.of(context).pop(true);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.keyN ||
+            key == LogicalKeyboardKey.escape) {
+          Navigator.of(context).pop(false);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.space) {
+          Navigator.of(context).pop(_yesSelected);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            const Icon(Icons.print_rounded, color: Color(0xFF0F766E)),
+            const SizedBox(width: 8),
+            Text(
+              widget.title,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.message,
+              style: const TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDFA),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFF99F6E4)),
+              ),
+              child: const Text(
+                '← / → Choose   •   Enter Confirm   •   Esc New Bill',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F766E),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          OutlinedButton(
+            key: const ValueKey('post_save_print_no_btn'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: !_yesSelected
+                  ? const Color(0xFF0F172A)
+                  : Colors.white,
+              foregroundColor: !_yesSelected
+                  ? Colors.white
+                  : const Color(0xFF334155),
+              side: BorderSide(
+                color: !_yesSelected
+                    ? const Color(0xFF0F172A)
+                    : const Color(0xFFCBD5E1),
+                width: !_yesSelected ? 2 : 1,
+              ),
+            ),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(widget.noLabel),
+          ),
+          ElevatedButton.icon(
+            key: const ValueKey('post_save_print_yes_btn'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _yesSelected
+                  ? const Color(0xFF0F766E)
+                  : const Color(0xFF94A3B8),
+              foregroundColor: Colors.white,
+              side: BorderSide(
+                color: _yesSelected
+                    ? const Color(0xFF042F2E)
+                    : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            icon: const Icon(Icons.print_outlined, size: 17),
+            onPressed: () => Navigator.of(context).pop(true),
+            label: Text(widget.yesLabel),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Shared register top bar providing `Select All (x/y)` and compact `Download`,
+/// `Print`, and `Delete` batch actions for Sales and Purchase registers.
+class TallyRegisterBatchBar extends StatelessWidget {
+  final int totalCount;
+  final int selectedCount;
+  final Key? selectAllKey;
+  final Key? downloadKey;
+  final Key? printKey;
+  final Key? deleteKey;
+  final ValueChanged<bool> onToggleAll;
+  final VoidCallback onDownload;
+  final VoidCallback onPrint;
+  final VoidCallback onDelete;
+
+  const TallyRegisterBatchBar({
+    super.key,
+    required this.totalCount,
+    required this.selectedCount,
+    this.selectAllKey,
+    this.downloadKey,
+    this.printKey,
+    this.deleteKey,
+    required this.onToggleAll,
+    required this.onDownload,
+    required this.onPrint,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final allSelected = totalCount > 0 && selectedCount == totalCount;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: selectedCount > 0
+            ? const Color(0xFFECFDF5)
+            : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: selectedCount > 0
+              ? const Color(0xFF10B981)
+              : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          InkWell(
+            onTap: totalCount == 0 ? null : () => onToggleAll(!allSelected),
+            borderRadius: BorderRadius.circular(6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Checkbox(
+                  key: selectAllKey,
+                  value: allSelected,
+                  tristate: selectedCount > 0 && selectedCount < totalCount,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: totalCount == 0
+                      ? null
+                      : (v) => onToggleAll(v ?? !allSelected),
+                ),
+                Text(
+                  'Select All ($selectedCount/$totalCount)',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (selectedCount > 0) ...[
+            OutlinedButton.icon(
+              key: downloadKey,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+              ),
+              icon: const Icon(Icons.download_outlined, size: 16),
+              onPressed: onDownload,
+              label: Text('Download ($selectedCount)'),
+            ),
+            OutlinedButton.icon(
+              key: printKey,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+              ),
+              icon: const Icon(Icons.print_outlined, size: 16),
+              onPressed: onPrint,
+              label: Text('Print ($selectedCount)'),
+            ),
+            ElevatedButton.icon(
+              key: deleteKey,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+              ),
+              icon: const Icon(Icons.delete_outline, size: 16),
+              onPressed: onDelete,
+              label: Text('Delete ($selectedCount)'),
+            ),
+          ],
+        ],
       ),
     );
   }

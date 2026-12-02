@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
 import '../models/user_model.dart';
 import '../models/pending_bill_model.dart';
+import '../models/erp_billing_models.dart';
 import '../models/shop_model.dart';
 import '../models/collection_model.dart';
 import '../providers/auth_provider.dart';
@@ -36,7 +38,6 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   late final MapController _mapController;
   ShopModel? _selectedMapShop;
   SmoothMapStyle _mapStyle = SmoothMapStyle.street;
-  final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(13.0);
 
   ll.LatLng _getShopLatLng(ShopModel shop) {
     if (shop.latitude != null && shop.longitude != null && shop.latitude != 0.0) {
@@ -89,7 +90,6 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
   @override
   void dispose() {
-    _mapZoomNotifier.dispose();
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     _searchCtrl.dispose();
@@ -1350,58 +1350,104 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             itemBuilder: (ctx, idx) {
               final provider = ctx.watch<CollectionProvider>();
               final bill = bills[idx];
+              final salesBill = provider.getSalesBillForPendingBill(bill);
               final dateStr = DateFormat('dd MMM yyyy').format(bill.invoiceDate);
 
               return Card(
                 elevation: 0,
+                clipBehavior: Clip.antiAlias,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                   side: BorderSide(color: Colors.blueGrey.shade200),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(14.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                child: InkWell(
+                  key: ValueKey('driver_bill_card_${bill.id}'),
+                  onTap: () => _showDriverBillDetailSheet(context, bill),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    provider.formatOutletDisplay(bill.shopName),
+                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
+                                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: const Color(0xFFBFDBFE),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.receipt_long_outlined,
+                                          size: 13,
+                                          color: Color(0xFF1D4ED8),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Flexible(
+                                          child: Text(
+                                            salesBill != null
+                                                ? '${salesBill.items.length} items (${salesBill.totalUnits} UT) • View bill'
+                                                : (bill.hasPhoto
+                                                    ? 'Photo Bill • View'
+                                                    : 'Tap to view bill'),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF1D4ED8),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  provider.formatOutletDisplay(bill.shopName),
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                                  CurrencyFormatter.format(bill.balanceDue),
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFFDC2626),
+                                  ),
                                 ),
-                                const SizedBox(height: 2),
                                 Text(
-                                  'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
-                                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                  'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
+                                  style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
                                 ),
                               ],
                             ),
-                          ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                CurrencyFormatter.format(bill.balanceDue),
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFFDC2626),
-                                ),
-                              ),
-                              Text(
-                                'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
-                                style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
                       Row(
                         children: [
                           Expanded(
@@ -1466,6 +1512,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       ),
                     ],
                   ),
+                ),
                 ),
               );
             },
@@ -1769,12 +1816,6 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               maxZoom: 20.0,
               backgroundColor: const Color(0xFFEBEAE4),
               interactionOptions: kSmoothMapInteractionOptions,
-              onPositionChanged: (camera, _) {
-                final tierZoom = quantizeMapZoomTier(camera.zoom);
-                if (tierZoom != _mapZoomNotifier.value) {
-                  _mapZoomNotifier.value = tierZoom;
-                }
-              },
               onTap: (_, _) {
                 if (_selectedMapShop != null) {
                   setState(() => _selectedMapShop = null);
@@ -1783,76 +1824,120 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             ),
             children: [
               buildSmoothMapTileLayer(style: _mapStyle),
-              // Clustered Google-Maps-style shop pins for assigned outlets only
-              ValueListenableBuilder<double>(
-                valueListenable: _mapZoomNotifier,
-                builder: (_, zoom, _) {
-                  final clusters = clusterMapShops(
-                    displayShops,
-                    zoom,
-                    _getShopLatLng,
-                    selectedShopId: _selectedMapShop?.id,
-                  );
-                  return MarkerLayer(
-                    markers: [
-                      ...clusters.map((cluster) {
-                        if (!cluster.isSingle) {
-                          return Marker(
-                            point: cluster.center,
-                            width: 42,
-                            height: 42,
-                            child: GestureDetector(
-                              onTap: () {
-                                smoothAnimatedMapMove(
-                                  controller: _mapController,
-                                  vsync: this,
-                                  destLocation: cluster.center,
-                                  destZoom: (zoom + 2.2).clamp(13.0, 17.8),
-                                  minZoom: 6.0,
-                                );
-                              },
-                              child: buildClusterMarkerWidget(
-                                count: cluster.shops.length,
-                                completedCount: 0,
-                                primaryColor: const Color(0xFF1A73E8),
+              MarkerLayer(
+                markers: [
+                  ...displayShops.map((shop) {
+                    final pos = _getShopLatLng(shop);
+                    final isSelected = _selectedMapShop?.id == shop.id;
+                    final shopBills =
+                        deliveryBills.where((b) => b.shopId == shop.id).toList();
+
+                    return Marker(
+                      point: pos,
+                      width: 118,
+                      height: 48,
+                      alignment: Alignment.bottomCenter,
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _selectedMapShop = shop);
+                          smoothAnimatedMapMove(
+                            controller: _mapController,
+                            vsync: this,
+                            destLocation: pos,
+                            destZoom: 15.0,
+                            minZoom: 6.0,
+                          );
+                        },
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? const Color(0xFF0F172A)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? const Color(0xFF38BDF8)
+                                      : const Color(0xFF0284C7),
+                                  width: isSelected ? 2.0 : 1.2,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Colors.black26,
+                                    blurRadius: 4,
+                                    offset: Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.storefront,
+                                    size: 12,
+                                    color: isSelected
+                                        ? const Color(0xFF38BDF8)
+                                        : const Color(0xFF0284C7),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Flexible(
+                                    child: Text(
+                                      shop.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: isSelected
+                                            ? Colors.white
+                                            : const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                  if (shopBills.isNotEmpty) ...[
+                                    const SizedBox(width: 3),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFDC2626),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        '${shopBills.length}',
+                                        style: const TextStyle(
+                                          fontSize: 8.5,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                          );
-                        }
-                        final shop = cluster.firstShop;
-                        final pos = cluster.center;
-                        final isSelected = _selectedMapShop?.id == shop.id;
-                        final shopBills = deliveryBills.where((b) => b.shopId == shop.id).toList();
-                        final showLabel = isSelected || zoom >= 15.6;
-
-                        return Marker(
-                          point: pos,
-                          width: showLabel ? 114 : 34,
-                          height: showLabel ? 56 : 34,
-                          alignment: Alignment.bottomCenter,
-                          child: GestureDetector(
-                            onTap: () {
-                              setState(() => _selectedMapShop = shop);
-                              smoothAnimatedMapMove(
-                                controller: _mapController,
-                                vsync: this,
-                                destLocation: pos,
-                                destZoom: zoom < 15.5 ? 15.8 : zoom,
-                                minZoom: 6.0,
-                              );
-                            },
-                            child: buildGoogleStyleShopPin(
-                              name: shop.name,
-                              zoom: zoom,
-                              isSelected: isSelected,
-                              badgeCount: shopBills.length,
-                              activeColor: const Color(0xFF0284C7),
+                            Icon(
+                              Icons.location_on,
+                              size: isSelected ? 24 : 21,
+                              color: isSelected
+                                  ? const Color(0xFF0284C7)
+                                  : Colors.redAccent,
                             ),
-                          ),
-                        );
-                      }),
-                      // Driver GPS marker
-                      if (user.latitude != null && user.longitude != null)
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                  // Driver GPS marker
+                  if (user.latitude != null && user.longitude != null)
                         Marker(
                           point: ll.LatLng(user.latitude!, user.longitude!),
                           width: 36,
@@ -1872,9 +1957,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           ),
                         ),
                     ],
-                  );
-                },
-              ),
+                  ),
             ],
           ),
         ),
@@ -2054,7 +2137,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             children: [
                               Expanded(
                                 child: Text(
-                                  _selectedMapShop!.name,
+                                  context
+                                      .read<CollectionProvider>()
+                                      .formatOutletDisplay(
+                                        _selectedMapShop!.name,
+                                      ),
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -2140,6 +2227,30 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                   }
                                 },
                               ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF1D4ED8),
+                                  side: const BorderSide(color: Color(0xFF93C5FD)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                                icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                                label: const Text('View Bill', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                onPressed: () {
+                                  final shopBills = deliveryBills
+                                      .where((b) => b.shopId == _selectedMapShop!.id)
+                                      .toList();
+                                  if (shopBills.length == 1) {
+                                    _showDriverBillDetailSheet(context, shopBills.first);
+                                  } else {
+                                    setState(() {
+                                      _searchCtrl.text = _selectedMapShop!.name;
+                                      _searchQuery = _selectedMapShop!.name;
+                                      _currentTab = 0;
+                                    });
+                                  }
+                                },
+                              ),
                             ],
                           ),
                         ],
@@ -2152,6 +2263,536 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ),
       ],
+    );
+  }
+
+  /// Displays the complete bill details inline right inside the Driver screen
+  /// (items, quantities, rates, GST, totals, notes or photo — no PDF viewer).
+  void _showDriverBillDetailSheet(
+    BuildContext context,
+    PendingBillModel bill,
+  ) {
+    final provider = context.read<CollectionProvider>();
+    final SalesBillModel? salesBill = provider.getSalesBillForPendingBill(bill);
+    final shop = provider.getShopById(bill.shopId);
+    final dispatch = provider.getDispatchForBill(bill.id);
+    final outletName = provider.formatOutletDisplay(bill.shopName);
+    final dateStr = DateFormat('dd MMM yyyy').format(bill.invoiceDate);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          minChildSize: 0.45,
+          maxChildSize: 0.95,
+          builder: (_, scrollCtrl) {
+            return Column(
+              children: [
+                const SizedBox(height: 8),
+                Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              outletName,
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0369A1),
+                              ),
+                            ),
+                            if (bill.routeName.isNotEmpty ||
+                                (shop?.address.isNotEmpty ?? false))
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  [
+                                    if (bill.routeName.isNotEmpty)
+                                      'Route: ${bill.routeName}',
+                                    if (shop != null &&
+                                        shop.address.isNotEmpty)
+                                      shop.address,
+                                  ].join(' • '),
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (shop != null && shop.mobileNumber.isNotEmpty)
+                        IconButton(
+                          tooltip: 'Call Outlet',
+                          icon: const Icon(
+                            Icons.call_outlined,
+                            color: Color(0xFF10B981),
+                          ),
+                          onPressed: () => _callPhone(shop.mobileNumber),
+                        ),
+                      IconButton(
+                        tooltip: 'Close',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView(
+                    controller: scrollCtrl,
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      // Financial Summary Tiles
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _driverBillStatTile(
+                                'Bill Total',
+                                CurrencyFormatter.format(bill.totalAmount),
+                                const Color(0xFF0F172A),
+                              ),
+                            ),
+                            Expanded(
+                              child: _driverBillStatTile(
+                                'Paid',
+                                CurrencyFormatter.format(bill.collectedAmount),
+                                const Color(0xFF15803D),
+                              ),
+                            ),
+                            Expanded(
+                              child: _driverBillStatTile(
+                                'Balance Due',
+                                CurrencyFormatter.format(bill.balanceDue),
+                                bill.balanceDue > 0
+                                    ? const Color(0xFFDC2626)
+                                    : const Color(0xFF15803D),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      if (salesBill != null && salesBill.items.isNotEmpty) ...[
+                        Text(
+                          'Items (${salesBill.items.length} SKUs • ${salesBill.totalUnits} UT)',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: [
+                              Container(
+                                color: const Color(0xFFF1F5F9),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                child: const Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 4,
+                                      child: Text(
+                                        'Item & Pack',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        'Qty',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        'Rate',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Text(
+                                        'Amount',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              for (int i = 0; i < salesBill.items.length; i++)
+                                Container(
+                                  decoration: const BoxDecoration(
+                                    border: Border(
+                                      top: BorderSide(color: Color(0xFFE2E8F0)),
+                                    ),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        flex: 4,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '${i + 1}. ${salesBill.items[i].displayName}',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            if (salesBill.items[i].gstPercent >
+                                                0)
+                                              Text(
+                                                'GST ${salesBill.items[i].gstPercent.toInt()}%${salesBill.items[i].discountPercent > 0 ? " • Disc ${salesBill.items[i].discountPercent.toStringAsFixed(0)}%" : ""}',
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          '${salesBill.items[i].cases}C ${salesBill.items[i].units}U\n(${salesBill.items[i].totalUnits} ${salesBill.items[i].unit})',
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          '₹${salesBill.items[i].rate.toStringAsFixed(2)}',
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          CurrencyFormatter.format(
+                                            salesBill.items[i].lineTotal,
+                                          ),
+                                          textAlign: TextAlign.right,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDF4),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFBBF7D0)),
+                          ),
+                          child: Column(
+                            children: [
+                              _driverTotalLine(
+                                'Taxable Subtotal',
+                                CurrencyFormatter.format(salesBill.subtotal),
+                              ),
+                              _driverTotalLine(
+                                'CGST (${CurrencyFormatter.format(salesBill.totalGst / 2)}) + SGST (${CurrencyFormatter.format(salesBill.totalGst / 2)})',
+                                CurrencyFormatter.format(salesBill.totalGst),
+                              ),
+                              if (salesBill.roundOff.abs() > 0.001)
+                                _driverTotalLine(
+                                  'Round Off',
+                                  salesBill.roundOff.toStringAsFixed(2),
+                                ),
+                              const Divider(height: 12),
+                              _driverTotalLine(
+                                'Grand Total',
+                                CurrencyFormatter.format(salesBill.grandTotal),
+                                bold: true,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (bill.hasPhoto) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Bill Photo',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        for (final img in bill.allPhotos)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: img.startsWith('http')
+                                  ? Image.network(
+                                      img,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) =>
+                                          const Text('Unable to load image'),
+                                    )
+                                  : Builder(
+                                      builder: (_) {
+                                        try {
+                                          final bytes = base64Decode(
+                                            img.contains(',')
+                                                ? img.split(',').last
+                                                : img,
+                                          );
+                                          return Image.memory(
+                                            bytes,
+                                            fit: BoxFit.contain,
+                                            errorBuilder: (_, _, _) =>
+                                                const Text(
+                                                  'Unable to decode image',
+                                                ),
+                                          );
+                                        } catch (_) {
+                                          return const Text(
+                                            'Unable to decode image',
+                                          );
+                                        }
+                                      },
+                                    ),
+                            ),
+                          ),
+                      ],
+                      if (salesBill == null && !bill.hasPhoto)
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Bill Summary',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text('Firm: ${bill.businessName}'),
+                              Text('Bill No: #${bill.billNumber}'),
+                              Text('Outlet: $outletName'),
+                              Text('Route: ${bill.routeName}'),
+                              Text('Invoice Date: $dateStr'),
+                              if (dispatch != null &&
+                                  (dispatch.note?.isNotEmpty ?? false))
+                                Text('Note: ${dispatch.note}'),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF10B981),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.payments_outlined, size: 18),
+                          label: const Text(
+                            'Paid',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          onPressed: () {
+                            Navigator.of(sheetCtx).pop();
+                            _showCollectPaymentDialog(context, bill);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFD97706),
+                            side: const BorderSide(
+                              color: Color(0xFFF59E0B),
+                              width: 1.5,
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.schedule_send_outlined,
+                            size: 18,
+                          ),
+                          label: const Text(
+                            'Pending',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          onPressed: () {
+                            Navigator.of(sheetCtx).pop();
+                            _confirmMarkPending(context, bill);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _driverBillStatTile(String label, String value, Color valueColor) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF64748B),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w900,
+            color: valueColor,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _driverTotalLine(String label, String value, {bool bold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: bold ? 13.5 : 12,
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+              color: const Color(0xFF0F172A),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: bold ? 14 : 12,
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+              color: bold ? const Color(0xFF15803D) : const Color(0xFF0F172A),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

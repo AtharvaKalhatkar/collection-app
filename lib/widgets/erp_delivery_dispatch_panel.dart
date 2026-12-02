@@ -3,6 +3,8 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/erp_billing_models.dart';
+import '../models/pending_bill_model.dart';
+import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/sales_invoice_pdf_service.dart';
@@ -339,6 +341,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                       ),
                     ),
                     ElevatedButton.icon(
+                      key: const ValueKey('dispatch_assign_btn'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0284C7),
                         foregroundColor: Colors.white,
@@ -352,6 +355,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           : () async {
                               final driver = drivers
                                   .firstWhere((d) => d.id == _selectedDriverId);
+                              final assignedCount = visibleSelected.length;
                               setState(() => _dispatching = true);
                               await provider.dispatchBillsToDriver(
                                 bills: visibleSelected,
@@ -371,19 +375,34 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      'Dispatched ${visibleSelected.length} bill(s) & outlets to ${driver.plainName}!',
+                                      'Assigned $assignedCount bill(s) to ${driver.plainName}',
                                     ),
                                     backgroundColor: const Color(0xFF0284C7),
                                   ),
+                                );
+                                await _showAssignedDispatchesDialog(
+                                  context,
+                                  highlightDriverId: driver.id,
                                 );
                               }
                             },
                       icon: const Icon(Icons.local_shipping_rounded, size: 18),
                       label: Text(
-                        _dispatching
-                            ? 'Dispatching...'
-                            : 'Assign Ticked Bills to Driver',
+                        _dispatching ? 'Assigning...' : 'Assign',
                         style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('dispatch_view_assigned_btn'),
+                      onPressed: () => _showAssignedDispatchesDialog(
+                        context,
+                        highlightDriverId: _selectedDriverId,
+                      ),
+                      icon: const Icon(Icons.assignment_turned_in_outlined,
+                          size: 17),
+                      label: Text(
+                        'Assigned (${provider.deliveryDispatches.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
                     if (_selectedDriverId != null)
@@ -412,7 +431,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           );
                         },
                         icon: const Icon(Icons.print_outlined, size: 17),
-                        label: const Text('Trip Sheet PDF'),
+                        label: const Text('Trip PDF'),
                       ),
                   ],
                 ),
@@ -557,5 +576,422 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     if (d.status == 'delivered_paid') return 'Paid';
     if (d.status == 'delivered_pending') return 'Pending Coll';
     return 'Assigned';
+  }
+
+  Future<void> _showAssignedDispatchesDialog(
+    BuildContext context, {
+    String? highlightDriverId,
+  }) async {
+    String filterDriverId = 'ALL';
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (dlgCtx, setDlgState) => Consumer2<CollectionProvider, AuthProvider>(
+          builder: (ctx, provider, auth, _) {
+            final allDispatches = provider.deliveryDispatches;
+            final billById = <String, PendingBillModel>{
+              for (final b in provider.allPendingBills) b.id: b,
+            };
+            final driverById = <String, UserModel>{
+              for (final u in auth.users) u.id: u,
+            };
+
+            // Group dispatches by driver
+            final Map<String, List<DeliveryDispatchModel>> grouped = {};
+            for (final d in allDispatches) {
+              grouped.putIfAbsent(d.driverId, () => []).add(d);
+            }
+            final driverIds = grouped.keys.toList()
+              ..sort((a, b) {
+                if (a == highlightDriverId) return -1;
+                if (b == highlightDriverId) return 1;
+                final na = grouped[a]!.first.driverName;
+                final nb = grouped[b]!.first.driverName;
+                return na.compareTo(nb);
+              });
+            if (filterDriverId != 'ALL' && !grouped.containsKey(filterDriverId)) {
+              filterDriverId = 'ALL';
+            }
+            final visibleDriverIds = filterDriverId == 'ALL'
+                ? driverIds
+                : driverIds.where((id) => id == filterDriverId).toList();
+
+            final totalBills = visibleDriverIds.fold<int>(
+              0,
+              (s, id) => s + grouped[id]!.length,
+            );
+            final totalAmt = visibleDriverIds.fold<double>(
+              0.0,
+              (s, id) =>
+                  s +
+                  grouped[id]!.fold<double>(
+                    0.0,
+                    (bs, d) =>
+                        bs +
+                        (billById[d.pendingBillId]?.totalAmount ?? 0.0),
+                  ),
+            );
+
+            return AlertDialog(
+              key: const ValueKey('assigned_dispatches_popup'),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              title: Row(
+                children: [
+                  const Icon(
+                    Icons.local_shipping_rounded,
+                    color: Color(0xFF0284C7),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Assigned Delivery Bills',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          '$totalBills Bill(s) • ${CurrencyFormatter.format(totalAmt)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF64748B),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(dlgCtx).pop(),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 680,
+                height: 460,
+                child: allDispatches.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No bills are currently assigned to any driver.\nSelect bills and click Assign to dispatch.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Color(0xFF64748B)),
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (driverIds.length > 1) ...[
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ChoiceChip(
+                                      label: Text(
+                                        'All (${allDispatches.length})',
+                                        style: const TextStyle(fontSize: 11.5),
+                                      ),
+                                      selected: filterDriverId == 'ALL',
+                                      onSelected: (_) => setDlgState(
+                                        () => filterDriverId = 'ALL',
+                                      ),
+                                    ),
+                                  ),
+                                  ...driverIds.map((id) {
+                                    final name = grouped[id]!.first.driverName;
+                                    final cnt = grouped[id]!.length;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: ChoiceChip(
+                                        label: Text(
+                                          '$name ($cnt)',
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                        selected: filterDriverId == id,
+                                        onSelected: (_) => setDlgState(
+                                          () => filterDriverId = id,
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          Expanded(
+                            child: ListView.separated(
+                              itemCount: visibleDriverIds.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 12),
+                              itemBuilder: (ctx, dIdx) {
+                                final dId = visibleDriverIds[dIdx];
+                                final list = grouped[dId]!;
+                                final first = list.first;
+                                final driverUser = driverById[dId];
+                                final driverTotal = list.fold<double>(
+                                  0.0,
+                                  (s, d) =>
+                                      s +
+                                      (billById[d.pendingBillId]?.totalAmount ??
+                                          0.0),
+                                );
+                                final isHighlighted =
+                                    dId == highlightDriverId;
+
+                                return Container(
+                                  decoration: BoxDecoration(
+                                    color: isHighlighted
+                                        ? const Color(0xFFF0F9FF)
+                                        : const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isHighlighted
+                                          ? const Color(0xFF0284C7)
+                                          : const Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 9,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isHighlighted
+                                              ? const Color(0xFFE0F2FE)
+                                              : const Color(0xFFF1F5F9),
+                                          borderRadius:
+                                              const BorderRadius.vertical(
+                                            top: Radius.circular(11),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            const Icon(
+                                              Icons.person_pin_circle_outlined,
+                                              size: 18,
+                                              color: Color(0xFF0369A1),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                '${first.driverName}${first.vehicleNo.isNotEmpty ? " • ${first.vehicleNo}" : ""} • ${list.length} bill(s) • ${CurrencyFormatter.format(driverTotal)}',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 12.5,
+                                                  color: Color(0xFF0F172A),
+                                                ),
+                                              ),
+                                            ),
+                                            if (driverUser != null)
+                                              OutlinedButton.icon(
+                                                style: OutlinedButton.styleFrom(
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 4,
+                                                  ),
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.print_outlined,
+                                                  size: 14,
+                                                ),
+                                                label: const Text(
+                                                  'Trip PDF',
+                                                  style: TextStyle(fontSize: 11),
+                                                ),
+                                                onPressed: () {
+                                                  final dBills = list
+                                                      .map(
+                                                        (d) => billById[
+                                                            d.pendingBillId],
+                                                      )
+                                                      .whereType<
+                                                          PendingBillModel>()
+                                                      .toList();
+                                                  if (dBills.isEmpty) return;
+                                                  SalesInvoicePdfService
+                                                      .printOrDownloadDriverTripSheet(
+                                                    context,
+                                                    driverName: first.driverName,
+                                                    vehicleNo: first.vehicleNo,
+                                                    dispatchDate:
+                                                        first.dispatchDate,
+                                                    bills: dBills,
+                                                    shops: provider.allShops,
+                                                  );
+                                                },
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      ...list.map((d) {
+                                        final bill = billById[d.pendingBillId];
+                                        final salesBill = bill == null
+                                            ? null
+                                            : provider
+                                                .getSalesBillForPendingBill(
+                                                  bill,
+                                                );
+                                        final shopDisplay = bill != null
+                                            ? provider.formatOutletDisplay(
+                                                bill.shopName,
+                                              )
+                                            : d.pendingBillId;
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 8,
+                                          ),
+                                          decoration: const BoxDecoration(
+                                            border: Border(
+                                              top: BorderSide(
+                                                color: Color(0xFFE2E8F0),
+                                              ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      shopDisplay,
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        fontSize: 12.5,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      bill == null
+                                                          ? 'Dispatch #${d.pendingBillId}'
+                                                          : 'Bill #${bill.billNumber} • ${DateFormat("dd MMM").format(bill.invoiceDate)}${salesBill != null ? " • ${salesBill.items.length} items (${salesBill.totalUnits} UT)" : ""}',
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        color:
+                                                            Color(0xFF64748B),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Container(
+                                                margin: const EdgeInsets.only(
+                                                  right: 8,
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 3,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: d.status == 'assigned'
+                                                      ? const Color(0xFFE0F2FE)
+                                                      : (d.status ==
+                                                              'delivered_paid'
+                                                          ? const Color(
+                                                              0xFFDCFCE7)
+                                                          : const Color(
+                                                              0xFFFEF3C7)),
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  _statusTag(d),
+                                                  style: const TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (bill != null)
+                                                Text(
+                                                  CurrencyFormatter.format(
+                                                    bill.totalAmount,
+                                                  ),
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w800,
+                                                    fontSize: 12.5,
+                                                  ),
+                                                ),
+                                              const SizedBox(width: 6),
+                                              IconButton(
+                                                key: ValueKey(
+                                                  'popup_unassign_dispatch_${d.pendingBillId}',
+                                                ),
+                                                tooltip:
+                                                    'Delete from Driver & return to Assign',
+                                                icon: const Icon(
+                                                  Icons.delete_outline,
+                                                  size: 18,
+                                                  color: Color(0xFFDC2626),
+                                                ),
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                                onPressed: () async {
+                                                  await provider
+                                                      .unassignDispatch(
+                                                    d.pendingBillId,
+                                                  );
+                                                  if (context.mounted) {
+                                                    ScaffoldMessenger.of(
+                                                      context,
+                                                    ).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(
+                                                          'Bill ${bill != null ? "#${bill.billNumber}" : ""} returned to Assign queue',
+                                                        ),
+                                                        backgroundColor:
+                                                            const Color(
+                                                          0xFF0F766E,
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+              actions: [
+                FilledButton(
+                  onPressed: () => Navigator.of(dlgCtx).pop(),
+                  child: const Text('Done'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 }

@@ -55,7 +55,40 @@ class SalesInvoicePdfService {
     SalesBillModel bill, {
     bool twoUpLandscape = true,
   }) async {
+    return generateCombinedSalesInvoicesPdfBytes(
+      [bill],
+      twoUpLandscape: twoUpLandscape,
+    );
+  }
+
+  static Future<Uint8List> generateCombinedSalesInvoicesPdfBytes(
+    List<SalesBillModel> bills, {
+    bool twoUpLandscape = true,
+  }) async {
     final fonts = await _loadFontsSafe();
+    final pdf = pw.Document();
+    for (final bill in bills) {
+      _appendSalesBillPages(
+        pdf,
+        bill,
+        fonts: fonts,
+        twoUpLandscape: twoUpLandscape,
+      );
+    }
+    return pdf.save();
+  }
+
+  static void _appendSalesBillPages(
+    pw.Document pdf,
+    SalesBillModel bill, {
+    required ({
+      pw.Font regular,
+      pw.Font bold,
+      List<pw.Font> fallback,
+      bool isUnicode,
+    }) fonts,
+    required bool twoUpLandscape,
+  }) {
     final baseStyle = pw.TextStyle(
       font: fonts.regular,
       fontFallback: fonts.fallback,
@@ -80,7 +113,6 @@ class SalesInvoicePdfService {
     );
 
     final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
-    final pdf = pw.Document();
     final rupee = fonts.isUnicode ? '₹ ' : 'Rs. ';
 
     const int chunkSize = 14;
@@ -186,8 +218,6 @@ class SalesInvoicePdfService {
         );
       }
     }
-
-    return pdf.save();
   }
 
   static pw.Widget _buildCenterCutLine(pw.TextStyle smallStyle) {
@@ -1171,6 +1201,208 @@ class SalesInvoicePdfService {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error printing purchase voucher: $e')),
+        );
+      }
+    }
+  }
+
+  static Future<void> downloadBatchSalesInvoices(
+    BuildContext context,
+    List<SalesBillModel> bills, {
+    bool twoUpLandscape = true,
+  }) async {
+    if (bills.isEmpty) return;
+    try {
+      final bytes = await generateCombinedSalesInvoicesPdfBytes(
+        bills,
+        twoUpLandscape: twoUpLandscape,
+      );
+      final fileName = 'Sales_Bills_${bills.length}.pdf';
+      await downloadFile(
+        bytes: bytes,
+        fileName: fileName,
+        mimeType: 'application/pdf',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Downloaded ${bills.length} bill(s) as $fileName')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error downloading bills: $e')),
+        );
+      }
+    }
+  }
+
+  static Future<void> printBatchSalesInvoices(
+    BuildContext context,
+    List<SalesBillModel> bills, {
+    bool twoUpLandscape = true,
+  }) async {
+    if (bills.isEmpty) return;
+    try {
+      final bytes = await generateCombinedSalesInvoicesPdfBytes(
+        bills,
+        twoUpLandscape: twoUpLandscape,
+      );
+      final fileName = 'Sales_Bills_${bills.length}.pdf';
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: fileName);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error printing bills: $e')),
+        );
+      }
+    }
+  }
+
+  static Future<Uint8List> generateCombinedPurchaseVouchersPdfBytes(
+    List<PurchaseBillModel> bills,
+  ) async {
+    final fonts = await _loadFontsSafe();
+    final baseStyle = pw.TextStyle(
+      font: fonts.regular,
+      fontFallback: fonts.fallback,
+      fontSize: 8.0,
+    );
+    final boldStyle = pw.TextStyle(
+      font: fonts.bold,
+      fontFallback: fonts.fallback,
+      fontSize: 8.0,
+      fontWeight: pw.FontWeight.bold,
+    );
+    final rupee = fonts.isUnicode ? '₹ ' : 'Rs. ';
+    final pdf = pw.Document();
+    for (final bill in bills) {
+      final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
+      final cgst = bill.totalGst > 0 ? _round2(bill.totalGst / 2.0) : 0.0;
+      final sgst = cgst;
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(22),
+          build: (_) => [
+            pw.Center(
+              child: pw.Text(
+                'PURCHASE VOUCHER',
+                style: boldStyle.copyWith(fontSize: 12),
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(8),
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: PdfColors.black, width: 0.7),
+              ),
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text('Receiver: ${firmInfo.displayInvoiceTitle}', style: boldStyle),
+                      pw.Text('Supplier: ${_toEnglish(bill.supplierName).toUpperCase()}', style: boldStyle),
+                      if (bill.supplierGst.trim().isNotEmpty)
+                        pw.Text('Supplier GSTIN: ${bill.supplierGst.trim()}', style: baseStyle),
+                    ],
+                  ),
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Text('Voucher No: ${bill.billNumber}', style: boldStyle),
+                      pw.Text('Date: ${DateFormat('dd-MMM-yy').format(bill.purchaseDate)}', style: baseStyle),
+                      pw.Text('Firm: ${bill.firm}', style: baseStyle),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            pw.SizedBox(height: 8),
+            pw.TableHelper.fromTextArray(
+              headers: const ['#', 'Description of Goods', 'GST%', 'Qty', 'Pur Rate', 'Amount'],
+              headerStyle: boldStyle,
+              cellStyle: baseStyle,
+              border: pw.TableBorder.all(color: PdfColors.black, width: 0.5),
+              data: [
+                for (int i = 0; i < bill.items.length; i++)
+                  [
+                    '${i + 1}',
+                    _toEnglish(bill.items[i].displayName),
+                    '${bill.items[i].gstPercent.toInt()}%',
+                    '${bill.items[i].totalUnits} ${bill.items[i].unit.toUpperCase()}',
+                    bill.items[i].rate.toStringAsFixed(2),
+                    _inAmountFmt.format(bill.items[i].taxableAmount),
+                  ],
+              ],
+            ),
+            pw.SizedBox(height: 8),
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text('Taxable Value: $rupee${_inAmountFmt.format(bill.subtotal)}', style: baseStyle),
+                  if (bill.totalGst > 0) ...[
+                    pw.Text('Input CGST: $rupee${_inAmountFmt.format(cgst)}', style: baseStyle),
+                    pw.Text('Input SGST: $rupee${_inAmountFmt.format(sgst)}', style: baseStyle),
+                  ],
+                  pw.Text('Total: $rupee${_inAmountFmt.format(bill.grandTotal)}', style: boldStyle.copyWith(fontSize: 10)),
+                  pw.SizedBox(height: 3),
+                  pw.Text(CurrencyFormatter.toIndianWords(bill.grandTotal), style: boldStyle),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return pdf.save();
+  }
+
+  static Future<void> downloadBatchPurchaseVouchers(
+    BuildContext context,
+    List<PurchaseBillModel> bills,
+  ) async {
+    if (bills.isEmpty) return;
+    try {
+      final bytes = await generateCombinedPurchaseVouchersPdfBytes(bills);
+      final fileName = 'Purchase_Bills_${bills.length}.pdf';
+      await downloadFile(
+        bytes: bytes,
+        fileName: fileName,
+        mimeType: 'application/pdf',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Downloaded ${bills.length} purchase bill(s)')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error downloading purchase bills: $e')),
+        );
+      }
+    }
+  }
+
+  static Future<void> printBatchPurchaseVouchers(
+    BuildContext context,
+    List<PurchaseBillModel> bills,
+  ) async {
+    if (bills.isEmpty) return;
+    try {
+      final bytes = await generateCombinedPurchaseVouchersPdfBytes(bills);
+      final fileName = 'Purchase_Bills_${bills.length}.pdf';
+      await Printing.layoutPdf(onLayout: (_) async => bytes, name: fileName);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error printing purchase bills: $e')),
         );
       }
     }

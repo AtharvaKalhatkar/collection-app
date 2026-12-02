@@ -45,7 +45,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   final TextEditingController _billNoCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
   final TextEditingController _shopSearchCtrl = TextEditingController();
+  final FocusNode _firmFocus = FocusNode();
   final FocusNode _billNoFocus = FocusNode();
+  final FocusNode _billDateFocus = FocusNode();
+  final FocusNode _ledgerFocus = FocusNode();
+  final FocusNode _routeFocus = FocusNode();
   final FocusNode _shopSearchFocus = FocusNode();
   final FocusNode _itemSearchFocus = FocusNode();
 
@@ -106,7 +110,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     _billNoCtrl.dispose();
     _notesCtrl.dispose();
     _shopSearchCtrl.dispose();
+    _firmFocus.dispose();
     _billNoFocus.dispose();
+    _billDateFocus.dispose();
+    _ledgerFocus.dispose();
+    _routeFocus.dispose();
     _shopSearchFocus.dispose();
     _itemSearchFocus.dispose();
     for (final r in _rows) {
@@ -136,11 +144,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     _notesCtrl.clear();
     _billNoManuallyEdited = false;
     _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
-    if (_selectedShop != null) {
-      _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
-    }
+    _selectedShop = null;
+    _shopSearchCtrl.clear();
     setState(() {});
-    _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
+    _focusAndSelect(_shopSearchFocus);
   }
 
   SalesBillModel? _buildPreviewDraft(
@@ -317,6 +324,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select an Outlet / Party to bill.')),
       );
+      _focusAndSelect(_shopSearchFocus);
       return;
     }
     final validItems = _rows
@@ -449,8 +457,21 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       }
 
       if (!mounted) return;
+      setState(() => _saving = false);
       if (_autoPrintPdf) {
         await SalesInvoicePdfService.printOrDownloadSalesInvoice(context, result);
+      } else if (widget.sourceOrder == null &&
+          widget.existingBill == null &&
+          widget.onClose == null) {
+        final shouldPrint = await TallyPostSavePrintDialog.show(
+          context,
+          title: 'Print Bill?',
+          message:
+              'Bill #${result.billNumber} saved (${CurrencyFormatter.format(result.grandTotal)}).\nDo you want to print the bill?',
+        );
+        if (shouldPrint && mounted) {
+          await SalesInvoicePdfService.printSalesInvoice(context, result);
+        }
       }
       if (mounted) {
         if (widget.onBillSaved != null) {
@@ -463,7 +484,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
             SnackBar(
               backgroundColor: AppTheme.success,
               content: Text(
-                'Sales Bill #${result.billNumber} generated (${result.totalUnits} UT) — ready in Delivery Dispatch!',
+                'Bill #${result.billNumber} saved (${result.totalUnits} UT)',
               ),
             ),
           );
@@ -777,33 +798,43 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                   children: [
                     SizedBox(
                       width: 155,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('sales_firm_$_firm'),
-                        initialValue: _firm,
-                        isExpanded: true,
-                        decoration: _fieldDecoration('Billing Firm'),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'Purva Enterprises',
-                            child: Text('Purva Enterprises', style: TextStyle(fontSize: 11.5)),
-                          ),
-                          DropdownMenuItem(
-                            value: 'Manas Sales',
-                            child: Text('Manas Sales', style: TextStyle(fontSize: 11.5)),
-                          ),
-                        ],
-                        onChanged: widget.sourceOrder != null
-                            ? null
-                            : (v) {
-                                if (v == null) return;
-                                setState(() {
-                                  _firm = v;
-                                  if (!_billNoManuallyEdited) {
-                                    _billNoCtrl.text =
-                                        provider.generateNextSalesInvoiceNumber(_firm);
-                                  }
-                                });
-                              },
+                      child: TallyHeaderEnterScope(
+                        nextFocus: _billNoFocus,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('sales_firm_$_firm'),
+                          focusNode: _firmFocus,
+                          initialValue: _firm,
+                          isExpanded: true,
+                          decoration: _fieldDecoration('Billing Firm'),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'Purva Enterprises',
+                              child: Text(
+                                'Purva Enterprises',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Manas Sales',
+                              child: Text(
+                                'Manas Sales',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          ],
+                          onChanged: widget.sourceOrder != null
+                              ? null
+                              : (v) {
+                                  if (v == null) return;
+                                  setState(() {
+                                    _firm = v;
+                                    if (!_billNoManuallyEdited) {
+                                      _billNoCtrl.text = provider
+                                          .generateNextSalesInvoiceNumber(_firm);
+                                    }
+                                  });
+                                },
+                        ),
                       ),
                     ),
                     SizedBox(
@@ -812,12 +843,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         controller: _billNoCtrl,
                         focusNode: _billNoFocus,
                         textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _focusAndSelect(
-                          widget.sourceOrder == null
-                              ? _shopSearchFocus
-                              : _itemSearchFocus,
-                          widget.sourceOrder == null ? _shopSearchCtrl : null,
-                        ),
+                        onSubmitted: (_) => _focusAndSelect(_billDateFocus),
                         onChanged: (_) => _billNoManuallyEdited = true,
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Voucher / Bill No'),
@@ -825,52 +851,71 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     ),
                     SizedBox(
                       width: 126,
-                      child: InkWell(
-                        onTap: () async {
-                          final picked = await showDatePicker(
-                            context: context,
-                            initialDate: _billDate,
-                            firstDate: DateTime(2023),
-                            lastDate: DateTime(2030),
-                          );
-                          if (picked != null) setState(() => _billDate = picked);
-                        },
-                        child: InputDecorator(
-                          decoration: _fieldDecoration('Bill Date'),
-                          child: Text(
-                            TallyIntegrationService.formatDisplayDate(_billDate),
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      child: TallyHeaderEnterScope(
+                        nextFocus: _ledgerFocus,
+                        child: InkWell(
+                          focusNode: _billDateFocus,
+                          onTap: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _billDate,
+                              firstDate: DateTime(2023),
+                              lastDate: DateTime(2030),
+                            );
+                            if (picked != null) {
+                              setState(() => _billDate = picked);
+                            }
+                          },
+                          child: InputDecorator(
+                            decoration: _fieldDecoration('Bill Date'),
+                            child: Text(
+                              TallyIntegrationService.formatDisplayDate(_billDate),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                     SizedBox(
                       width: 165,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('sales_ledger_$_salesLedger'),
-                        initialValue: _salesLedger,
-                        isExpanded: true,
-                        decoration: _fieldDecoration('Sales Ledger'),
-                        items: TallyLedgerCatalog.salesLedgers
-                            .map(
-                              (l) => DropdownMenuItem(
-                                value: l,
-                                child: Text(l, style: const TextStyle(fontSize: 11.5)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (val) {
-                          if (val == null) return;
-                          setState(() {
-                            _salesLedger = val;
-                            final fixedGst = TallyLedgerCatalog.fixedGstForLedger(val);
-                            if (fixedGst != null) {
-                              for (final r in _rows) {
-                                r.gstPercent = fixedGst;
+                      child: TallyHeaderEnterScope(
+                        nextFocus: widget.sourceOrder == null
+                            ? _routeFocus
+                            : _itemSearchFocus,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('sales_ledger_$_salesLedger'),
+                          focusNode: _ledgerFocus,
+                          initialValue: _salesLedger,
+                          isExpanded: true,
+                          decoration: _fieldDecoration('Sales Ledger'),
+                          items: TallyLedgerCatalog.salesLedgers
+                              .map(
+                                (l) => DropdownMenuItem(
+                                  value: l,
+                                  child: Text(
+                                    l,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val == null) return;
+                            setState(() {
+                              _salesLedger = val;
+                              final fixedGst =
+                                  TallyLedgerCatalog.fixedGstForLedger(val);
+                              if (fixedGst != null) {
+                                for (final r in _rows) {
+                                  r.gstPercent = fixedGst;
+                                }
                               }
-                            }
-                          });
-                        },
+                            });
+                          },
+                        ),
                       ),
                     ),
                     Tooltip(
@@ -922,62 +967,79 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     if (widget.sourceOrder == null) ...[
                       SizedBox(
                         width: 140,
-                        child: DropdownButtonFormField<String?>(
-                          key: ValueKey('sales_route_${_selectedRouteId ?? "all"}'),
-                          initialValue: _selectedRouteId,
-                          isExpanded: true,
-                          decoration: _fieldDecoration('Route / Beat'),
-                          items: [
-                            const DropdownMenuItem<String?>(
-                              value: null,
-                              child: Text('All Routes', style: TextStyle(fontSize: 11.5)),
+                        child: TallyHeaderEnterScope(
+                          nextFocus: _shopSearchFocus,
+                          child: DropdownButtonFormField<String?>(
+                            key: ValueKey(
+                              'sales_route_${_selectedRouteId ?? "all"}',
                             ),
-                            ...routes.map(
-                              (r) => DropdownMenuItem<String?>(
-                                value: r.id as String,
+                            focusNode: _routeFocus,
+                            initialValue: _selectedRouteId,
+                            isExpanded: true,
+                            decoration: _fieldDecoration('Route / Beat'),
+                            items: [
+                              const DropdownMenuItem<String?>(
+                                value: null,
                                 child: Text(
-                                  r.name as String,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11.5),
+                                  'All Routes',
+                                  style: TextStyle(fontSize: 11.5),
                                 ),
                               ),
-                            ),
-                          ],
-                          onChanged: (val) {
-                            setState(() {
-                              _selectedRouteId = val;
-                              final matching = provider.allShops.where(
-                                (s) => val == null || s.routeId == val,
-                              );
-                              if (matching.isNotEmpty) {
-                                _selectedShop = matching.first;
-                                _shopSearchCtrl.text = provider.formatOutletDisplay(
-                                  _selectedShop!.name,
+                              ...routes.map(
+                                (r) => DropdownMenuItem<String?>(
+                                  value: r.id as String,
+                                  child: Text(
+                                    r.name as String,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              setState(() {
+                                _selectedRouteId = val;
+                                final matching = provider.allShops.where(
+                                  (s) => val == null || s.routeId == val,
                                 );
-                              }
-                            });
-                          },
+                                if (matching.isNotEmpty) {
+                                  _selectedShop = matching.first;
+                                  _shopSearchCtrl.text = provider
+                                      .formatOutletDisplay(_selectedShop!.name);
+                                }
+                              });
+                            },
+                          ),
                         ),
                       ),
                       SizedBox(
                         width: 265,
-                        child: RawAutocomplete<ShopModel>(
-                          textEditingController: _shopSearchCtrl,
+                        child: TallyAutoDropdownAutocomplete<ShopModel>(
+                          fieldKey: const ValueKey('sales_party_autocomplete'),
+                          controller: _shopSearchCtrl,
                           focusNode: _shopSearchFocus,
+                          labelText: 'Party A/c Name (Enter)',
+                          hintText: 'Select store & press Enter...',
+                          dropdownWidth: 320,
                           displayStringForOption: (s) =>
                               provider.formatOutletDisplay(s.name),
-                          optionsBuilder: (textValue) {
-                            final q = textValue.text.trim();
-                            if (q.isEmpty) return dropdownShops.take(30);
-                            return dropdownShops.where((s) {
-                              return MarathiSearchHelper.matches(s.name, q) ||
-                                  provider
-                                      .formatOutletDisplay(s.name)
-                                      .toLowerCase()
-                                      .contains(q.toLowerCase()) ||
-                                  MarathiSearchHelper.matches(s.routeName, q) ||
-                                  s.mobileNumber.contains(q);
-                            }).take(30);
+                          optionsBuilder: (q) {
+                            if (q.isEmpty) return dropdownShops.take(40).toList();
+                            return dropdownShops
+                                .where((s) {
+                                  return MarathiSearchHelper.matches(s.name, q) ||
+                                      provider
+                                          .formatOutletDisplay(s.name)
+                                          .toLowerCase()
+                                          .contains(q.toLowerCase()) ||
+                                      MarathiSearchHelper.matches(
+                                        s.routeName,
+                                        q,
+                                      ) ||
+                                      s.mobileNumber.contains(q);
+                                })
+                                .take(40)
+                                .toList();
                           },
                           onSelected: (shop) {
                             setState(() {
@@ -985,152 +1047,56 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                               _shopSearchCtrl.text =
                                   provider.formatOutletDisplay(shop.name);
                             });
-                            _focusAndSelect(_itemSearchFocus);
                           },
-                          fieldViewBuilder: (
-                            context,
-                            textController,
-                            focusNode,
-                            onFieldSubmitted,
-                          ) {
-                            return TextField(
-                              key: const ValueKey('sales_party_autocomplete'),
-                              controller: textController,
-                              focusNode: focusNode,
-                              textInputAction: TextInputAction.next,
-                              onSubmitted: (_) {
-                                onFieldSubmitted();
-                                final q = textController.text.trim();
-                                final firstMatch = q.isEmpty
-                                    ? dropdownShops.firstOrNull
-                                    : dropdownShops.where((s) {
-                                        return MarathiSearchHelper.matches(s.name, q) ||
-                                            provider
-                                                .formatOutletDisplay(s.name)
-                                                .toLowerCase()
-                                                .contains(q.toLowerCase());
-                                      }).firstOrNull;
-                                if (firstMatch != null) {
-                                  setState(() {
-                                    _selectedShop = firstMatch;
-                                    textController.text =
-                                        provider.formatOutletDisplay(firstMatch.name);
-                                  });
-                                }
-                                _focusAndSelect(_itemSearchFocus);
-                              },
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                              decoration: _fieldDecoration(
-                                'Party A/c Name (Search & Enter)',
-                              ).copyWith(
-                                suffixIcon: textController.text.isNotEmpty
-                                    ? IconButton(
-                                        icon: const Icon(Icons.clear, size: 14),
-                                        onPressed: () {
-                                          textController.clear();
-                                          focusNode.requestFocus();
-                                        },
-                                      )
-                                    : null,
-                              ),
-                            );
+                          onCleared: () {
+                            setState(() => _selectedShop = null);
                           },
-                          optionsViewBuilder: (context, onSelected, options) {
-                            final list = options.toList();
-                            if (list.isEmpty) return const SizedBox.shrink();
-                            return Align(
-                              alignment: Alignment.topLeft,
-                              child: Material(
-                                elevation: 6,
-                                borderRadius: BorderRadius.circular(8),
-                                child: Container(
-                                  width: 310,
-                                  constraints: const BoxConstraints(maxHeight: 230),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: const Color(0xFF94A3B8),
-                                    ),
-                                  ),
-                                  child: ListView.separated(
-                                    padding: EdgeInsets.zero,
-                                    shrinkWrap: true,
-                                    itemCount: list.length,
-                                    separatorBuilder: (_, _) =>
-                                        const Divider(height: 1),
-                                    itemBuilder: (context, idx) {
-                                      final s = list[idx];
-                                      final highlighted =
-                                          AutocompleteHighlightedOption.of(
-                                                context,
-                                              ) ==
-                                              idx;
-                                      final bal =
-                                          provider.getTotalBalanceForShop(s.id);
-                                      return InkWell(
-                                        onTap: () => onSelected(s),
-                                        child: Container(
-                                          color: highlighted
-                                              ? const Color(0xFFCCFBF1)
-                                              : null,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 7,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Text(
-                                                      provider
-                                                          .formatOutletDisplay(
-                                                        s.name,
-                                                      ),
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      '${s.routeName}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
-                                                      style: const TextStyle(
-                                                        fontSize: 10.5,
-                                                        color:
-                                                            Color(0xFF64748B),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                              Text(
-                                                '₹${bal.toStringAsFixed(0)} Dr',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: bal > 0
-                                                      ? const Color(0xFFB91C1C)
-                                                      : const Color(0xFF15803D),
-                                                ),
-                                              ),
-                                            ],
+                          onAdvanceFocus: () => _focusAndSelect(_itemSearchFocus),
+                          itemBuilder: (ctx, s, highlighted) {
+                            final bal = provider.getTotalBalanceForShop(s.id);
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          provider.formatOutletDisplay(s.name),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
                                           ),
                                         ),
-                                      );
-                                    },
+                                        Text(
+                                          '${s.routeName}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
+                                  Text(
+                                    '₹${bal.toStringAsFixed(0)} Dr',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: bal > 0
+                                          ? const Color(0xFFB91C1C)
+                                          : const Color(0xFF15803D),
+                                    ),
+                                  ),
+                                ],
                               ),
                             );
                           },
@@ -1279,12 +1245,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                           Icon(Icons.add_shopping_cart_rounded, size: 32, color: Color(0xFF94A3B8)),
                           SizedBox(height: 6),
                           Text(
-                            'No items added to Sales Invoice yet',
+                            'No items added',
                             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                           ),
                           SizedBox(height: 3),
                           Text(
-                            'Filter by Company, Category, Subcategory & Pack Size on the left and click "+ Add".',
+                            'Search SKU above or click + Add',
                             textAlign: TextAlign.center,
                             style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
@@ -1486,7 +1452,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                   onChanged: (v) => setState(() => _autoPrintPdf = v ?? false),
                 ),
                 const Text(
-                  'Print GST 2-Up PDF',
+                  'Auto Print',
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -1502,9 +1468,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     )
                   : const Icon(Icons.check_circle_outline, size: 17),
               label: Text(
-                widget.existingBill != null
-                    ? 'Update Sales Bill & Adjust Stock'
-                    : 'Generate Sales Bill & Deduct Stock',
+                widget.existingBill != null ? 'Update' : 'Save',
               ),
               style: FilledButton.styleFrom(
                 backgroundColor: AppTheme.primary,

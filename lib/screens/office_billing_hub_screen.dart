@@ -67,6 +67,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   bool _salesRegAllDates = true;
   DateTime _salesRegDate = DateTime.now();
   String _salesRegFirm = 'ALL';
+  final Set<String> _selectedSalesRegIds = {};
 
   // Tally Day Book (F10) date filter & remote edit handoff notifiers
   final ValueNotifier<DateTime?> _dayBookDateNotifier =
@@ -1065,6 +1066,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     final filteredTotalUnits = bills.fold<int>(0, (s, b) => s + b.totalUnits);
     final filteredTotalAmount = bills.fold<double>(0.0, (s, b) => s + b.grandTotal);
+    final selectedBills = bills
+        .where((b) => _selectedSalesRegIds.contains(b.id))
+        .toList();
 
     return Container(
       decoration: BoxDecoration(
@@ -1248,6 +1252,39 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             ),
           ),
           const Divider(height: 1),
+          if (bills.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+              child: TallyRegisterBatchBar(
+                totalCount: bills.length,
+                selectedCount: selectedBills.length,
+                selectAllKey: const ValueKey('sales_reg_select_all_checkbox'),
+                downloadKey: const ValueKey('sales_reg_bulk_download_btn'),
+                printKey: const ValueKey('sales_reg_bulk_print_btn'),
+                deleteKey: const ValueKey('sales_reg_bulk_delete_btn'),
+                onToggleAll: (selectAll) {
+                  setState(() {
+                    if (selectAll) {
+                      _selectedSalesRegIds
+                        ..clear()
+                        ..addAll(bills.map((b) => b.id));
+                    } else {
+                      _selectedSalesRegIds.clear();
+                    }
+                  });
+                },
+                onDownload: () => SalesInvoicePdfService.downloadBatchSalesInvoices(
+                  context,
+                  selectedBills,
+                ),
+                onPrint: () => SalesInvoicePdfService.printBatchSalesInvoices(
+                  context,
+                  selectedBills,
+                ),
+                onDelete: () =>
+                    _confirmBatchDeleteSalesBills(context, provider, selectedBills),
+              ),
+            ),
           Expanded(
             child: bills.isEmpty
                 ? Center(
@@ -1266,14 +1303,35 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     itemBuilder: (ctx, i) {
                       final sb = bills[i];
                       final disp = provider.getDispatchForBill(sb.pendingBillId);
+                      final isSelected = _selectedSalesRegIds.contains(sb.id);
                       return Material(
-                        color: const Color(0xFFF8FAFC),
+                        color: isSelected
+                            ? const Color(0xFFECFDF5)
+                            : const Color(0xFFF8FAFC),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
-                          side: const BorderSide(color: AppTheme.border),
+                          side: BorderSide(
+                            color: isSelected
+                                ? const Color(0xFF10B981)
+                                : AppTheme.border,
+                          ),
                         ),
                         clipBehavior: Clip.antiAlias,
                         child: ExpansionTile(
+                          leading: Checkbox(
+                            key: ValueKey('sales_reg_select_${sb.id}'),
+                            value: isSelected,
+                            visualDensity: VisualDensity.compact,
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedSalesRegIds.add(sb.id);
+                                } else {
+                                  _selectedSalesRegIds.remove(sb.id);
+                                }
+                              });
+                            },
+                          ),
                           title: Row(
                             children: [
                               Expanded(
@@ -1380,6 +1438,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   if (confirm == true) {
                                     await provider.deleteSalesBill(sb.id, restoreStock: true);
                                     if (mounted) {
+                                      setState(() => _selectedSalesRegIds.remove(sb.id));
                                       messenger.showSnackBar(
                                         SnackBar(
                                           backgroundColor: const Color(0xFF15803D),
@@ -1440,6 +1499,53 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ],
       ),
     );
+  }
+
+  Future<void> _confirmBatchDeleteSalesBills(
+    BuildContext context,
+    CollectionProvider provider,
+    List<SalesBillModel> selected,
+  ) async {
+    if (selected.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final totalUnits = selected.fold<int>(0, (s, b) => s + b.totalUnits);
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text('Delete ${selected.length} Sales Bills?'),
+        content: Text(
+          'Delete ${selected.length} selected bill(s), restore $totalUnits UT back to stock, and remove linked Dispatch / Pending entries?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.balanceDueColor,
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: Text('Delete (${selected.length})'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    for (final sb in selected) {
+      await provider.deleteSalesBill(sb.id, restoreStock: true);
+    }
+    if (mounted) {
+      setState(() => _selectedSalesRegIds.clear());
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF15803D),
+          content: Text(
+            'Deleted ${selected.length} Sales bill(s), stock restored & synced.',
+          ),
+        ),
+      );
+    }
   }
 
   Widget _buildStockMasterTab(CollectionProvider provider) {

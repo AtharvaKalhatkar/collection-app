@@ -56,7 +56,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   bool _mapReady = false;
   ({ll.LatLng center, double zoom})? _pendingMapMove;
   SmoothMapStyle _mapStyle = SmoothMapStyle.street;
-  final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(12.5);
   bool _showOutletsOnMap = true;
   bool _showTrailOnMap = true;
   ShopModel? _selectedShop;
@@ -171,7 +170,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   void dispose() {
     _livePollTimer?.cancel();
     _midnightResetTimer?.cancel();
-    _mapZoomNotifier.dispose();
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     _tabController.dispose();
@@ -1587,12 +1585,6 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
               maxZoom: 20.0,
               backgroundColor: const Color(0xFFEBEAE4),
               interactionOptions: kSmoothMapInteractionOptions,
-              onPositionChanged: (camera, _) {
-                final tierZoom = quantizeMapZoomTier(camera.zoom);
-                if (tierZoom != _mapZoomNotifier.value) {
-                  _mapZoomNotifier.value = tierZoom;
-                }
-              },
               onMapReady: () {
                 _mapReady = true;
                 if (_pendingMapMove != null) {
@@ -1625,67 +1617,73 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                   ],
                 ),
 
-              // Clustered Google-Maps-style Shop / Outlet Pins
+              // Restored full-size Outlet Pins with visible shop name labels
               if (_showOutletsOnMap && displayShops.isNotEmpty)
-                ValueListenableBuilder<double>(
-                  valueListenable: _mapZoomNotifier,
-                  builder: (_, zoom, _) {
-                    final clusters = clusterMapShops(
-                      displayShops,
-                      zoom,
-                      _getShopLatLng,
-                      selectedShopId: _selectedShop?.id,
-                    );
-                    return MarkerLayer(
-                      markers: clusters.map((cluster) {
-                        if (!cluster.isSingle) {
-                          return Marker(
-                            point: cluster.center,
-                            width: 42,
-                            height: 42,
-                            child: GestureDetector(
-                              onTap: () {
-                                _safeMoveMap(
-                                  cluster.center,
-                                  (zoom + 2.2).clamp(13.0, 17.8),
-                                );
-                              },
-                              child: buildClusterMarkerWidget(
-                                count: cluster.shops.length,
-                                completedCount: 0,
-                                primaryColor: _tealAccent,
+                MarkerLayer(
+                  markers: displayShops.map((shop) {
+                    final pos = _getShopLatLng(shop);
+                    final isSelected = _selectedShop?.id == shop.id;
+                    return Marker(
+                      point: pos,
+                      width: 118,
+                      height: 50,
+                      alignment: Alignment.bottomCenter,
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() {
+                            _selectedShop = shop;
+                            _selectedStaffUser = null;
+                          });
+                          _safeMoveMap(pos, 15.5);
+                        },
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? const Color(0xFFDC2626)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? Colors.red.shade900
+                                      : _tealAccent,
+                                  width: 1.2,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(color: Colors.black26, blurRadius: 3),
+                                ],
+                              ),
+                              child: Text(
+                                provider.formatOutletDisplay(shop.name),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: isSelected
+                                      ? Colors.white
+                                      : AppTheme.textPrimary,
+                                ),
                               ),
                             ),
-                          );
-                        }
-                        final shop = cluster.firstShop;
-                        final pos = cluster.center;
-                        final isSelected = _selectedShop?.id == shop.id;
-                        final showLabel = isSelected || zoom >= 15.6;
-                        return Marker(
-                          point: pos,
-                          width: showLabel ? 114 : 32,
-                          height: showLabel ? 56 : 32,
-                          alignment: Alignment.bottomCenter,
-                          child: GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                _selectedShop = shop;
-                                _selectedStaffUser = null;
-                              });
-                              _safeMoveMap(pos, zoom < 15.5 ? 15.8 : zoom);
-                            },
-                            child: buildGoogleStyleShopPin(
-                              name: shop.name,
-                              zoom: zoom,
-                              isSelected: isSelected,
-                              activeColor: _tealAccent,
+                            Icon(
+                              Icons.location_on_rounded,
+                              size: isSelected ? 26 : 22,
+                              color: isSelected
+                                  ? const Color(0xFFDC2626)
+                                  : _tealAccent,
                             ),
-                          ),
-                        );
-                      }).toList(),
+                          ],
+                        ),
+                      ),
                     );
-                  },
+                  }).toList(),
                 ),
 
               // Live Staff Beacons

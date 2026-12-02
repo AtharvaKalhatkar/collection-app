@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:excel/excel.dart' as xl;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -639,15 +640,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Bulk Import Tally Purchase Register (.xlsx)'), findsOneWidget);
 
-      // Tab 2: Delivery Dispatch (1 Ready) -> tick & dispatch
+      // Tab 2: Delivery Dispatch (1 Ready) -> tick & Assign -> Assigned Popup opens
       await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
       await tester.pumpAndSettle();
-      expect(find.text('Assign Ticked Bills to Driver'), findsOneWidget);
+      expect(find.byKey(const ValueKey('dispatch_assign_btn')), findsOneWidget);
+      expect(find.text('Assign'), findsOneWidget);
       expect(find.text('Omkar Mart'), findsOneWidget);
 
       await tester.tap(find.text('Omkar Mart'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Assign Ticked Bills to Driver'));
+      await tester.tap(find.byKey(const ValueKey('dispatch_assign_btn')));
+      await tester.pumpAndSettle();
+
+      // Popup window automatically shows assigned bills per driver & allows deleting back to Assign queue
+      expect(find.text('Assigned Delivery Bills'), findsOneWidget);
+      expect(find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')), findsOneWidget);
+      expect(collection.getDispatchedBillsForDriver(driver).map((b) => b.id), equals(['pb_disp_1']));
+
+      // Delete inside popup -> immediately returns bill to Unassigned queue
+      await tester.tap(find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')));
+      await tester.pumpAndSettle();
+      expect(collection.getDispatchedBillsForDriver(driver), isEmpty);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('Omkar Mart'), findsOneWidget);
+
+      // Re-assign so final dispatched expectation stands
+      await tester.tap(find.text('Omkar Mart'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('dispatch_assign_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
 
       expect(collection.getDispatchedBillsForDriver(driver).map((b) => b.id), equals(['pb_disp_1']));
@@ -1087,7 +1110,7 @@ void main() {
       await tester.tap(find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')));
       await tester.pumpAndSettle();
       expect(find.text('Edit Sales Bill #MS-ED-001A'), findsOneWidget);
-      expect(find.text('Update Sales Bill & Adjust Stock'), findsOneWidget);
+      expect(find.text('Update'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
 
@@ -2430,6 +2453,17 @@ void main() {
       }
       expect(provider.salesBills.length, equals(2));
 
+      // Post-save arrow-key Print dialog appears -> ArrowRight -> No (New Bill) -> Enter resets form
+      expect(find.text('Print Bill?'), findsOneWidget);
+      expect(find.byKey(const ValueKey('post_save_print_yes_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('post_save_print_no_btn')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Print Bill?'), findsNothing);
+      expect(find.text('No items added'), findsOneWidget);
+
       // Verify deleting a built-in catalog item hides it cleanly & can be restored
       final builtInSample = OrderCatalogService.catalog.first;
       expect(
@@ -2447,5 +2481,208 @@ void main() {
         isTrue,
       );
     });
+
+    testWidgets(
+      'Short Save/No-items labels, Register Select-All Download/Print/Delete, and Driver tap inline bill sheet',
+      (WidgetTester tester) async {
+        OrderCatalogService.setHiddenProductIds(const []);
+
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+        final route = RouteModel(id: 'r_inline', name: 'Chakan Route');
+        final shop = ShopModel(
+          id: 's_inline_1',
+          name: 'राहुल प्रोव्हिजन स्टोअर्स',
+          routeId: 'r_inline',
+          routeName: 'Chakan Route',
+          mobileNumber: '9876500111',
+          address: 'Main Market, Chakan',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        provider.setCurrentUser(office);
+        addTearDown(provider.dispose);
+
+        final sb = SalesBillModel(
+          id: 'sb_inline_1',
+          billNumber: 'MS-2612-099',
+          firm: OrderCatalogService.manas,
+          routeId: 'r_inline',
+          routeName: 'Chakan Route',
+          shopId: 's_inline_1',
+          shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
+          billDate: DateTime(2026, 12, 2),
+          items: const [
+            ErpBillLineItem(
+              productId: 'p_amla',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '100 ml',
+              packing: '24 UT/CS',
+              unit: 'UT',
+              unitsPerCase: 24,
+              cases: 2,
+              units: 0,
+              mrp: 50,
+              rate: 40,
+              gstPercent: 18,
+              hsnCode: '33059011',
+            ),
+          ],
+          subtotal: 1920,
+          totalGst: 345.6,
+          roundOff: 0.4,
+          grandTotal: 2266,
+          pendingBillId: 'pb_sb_inline_1',
+        );
+        await provider.createSalesBill(sb);
+
+        final purBill = PurchaseBillModel(
+          id: 'pb_pur_reg_1',
+          billNumber: 'PUR-REG-01',
+          firm: OrderCatalogService.manas,
+          supplierName: 'Dabur India Ltd',
+          purchaseDate: DateTime(2026, 12, 2),
+          items: const [
+            ErpBillLineItem(
+              productId: 'p_amla',
+              productName: 'Dabur Amla Hair Oil',
+              packing: '24 UT/CS',
+              unitsPerCase: 24,
+              cases: 1,
+              units: 0,
+              rate: 30,
+              mrp: 50,
+              gstPercent: 18,
+            ),
+          ],
+          subtotal: 720,
+          totalGst: 129.6,
+          grandTotal: 850,
+        );
+        await provider.savePurchaseBill(purBill);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Short labels on Manual Sales Bill
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.text('No items added'), findsOneWidget);
+        expect(find.text('Auto Print'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('save_sales_bill_button')),
+            matching: find.text('Save'),
+          ),
+          findsOneWidget,
+        );
+
+        // 2. Sales Register Select All + Download/Print/Delete batch bar
+        await tester.tap(find.text('Register (1)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('sales_reg_select_all_checkbox')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('sales_reg_select_all_checkbox')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Download (1)'), findsOneWidget);
+        expect(find.text('Print (1)'), findsOneWidget);
+        expect(find.text('Delete (1)'), findsOneWidget);
+
+        // 3. Purchase short labels + Purchase Register Select All batch delete
+        await tester.tap(find.text('Purchase (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('No items added'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('save_purchase_bill_button')),
+            matching: find.text('Save'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Register (1)').last);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('purchase_reg_select_all_checkbox')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('purchase_reg_bulk_delete_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete (1)').last);
+        await tester.pumpAndSettle();
+        expect(provider.purchaseBills, isEmpty);
+
+        // 4. Dispatch Sales Bill -> Driver Login inline bill tap opens itemized bill without PDF
+        final pending = provider.allPendingBills.firstWhere(
+          (b) => b.id == 'pb_sb_inline_1',
+        );
+        await provider.dispatchBillsToDriver(
+          bills: [pending],
+          driver: driver,
+          dispatchDate: DateTime(2026, 12, 2),
+        );
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('current_logged_in_user_id_v1', driver.id);
+        await auth.initialize();
+        provider.setCurrentUser(driver);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: DriverDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final billCard = find.byKey(
+          const ValueKey('driver_bill_card_pb_sb_inline_1'),
+        );
+        expect(billCard, findsOneWidget);
+        await tester.tap(billCard);
+        await tester.pumpAndSettle();
+
+        // Inline sheet displays full itemized bill right in the screen
+        expect(find.text('Items (1 SKUs • 48 UT)'), findsOneWidget);
+        expect(
+          find.textContaining('Dabur Amla Hair Oil'),
+          findsWidgets,
+        );
+        expect(find.text('Taxable Subtotal'), findsOneWidget);
+        expect(find.text('Grand Total'), findsOneWidget);
+      },
+    );
   });
 }

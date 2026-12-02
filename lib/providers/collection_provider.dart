@@ -5055,6 +5055,21 @@ _Daily Collection Pro Cash Verification_
     return null;
   }
 
+  /// Resolves the itemized ERP [SalesBillModel] backing [bill], if any.
+  SalesBillModel? getSalesBillForPendingBill(PendingBillModel bill) {
+    for (final sb in _salesBills) {
+      if (sb.pendingBillId == bill.id) return sb;
+    }
+    final numNorm = bill.billNumber.trim().toLowerCase();
+    for (final sb in _salesBills) {
+      if (sb.billNumber.trim().toLowerCase() == numNorm &&
+          sb.firm == bill.businessName) {
+        return sb;
+      }
+    }
+    return null;
+  }
+
   /// Driver ONLY sees PendingBills explicitly ticked and dispatched to them.
   List<PendingBillModel> getDispatchedBillsForDriver(
     UserModel driver, {

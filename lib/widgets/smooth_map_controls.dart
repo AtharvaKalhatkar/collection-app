@@ -405,7 +405,7 @@ Widget buildGoogleStyleShopPin({
   int badgeCount = 0,
   Color activeColor = const Color(0xFF1A73E8),
 }) {
-  final showLabel = isSelected || zoom >= 15.6;
+  final showLabel = isSelected || zoom >= 12.0;
   final pinColor = isSelected
       ? const Color(0xFF0F172A)
       : (isCompleted ? const Color(0xFF16A34A) : activeColor);
@@ -415,18 +415,18 @@ Widget buildGoogleStyleShopPin({
     children: [
       if (showLabel) ...[
         Container(
-          constraints: const BoxConstraints(maxWidth: 108),
+          constraints: const BoxConstraints(maxWidth: 116),
           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
           decoration: BoxDecoration(
             color: isSelected
                 ? const Color(0xFF0F172A)
                 : Colors.white.withValues(alpha: 0.96),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: isSelected
                   ? const Color(0xFF38BDF8)
-                  : pinColor.withValues(alpha: 0.5),
-              width: isSelected ? 1.5 : 1.0,
+                  : pinColor.withValues(alpha: 0.7),
+              width: isSelected ? 1.8 : 1.2,
             ),
             boxShadow: const [
               BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 1.5)),
@@ -437,7 +437,7 @@ Widget buildGoogleStyleShopPin({
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 9.5,
+              fontSize: 10,
               fontWeight: FontWeight.w700,
               color: isSelected ? Colors.white : const Color(0xFF0F172A),
             ),
@@ -449,8 +449,8 @@ Widget buildGoogleStyleShopPin({
         clipBehavior: Clip.none,
         children: [
           Container(
-            width: isSelected ? 30 : 24,
-            height: isSelected ? 30 : 24,
+            width: isSelected ? 34 : 28,
+            height: isSelected ? 34 : 28,
             decoration: BoxDecoration(
               color: pinColor,
               shape: BoxShape.circle,
@@ -461,7 +461,7 @@ Widget buildGoogleStyleShopPin({
             ),
             child: Icon(
               isCompleted ? Icons.check_rounded : Icons.storefront_rounded,
-              size: isSelected ? 15 : 12.5,
+              size: isSelected ? 18 : 15,
               color: Colors.white,
             ),
           ),

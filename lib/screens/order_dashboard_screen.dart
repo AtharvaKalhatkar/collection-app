@@ -58,7 +58,6 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
 
   final MapController _mapController = MapController();
   SmoothMapStyle _mapStyle = SmoothMapStyle.street;
-  final ValueNotifier<double> _mapZoomNotifier = ValueNotifier<double>(13.5);
 
   @override
   void initState() {
@@ -82,7 +81,6 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   void dispose() {
     _retailerStatusTabController.dispose();
     _searchController.dispose();
-    _mapZoomNotifier.dispose();
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     super.dispose();
@@ -1275,88 +1273,88 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               maxZoom: 20.0,
               backgroundColor: const Color(0xFFEBEAE4),
               interactionOptions: kSmoothMapInteractionOptions,
-              onPositionChanged: (camera, _) {
-                final tierZoom = quantizeMapZoomTier(camera.zoom);
-                if (tierZoom != _mapZoomNotifier.value) {
-                  _mapZoomNotifier.value = tierZoom;
-                }
-              },
             ),
             children: [
               buildSmoothMapTileLayer(style: _mapStyle),
-              ValueListenableBuilder<double>(
-                valueListenable: _mapZoomNotifier,
-                builder: (_, zoom, _) {
-                  final clusters = clusterMapShops(
-                    shopsWithLoc,
-                    zoom,
-                    (s) => LatLng(s.latitude!, s.longitude!),
-                    bookedShopIds: bookedShopIds,
-                  );
-                  return MarkerLayer(
-                    markers: [
-                      ...clusters.map((cluster) {
-                        if (!cluster.isSingle) {
-                          return Marker(
-                            point: cluster.center,
-                            width: 42,
-                            height: 42,
-                            child: GestureDetector(
-                              onTap: () {
-                                smoothAnimatedMapMove(
-                                  controller: _mapController,
-                                  vsync: this,
-                                  destLocation: cluster.center,
-                                  destZoom: (zoom + 2.2).clamp(13.5, 17.8),
-                                  minZoom: 6.0,
-                                );
-                              },
-                              child: buildClusterMarkerWidget(
-                                count: cluster.shops.length,
-                                completedCount: cluster.completedCount,
-                                primaryColor: const Color(0xFF1A73E8),
+              MarkerLayer(
+                markers: [
+                  ...shopsWithLoc.map((s) {
+                    final hasOrder = bookedShopIds.contains(s.id);
+                    return Marker(
+                      point: LatLng(s.latitude!, s.longitude!),
+                      width: 118,
+                      height: 50,
+                      alignment: Alignment.bottomCenter,
+                      child: GestureDetector(
+                        onTap: () => _showShopMapBottomSheet(s, hasOrder),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: hasOrder
+                                      ? const Color(0xFF16A34A)
+                                      : _bizomBlue,
+                                  width: 1.2,
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(color: Colors.black26, blurRadius: 3),
+                                ],
+                              ),
+                              child: Text(
+                                provider.formatOutletDisplay(s.name),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0F172A),
+                                ),
                               ),
                             ),
-                          );
-                        }
-                        final s = cluster.firstShop;
-                        final hasOrder = bookedShopIds.contains(s.id);
-                        final showLabel = zoom >= 15.6;
-                        return Marker(
-                          point: cluster.center,
-                          width: showLabel ? 114 : 32,
-                          height: showLabel ? 56 : 32,
-                          alignment: Alignment.bottomCenter,
-                          child: GestureDetector(
-                            onTap: () => _showShopMapBottomSheet(s, hasOrder),
-                            child: buildGoogleStyleShopPin(
-                              name: provider.formatOutletDisplay(s.name),
-                              zoom: zoom,
-                              isSelected: false,
-                              isCompleted: hasOrder,
-                              activeColor: const Color(0xFF1A73E8),
+                            Icon(
+                              hasOrder
+                                  ? Icons.check_circle_rounded
+                                  : Icons.location_on_rounded,
+                              color: hasOrder
+                                  ? const Color(0xFF16A34A)
+                                  : _bizomBlue,
+                              size: 24,
                             ),
-                          ),
-                        );
-                      }),
-                      if (authUser != null && authUser.hasLocation)
-                        Marker(
-                          point: LatLng(authUser.latitude!, authUser.longitude!),
-                          width: 34,
-                          height: 34,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1A73E8),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2.5),
-                              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
-                            ),
-                            child: const Icon(Icons.my_location_rounded, color: Colors.white, size: 17),
-                          ),
+                          ],
                         ),
-                    ],
-                  );
-                },
+                      ),
+                    );
+                  }),
+                  if (authUser != null && authUser.hasLocation)
+                    Marker(
+                      point: LatLng(authUser.latitude!, authUser.longitude!),
+                      width: 34,
+                      height: 34,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A73E8),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 5),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.my_location_rounded,
+                          color: Colors.white,
+                          size: 17,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
