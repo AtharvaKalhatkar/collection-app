@@ -2140,29 +2140,85 @@ class _PaymentAlertBell extends StatefulWidget {
 }
 
 class _PaymentAlertBellState extends State<_PaymentAlertBell> {
+  static DateTime? _memoryLastSeenTime;
+  static final Set<String> _memorySeenIds = <String>{};
+  static String _memoryDayKey = '';
+
   DateTime? _lastSeenTime;
+  final Set<String> _seenIds = <String>{};
   static const _seenKey = 'last_seen_payment_alert_time';
+  static const _seenIdsKey = 'seen_payment_alert_ids_v1';
+  static const _seenDayKey = 'seen_payment_alert_day_v1';
+
+  String _todayKey() {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
 
   @override
   void initState() {
     super.initState();
+    final today = _todayKey();
+    if (_memoryDayKey == today) {
+      _lastSeenTime = _memoryLastSeenTime;
+      _seenIds.addAll(_memorySeenIds);
+    } else {
+      _memoryDayKey = today;
+      _memoryLastSeenTime = null;
+      _memorySeenIds.clear();
+    }
     _loadLastSeen();
   }
 
   Future<void> _loadLastSeen() async {
     final prefs = await SharedPreferences.getInstance();
-    final s = prefs.getString(_seenKey);
-    if (s != null && s.isNotEmpty) {
-      final dt = DateTime.tryParse(s);
-      if (mounted) setState(() => _lastSeenTime = dt);
+    final today = _todayKey();
+    final storedDay = prefs.getString(_seenDayKey);
+    if (storedDay == today) {
+      final s = prefs.getString(_seenKey);
+      final ids = prefs.getStringList(_seenIdsKey) ?? const <String>[];
+      final dt = (s != null && s.isNotEmpty) ? DateTime.tryParse(s) : null;
+      _memoryDayKey = today;
+      if (dt != null) _memoryLastSeenTime = dt;
+      _memorySeenIds.addAll(ids);
+      if (mounted) {
+        setState(() {
+          _lastSeenTime = _memoryLastSeenTime;
+          _seenIds.addAll(ids);
+        });
+      }
+    } else {
+      await prefs.setString(_seenDayKey, today);
+      await prefs.remove(_seenKey);
+      await prefs.remove(_seenIdsKey);
     }
   }
 
   Future<void> _markSeen() async {
     final now = DateTime.now();
+    final today = _todayKey();
+    final todayIds = widget.provider.collections
+        .where((c) =>
+            c.collectedAt.year == now.year &&
+            c.collectedAt.month == now.month &&
+            c.collectedAt.day == now.day)
+        .map((c) => c.id)
+        .toList();
+
+    _memoryDayKey = today;
+    _memoryLastSeenTime = now;
+    _memorySeenIds.addAll(todayIds);
+    if (mounted) {
+      setState(() {
+        _lastSeenTime = now;
+        _seenIds.addAll(todayIds);
+      });
+    }
+
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_seenDayKey, today);
     await prefs.setString(_seenKey, now.toIso8601String());
-    if (mounted) setState(() => _lastSeenTime = now);
+    await prefs.setStringList(_seenIdsKey, _seenIds.toList());
   }
 
   int _calculateUnreadCount() {
@@ -2173,10 +2229,16 @@ class _PaymentAlertBellState extends State<_PaymentAlertBell> {
           c.collectedAt.day == now.day;
     }).toList();
 
-    if (_lastSeenTime == null) {
+    if (_lastSeenTime == null && _seenIds.isEmpty) {
       return todayCollections.length;
     }
-    return todayCollections.where((c) => c.collectedAt.isAfter(_lastSeenTime!)).length;
+    return todayCollections.where((c) {
+      if (_seenIds.contains(c.id)) return false;
+      if (_lastSeenTime != null && !c.collectedAt.isAfter(_lastSeenTime!)) {
+        return false;
+      }
+      return true;
+    }).length;
   }
 
   @override

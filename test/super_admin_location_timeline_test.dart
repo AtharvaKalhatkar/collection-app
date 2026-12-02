@@ -443,8 +443,8 @@ void main() {
         staffName: orderUser.name,
         staffRole: 'order',
         timestamp: t1,
-        latitude: 18.7560,
-        longitude: 73.8550,
+        latitude: 18.7610,
+        longitude: 73.8600,
         landmark: 'Manik Chowk, Chakan',
         eventType: 'gpsPing',
       );

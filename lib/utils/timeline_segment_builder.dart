@@ -202,6 +202,10 @@ class TimelineSegmentBuilder {
           ),
         );
         final resolved = _resolveClusterLabel(anchor, cluster, shops);
+        final String? effectiveShopName =
+            (anchor.shopName != null && anchor.shopName!.trim().isNotEmpty)
+                ? anchor.shopName
+                : resolved.matchedShopName;
         final double sumAmount = cluster.fold(
           0.0,
           (sum, e) => sum + (e.isCollection && e.amount != null ? e.amount! : 0.0),
@@ -219,7 +223,7 @@ class TimelineSegmentBuilder {
             longitude: anchor.longitude,
             placeTitle: resolved.title,
             placeAddress: resolved.address,
-            shopName: anchor.shopName,
+            shopName: effectiveShopName,
             events: List<LocationTimelineEntry>.unmodifiable(cluster),
             totalAmount: sumAmount,
           ),
@@ -343,7 +347,7 @@ class TimelineSegmentBuilder {
     return LocationTrackingService.haversineDistanceKm(lat1, lng1, lat2, lng2);
   }
 
-  static ({String title, String address}) _resolveClusterLabel(
+  static ({String title, String address, String? matchedShopName}) _resolveClusterLabel(
     LocationTimelineEntry anchor,
     List<LocationTimelineEntry> cluster,
     List<ShopModel> shops,
@@ -353,7 +357,7 @@ class TimelineSegmentBuilder {
         ? LocationTrackingService.getCachedPlace(anchor.latitude, anchor.longitude)
         : null;
 
-    // 1. Named Outlet Visit (Collection, Order, Delivery)
+    // 1. Named Outlet Visit (Collection, Order, Delivery, Store Visit)
     if (anchor.shopName != null && anchor.shopName!.trim().isNotEmpty) {
       final shopName = _stripNearPrefix(anchor.shopName!);
       final matchedShop = shops
@@ -369,7 +373,32 @@ class TimelineSegmentBuilder {
       final fullAddr = (cachedGeo != null && cachedGeo.address.isNotEmpty)
           ? cachedGeo.address
           : (shopAddr.isNotEmpty ? shopAddr : _cleanRawAddress(anchor.landmark, shopName));
-      return (title: shopName, address: fullAddr);
+      return (title: shopName, address: fullAddr, matchedShopName: shopName);
+    }
+
+    // 2. Spatial geofence check BEFORE generic street/road geocoding so GPS stops
+    //    inside or right outside any registered outlet always show the Store Name!
+    if (hasValidCoords && shops.isNotEmpty) {
+      final nearbyShop = LocationTrackingService.findNearestRealShop(
+        anchor.latitude,
+        anchor.longitude,
+        shops,
+        maxDistanceKm: 0.20,
+      );
+      if (nearbyShop != null) {
+        final shopAddr = [
+          if (nearbyShop.address.trim().isNotEmpty) nearbyShop.address.trim(),
+          if (nearbyShop.routeName.trim().isNotEmpty) nearbyShop.routeName.trim(),
+        ].join(' • ');
+        final fullAddr = (cachedGeo != null && cachedGeo.address.isNotEmpty)
+            ? cachedGeo.address
+            : (shopAddr.isNotEmpty ? shopAddr : 'Store Visit');
+        return (
+          title: nearbyShop.name.trim(),
+          address: fullAddr,
+          matchedShopName: nearbyShop.name.trim(),
+        );
+      }
     }
 
     // Parse raw stored landmark cleanly without any "Near " prefix
@@ -378,19 +407,19 @@ class TimelineSegmentBuilder {
     final rawTitle = raw.contains(',') ? raw.substring(0, raw.indexOf(',')).trim() : raw;
     final hasSpecificStoredName = !_isBroadPlaceName(rawTitle);
 
-    // 2. Cached specific POI / Road from ArcGIS or Photon (NEVER override specific stored name with a generic city!)
+    // 3. Cached specific POI / Road from ArcGIS or Photon (NEVER override specific stored name with a generic city!)
     if (cachedGeo != null && cachedGeo.title.isNotEmpty) {
       if (!cachedGeo.isTooBroad) {
         // Specific street or POI resolved (e.g., "Bakori Road", "Shivraj Krushi Seva Kendra")
-        return (title: cachedGeo.title, address: cachedGeo.address);
+        return (title: cachedGeo.title, address: cachedGeo.address, matchedShopName: null);
       }
       if (hasSpecificStoredName) {
-        return (title: rawTitle, address: cachedGeo.address);
+        return (title: rawTitle, address: cachedGeo.address, matchedShopName: null);
       }
-      return (title: cachedGeo.title, address: cachedGeo.address);
+      return (title: cachedGeo.title, address: cachedGeo.address, matchedShopName: null);
     }
 
-    // 3. Fallback using existing stored landmark (without "Near ")
+    // 4. Fallback using existing stored landmark (without "Near ")
     if (hasSpecificStoredName) {
       final fallbackRegion = hasValidCoords
           ? (LocationTrackingService.getKnownRegion(anchor.latitude, anchor.longitude) ?? 'Pune Region')
@@ -398,6 +427,7 @@ class TimelineSegmentBuilder {
       return (
         title: rawTitle,
         address: raw.contains(',') ? raw : fallbackRegion,
+        matchedShopName: null,
       );
     }
 
@@ -411,10 +441,11 @@ class TimelineSegmentBuilder {
       return (
         title: _stripNearPrefix(fallback),
         address: region.isNotEmpty && region != fallback ? region : 'Pune Region',
+        matchedShopName: null,
       );
     }
 
-    return (title: 'Field Checkpoint', address: anchor.routeName ?? 'Field Route');
+    return (title: 'Field Checkpoint', address: anchor.routeName ?? 'Field Route', matchedShopName: null);
   }
 
   static String _cleanRawAddress(String landmark, String skipTitle) {

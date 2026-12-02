@@ -309,7 +309,7 @@ void main() {
       expect(manasCurrent.bankName, 'Central Bank of India');
       expect(manasCurrent.branch, 'Rajgurunagar');
       expect(manasCurrent.accountNumber, '3881437263');
-      expect(manasCurrent.accountType, 'Central A/c');
+      expect(manasCurrent.accountType, 'Current A/c');
       expect(manasCurrent.ifscCode, 'CBIN0284624');
       expect(manasCurrent.upiId, '9309862465@okbizaxis');
 

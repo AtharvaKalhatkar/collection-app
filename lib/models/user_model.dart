@@ -101,10 +101,10 @@ class UserModel {
 
   String get plainName => cleanPlainName(name);
 
-  /// Super Admin, Collection, and Sales & Collection logins can assign routes.
-  /// Dedicated Order, Office Staff, and Delivery Driver logins cannot assign routes.
+  /// Super Admin, Office/Billing, Collection, and Sales & Collection logins can assign routes.
+  /// Dedicated Order and Delivery Driver logins cannot assign routes.
   bool get canAssignRoutes =>
-      isSuperAdmin || isSalesman || isCollection;
+      isSuperAdmin || isOffice || isSalesman || isCollection;
 
   /// Order Booking & Booked Orders visibility:
   /// Enabled for Super Admin, Office Staff, Sales & Collection, and Sales (Order).

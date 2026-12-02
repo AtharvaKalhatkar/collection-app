@@ -13,6 +13,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import '../widgets/add_party_dialog.dart';
 import '../widgets/add_product_dialog.dart';
+import '../widgets/assign_routes_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
 import '../widgets/erp_purchase_bill_panel.dart';
@@ -277,6 +278,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               tooltip: 'Collection Overview',
               icon: const Icon(Icons.analytics_outlined),
               onPressed: widget.onOpenOverview,
+            ),
+          if (user?.canAssignRoutes == true)
+            IconButton(
+              key: const ValueKey('erp_assign_routes_btn'),
+              tooltip: 'Assign Routes to Staff',
+              icon: const Icon(Icons.alt_route_rounded),
+              onPressed: () => AssignRoutesDialog.show(context),
             ),
           IconButton(
             tooltip: 'Tally Prime XML / Stock Sync',

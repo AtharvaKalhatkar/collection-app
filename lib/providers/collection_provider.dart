@@ -1543,6 +1543,15 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      if (sBillsRes.success &&
+          billsRes.success &&
+          _dirtySalesBillIds.isEmpty &&
+          _dirtyBillIds.isEmpty) {
+        if (await _pruneOrphanedSalesPendingBills()) {
+          hasDataChanged = true;
+        }
+      }
+
       // 9. Synchronize Managed Vehicles & Employees Lists
       if (_dirtyVehiclesFlag) {
         if (await _supabase.saveManagedVehicles(_vehicles)) {
@@ -2684,7 +2693,8 @@ class CollectionProvider extends ChangeNotifier {
           ? (pb.totalAmount - nextCollected)
           : 0.0;
       final shouldBePaid = pb.status == 'paid' ||
-          (pb.totalAmount > 0 && effectiveDue <= 0.50);
+          (pb.totalAmount > 0 && effectiveDue <= 0.50) ||
+          (pb.totalAmount <= 0.001 && nextCollected > 0.001);
 
       final String nextStatus;
       if (shouldBePaid) {
@@ -2735,6 +2745,39 @@ class CollectionProvider extends ChangeNotifier {
 
     for (final billId in settledDispatchBillIds) {
       await _updateDispatchStatus(billId, 'delivered_paid');
+    }
+    return true;
+  }
+
+  /// Removes orphaned `pb_sb_*` Pending Bills (and their dispatches) whose source
+  /// Sales Bill no longer exists in `_salesBills` and have zero collected payments.
+  Future<bool> _pruneOrphanedSalesPendingBills() async {
+    final activePendingIds = {
+      for (final sb in _salesBills)
+        if (sb.pendingBillId.trim().isNotEmpty) sb.pendingBillId.trim(),
+    };
+    final collectionBillKeys = {
+      for (final c in _collections)
+        '${c.shopId.trim().toLowerCase()}\u0000${c.billNumber.trim().toLowerCase()}',
+    };
+
+    final orphanIds = <String>[];
+    for (final pb in _pendingBills) {
+      if (!pb.id.startsWith('pb_sb_')) continue;
+      if (activePendingIds.contains(pb.id.trim())) continue;
+      if (pb.collectedAmount > 0.001) continue;
+      final key =
+          '${pb.shopId.trim().toLowerCase()}\u0000${pb.billNumber.trim().toLowerCase()}';
+      if (collectionBillKeys.contains(key)) continue;
+      orphanIds.add(pb.id);
+    }
+    if (orphanIds.isEmpty) return false;
+
+    for (final pbId in orphanIds) {
+      if (getDispatchForBill(pbId) != null) {
+        await unassignDispatch(pbId);
+      }
+      await deletePendingBill(pbId);
     }
     return true;
   }
@@ -4461,11 +4504,21 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
     await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
 
-    if (sb.pendingBillId.isNotEmpty) {
-      if (getDispatchForBill(sb.pendingBillId) != null) {
-        await unassignDispatch(sb.pendingBillId);
+    final matchingPendingIds = <String>{
+      if (sb.pendingBillId.trim().isNotEmpty) sb.pendingBillId.trim(),
+      for (final b in _pendingBills)
+        if (b.id.startsWith('pb_sb_') &&
+            b.billNumber.trim().toLowerCase() ==
+                sb.billNumber.trim().toLowerCase() &&
+            b.businessName == sb.firm &&
+            b.collectedAmount <= 0.001)
+          b.id,
+    };
+    for (final pbId in matchingPendingIds) {
+      if (getDispatchForBill(pbId) != null) {
+        await unassignDispatch(pbId);
       }
-      await deletePendingBill(sb.pendingBillId);
+      await deletePendingBill(pbId);
     }
 
     if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
@@ -4644,6 +4697,9 @@ _Daily Collection Pro Cash Verification_
         it.productId,
         variantLabel: it.variantLabel,
       );
+      final prod = OrderCatalogService.allProducts
+          .where((p) => p.id == it.productId)
+          .firstOrNull;
       final upc = it.unitsPerCase > 0
           ? it.unitsPerCase
           : pricing.unitsPerCase;
@@ -4668,6 +4724,9 @@ _Daily Collection Pro Cash Verification_
         mrp: pricing.mrp,
         rate: effectiveRate,
         gstPercent: pricing.gstPercent,
+        hsnCode: prod == null
+            ? ''
+            : (prod.hsnCode.isNotEmpty ? prod.hsnCode : (prod.code ?? '')),
       ));
     }
     return list;

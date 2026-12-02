@@ -18,6 +18,7 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/assign_routes_dialog.dart';
+import '../widgets/outlet_activity_log_section.dart';
 import 'add_shop_screen.dart';
 import 'admin_products_screen.dart';
 import 'all_orders_screen.dart';
@@ -48,7 +49,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   int _currentBottomNavIndex = 0; // 0: Retailers, 1: Route Map, 2: Transactions
   late TabController _retailerStatusTabController; // 0: Pending, 1: Completed, 2: All
 
-  DateTime _selectedDate = DateTime.now();
+  final DateTime _selectedDate = DateTime.now();
   String? _selectedRouteId;
   String _searchQuery = '';
   bool _showSearchBar = false;
@@ -85,24 +86,6 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     super.dispose();
-  }
-
-  void _stepDate(int days) {
-    setState(() {
-      _selectedDate = _selectedDate.add(Duration(days: days));
-    });
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
-    );
-    if (picked != null) {
-      setState(() => _selectedDate = picked);
-    }
   }
 
   bool _isSameDay(DateTime a, DateTime b) {
@@ -510,12 +493,13 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 });
               },
             ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add_box_outlined),
-            tooltip: 'Add Product to Catalog',
-            onPressed: _openAddProduct,
-          ),
+          if (user?.canAccessBillingErp == true)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.add_box_outlined),
+              tooltip: 'Add Product to Catalog',
+              onPressed: _openAddProduct,
+            ),
           if (MediaQuery.sizeOf(context).width >= 520) ...[
             if (user?.canAssignRoutes == true)
               IconButton(
@@ -755,102 +739,72 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           ),
         ),
 
-        // Date & Beat Header (< Date + Beat Selector >)
+        // Today-Only Date & Beat Header (Locked to Today's Date)
         Container(
           color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-          child: Row(
-            children: [
-              IconButton(
-                icon: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.grey.shade300),
-                  ),
-                  child: const Icon(Icons.chevron_left_rounded, size: 18, color: Color(0xFF475569)),
-                ),
-                onPressed: () => _stepDate(-1),
-              ),
-              Expanded(
-                child: Column(
-                  children: [
-                    InkWell(
-                      onTap: _pickDate,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              DateFormat('dd MMMM').format(_selectedDate),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12.5,
-                                color: Color(0xFF475569),
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Icon(Icons.calendar_today_outlined, size: 13, color: _bizomBlue),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (availableRoutes.length > 1)
-                      DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: availableRoutes.any((r) => r.id == _selectedRouteId)
-                              ? _selectedRouteId
-                              : availableRoutes.first.id,
-                          isDense: true,
-                          alignment: Alignment.center,
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: _bizomBlue, size: 18),
-                          items: availableRoutes.map((r) {
-                            return DropdownMenuItem(
-                              value: r.id,
-                              child: Text(
-                                r.name.toUpperCase(),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.5,
-                                  color: Color(0xFF0F172A),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) setState(() => _selectedRouteId = val);
-                          },
-                        ),
-                      )
-                    else
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Center(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.calendar_today_outlined, size: 13, color: _bizomBlue),
+                      const SizedBox(width: 5),
                       Text(
-                        selectedRoute.name.toUpperCase(),
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        DateFormat('dd MMMM yyyy').format(_selectedDate),
                         style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
-                          color: Color(0xFF0F172A),
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12.5,
+                          color: Color(0xFF475569),
                         ),
                       ),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.grey.shade300),
+                    ],
                   ),
-                  child: const Icon(Icons.chevron_right_rounded, size: 18, color: Color(0xFF475569)),
                 ),
-                onPressed: () => _stepDate(1),
-              ),
-            ],
+                if (availableRoutes.length > 1)
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: availableRoutes.any((r) => r.id == _selectedRouteId)
+                          ? _selectedRouteId
+                          : availableRoutes.first.id,
+                      isDense: true,
+                      alignment: Alignment.center,
+                      icon: const Icon(Icons.keyboard_arrow_down_rounded, color: _bizomBlue, size: 18),
+                      items: availableRoutes.map((r) {
+                        return DropdownMenuItem(
+                          value: r.id,
+                          child: Text(
+                            r.name.toUpperCase(),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _selectedRouteId = val);
+                      },
+                    ),
+                  )
+                else
+                  Text(
+                    selectedRoute.name.toUpperCase(),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
 
@@ -2319,66 +2273,15 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
 
-                // Recent Transactions Section
-                const Text(
-                  'Recent Orders',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                // Expandable Chronological Activity Log & Previous Orders
+                OutletActivityLogSection(
+                  shopId: shop.id,
+                  repeatActionLabel: 'Open',
+                  onRepeatOrder: (ord) {
+                    Navigator.pop(context);
+                    onBookOrder(existingOrder: ord);
+                  },
                 ),
-                const SizedBox(height: 8),
-                if (history.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                    ),
-                    child: const Center(
-                      child: Text('No previous orders recorded for this outlet.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12.5)),
-                    ),
-                  )
-                else
-                  ...history.map((ord) => Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(ord.orderNumber, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${DateFormat('dd MMM yyyy').format(ord.orderDate)} • ${ord.totalCases} CS, ${ord.totalLooseUnits} UT (${ord.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'})',
-                                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (ord.totalAmount > 0)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Text(
-                                  CurrencyFormatter.format(ord.totalAmount),
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                                ),
-                              ),
-                            TextButton(
-                              onPressed: () {
-                                Navigator.pop(context);
-                                onBookOrder(existingOrder: ord);
-                              },
-                              child: const Text('Open', style: TextStyle(fontWeight: FontWeight.w700)),
-                            ),
-                          ],
-                        ),
-                      )),
               ],
             ),
           ),

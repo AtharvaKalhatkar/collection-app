@@ -16,6 +16,13 @@ class FirmBankInfo {
   final List<String> companies;
   final Color primaryColor;
   final Color lightColor;
+  final String? invoiceTitleName;
+  final String address;
+  final List<String> fssaiNumbers;
+  final String gstin;
+  final String email;
+  final String stateName;
+  final String stateCode;
 
   const FirmBankInfo({
     required this.firmName,
@@ -30,7 +37,19 @@ class FirmBankInfo {
     required this.companies,
     required this.primaryColor,
     required this.lightColor,
+    this.invoiceTitleName,
+    this.address = '',
+    this.fssaiNumbers = const [],
+    this.gstin = '',
+    this.email = '',
+    this.stateName = 'Maharashtra',
+    this.stateCode = '27',
   });
+
+  String get displayInvoiceTitle =>
+      (invoiceTitleName != null && invoiceTitleName!.trim().isNotEmpty)
+          ? invoiceTitleName!
+          : firmName;
 
   String get formattedShareText {
     return '''
@@ -60,10 +79,12 @@ class FirmDetailsHelper {
     companies: ['Wipro', 'Fena', 'Funfood', 'Imami'],
     primaryColor: AppTheme.purvaPrimary,
     lightColor: AppTheme.purvaLight,
+    address: 'CHAKAN, TAL - KHED, DIST - PUNE',
   );
 
   static const manasCc = FirmBankInfo(
     firmName: 'MANAS SALES',
+    invoiceTitleName: 'MANAS SALES - (from 1-Apr-25)',
     shortName: 'Manas',
     bankName: 'Central Bank of India',
     branch: 'Rajgurunagar',
@@ -75,21 +96,30 @@ class FirmDetailsHelper {
     companies: ['Racket', 'Imami', 'Dabar', 'Cadbury', 'Gowardhan'],
     primaryColor: AppTheme.manasPrimary,
     lightColor: AppTheme.manasLight,
+    address: 'KHARPUDI KHURD, KALEWASTI,\nTAL - KHED, DIST - PUNE',
+    fssaiNumbers: ['21521189001081', '11526038000206'],
+    gstin: '27AMMPJ7659L1Z7',
+    email: 'manassales21@gmail.com',
   );
 
   static const manasCurrent = FirmBankInfo(
     firmName: 'MANAS SALES',
+    invoiceTitleName: 'MANAS SALES - (from 1-Apr-25)',
     shortName: 'Manas',
     bankName: 'Central Bank of India',
     branch: 'Rajgurunagar',
     accountNumber: '3881437263',
-    accountType: 'Central A/c',
+    accountType: 'Current A/c',
     ifscCode: 'CBIN0284624',
     upiId: '9309862465@okbizaxis',
     mobileNumber: '+91 93098 62465',
     companies: ['Racket', 'Imami', 'Dabar', 'Cadbury', 'Gowardhan'],
     primaryColor: AppTheme.manasPrimary,
     lightColor: AppTheme.manasLight,
+    address: 'KHARPUDI KHURD, KALEWASTI,\nTAL - KHED, DIST - PUNE',
+    fssaiNumbers: ['21521189001081', '11526038000206'],
+    gstin: '27AMMPJ7659L1Z7',
+    email: 'manassales21@gmail.com',
   );
 
   // Backwards-compatible default getter for Manas Sales
@@ -361,7 +391,7 @@ class _QuickSharePaymentSheetState extends State<_QuickSharePaymentSheet> {
                   child: ChoiceChip(
                     label: const Center(
                       child: Text(
-                        'Central A/c • 3881437263',
+                        'Current A/c • 3881437263',
                         style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                         overflow: TextOverflow.ellipsis,
                       ),

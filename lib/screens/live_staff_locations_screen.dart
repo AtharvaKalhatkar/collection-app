@@ -815,7 +815,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   // TAB 1: GOOGLE MAPS STYLE TIMELINE (Day | Trips | Places)
   // ===========================================================================
   Widget _buildGoogleStyleTimelineTab(List<UserModel> users) {
-    final shops = context.watch<CollectionProvider>().shops;
+    final shops = context.watch<CollectionProvider>().allShops;
     final daySummary = TimelineSegmentBuilder.build(_timelineEntries, shops: shops);
 
     return Column(
@@ -1221,7 +1221,9 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                stop.placeTitle,
+                                stop.shopName != null && stop.shopName!.isNotEmpty
+                                    ? context.read<CollectionProvider>().formatOutletDisplay(stop.placeTitle)
+                                    : stop.placeTitle,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 14,

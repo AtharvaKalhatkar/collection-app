@@ -18,6 +18,7 @@ class ErpBillLineItem {
   final double rate;
   final double discountPercent;
   final double gstPercent;
+  final String hsnCode;
 
   const ErpBillLineItem({
     required this.productId,
@@ -35,6 +36,7 @@ class ErpBillLineItem {
     this.rate = 0.0,
     this.discountPercent = 0.0,
     this.gstPercent = 0.0,
+    this.hsnCode = '',
   });
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel);
@@ -78,6 +80,7 @@ class ErpBillLineItem {
     double? rate,
     double? discountPercent,
     double? gstPercent,
+    String? hsnCode,
   }) =>
       ErpBillLineItem(
         productId: productId ?? this.productId,
@@ -95,6 +98,7 @@ class ErpBillLineItem {
         rate: rate ?? this.rate,
         discountPercent: discountPercent ?? this.discountPercent,
         gstPercent: gstPercent ?? this.gstPercent,
+        hsnCode: hsnCode ?? this.hsnCode,
       );
 
   Map<String, dynamic> toJson() => {
@@ -113,6 +117,7 @@ class ErpBillLineItem {
         'rate': rate,
         'discountPercent': discountPercent,
         'gstPercent': gstPercent,
+        if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
       };
 
   factory ErpBillLineItem.fromJson(Map<String, dynamic> json) => ErpBillLineItem(
@@ -131,6 +136,7 @@ class ErpBillLineItem {
         rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
         discountPercent: (json['discountPercent'] as num?)?.toDouble() ?? 0.0,
         gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
+        hsnCode: json['hsnCode'] as String? ?? '',
       );
 
   OrderItem toOrderItem() => OrderItem(

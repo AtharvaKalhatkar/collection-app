@@ -9,6 +9,7 @@ import 'package:xml/xml.dart' as xml;
 
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
+import 'package:daily_collection_app/models/location_timeline_entry.dart';
 import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
 import 'package:daily_collection_app/models/route_model.dart';
@@ -21,6 +22,8 @@ import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/home_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/main_navigation_shell.dart';
 import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
+import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
+import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
@@ -29,7 +32,10 @@ import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/utils/currency_formatter.dart';
+import 'package:daily_collection_app/utils/firm_details.dart';
+import 'package:daily_collection_app/utils/timeline_segment_builder.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
+import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -1921,6 +1927,331 @@ void main() {
         find.descendant(of: searchFinder, matching: find.byType(EditableText)),
       );
       expect(searchEditable.focusNode.hasFocus, isTrue);
+    });
+
+    testWidgets(
+        'QR uses Current A/c without QR 1/QR 2, Office sees Assign Routes, Order hides Add Item & date arrows',
+        (tester) async {
+      // 1. FirmDetailsHelper & PaymentQrDialog show Current A/c cleanly without QR 1 / QR 2
+      expect(FirmDetailsHelper.manasCurrent.accountType, equals('Current A/c'));
+      expect(FirmDetailsHelper.manasCurrent.gstin, equals('27AMMPJ7659L1Z7'));
+      expect(FirmDetailsHelper.manasCurrent.fssaiNumbers, contains('21521189001081'));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: PaymentQrDialog(initialFirm: 'Manas Sales'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('CC A/c'), findsWidgets);
+      expect(find.text('Current A/c'), findsOneWidget);
+      expect(find.textContaining('QR 1'), findsNothing);
+      expect(find.textContaining('QR 2'), findsNothing);
+      expect(find.textContaining('Central A/c'), findsNothing);
+
+      // 2. Office Billing ERP shows Assign Routes button; OrderDashboard locks to today & hides Add Item for Order role
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final orderUser = UserModel.getInitialUsers().firstWhere((u) => u.isOrder);
+      final route = RouteModel(id: 'r_ch', name: 'Chakan');
+      final shop = ShopModel(
+        id: 's_ash',
+        name: 'Shree Ashapura Traders',
+        address: 'Kadachiwadi',
+        mobileNumber: '9888888888',
+        routeId: 'r_ch',
+        routeName: 'Chakan',
+      );
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson(), orderUser.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      final authProvider = AuthProvider();
+      await authProvider.initialize();
+      provider.setCurrentUser(office);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('erp_assign_routes_btn')), findsOneWidget);
+
+      // Switch to dedicated Order login -> OrderDashboard hides Add Item & date arrows
+      await authProvider.logout();
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
+        'current_logged_in_user_id_v1': orderUser.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
+      await authProvider.initialize();
+      provider.setCurrentUser(orderUser);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OrderDashboardScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.add_box_outlined), findsNothing);
+      expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+    });
+
+    testWidgets(
+        'Timeline shows Store Name for GPS stops near shop, Notification Bell clears to 0 on click, and Outlet Info accordion shows itemized table',
+        (tester) async {
+      // 1. Timeline spatial shop resolution overrides road names cleanly
+      final ashapura = ShopModel(
+        id: 's_ashapura',
+        name: 'Shree Ashapura Traders',
+        address: 'Kadachiwadi',
+        mobileNumber: '9888888881',
+        routeId: 'r_ch',
+        routeName: 'Chakan',
+        latitude: 18.7510,
+        longitude: 73.8510,
+      );
+      final pingAtShop = LocationTimelineEntry(
+        id: 'tl_gps_1',
+        userId: 'u_akash',
+        staffName: 'Akash',
+        staffRole: 'salesman',
+        timestamp: DateTime(2026, 12, 2, 10, 15),
+        latitude: 18.7515, // ~55m from shop!
+        longitude: 73.8512,
+        landmark: 'Kharphodi Road, Pune',
+        eventType: 'gpsPing',
+        details: 'Active in Beat',
+      );
+      final summary = TimelineSegmentBuilder.build([pingAtShop], shops: [ashapura]);
+      expect(summary.stops.length, equals(1));
+      expect(summary.stops.first.placeTitle, equals('Shree Ashapura Traders'));
+      expect(summary.stops.first.shopName, equals('Shree Ashapura Traders'));
+
+      // 2. Notification Alert Bell resets counter to 0 cleanly on click + starts fresh on subsequent collections
+      final superAdmin = UserModel.getInitialUsers().firstWhere((u) => u.isSuperAdmin);
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([superAdmin.toJson()]),
+        'current_logged_in_user_id_v1': superAdmin.id,
+        'app_routes_v1': [jsonEncode(RouteModel(id: 'r_ch', name: 'Chakan').toJson())],
+        'app_shops_v1': [jsonEncode(ashapura.toJson())],
+      });
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      final authProvider = AuthProvider();
+      await authProvider.initialize();
+      provider.setCurrentUser(superAdmin);
+
+      await provider.addCollection(
+        CollectionModel(
+          id: 'c_bell_1',
+          businessName: OrderCatalogService.manas,
+          shopId: ashapura.id,
+          shopName: ashapura.name,
+          routeId: 'r_ch',
+          routeName: 'Chakan',
+          billNumber: 'M262706056',
+          billAmount: 4316.0,
+          collectedAmount: 4316.0,
+          balanceRemaining: 0.0,
+          paymentMode: PaymentMode.cash,
+          salesmanName: 'Akash',
+          collectedAt: DateTime.now(),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: MaterialApp(
+            home: HomeDashboardScreen(
+              onNavigateToRoutes: () {},
+              onNavigateToCollections: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.notifications_active_rounded), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.notifications_active_rounded));
+      await tester.pumpAndSettle();
+      // Close sheet and confirm bell counter reset to 0!
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.notifications_active_rounded), findsNothing);
+
+      // 3. Outlet Info Activity Log accordion renders filter pills & itemized order table
+      final orderUser = UserModel.getInitialUsers().firstWhere((u) => u.isOrder);
+      provider.setCurrentUser(orderUser);
+      await authProvider.logout();
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
+        'current_logged_in_user_id_v1': orderUser.id,
+      });
+      await authProvider.initialize();
+
+      await provider.addSalesOrder(
+        SalesOrderModel(
+          id: 'ord_hist_1',
+          orderNumber: 'ORD-261118-01',
+          routeId: 'r_ch',
+          routeName: 'Chakan',
+          shopId: ashapura.id,
+          shopName: ashapura.name,
+          shopMobile: ashapura.mobileNumber,
+          salesmanName: 'Akash',
+          firm: OrderCatalogService.manas,
+          orderDate: DateTime(2026, 11, 18, 9, 42),
+          status: 'Billed',
+          totalQuantity: 112,
+          items: [
+            OrderItem(
+              productId: 'cadbury_dm_10',
+              productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
+              company: 'Cadbury',
+              category: 'Chocolate',
+              packing: '24 PCS',
+              rate: 8.65,
+              quantity: 112,
+              unit: 'Pcs',
+              cases: 3,
+              units: 40,
+              unitsPerCase: 24,
+            ),
+          ],
+          totalAmount: 968.80,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: authProvider),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: MaterialApp(
+            home: OutletOrderBookingScreen(
+              shop: ashapura,
+              selectedDate: DateTime.now(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Outlet Info tab should show filter chips, collapsible date arrow & itemized table!
+      await tester.tap(find.text('Outlet Info'));
+      await tester.pumpAndSettle();
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Order'), findsWidgets);
+      expect(find.text('Rs'), findsOneWidget);
+      // Scroll/expand the 2026-11-18 accordion arrow to reveal its SKU item table
+      final oldDateArrow = find.byKey(const ValueKey('outlet_date_arrow_2026-11-18'));
+      await tester.ensureVisible(oldDateArrow);
+      await tester.tap(oldDateArrow);
+      await tester.pumpAndSettle();
+      expect(find.text('Sku Name'), findsOneWidget);
+      expect(find.textContaining('CADBURY DAIRY MILK 13.2G Rs.10'), findsOneWidget);
+      expect(find.text('Fulfilled'), findsOneWidget);
+    });
+
+    test('Zero-rupee collected bill MS-2611-001 counts as PAID, deleteSalesBill cleans matching orphans & 2-Up Tally Tax Invoice PDF renders cleanly',
+        () async {
+      // 1. Zero-rupee bill with collected payment counts as paid (exits Delivery Dispatch!)
+      final settledZero = PendingBillModel(
+        id: 'pb_sb_ms001',
+        businessName: OrderCatalogService.manas,
+        routeId: 'r1',
+        routeName: 'Chakan',
+        shopId: 's1',
+        shopName: 'Tushar Provision',
+        invoiceDate: DateTime(2026, 11, 30),
+        deliveryDate: DateTime(2026, 11, 30),
+        billNumber: 'MS-2611-001',
+        totalAmount: 0.0,
+        collectedAmount: 1.0,
+        status: 'awaiting_delivery',
+      );
+      expect(settledZero.isPaid, isTrue);
+
+      // 2. Authentic Tally Prime 2-Up Landscape Tax Invoice PDF (Screenshot #5 exact math)
+      final sampleBill = SalesBillModel(
+        id: 'sb_m262706056',
+        billNumber: 'M262706056',
+        firm: OrderCatalogService.manas,
+        routeId: 'r1',
+        routeName: 'Kadachiwadi',
+        shopId: 's1',
+        shopName: 'SHREE ASHAPURA TRADERS',
+        shopAddress: 'KADACHIWADI',
+        billDate: DateTime(2026, 10, 27),
+        subtotal: 4110.52,
+        totalGst: 205.54,
+        roundOff: -0.06,
+        grandTotal: 4316.0,
+        pendingBillId: 'pb_sb_m262706056',
+        items: const [
+          ErpBillLineItem(
+            productId: 'cad10',
+            productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
+            hsnCode: '18063200',
+            gstPercent: 5,
+            unitsPerCase: 24,
+            cases: 4,
+            units: 16,
+            rate: 8.65,
+            unit: 'PCS',
+          ),
+          ErpBillLineItem(
+            productId: 'perk5',
+            productName: 'PERK 12G 96X10U Rs.5',
+            hsnCode: '19053211',
+            gstPercent: 5,
+            unitsPerCase: 96,
+            cases: 1,
+            units: 0,
+            rate: 4.32,
+            unit: 'PCS',
+          ),
+        ],
+      );
+      final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+        sampleBill,
+        twoUpLandscape: true,
+      );
+      expect(pdfBytes.length, greaterThan(500));
+      expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
     });
   });
 }

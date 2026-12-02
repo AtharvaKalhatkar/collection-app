@@ -96,6 +96,7 @@ class CatalogProduct {
   final double gstPercent;
   final String defaultUnit; // 'Pcs', 'Outer', 'Box', 'Nodes'
   final String? code;
+  final String hsnCode;
   final int unitsPerCase;
   final double weightKg;
   final String? photoUrl;
@@ -120,6 +121,7 @@ class CatalogProduct {
     this.gstPercent = 0.0,
     this.defaultUnit = 'Pcs',
     this.code,
+    this.hsnCode = '',
     this.unitsPerCase = 24,
     this.weightKg = 0.0,
     this.photoUrl,
@@ -182,6 +184,7 @@ class CatalogProduct {
     double? gstPercent,
     String? defaultUnit,
     String? code,
+    String? hsnCode,
     int? unitsPerCase,
     double? weightKg,
     String? photoUrl,
@@ -208,6 +211,7 @@ class CatalogProduct {
         gstPercent: gstPercent ?? this.gstPercent,
         defaultUnit: defaultUnit ?? this.defaultUnit,
         code: code ?? this.code,
+        hsnCode: hsnCode ?? this.hsnCode,
         unitsPerCase: unitsPerCase ?? this.unitsPerCase,
         weightKg: weightKg ?? this.weightKg,
         photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
@@ -233,6 +237,7 @@ class CatalogProduct {
     if (gstPercent > 0) 'gstPercent': gstPercent,
     'defaultUnit': defaultUnit,
     'code': code,
+    if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
     'unitsPerCase': unitsPerCase,
     'weightKg': weightKg,
     'photoUrl': photoUrl,
@@ -259,6 +264,7 @@ class CatalogProduct {
     gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
     defaultUnit: json['defaultUnit'] as String? ?? 'Pcs',
     code: json['code'] as String?,
+    hsnCode: json['hsnCode'] as String? ?? '',
     unitsPerCase: (json['unitsPerCase'] as num?)?.toInt() ?? 24,
     weightKg: (json['weightKg'] as num?)?.toDouble() ?? 0.0,
     photoUrl: json['photoUrl'] as String?,

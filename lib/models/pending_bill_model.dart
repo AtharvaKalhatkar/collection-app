@@ -51,7 +51,9 @@ class PendingBillModel {
   bool get isAwaitingDelivery => status == 'awaiting_delivery';
 
   bool get isPaid =>
-      status == 'paid' || (totalAmount > 0 && balanceDue <= 0.50);
+      status == 'paid' ||
+      (totalAmount > 0 && balanceDue <= 0.50) ||
+      (totalAmount <= 0.001 && collectedAmount > 0.001);
 
   bool get isPartial =>
       !isPaid && collectedAmount > 0 && balanceDue > 0.50;

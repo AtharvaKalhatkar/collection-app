@@ -210,14 +210,14 @@ class _PaymentQrDialogState extends State<PaymentQrDialog> {
                         runSpacing: 6,
                         children: [
                           ChoiceChip(
-                            label: const Text('CC A/c (QR 1)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            label: const Text('CC A/c', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             selected: _manasQrIndex == 1,
                             selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.15),
                             checkmarkColor: AppTheme.manasPrimary,
                             onSelected: (_) => setState(() => _manasQrIndex = 1),
                           ),
                           ChoiceChip(
-                            label: const Text('Central A/c (QR 2)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                            label: const Text('Current A/c', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             selected: _manasQrIndex == 2,
                             selectedColor: AppTheme.manasPrimary.withValues(alpha: 0.15),
                             checkmarkColor: AppTheme.manasPrimary,

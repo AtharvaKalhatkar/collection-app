@@ -58,6 +58,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   bool _billNoManuallyEdited = false;
   bool _mobileShowCatalog = false;
   bool _showDesktopCatalog = true;
+  bool _rateIncludesGst = false;
   String _salesLedger = TallyLedgerCatalog.autoLedger;
   String _shopSearch = '';
   final List<_SalesDraftRow> _rows = [];
@@ -172,6 +173,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       _focusAndSelect(_rows[idx].csFocus, _rows[idx].csCtrl);
       return;
     }
+    final rowGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger) ??
+        resolved.gstPercent;
+    final initialRate = _rateIncludesGst && rowGst > 0
+        ? resolved.rate * (1 + rowGst / 100.0)
+        : resolved.rate;
     final newRow = _SalesDraftRow(
       productId: base.id,
       productName: base.name,
@@ -185,9 +191,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       cases: 1,
       units: 0,
       mrp: resolved.mrp,
-      rate: resolved.rate,
-      gstPercent: TallyLedgerCatalog.fixedGstForLedger(_salesLedger) ??
-          resolved.gstPercent,
+      rate: initialRate,
+      gstPercent: rowGst,
+      hsnCode: base.hsnCode.isNotEmpty ? base.hsnCode : (base.code ?? ''),
     );
     setState(() {
       _rows.add(newRow);
@@ -204,8 +210,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       );
       return;
     }
-    final validItems =
-        _rows.map((r) => r.toLineItem()).where((i) => i.totalUnits > 0).toList();
+    final validItems = _rows
+        .map((r) => r.toLineItem(rateIncludesGst: _rateIncludesGst))
+        .where((i) => i.totalUnits > 0)
+        .toList();
     if (validItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Add at least 1 item with Cases or Units > 0.')),
@@ -537,8 +545,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     }).length;
     final zeroRateCount = _rows.where((r) => r.rate <= 0.0001 && r.totalUnits > 0).length;
 
-    final subtotal = _rows.fold<double>(0.0, (s, r) => s + r.taxableAmount);
-    final totalGst = _rows.fold<double>(0.0, (s, r) => s + r.gstAmount);
+    final subtotal = _rows.fold<double>(
+        0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
+    final totalGst = _rows.fold<double>(
+        0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
     final exactTotal = subtotal + totalGst;
     final roundedGrand = exactTotal.roundToDouble();
     final activeShopId = _selectedShop?.id ?? widget.sourceOrder?.shopId;
@@ -750,6 +760,52 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                 r.gstPercent = fixedGst;
                               }
                             }
+                          });
+                        },
+                      ),
+                    ),
+                    Tooltip(
+                      message:
+                          'Excl. GST = Tally Taxable Base Rate (+CGST/SGST added on top)\nIncl. GST = MRP/Customer Rate (Taxable Rate auto back-calculated)',
+                      child: FilterChip(
+                        key: const ValueKey('sales_rate_mode_chip'),
+                        avatar: Icon(
+                          _rateIncludesGst
+                              ? Icons.percent_rounded
+                              : Icons.receipt_long_outlined,
+                          size: 14,
+                          color: _rateIncludesGst
+                              ? Colors.white
+                              : const Color(0xFF0F766E),
+                        ),
+                        label: Text(
+                          _rateIncludesGst ? 'Rate: Incl. GST' : 'Rate: Excl. GST',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: _rateIncludesGst
+                                ? Colors.white
+                                : const Color(0xFF0F766E),
+                          ),
+                        ),
+                        selected: _rateIncludesGst,
+                        selectedColor: const Color(0xFF0F766E),
+                        backgroundColor: const Color(0xFFF0FDFA),
+                        side: const BorderSide(color: Color(0xFF5EEAD4)),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (nextIncl) {
+                          setState(() {
+                            for (final r in _rows) {
+                              if (r.gstPercent > 0 && r.rate > 0) {
+                                final factor = 1.0 + (r.gstPercent / 100.0);
+                                final converted = nextIncl
+                                    ? r.rate * factor
+                                    : r.rate / factor;
+                                r.rateCtrl.text = converted.toStringAsFixed(2);
+                              }
+                            }
+                            _rateIncludesGst = nextIncl;
                           });
                         },
                       ),
@@ -1122,7 +1178,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                               ),
                               DataCell(
                                 Text(
-                                  CurrencyFormatter.format(r.lineTotal),
+                                  CurrencyFormatter.format(
+                                      r.lineTotalFor(_rateIncludesGst)),
                                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                                 ),
                               ),
@@ -1163,7 +1220,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                   onChanged: (v) => setState(() => _autoPrintPdf = v ?? false),
                 ),
                 const Text(
-                  'Print GST PDF',
+                  'Print GST 2-Up PDF',
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -1257,6 +1314,7 @@ class _SalesDraftRow {
   final String unit;
   final int unitsPerCase;
   final double mrp;
+  final String hsnCode;
   double gstPercent;
 
   final TextEditingController csCtrl;
@@ -1284,6 +1342,7 @@ class _SalesDraftRow {
     required double rate,
     required this.gstPercent,
     double discountPercent = 0.0,
+    this.hsnCode = '',
   })  : csCtrl = TextEditingController(text: '$cases'),
         utCtrl = TextEditingController(text: '$units'),
         rateCtrl = TextEditingController(text: rate > 0 ? rate.toStringAsFixed(2) : '0'),
@@ -1307,6 +1366,7 @@ class _SalesDraftRow {
         rate: it.rate,
         gstPercent: it.gstPercent,
         discountPercent: it.discountPercent,
+        hsnCode: it.hsnCode,
       );
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel);
@@ -1322,11 +1382,28 @@ class _SalesDraftRow {
   int get totalUnits => (cases * (unitsPerCase > 0 ? unitsPerCase : 1)) + units;
   double get rate => double.tryParse(rateCtrl.text.trim()) ?? 0.0;
   double get disc => (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
-  double get taxableAmount => (totalUnits * rate) * (1 - disc / 100.0);
-  double get gstAmount => taxableAmount * (gstPercent / 100.0);
-  double get lineTotal => taxableAmount + gstAmount;
 
-  ErpBillLineItem toLineItem() => ErpBillLineItem(
+  double taxableUnitRate(bool rateIncludesGst) {
+    if (rateIncludesGst && gstPercent > 0) {
+      return rate / (1.0 + (gstPercent / 100.0));
+    }
+    return rate;
+  }
+
+  double taxableAmountFor(bool rateIncludesGst) =>
+      (totalUnits * taxableUnitRate(rateIncludesGst)) * (1 - disc / 100.0);
+
+  double gstAmountFor(bool rateIncludesGst) =>
+      taxableAmountFor(rateIncludesGst) * (gstPercent / 100.0);
+
+  double lineTotalFor(bool rateIncludesGst) =>
+      taxableAmountFor(rateIncludesGst) + gstAmountFor(rateIncludesGst);
+
+  double get taxableAmount => taxableAmountFor(false);
+  double get gstAmount => gstAmountFor(false);
+  double get lineTotal => lineTotalFor(false);
+
+  ErpBillLineItem toLineItem({bool rateIncludesGst = false}) => ErpBillLineItem(
         productId: productId,
         productName: productName,
         variantLabel: variantLabel,
@@ -1339,9 +1416,10 @@ class _SalesDraftRow {
         cases: cases,
         units: units,
         mrp: mrp,
-        rate: rate,
+        rate: taxableUnitRate(rateIncludesGst),
         discountPercent: disc,
         gstPercent: gstPercent,
+        hsnCode: hsnCode,
       );
 
   void dispose() {

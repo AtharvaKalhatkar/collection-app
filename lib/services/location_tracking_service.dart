@@ -276,10 +276,17 @@ class LocationTrackingService {
     }
 
     try {
+      final shops = collectionProvider.allShops;
+      final nearbyShop = findNearestRealShop(
+        latitude,
+        longitude,
+        shops,
+        maxDistanceKm: 0.20,
+      );
       final place = await resolveDetailedPlace(
         latitude,
         longitude,
-        collectionProvider.shops,
+        shops,
       );
       final landmark = place.displayLabel;
 
@@ -303,9 +310,13 @@ class LocationTrackingService {
           longitude: longitude,
           landmark: landmark,
           eventType: 'gpsPing',
-          details: user.isDriver
-              ? 'Delivery vehicle route'
-              : (user.isOrder ? 'Sales & Order beat' : 'Field route active'),
+          details: nearbyShop != null
+              ? 'Visited ${nearbyShop.name}'
+              : (user.isDriver
+                  ? 'Delivery vehicle route'
+                  : (user.isOrder ? 'Sales & Order beat' : 'Field route active')),
+          shopName: nearbyShop?.name,
+          routeName: nearbyShop?.routeName,
         );
         await _persistAndUploadTimelineEntry(
           entry,
@@ -717,6 +728,32 @@ class LocationTrackingService {
     return _geocodeCache[key];
   }
 
+  /// Returns the closest registered (non-test) shop within [maxDistanceKm].
+  static ShopModel? findNearestRealShop(
+    double lat,
+    double lng,
+    List<ShopModel> shops, {
+    double maxDistanceKm = 0.20,
+  }) {
+    if (lat == 0.0 && lng == 0.0) return null;
+    ShopModel? nearest;
+    double bestDist = maxDistanceKm;
+    for (final s in shops) {
+      final name = s.name.toLowerCase();
+      final route = s.routeName.toLowerCase();
+      if (name.contains('test') || route.contains('test')) continue;
+      if (s.latitude == null || s.longitude == null || s.latitude == 0.0) {
+        continue;
+      }
+      final d = haversineDistanceKm(lat, lng, s.latitude!, s.longitude!);
+      if (d <= bestDist) {
+        bestDist = d;
+        nearest = s;
+      }
+    }
+    return nearest;
+  }
+
   /// Resolves a rich Google-Maps-style place (never prints "Near ...").
   static Future<ResolvedPlace> resolveDetailedPlace(
     double lat,
@@ -744,8 +781,8 @@ class LocationTrackingService {
 
     final onlinePlace = await reverseGeocodePlace(lat, lng);
 
-    // If right at a registered outlet (<= 120m), show outlet name + full street/locality address
-    if (nearestShop != null && minDistanceKm <= 0.12) {
+    // If right at a registered outlet (<= 200m), show outlet name + full street/locality address
+    if (nearestShop != null && minDistanceKm <= 0.20) {
       final cleanArea = (nearestShop.address.isNotEmpty
               ? nearestShop.address
               : nearestShop.routeName)

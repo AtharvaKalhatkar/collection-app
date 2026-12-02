@@ -9,6 +9,7 @@ import '../models/order_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/route_model.dart';
 import '../models/shop_model.dart';
+import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
 import '../services/order_catalog_service.dart';
@@ -266,6 +267,14 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
         duration: const Duration(seconds: 2),
       ),
     );
+  }
+
+  bool _canManageCatalog(BuildContext context) {
+    try {
+      return context.watch<AuthProvider>().currentUser?.canAccessBillingErp == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   // Open Add Product Dialog
@@ -1042,12 +1051,14 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                 )
               : null,
         actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.add_circle_outline, color: AppTheme.purvaPrimary, size: 18),
-            label: const Text('Add SKU', style: TextStyle(color: AppTheme.purvaPrimary, fontWeight: FontWeight.w700, fontSize: 13)),
-            onPressed: _openAddProductDialog,
-          ),
-          const SizedBox(width: 8),
+          if (_canManageCatalog(context)) ...[
+            TextButton.icon(
+              icon: const Icon(Icons.add_circle_outline, color: AppTheme.purvaPrimary, size: 18),
+              label: const Text('Add SKU', style: TextStyle(color: AppTheme.purvaPrimary, fontWeight: FontWeight.w700, fontSize: 13)),
+              onPressed: _openAddProductDialog,
+            ),
+            const SizedBox(width: 8),
+          ],
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(48),
@@ -1367,13 +1378,14 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         ),
                         Row(
                           children: [
-                            InkWell(
-                              onTap: _openAddProductDialog,
-                              child: const Text(
-                                '+ Add SKU',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                            if (_canManageCatalog(context))
+                              InkWell(
+                                onTap: _openAddProductDialog,
+                                child: const Text(
+                                  '+ Add SKU',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                                ),
                               ),
-                            ),
                             if (_cart.isNotEmpty) ...[
                               const SizedBox(width: 12),
                               InkWell(
@@ -1405,12 +1417,14 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             const Icon(Icons.inventory_2_outlined, size: 36, color: Colors.blueGrey),
                             const SizedBox(height: 8),
                             Text('No products found under this category.', style: TextStyle(color: Colors.blueGrey.shade700)),
-                            const SizedBox(height: 8),
-                            OutlinedButton.icon(
-                              onPressed: _openAddProductDialog,
-                              icon: const Icon(Icons.add, size: 16),
-                              label: const Text('Add New Product to Catalog'),
-                            ),
+                            if (_canManageCatalog(context)) ...[
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: _openAddProductDialog,
+                                icon: const Icon(Icons.add, size: 16),
+                                label: const Text('Add New Product to Catalog'),
+                              ),
+                            ],
                           ],
                         ),
                       )

@@ -87,12 +87,12 @@ void main() {
       expect(collectionOnly.canAccessOrders, isFalse);
       expect(driver.canAccessOrders, isFalse);
 
-      // Assign Routes: ONLY Super Admin, Collection, Sales & Collection
+      // Assign Routes: Super Admin, Office/Billing, Collection, Sales & Collection
       expect(superAdmin.canAssignRoutes, isTrue);
       expect(salesAndColl.canAssignRoutes, isTrue);
       expect(collectionOnly.canAssignRoutes, isTrue);
       expect(salesOrder.canAssignRoutes, isFalse);
-      expect(office.canAssignRoutes, isFalse);
+      expect(office.canAssignRoutes, isTrue);
       expect(driver.canAssignRoutes, isFalse);
 
       // Tally Hub: ONLY Super Admin & Office
@@ -178,7 +178,7 @@ void main() {
       expect(find.text('Tally Hub'), findsNothing);
     });
 
-    testWidgets('Office Staff login shows Orders & Tally Hub and hides Assign Routes',
+    testWidgets('Office Staff login shows Orders, Tally Hub and Assign Routes',
         (tester) async {
       final officeUser = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
       SharedPreferences.setMockInitialValues({
@@ -196,7 +196,7 @@ void main() {
       expect(find.text('Book Orders'), findsOneWidget);
       expect(find.text('All Booked Orders'), findsOneWidget);
       expect(find.text('Tally Hub'), findsOneWidget);
-      expect(find.text('Assign Routes'), findsNothing);
+      expect(find.text('Assign Routes'), findsOneWidget);
     });
   });
 
@@ -599,7 +599,7 @@ void main() {
       expect(find.text('Modern Mart'), findsNothing);
     });
 
-    testWidgets('PaymentQrDialog displays respected account numbers under Purva, Manas QR 1 (CC), and Manas QR 2 (Central)',
+    testWidgets('PaymentQrDialog displays respected account numbers under Purva, Manas CC A/c, and Manas Current A/c without QR 1/QR 2 tags',
         (tester) async {
       tester.view.physicalSize = const Size(500, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -613,7 +613,7 @@ void main() {
       expect(find.textContaining('115925080000004'), findsAtLeastNWidgets(1));
       expect(find.textContaining('UBIN0570575'), findsOneWidget);
 
-      // Switch to Manas Sales -> QR 1 (CC A/c 5251719817)
+      // Switch to Manas Sales -> CC A/c (5251719817)
       await tester.tap(find.text('MANAS SALES'));
       await tester.pumpAndSettle();
       expect(find.text('CC A/c • A/c: 5251719817'), findsOneWidget);
@@ -621,15 +621,15 @@ void main() {
       expect(find.textContaining('3881437263'), findsNothing);
       expect(find.textContaining('CBIN0284624'), findsOneWidget);
 
-      // Switch to Manas QR 2 -> Central A/c 3881437263
-      await tester.tap(find.text('Central A/c (QR 2)'));
+      // Switch to Manas Current A/c -> 3881437263
+      await tester.tap(find.text('Current A/c'));
       await tester.pumpAndSettle();
-      expect(find.text('Central A/c • A/c: 3881437263'), findsOneWidget);
+      expect(find.text('Current A/c • A/c: 3881437263'), findsOneWidget);
       expect(find.text('A/c No: 3881437263'), findsOneWidget);
       expect(find.textContaining('5251719817'), findsNothing);
       expect(find.textContaining('CBIN0284624'), findsOneWidget);
 
-      // Opening directly with Central/Current hint jumps to QR 2 (3881437263)
+      // Opening directly with Current hint jumps to Current A/c (3881437263)
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
@@ -641,7 +641,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Central A/c • A/c: 3881437263'), findsOneWidget);
+      expect(find.text('Current A/c • A/c: 3881437263'), findsOneWidget);
       expect(find.text('A/c No: 3881437263'), findsOneWidget);
     });
 

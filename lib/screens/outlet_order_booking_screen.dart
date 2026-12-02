@@ -10,11 +10,13 @@ import '../models/shop_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
+import '../services/location_tracking_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/outlet_activity_log_section.dart';
 
 const Color _bookingBlue = Color(0xFF15429E);
 
@@ -100,6 +102,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         _notesController.text = widget.existingOrder!.notes!;
       }
     }
+
+    // Record field store visit for live Timeline tracking
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final user = context.read<AuthProvider>().currentUser;
+      if (user != null && !user.isSuperAdmin && !user.isOffice) {
+        LocationTrackingService().recordCustomEvent(
+          user: user,
+          eventType: 'storeVisit',
+          details: 'Visited ${widget.shop.name}',
+          latitude: widget.shop.latitude,
+          longitude: widget.shop.longitude,
+          landmark: widget.shop.name,
+          shopName: widget.shop.name,
+          routeName: widget.shop.routeName,
+        );
+      }
+    });
   }
 
   ProductPackVariant? _activeVariantFor(CatalogProduct product) {
@@ -840,11 +860,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 });
               },
             ),
-          IconButton(
-            icon: const Icon(Icons.add_box_outlined),
-            tooltip: 'Add Product to Catalog',
-            onPressed: _openAddProduct,
-          ),
+          if (context.watch<AuthProvider>().currentUser?.canAccessBillingErp == true)
+            IconButton(
+              icon: const Icon(Icons.add_box_outlined),
+              tooltip: 'Add Product to Catalog',
+              onPressed: _openAddProduct,
+            ),
           IconButton(
             icon: const Icon(Icons.sync_rounded),
             tooltip: 'Sync Catalog',
@@ -1282,22 +1303,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
                         ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Tap below to add products with category, unit & case details.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton.icon(
-                          onPressed: _openAddProduct,
-                          icon: const Icon(Icons.add, size: 18, color: Colors.white),
-                          label: const Text('Add Product to Catalog', style: TextStyle(color: Colors.white)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _bookingBlue,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        if (context.watch<AuthProvider>().currentUser?.canAccessBillingErp == true) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Tap below to add products with category, unit & case details.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                           ),
-                        ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            onPressed: _openAddProduct,
+                            icon: const Icon(Icons.add, size: 18, color: Colors.white),
+                            label: const Text('Add Product to Catalog', style: TextStyle(color: Colors.white)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: _bookingBlue,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1797,7 +1820,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   Widget _buildOutletInfoTab() {
     final provider = context.watch<CollectionProvider>();
-    final history = provider.getPreviousOrdersForShop(widget.shop.id);
     final pendingDue = provider.getTotalBalanceForShop(widget.shop.id);
 
     return SingleChildScrollView(
@@ -1898,72 +1920,36 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ),
           const SizedBox(height: 20),
 
-          const Text('Previous Booked Orders', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A))),
-          const SizedBox(height: 8),
-
-          if (history.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.grey.shade200),
-              ),
-              child: const Center(
-                child: Text('No previous orders for this store.', style: TextStyle(color: Colors.grey, fontSize: 13)),
-              ),
-            )
-          else
-            ...history.map((ord) {
-              return Card(
-                elevation: 0,
-                margin: const EdgeInsets.only(bottom: 8),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.grey.shade200)),
-                child: ListTile(
-                  title: Text(ord.orderNumber, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  subtitle: Text('${DateFormat('dd MMM yyyy').format(ord.orderDate)} • ${ord.items.length} lines • ${ord.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'}'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (ord.totalAmount > 0) ...[
-                        Text(
-                          CurrencyFormatter.format(ord.totalAmount),
-                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            _selectedFirm = ord.firm;
-                            for (final item in ord.items) {
-                              _cart[item.cartKey] = item.copyWith();
-                              if (item.variantLabel != null && item.variantLabel!.isNotEmpty) {
-                                _selectedVariantLabelByProduct[item.productId] = item.variantLabel!;
-                              }
-                              _syncControllersForProduct(item.cartKey, item.cases, item.units);
-                            }
-                            _tabController.animateTo(2);
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Loaded ${ord.items.length} item(s) from #${ord.orderNumber}'),
-                              duration: const Duration(seconds: 2),
-                            ),
-                          );
-                        },
-                        child: const Text('Repeat', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                      ),
-                    ],
-                  ),
+          OutletActivityLogSection(
+            shopId: widget.shop.id,
+            repeatActionLabel: 'Repeat',
+            onRepeatOrder: (ord) {
+              setState(() {
+                _selectedFirm = ord.firm;
+                for (final item in ord.items) {
+                  _cart[item.cartKey] = item.copyWith();
+                  if (item.variantLabel != null &&
+                      item.variantLabel!.isNotEmpty) {
+                    _selectedVariantLabelByProduct[item.productId] =
+                        item.variantLabel!;
+                  }
+                  _syncControllersForProduct(
+                    item.cartKey,
+                    item.cases,
+                    item.units,
+                  );
+                }
+                _tabController.animateTo(2);
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                      'Loaded ${ord.items.length} item(s) from #${ord.orderNumber}'),
+                  duration: const Duration(seconds: 2),
                 ),
               );
-            }),
+            },
+          ),
         ],
       ),
     );
