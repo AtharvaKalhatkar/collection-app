@@ -267,6 +267,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         final stock = OrderCatalogService.getLiveStock(
           r.productId,
           variantLabel: r.variantLabel,
+          excludingOrderId: widget.sourceOrder?.id,
         );
         if (stock <= 0.0001) {
           r.dispose();
@@ -690,6 +691,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         variantLabel: r.variantLabel,
         batchId: r.batchId,
         batchNo: r.batchNo,
+        excludingOrderId: widget.sourceOrder?.id,
       );
       return stock <= 0.0001;
     }).length;
@@ -1408,6 +1410,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                             variantLabel: r.variantLabel,
                             batchId: r.batchId,
                             batchNo: r.batchNo,
+                            excludingOrderId: widget.sourceOrder?.id,
                           );
                           final isOver = r.totalUnits > stk;
                           return DataRow(
@@ -1781,7 +1784,11 @@ class _SalesDraftRow {
         utCtrl = TextEditingController(text: '$units'),
         rateCtrl = TextEditingController(text: rate > 0 ? rate.toStringAsFixed(2) : '0'),
         discCtrl = TextEditingController(
-          text: discountPercent > 0 ? discountPercent.toStringAsFixed(1) : '0',
+          text: discountPercent > 0
+              ? (discountPercent % 1 == 0
+                  ? '${discountPercent.toInt()}'
+                  : discountPercent.toStringAsFixed(1))
+              : '0',
         );
 
   factory _SalesDraftRow.fromLineItem(ErpBillLineItem it) => _SalesDraftRow(

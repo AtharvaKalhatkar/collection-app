@@ -680,6 +680,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         final stk = OrderCatalogService.getLiveStock(
           it.productId,
           variantLabel: it.variantLabel,
+          includeOrderReservations: false,
         );
         stockMap[key] = stk;
         if (stk <= 0.0001) zeroLineCount++;
@@ -946,6 +947,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             OrderCatalogService.getLiveStock(
                               it.productId,
                               variantLabel: it.variantLabel,
+                              includeOrderReservations: false,
                             ) <=
                             0.0001)
                         .length;
@@ -954,6 +956,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           final stk = OrderCatalogService.getLiveStock(
                             it.productId,
                             variantLabel: it.variantLabel,
+                            includeOrderReservations: false,
                           );
                           return stk > 0 && it.totalUnits > stk;
                         })
@@ -1636,6 +1639,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       CatalogProduct product,
       ProductPackVariant? variant,
       double stock,
+      int bookedUnits,
       double pRate,
       double sRate,
       double mrp,
@@ -1651,33 +1655,45 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           final res = p.resolveVariant(v);
           final k = OrderItem.cartKeyFor(p.id, v.label);
           final valRate = res.purchaseRate > 0 ? res.purchaseRate : res.rate;
+          final liveStk = OrderCatalogService.getLiveStock(
+            p.id,
+            variantLabel: v.label,
+          );
+          final booked = OrderCatalogService.getReservedStock(
+            p.id,
+            variantLabel: v.label,
+          ).toInt();
           flatRows.add((
             product: p,
             variant: v,
-            stock: v.stock,
+            stock: liveStk,
+            bookedUnits: booked,
             pRate: res.purchaseRate,
             sRate: res.rate,
             mrp: res.mrp,
             gst: res.gstPercent,
             inwardUnits: inwardByKey[k] ?? 0,
             outwardUnits: outwardByKey[k] ?? 0,
-            closingValue: (v.stock > 0 ? v.stock : 0.0) * valRate,
+            closingValue: (liveStk > 0 ? liveStk : 0.0) * valRate,
           ));
         }
       } else {
         final k = OrderItem.cartKeyFor(p.id, null);
         final valRate = p.purchaseRate > 0 ? p.purchaseRate : p.rate;
+        final liveStk = OrderCatalogService.getLiveStock(p.id);
+        final booked = OrderCatalogService.getReservedStock(p.id).toInt();
         flatRows.add((
           product: p,
           variant: null,
-          stock: p.stock,
+          stock: liveStk,
+          bookedUnits: booked,
           pRate: p.purchaseRate,
           sRate: p.rate,
           mrp: p.mrp,
           gst: p.gstPercent,
           inwardUnits: inwardByKey[k] ?? 0,
           outwardUnits: outwardByKey[k] ?? 0,
-          closingValue: (p.stock > 0 ? p.stock : 0.0) * valRate,
+          closingValue: (liveStk > 0 ? liveStk : 0.0) * valRate,
         ));
       }
     }
@@ -1969,7 +1985,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              'In ${item.inwardUnits} | Out ${item.outwardUnits}',
+                              'In ${item.inwardUnits} | Out ${item.outwardUnits}${item.bookedUnits > 0 ? " | Ord ${item.bookedUnits}" : ""}',
                               style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
@@ -2014,7 +2030,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               provider,
                               item.product,
                               item.variant,
-                              item.stock,
+                              OrderCatalogService.getBaseStock(
+                                item.product.id,
+                                variantLabel: item.variant?.label,
+                              ),
                               item.pRate,
                               item.sRate,
                               item.mrp,

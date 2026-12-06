@@ -194,7 +194,10 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       confirmLabel: 'Add Company',
                     );
                     if (name != null) {
-                      await provider.addCatalogCompany(name);
+                      await provider.addCatalogCompany(
+                        name,
+                        firm: _firm == 'All' ? null : _firm,
+                      );
                       setState(() => _selectedCompany = name);
                     }
                   },
@@ -205,7 +208,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       initialValue: oldVal,
                     );
                     if (next != null && next != oldVal) {
-                      await provider.renameCatalogCompany(oldVal, next);
+                      await provider.renameCatalogCompany(
+                        oldVal,
+                        next,
+                        firm: _firm == 'All' ? null : _firm,
+                      );
                       setState(() => _selectedCompany = next);
                     }
                   },
@@ -215,7 +222,10 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       'Removes "$val" and hides/deletes its products across the catalog.',
                     );
                     if (ok) {
-                      await provider.deleteCatalogCompany(val);
+                      await provider.deleteCatalogCompany(
+                        val,
+                        firm: _firm == 'All' ? null : _firm,
+                      );
                       setState(() => _selectedCompany = null);
                     }
                   },
@@ -239,7 +249,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                             confirmLabel: 'Add Category',
                           );
                           if (name != null) {
-                            await provider.addCatalogCategory(name);
+                            await provider.addCatalogCategory(
+                              name,
+                              firm: _firm == 'All' ? null : _firm,
+                              company: _selectedCompany,
+                            );
                             setState(() => _selectedCategory = name);
                           }
                         },
@@ -254,6 +268,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         _selectedCompany!,
                         oldVal,
                         next,
+                        firm: _firm == 'All' ? null : _firm,
                       );
                       setState(() => _selectedCategory = next);
                     }
@@ -265,7 +280,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       'Deletes all products in ${_selectedCompany!} -> $val.',
                     );
                     if (ok) {
-                      await provider.deleteCatalogCategory(_selectedCompany!, val);
+                      await provider.deleteCatalogCategory(
+                        _selectedCompany!,
+                        val,
+                        firm: _firm == 'All' ? null : _firm,
+                      );
                       setState(() => _selectedCategory = null);
                     }
                   },
@@ -286,7 +305,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                             confirmLabel: 'Add Subcat',
                           );
                           if (name != null) {
-                            await provider.addCatalogSubcategory(name);
+                            await provider.addCatalogSubcategory(
+                              name,
+                              firm: _firm == 'All' ? null : _firm,
+                              company: _selectedCompany,
+                            );
                             setState(() => _selectedSubcategory = name);
                           }
                         },
@@ -305,6 +328,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         _selectedCategory!,
                         oldVal,
                         next,
+                        firm: _firm == 'All' ? null : _firm,
                       );
                       setState(() => _selectedSubcategory = next);
                     }
@@ -320,6 +344,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         _selectedCompany!,
                         _selectedCategory!,
                         val,
+                        firm: _firm == 'All' ? null : _firm,
                       );
                       setState(() => _selectedSubcategory = null);
                     }
@@ -451,12 +476,23 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                                 fontSize: 12.5,
                                               ),
                                             ),
-                                            Text(
-                                              '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk ${p.formattedStock} • Sale ${CurrencyFormatter.format(p.rate)}${p.batches.isNotEmpty ? " • ${p.batches.length} Batches" : ""}',
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                color: Color(0xFF64748B),
-                                              ),
+                                            Builder(
+                                              builder: (_) {
+                                                final liveStk = OrderCatalogService.getLiveStock(
+                                                  p.id,
+                                                  variantLabel: p.hasVariants ? p.variants.first.label : null,
+                                                );
+                                                final stkLabel = liveStk == liveStk.roundToDouble()
+                                                    ? '${liveStk.toInt()}'
+                                                    : liveStk.toStringAsFixed(2);
+                                                return Text(
+                                                  '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}${p.batches.isNotEmpty ? " • ${p.batches.length} Batches" : ""}',
+                                                  style: const TextStyle(
+                                                    fontSize: 10.5,
+                                                    color: Color(0xFF64748B),
+                                                  ),
+                                                );
+                                              },
                                             ),
                                           ],
                                         ),

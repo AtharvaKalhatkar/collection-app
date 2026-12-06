@@ -74,7 +74,10 @@ class TallyStockItemOption {
         product.code ?? '',
       ].join(' ').toLowerCase();
 
-  double get liveStock => variant?.stock ?? product.stock;
+  double get liveStock => OrderCatalogService.getLiveStock(
+        product.id,
+        variantLabel: variant?.label,
+      );
 
   double get saleRate =>
       (variant != null && variant!.rate > 0) ? variant!.rate : product.rate;

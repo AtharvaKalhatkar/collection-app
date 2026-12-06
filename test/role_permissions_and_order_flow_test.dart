@@ -1229,7 +1229,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(collection.customProducts.first.margin, '18%');
 
-        // 2. OutletOrderBookingScreen hides "HC (General) • 1 CS = 24 Pcs", shows Margin badge, and converts 24 UT -> 1 CS
+        // 2. OutletOrderBookingScreen hides "HC (General) • 1 CS = 24 Pcs", hides Margin, shows Scheme badge, and converts 24 UT -> 1 CS
         await tester.pumpWidget(
           MultiProvider(
             providers: [
@@ -1248,7 +1248,7 @@ void main() {
 
         expect(find.textContaining('HC (General)'), findsNothing);
         expect(find.textContaining('1 CS = 24 Pcs'), findsNothing);
-        expect(find.text('Margin: 18%'), findsOneWidget);
+        expect(find.textContaining('Margin:'), findsNothing);
         expect(find.text('Scheme: 12+1 Free'), findsOneWidget);
 
         // Enter 24 in the UT box (2nd TextField) -> automatically converts to 1 CS, 0 UT!
@@ -1519,65 +1519,76 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Switch firm to Manas -> Company Dabar -> Personal Care -> Hair Care
+        // Switch firm to Manas -> Company Dabur -> Hair Care -> Hair Oils
         await tester.tap(find.text('Manas'));
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('All Companies'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Dabar').last);
+        await tester.tap(find.text('Dabur').last);
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('All Category'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Personal Care').last);
+        await tester.tap(find.text('Hair Care').last);
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('All Subcategory'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Hair Care').last);
+        await tester.tap(find.text('Hair Oils').last);
         await tester.pumpAndSettle();
 
-        // Verify single parent product card for Dabur Amla Hair Oil with default variant (2.5 ml Sachet)
+        // Verify single parent product card for Dabur Amla Hair Oil with default variant & no Margin shown
         expect(find.text('Dabur Amla Hair Oil'), findsOneWidget);
-        expect(find.text('2.5 ml Sachet • 1600/CS'), findsOneWidget);
-        expect(find.text('CS (1600 UT)'), findsOneWidget);
-        expect(find.text('Margin: 10%'), findsWidgets);
-
-        // Switch pack dropdown to 30 ml -> updates CS (432 UT) & Margin: 30%
-        await tester.tap(find.text('2.5 ml Sachet • 1600/CS'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('30 ml • 432/CS • 30%').last);
-        await tester.pumpAndSettle();
-
-        expect(find.text('30 ml • 432/CS'), findsOneWidget);
+        expect(find.text('₹10 • 30ML (432/CS)'), findsOneWidget);
         expect(find.text('CS (432 UT)'), findsOneWidget);
-        expect(find.text('Margin: 30%'), findsWidgets);
+        expect(find.textContaining('Margin:'), findsNothing);
 
-        // Book 1 case of 30 ml (first card CS TextField is index 0 when search bar collapsed)
-        final csField = find.byType(TextField).at(0);
+        // Switch pack dropdown to ₹20 • 45ML (216/CS) -> updates CS (216 UT)
+        await tester.tap(find.text('₹10 • 30ML (432/CS)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('₹20 • 45ML (216/CS)').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('₹20 • 45ML (216/CS)'), findsOneWidget);
+        expect(find.text('CS (216 UT)'), findsOneWidget);
+
+        // Book 1 case of ₹20 • 45ML (216/CS)
+        final csField = find.byKey(
+          const ValueKey(
+            'order_cs_input_manas_dabur_dabur_amla_hair_oil__₹20 • 45ML (216/CS)',
+          ),
+        );
         await tester.enterText(csField, '1');
         await tester.pumpAndSettle();
 
-        // Switch pack dropdown on the same parent card to 180 ml and book 2 cases
-        await tester.tap(find.text('30 ml • 432/CS'));
+        // Switch pack dropdown on the same parent card to ₹92 • 180ML New (48/CS) and book 2 cases
+        await tester.tap(find.text('₹20 • 45ML (216/CS)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('180 ml • 36/48/CS • 10%').last);
+        await tester.tap(find.text('₹92 • 180ML New (48/CS)').last);
         await tester.pumpAndSettle();
 
-        expect(find.text('180 ml • 36/48/CS'), findsOneWidget);
-        expect(find.text('CS (36 UT)'), findsOneWidget);
-        await tester.enterText(find.byType(TextField).at(0), '2');
+        expect(find.text('₹92 • 180ML New (48/CS)'), findsOneWidget);
+        expect(find.text('CS (48 UT)'), findsWidgets);
+        await tester.enterText(
+          find.byKey(
+            const ValueKey(
+              'order_cs_input_manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)',
+            ),
+          ),
+          '2',
+        );
         await tester.pumpAndSettle();
 
         // Review Submit tab: both pack variants exist as separate cart lines with combined 3 CS, 0 UT
         await tester.tap(find.byTooltip('Review & Submit Order'));
         await tester.pumpAndSettle();
-        expect(find.text('Dabur Amla Hair Oil (30 ml)'), findsOneWidget);
-        expect(find.text('Dabur Amla Hair Oil (180 ml)'), findsOneWidget);
-        expect(find.text('1 CS = 432 Pcs'), findsOneWidget);
-        expect(find.text('1 CS = 36 Pcs'), findsOneWidget);
-        expect(find.text('3 CS, 0 UT'), findsOneWidget);
+        expect(find.text('Dabur Amla Hair Oil (₹20 • 45ML (216/CS))'), findsOneWidget);
+        expect(find.text('Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))'), findsOneWidget);
+        expect(find.text('Sale Rate'), findsNWidgets(2));
+        expect(find.text('Case/Bags'), findsOneWidget);
+        expect(find.text('3'), findsOneWidget);
+        expect(find.text('TOTAL AMOUNT:'), findsOneWidget);
       },
     );
 

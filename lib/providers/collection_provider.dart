@@ -85,6 +85,7 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDeletedDispatches = 'deleted_dispatch_ids_v1';
   static const String _keyPreferEnglishOutlets = 'prefer_english_outlets_v1';
   static const String _keyPurvaRealCatalogResetV1 = 'purva_real_catalog_reset_v1';
+  static const String _keyCatalogCleanPurvaManasV2 = 'catalog_clean_purva_manas_v2';
 
   bool _preferEnglishOutlets = false;
 
@@ -704,8 +705,169 @@ class CollectionProvider extends ChangeNotifier {
       await _storage.saveBoolFlag(_keyPurvaRealCatalogResetV1, true);
     }
 
+    // One-time V2 catalog & firm-isolation cleanup:
+    // Removes Purva Himalaya / Dabur leakage, normalizes Imami->Emami & Funfood->Funfoods,
+    // cleans Manas Britannia/Emami, clears legacy unscoped company overrides, and
+    // enriches preserved edited Purva SKUs with HSN/GST while preserving stock/schemes.
+    final v2CleanDone = await _storage.loadBoolFlag(_keyCatalogCleanPurvaManasV2);
+    if (!v2CleanDone) {
+      final removedIds = <String>{};
+      final builtInById = {
+        for (final b in OrderCatalogService.catalog) b.id: b,
+      };
+      bool productsMutated = false;
+
+      final cleanedCustom = <CatalogProduct>[];
+      for (final p in _customProducts) {
+        final compLow = p.company.trim().toLowerCase();
+        final isPurva = p.firm == OrderCatalogService.purva;
+        final isManas = p.firm == OrderCatalogService.manas;
+        final isObsoleteId =
+            p.id.startsWith('purva_himalaya_') || p.id.startsWith('dabur_');
+        final wrongPurvaComp = isPurva &&
+            const {
+              'himalaya',
+              'dabur',
+              'dabar',
+              'cadbury',
+              'gowardhan',
+              'racket',
+              'rackitt',
+              'reckitt',
+              'britannia',
+              'maha tea',
+            }.contains(compLow);
+        final wrongManasComp = isManas &&
+            const {
+              'emami',
+              'imami',
+              'funfood',
+              'funfoods',
+              'wipro',
+              'fena',
+              'himalaya',
+              'britannia',
+            }.contains(compLow);
+
+        if (isObsoleteId || wrongPurvaComp || wrongManasComp) {
+          removedIds.add(p.id);
+          productsMutated = true;
+          continue;
+        }
+
+        String normComp = p.company;
+        if (compLow == 'imami') normComp = 'Emami';
+        if (compLow == 'funfood') normComp = 'Funfoods';
+        if (compLow == 'dabar') normComp = 'Dabur';
+        if (compLow == 'racket' || compLow == 'rackitt') normComp = 'Reckitt';
+
+        final base = builtInById[p.id];
+        CatalogProduct next = p;
+        if (normComp != p.company) {
+          next = next.copyWith(company: normComp);
+          productsMutated = true;
+        }
+        if (base != null && (next.hsnCode.isEmpty || next.gstPercent == 0.0)) {
+          final updatedVariants = next.variants.map((v) {
+            final mv = base.variants
+                .where((bv) =>
+                    bv.label.trim().toLowerCase() ==
+                    v.label.trim().toLowerCase())
+                .firstOrNull;
+            if (mv == null) return v;
+            if (v.hsnCode.isEmpty && v.gstPercent == 0.0) {
+              return v.copyWith(
+                gstPercent: mv.gstPercent,
+                hsnCode: mv.hsnCode,
+              );
+            }
+            return v;
+          }).toList();
+          next = next.copyWith(
+            gstPercent: next.gstPercent > 0 ? next.gstPercent : base.gstPercent,
+            hsnCode: next.hsnCode.isNotEmpty ? next.hsnCode : base.hsnCode,
+            variants: updatedVariants,
+          );
+          productsMutated = true;
+        }
+        cleanedCustom.add(next);
+      }
+
+      if (productsMutated || removedIds.isNotEmpty) {
+        _customProducts = cleanedCustom;
+        _locallyDeletedProductIds.addAll(removedIds);
+        _dirtyProductIds.removeAll(removedIds);
+        await _storage.saveCustomProducts(_customProducts);
+        await _storage.saveIdSet(
+            _keyDeletedProducts, _locallyDeletedProductIds);
+        await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      }
+
+      final prevHiddenProdCount = _hiddenProductIds.length;
+      _hiddenProductIds.removeWhere(
+          (id) => id.startsWith('purva_himalaya_') || id.startsWith('dabur_'));
+      if (_hiddenProductIds.length != prevHiddenProdCount) {
+        _dirtyHiddenProductsFlag = true;
+        await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+        await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
+      }
+
+      const legacyBrandTokens = {
+        'wipro',
+        'fena',
+        'emami',
+        'imami',
+        'funfood',
+        'funfoods',
+        'himalaya',
+        'dabur',
+        'dabar',
+        'cadbury',
+        'gowardhan',
+        'reckitt',
+        'racket',
+        'rackitt',
+        'britannia',
+        'maha tea',
+      };
+      bool taxV2Changed = false;
+      final prevExCo = _extraCompanies.length;
+      _extraCompanies.removeWhere((c) =>
+          !c.contains('::') &&
+          legacyBrandTokens.contains(c.trim().toLowerCase()));
+      if (_extraCompanies.length != prevExCo) taxV2Changed = true;
+
+      final prevExCat = _extraCategories.length;
+      _extraCategories.removeWhere((c) {
+        final name = c.contains('::') ? c.split('::').last : c;
+        return const {'hc', 'pc', 'fc'}.contains(name.trim().toLowerCase());
+      });
+      if (_extraCategories.length != prevExCat) taxV2Changed = true;
+
+      final prevExSub = _extraSubcategories.length;
+      _extraSubcategories.removeWhere((s) {
+        final name = s.contains('::') ? s.split('::').last : s;
+        return const {'nsb', 'nsp', 'general'}
+            .contains(name.trim().toLowerCase());
+      });
+      if (_extraSubcategories.length != prevExSub) taxV2Changed = true;
+
+      final prevHidCo = _hiddenCompanies.length;
+      _hiddenCompanies.removeWhere((c) {
+        final name = c.contains('::') ? c.split('::').last : c;
+        return legacyBrandTokens.contains(name.trim().toLowerCase());
+      });
+      if (_hiddenCompanies.length != prevHidCo) taxV2Changed = true;
+
+      if (taxV2Changed) {
+        await _saveTaxonomySets();
+      }
+      await _storage.saveBoolFlag(_keyCatalogCleanPurvaManasV2, true);
+    }
+
     OrderCatalogService.setCustomProducts(_customProducts);
     OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+    _syncOpenOrderStockReservations();
 
     _routes.sort((a, b) => a.priority.compareTo(b.priority));
     bool routesResave = false;
@@ -1425,6 +1587,7 @@ class CollectionProvider extends ChangeNotifier {
         if (merged != null) {
           merged.sort((a, b) => b.orderDate.compareTo(a.orderDate));
           _salesOrders = merged;
+          _syncOpenOrderStockReservations();
           await _storage.saveSalesOrders(_salesOrders);
           hasDataChanged = true;
         }
@@ -3875,11 +4038,16 @@ _Daily Collection Pro Cash Verification_
     }).toList();
   }
 
+  void _syncOpenOrderStockReservations() {
+    OrderCatalogService.setReservedOrderStock(_salesOrders);
+  }
+
   Future<void> addSalesOrder(SalesOrderModel order) async {
     final isEdit = _salesOrders.any((o) => o.id == order.id);
     final savedOrder = isEdit ? order.copyWith(updatedAt: DateTime.now()) : order;
     _salesOrders.removeWhere((o) => o.id == savedOrder.id);
     _salesOrders.insert(0, savedOrder);
+    _syncOpenOrderStockReservations();
     _locallyDeletedOrderIds.remove(savedOrder.id);
     _cloudDeletedOrderIds.remove(savedOrder.id);
     _sessionDeletedOrderIds.remove(savedOrder.id);
@@ -3954,6 +4122,7 @@ _Daily Collection Pro Cash Verification_
 
   Future<bool> deleteSalesOrder(String orderId) async {
     _salesOrders.removeWhere((o) => o.id == orderId);
+    _syncOpenOrderStockReservations();
     _dirtyOrderIds.remove(orderId);
     _locallyDeletedOrderIds.add(orderId);
     _cloudDeletedOrderIds.add(orderId);
@@ -4216,46 +4385,87 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
-  Future<void> addCatalogCompany(String name) async {
+  Future<void> addCatalogCompany(String name, {String? firm}) async {
     final t = name.trim();
     if (t.isEmpty) return;
-    _hiddenCompanies.removeWhere((c) => c.toLowerCase() == t.toLowerCase());
-    _extraCompanies.add(t);
+    _hiddenCompanies.removeWhere((c) {
+      final cname = c.contains('::') ? c.split('::').last.trim() : c.trim();
+      if (cname.toLowerCase() != t.toLowerCase()) return false;
+      if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
+      return !c.contains('::') ||
+          c.split('::').first.trim().toLowerCase() == firm.trim().toLowerCase();
+    });
+    final scoped = OrderCatalogService.encodeScopedNode(t, firm: firm);
+    if (scoped.isNotEmpty) {
+      _extraCompanies.add(scoped);
+    }
     await _saveTaxonomySets();
     notifyListeners();
   }
 
-  Future<void> renameCatalogCompany(String oldName, String newName) async {
+  Future<void> renameCatalogCompany(
+    String oldName,
+    String newName, {
+    String? firm,
+  }) async {
     final oldNorm = oldName.trim().toLowerCase();
     final next = newName.trim();
     if (oldNorm.isEmpty || next.isEmpty) return;
-    _extraCompanies.removeWhere((c) => c.toLowerCase() == oldNorm);
-    _extraCompanies.add(next);
+    _extraCompanies.removeWhere((c) {
+      final cname = c.contains('::') ? c.split('::').last.trim() : c.trim();
+      if (cname.toLowerCase() != oldNorm) return false;
+      if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
+      return !c.contains('::') ||
+          c.split('::').first.trim().toLowerCase() == firm.trim().toLowerCase();
+    });
+    _extraCompanies.add(OrderCatalogService.encodeScopedNode(next, firm: firm));
     if (OrderCatalogService.companiesByFirm.values
         .expand((e) => e)
         .followedBy(OrderCatalogService.defaultCompanies)
         .any((c) => c.toLowerCase() == oldNorm)) {
-      _hiddenCompanies.add(oldName.trim());
+      _hiddenCompanies
+          .add(OrderCatalogService.encodeScopedNode(oldName.trim(), firm: firm));
     }
     await _saveTaxonomySets();
 
     final toUpdate = OrderCatalogService.allProducts
-        .where((p) => p.company.trim().toLowerCase() == oldNorm)
+        .where(
+          (p) =>
+              p.company.trim().toLowerCase() == oldNorm &&
+              (firm == null ||
+                  firm.trim().isEmpty ||
+                  firm == 'All' ||
+                  p.firm.toLowerCase() == firm.trim().toLowerCase()),
+        )
         .map((p) => p.copyWith(company: next))
         .toList();
     await _bulkUpdateCatalogProducts(toUpdate);
     notifyListeners();
   }
 
-  Future<void> deleteCatalogCompany(String name) async {
+  Future<void> deleteCatalogCompany(String name, {String? firm}) async {
     final norm = name.trim().toLowerCase();
     if (norm.isEmpty) return;
-    _extraCompanies.removeWhere((c) => c.toLowerCase() == norm);
-    _hiddenCompanies.add(name.trim());
+    _extraCompanies.removeWhere((c) {
+      final cname = c.contains('::') ? c.split('::').last.trim() : c.trim();
+      if (cname.toLowerCase() != norm) return false;
+      if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
+      return !c.contains('::') ||
+          c.split('::').first.trim().toLowerCase() == firm.trim().toLowerCase();
+    });
+    _hiddenCompanies
+        .add(OrderCatalogService.encodeScopedNode(name.trim(), firm: firm));
     await _saveTaxonomySets();
 
     final ids = OrderCatalogService.allProducts
-        .where((p) => p.company.trim().toLowerCase() == norm)
+        .where(
+          (p) =>
+              p.company.trim().toLowerCase() == norm &&
+              (firm == null ||
+                  firm.trim().isEmpty ||
+                  firm == 'All' ||
+                  p.firm.toLowerCase() == firm.trim().toLowerCase()),
+        )
         .map((p) => p.id)
         .toList();
     for (final id in ids) {
@@ -4264,10 +4474,18 @@ _Daily Collection Pro Cash Verification_
     notifyListeners();
   }
 
-  Future<void> addCatalogCategory(String name) async {
-    final t = name.trim();
-    if (t.isEmpty) return;
-    _extraCategories.add(t);
+  Future<void> addCatalogCategory(
+    String name, {
+    String? firm,
+    String? company,
+  }) async {
+    final scoped = OrderCatalogService.encodeScopedNode(
+      name,
+      firm: firm,
+      company: company,
+    );
+    if (scoped.isEmpty) return;
+    _extraCategories.add(scoped);
     await _saveTaxonomySets();
     notifyListeners();
   }
@@ -4275,19 +4493,29 @@ _Daily Collection Pro Cash Verification_
   Future<void> renameCatalogCategory(
     String company,
     String oldCat,
-    String newCat,
-  ) async {
+    String newCat, {
+    String? firm,
+  }) async {
     final compNorm = company.trim().toLowerCase();
     final oldNorm = oldCat.trim().toLowerCase();
     final next = newCat.trim();
     if (oldNorm.isEmpty || next.isEmpty) return;
-    _extraCategories.removeWhere((c) => c.toLowerCase() == oldNorm);
-    _extraCategories.add(next);
+    _extraCategories.removeWhere((c) {
+      final cname = c.contains('::') ? c.split('::').last.trim() : c.trim();
+      return cname.toLowerCase() == oldNorm;
+    });
+    _extraCategories.add(
+      OrderCatalogService.encodeScopedNode(next, firm: firm, company: company),
+    );
     await _saveTaxonomySets();
 
     final toUpdate = OrderCatalogService.allProducts
         .where(
           (p) =>
+              (firm == null ||
+                  firm.trim().isEmpty ||
+                  firm == 'All' ||
+                  p.firm.toLowerCase() == firm.trim().toLowerCase()) &&
               (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
               p.category.trim().toLowerCase() == oldNorm,
         )
@@ -4297,16 +4525,27 @@ _Daily Collection Pro Cash Verification_
     notifyListeners();
   }
 
-  Future<void> deleteCatalogCategory(String company, String category) async {
+  Future<void> deleteCatalogCategory(
+    String company,
+    String category, {
+    String? firm,
+  }) async {
     final compNorm = company.trim().toLowerCase();
     final catNorm = category.trim().toLowerCase();
     if (catNorm.isEmpty) return;
-    _extraCategories.removeWhere((c) => c.toLowerCase() == catNorm);
+    _extraCategories.removeWhere((c) {
+      final cname = c.contains('::') ? c.split('::').last.trim() : c.trim();
+      return cname.toLowerCase() == catNorm;
+    });
     await _saveTaxonomySets();
 
     final ids = OrderCatalogService.allProducts
         .where(
           (p) =>
+              (firm == null ||
+                  firm.trim().isEmpty ||
+                  firm == 'All' ||
+                  p.firm.toLowerCase() == firm.trim().toLowerCase()) &&
               (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
               p.category.trim().toLowerCase() == catNorm,
         )
@@ -4318,10 +4557,18 @@ _Daily Collection Pro Cash Verification_
     notifyListeners();
   }
 
-  Future<void> addCatalogSubcategory(String name) async {
-    final t = name.trim();
-    if (t.isEmpty) return;
-    _extraSubcategories.add(t);
+  Future<void> addCatalogSubcategory(
+    String name, {
+    String? firm,
+    String? company,
+  }) async {
+    final scoped = OrderCatalogService.encodeScopedNode(
+      name,
+      firm: firm,
+      company: company,
+    );
+    if (scoped.isEmpty) return;
+    _extraSubcategories.add(scoped);
     await _saveTaxonomySets();
     notifyListeners();
   }
@@ -4330,20 +4577,30 @@ _Daily Collection Pro Cash Verification_
     String company,
     String category,
     String oldSub,
-    String newSub,
-  ) async {
+    String newSub, {
+    String? firm,
+  }) async {
     final compNorm = company.trim().toLowerCase();
     final catNorm = category.trim().toLowerCase();
     final oldNorm = oldSub.trim().toLowerCase();
     final next = newSub.trim();
     if (oldNorm.isEmpty || next.isEmpty) return;
-    _extraSubcategories.removeWhere((s) => s.toLowerCase() == oldNorm);
-    _extraSubcategories.add(next);
+    _extraSubcategories.removeWhere((s) {
+      final sname = s.contains('::') ? s.split('::').last.trim() : s.trim();
+      return sname.toLowerCase() == oldNorm;
+    });
+    _extraSubcategories.add(
+      OrderCatalogService.encodeScopedNode(next, firm: firm, company: company),
+    );
     await _saveTaxonomySets();
 
     final toUpdate = OrderCatalogService.allProducts
         .where(
           (p) =>
+              (firm == null ||
+                  firm.trim().isEmpty ||
+                  firm == 'All' ||
+                  p.firm.toLowerCase() == firm.trim().toLowerCase()) &&
               (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
               (catNorm.isEmpty || p.category.trim().toLowerCase() == catNorm) &&
               p.subcategory.trim().toLowerCase() == oldNorm,
@@ -4357,18 +4614,26 @@ _Daily Collection Pro Cash Verification_
   Future<void> deleteCatalogSubcategory(
     String company,
     String category,
-    String subcategory,
-  ) async {
+    String subcategory, {
+    String? firm,
+  }) async {
     final compNorm = company.trim().toLowerCase();
     final catNorm = category.trim().toLowerCase();
     final subNorm = subcategory.trim().toLowerCase();
     if (subNorm.isEmpty) return;
-    _extraSubcategories.removeWhere((s) => s.toLowerCase() == subNorm);
+    _extraSubcategories.removeWhere((s) {
+      final sname = s.contains('::') ? s.split('::').last.trim() : s.trim();
+      return sname.toLowerCase() == subNorm;
+    });
     await _saveTaxonomySets();
 
     final ids = OrderCatalogService.allProducts
         .where(
           (p) =>
+              (firm == null ||
+                  firm.trim().isEmpty ||
+                  firm == 'All' ||
+                  p.firm.toLowerCase() == firm.trim().toLowerCase()) &&
               (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
               (catNorm.isEmpty || p.category.trim().toLowerCase() == catNorm) &&
               p.subcategory.trim().toLowerCase() == subNorm,
@@ -4514,6 +4779,7 @@ _Daily Collection Pro Cash Verification_
     _collections.clear();
     _pendingBills.clear();
     _salesOrders.clear();
+    _syncOpenOrderStockReservations();
     _dirtyCollectionIds.clear();
     _dirtyBillIds.clear();
     _dirtyOrderIds.clear();
@@ -4920,6 +5186,7 @@ _Daily Collection Pro Cash Verification_
       final liveStock = OrderCatalogService.getLiveStock(
         it.productId,
         variantLabel: it.variantLabel,
+        includeOrderReservations: false,
       );
       if (liveStock <= 0.0001) {
         removedCount++;
@@ -5274,6 +5541,7 @@ _Daily Collection Pro Cash Verification_
       final liveStock = OrderCatalogService.getLiveStock(
         it.productId,
         variantLabel: it.variantLabel,
+        includeOrderReservations: false,
       );
       if (removeZeros && liveStock <= 0.0001) continue;
 
@@ -5299,7 +5567,16 @@ _Daily Collection Pro Cash Verification_
         units: targetTotalUnits % upc,
         unitsPerCase: upc,
       );
-      final effectiveRate = it.rate > 0 ? it.rate : pricing.rate;
+      final effectiveRate = it.rate > 0
+          ? it.rate
+          : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate);
+      final resolvedGst =
+          pricing.gstPercent > 0 ? pricing.gstPercent : it.gstPercent;
+      final resolvedHsn = pricing.hsnCode.isNotEmpty
+          ? pricing.hsnCode
+          : (prod == null
+              ? ''
+              : (prod.hsnCode.isNotEmpty ? prod.hsnCode : (prod.code ?? '')));
       list.add(ErpBillLineItem(
         productId: it.productId,
         productName: it.productName,
@@ -5314,10 +5591,9 @@ _Daily Collection Pro Cash Verification_
         units: norm.units,
         mrp: pricing.mrp,
         rate: effectiveRate,
-        gstPercent: pricing.gstPercent,
-        hsnCode: prod == null
-            ? ''
-            : (prod.hsnCode.isNotEmpty ? prod.hsnCode : (prod.code ?? '')),
+        discountPercent: it.discountPercent.clamp(0.0, 100.0).toDouble(),
+        gstPercent: resolvedGst,
+        hsnCode: resolvedHsn,
         batchId: activeBatch?.id,
         batchNo: activeBatch?.batchNo,
       ));

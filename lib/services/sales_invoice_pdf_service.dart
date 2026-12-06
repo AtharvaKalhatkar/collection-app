@@ -613,6 +613,46 @@ class SalesInvoicePdfService {
   // Sl(3) | Desc(27) | HSN(7) | GST%(5) | Qty(8) | Rate(7) | Disc(5) | Taxable(10) | CGST(8) | SGST(8) | Total(12)
   static const _colFlex = [3, 27, 7, 5, 8, 7, 5, 10, 8, 8, 12];
 
+  static pw.Widget _qtyCellWithCases({
+    required String qtyText,
+    required String? cvText,
+    required int flex,
+    required pw.TextStyle boldStyle,
+    required pw.TextStyle smallStyle,
+  }) {
+    return pw.Expanded(
+      flex: flex,
+      child: pw.Container(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
+        child: cvText == null
+            ? pw.Text(
+                qtyText,
+                textAlign: pw.TextAlign.right,
+                style: boldStyle,
+                maxLines: 1,
+              )
+            : pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                mainAxisSize: pw.MainAxisSize.min,
+                children: [
+                  pw.Text(
+                    qtyText,
+                    textAlign: pw.TextAlign.right,
+                    style: boldStyle,
+                    maxLines: 1,
+                  ),
+                  pw.Text(
+                    cvText,
+                    textAlign: pw.TextAlign.right,
+                    style: smallStyle.copyWith(fontSize: 6.5),
+                    maxLines: 1,
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
   static pw.Widget _gridCell(
     String text, {
     required int flex,
@@ -700,6 +740,12 @@ class SalesInvoicePdfService {
     required pw.TextStyle boldStyle,
   }) {
     final unit = item.unit.toUpperCase();
+    final upc = item.safeUnitsPerCase;
+    final cvCount = upc > 0 ? item.totalUnits ~/ upc : item.cases;
+    final remUnits = upc > 0 ? item.totalUnits % upc : item.units;
+    final String? cvSubLabel = cvCount > 0
+        ? (remUnits > 0 ? '($cvCount cv + $remUnits)' : '($cvCount cv)')
+        : null;
     final gstText = item.gstPercent % 1 == 0
         ? '${item.gstPercent.toInt()}%'
         : '${item.gstPercent.toStringAsFixed(1)}%';
@@ -713,10 +759,20 @@ class SalesInvoicePdfService {
         _gridCell(_toEnglish(item.displayNameWithBatch), flex: _colFlex[1], style: boldStyle, rightBorder: false),
         _gridCell(item.hsnCode, flex: _colFlex[2], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
         _gridCell(gstText, flex: _colFlex[3], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
-        _gridCell('${item.totalUnits} $unit', flex: _colFlex[4], style: boldStyle, align: pw.TextAlign.right, rightBorder: false, maxLines: 1),
+        _qtyCellWithCases(
+          qtyText: '${item.totalUnits} $unit',
+          cvText: cvSubLabel,
+          flex: _colFlex[4],
+          boldStyle: boldStyle,
+          smallStyle: smallStyle,
+        ),
         _gridCell(item.rate.toStringAsFixed(2), flex: _colFlex[5], style: smallStyle, align: pw.TextAlign.right, rightBorder: false, maxLines: 1),
         _gridCell(
-          item.discountPercent > 0 ? '${item.discountPercent.toStringAsFixed(1)}%' : '',
+          item.discountPercent > 0
+              ? (item.discountPercent % 1 == 0
+                  ? '${item.discountPercent.toInt()}%'
+                  : '${item.discountPercent.toStringAsFixed(1)}%')
+              : '',
           flex: _colFlex[6],
           style: smallStyle,
           align: pw.TextAlign.right,

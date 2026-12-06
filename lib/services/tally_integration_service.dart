@@ -1718,7 +1718,7 @@ class TallyIntegrationService {
     final samples = [
       ['Santoor Soap 100g', 100, 'Pcs', 'Wipro', 'Personal Care', 'Soaps', 24, '10+1 Free', 'Purva Enterprises'],
       ['Fena Detergent 1kg', 100, 'Pcs', 'Fena', 'Home Care', 'Detergents & Wash', 20, '2% Cash Disc', 'Purva Enterprises'],
-      ['Dettol Original 75g', 120, 'Pcs', 'Racket', 'PC', 'NSP', 36, '1 CS + 2 Pcs Free', 'Manas Sales'],
+      ['Dettol Original 75g', 120, 'Pcs', 'Reckitt', 'Personal Hygiene', 'Bathing Soaps', 36, '1 CS + 2 Pcs Free', 'Manas Sales'],
     ];
 
     for (int r = 0; r < samples.length; r++) {

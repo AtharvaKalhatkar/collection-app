@@ -49,13 +49,27 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   // CartKey (productId or productId__variant) -> OrderItem
   final Map<String, OrderItem> _cart = {};
+  final Map<String, double> _schemeByKey = {};
   final Map<String, String> _selectedVariantLabelByProduct = {};
   final Map<String, TextEditingController> _csControllers = {};
   final Map<String, TextEditingController> _utControllers = {};
+  final Map<String, TextEditingController> _schemeControllers = {};
 
   final TextEditingController _notesController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
   bool _isSubmitting = false;
+
+  static String _formatPercentInput(double pct) {
+    if (pct <= 0) return '';
+    if (pct == pct.roundToDouble()) return '${pct.toInt()}';
+    return double.parse(pct.toStringAsFixed(2)).toString();
+  }
+
+  static String _formatPercentLabel(double pct) =>
+      pct % 1 == 0 ? '${pct.toInt()}%' : '${pct.toStringAsFixed(1)}%';
+
+  static double _parsePercentInput(String raw) =>
+      (double.tryParse(raw.trim()) ?? 0.0).clamp(0.0, 100.0).toDouble();
 
   @override
   void initState() {
@@ -80,6 +94,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           subcategory: item.subcategory,
           packing: item.packing,
           rate: item.rate,
+          discountPercent: item.discountPercent,
           quantity: norm.totalUnits,
           unit: item.unit,
           cases: norm.cases,
@@ -91,6 +106,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           variantLabel: item.variantLabel,
         );
         _cart[cartItem.cartKey] = cartItem;
+        if (item.discountPercent > 0) {
+          _schemeByKey[cartItem.cartKey] = item.discountPercent;
+        }
         if (item.variantLabel != null && item.variantLabel!.isNotEmpty) {
           _selectedVariantLabelByProduct.putIfAbsent(
             item.productId,
@@ -162,7 +180,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return ctrl;
   }
 
-  void _syncControllersForProduct(String productId, int cases, int units) {
+  TextEditingController _getSchemeController(String cartKey, double pct) {
+    final existing = _schemeControllers[cartKey];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController(text: _formatPercentInput(pct));
+    _schemeControllers[cartKey] = ctrl;
+    return ctrl;
+  }
+
+  void _syncControllersForProduct(
+    String productId,
+    int cases,
+    int units, {
+    double? discountPercent,
+    bool syncSchemeText = false,
+  }) {
     final csCtrl = _csControllers[productId];
     final csStr = cases > 0 ? '$cases' : '';
     if (csCtrl != null && csCtrl.text != csStr) {
@@ -179,6 +211,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         selection: TextSelection.collapsed(offset: utStr.length),
       );
     }
+    if (syncSchemeText) {
+      final schCtrl = _schemeControllers[productId];
+      final pct = discountPercent ?? _schemeByKey[productId] ?? 0.0;
+      final schStr = _formatPercentInput(pct);
+      if (schCtrl != null && schCtrl.text != schStr) {
+        schCtrl.value = TextEditingValue(
+          text: schStr,
+          selection: TextSelection.collapsed(offset: schStr.length),
+        );
+      }
+    }
   }
 
   @override
@@ -191,6 +234,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       c.dispose();
     }
     for (final c in _utControllers.values) {
+      c.dispose();
+    }
+    for (final c in _schemeControllers.values) {
       c.dispose();
     }
     super.dispose();
@@ -207,7 +253,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     ProductPackVariant? variant,
     int? cases,
     int? units,
+    double? discountPercent,
     bool syncInputs = false,
+    bool syncSchemeText = false,
   }) {
     setState(() {
       final activeVariant = variant ?? _activeVariantFor(product);
@@ -225,6 +273,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         units: rawUnits,
         unitsPerCase: effective.unitsPerCase,
       );
+      final resolvedScheme = (discountPercent ??
+              _schemeByKey[cartKey] ??
+              existing?.discountPercent ??
+              0.0)
+          .clamp(0.0, 100.0)
+          .toDouble();
+      if (resolvedScheme > 0) {
+        _schemeByKey[cartKey] = resolvedScheme;
+      } else {
+        _schemeByKey.remove(cartKey);
+      }
+
+      final effectiveOrderRate =
+          effective.rate > 0 ? effective.rate : effective.purchaseRate;
 
       if (norm.cases <= 0 && norm.units <= 0) {
         _cart.remove(cartKey);
@@ -236,7 +298,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           category: effective.category,
           subcategory: effective.subcategory,
           packing: activeVariant?.label ?? effective.packing,
-          rate: effective.rate,
+          rate: effectiveOrderRate,
+          gstPercent: effective.gstPercent,
+          discountPercent: resolvedScheme,
           quantity: norm.totalUnits,
           unit: effective.defaultUnit,
           cases: norm.cases,
@@ -248,8 +312,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           variantLabel: activeVariant?.label,
         );
       }
-      if (syncInputs || norm.cases != rawCases || norm.units != rawUnits) {
-        _syncControllersForProduct(cartKey, norm.cases, norm.units);
+      if (syncInputs ||
+          syncSchemeText ||
+          norm.cases != rawCases ||
+          norm.units != rawUnits) {
+        _syncControllersForProduct(
+          cartKey,
+          norm.cases,
+          norm.units,
+          discountPercent: resolvedScheme,
+          syncSchemeText: syncSchemeText,
+        );
       }
     });
   }
@@ -277,8 +350,134 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     }
   }
 
-  /// Dedicated Product Photo Detail View with Prev/Next Switcher & Live CS/UT Inputs
-  /// (Matching Reference Image 2: 8d7e1bfb-2992-4462-b6c2-a07be248da48.jpeg)
+  /// Shared MRP / Sale Rate (incl. GST) / GST % / Active Scheme / Live Stock pills
+  /// for Order cards & detail modal (omits Margin & Unit Price per Order Login spec).
+  Widget _buildOrderPriceBadges(CatalogProduct prod, {bool dense = true}) {
+    final variantLabel = prod.hasVariants ? prod.packing : null;
+    final baseStock = OrderCatalogService.getBaseStock(
+      prod.id,
+      variantLabel: variantLabel,
+    );
+    final liveStock = OrderCatalogService.getLiveStock(
+      prod.id,
+      variantLabel: variantLabel,
+    );
+    final displaySaleRate = prod.saleRateWithGst;
+    final showStock = baseStock > 0 || liveStock > 0 || prod.stock > 0;
+    final hasAny = prod.mrp > 0 ||
+        displaySaleRate > 0 ||
+        prod.gstPercent > 0 ||
+        prod.scheme.trim().isNotEmpty ||
+        showStock;
+    if (!hasAny) return const SizedBox.shrink();
+
+    final padH = dense ? 7.0 : 10.0;
+    final padV = dense ? 2.0 : 4.0;
+    final radius = dense ? 4.0 : 6.0;
+    final fontSize = dense ? 11.0 : 12.0;
+    final smallFont = dense ? 10.0 : 11.5;
+    final stockStr = liveStock == liveStock.roundToDouble()
+        ? '${liveStock.toInt()}'
+        : liveStock.toStringAsFixed(2);
+    final gstStr = prod.gstPercent % 1 == 0
+        ? '${prod.gstPercent.toInt()}%'
+        : '${prod.gstPercent.toStringAsFixed(1)}%';
+
+    return Wrap(
+      spacing: dense ? 6 : 8,
+      runSpacing: dense ? 4 : 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (prod.mrp > 0)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE0F2FE),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFF7DD3FC)),
+            ),
+            child: Text(
+              'MRP ₹${prod.mrp == prod.mrp.roundToDouble() ? '${prod.mrp.toInt()}' : prod.mrp.toStringAsFixed(2)}',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: fontSize, color: const Color(0xFF0369A1)),
+            ),
+          ),
+        if (displaySaleRate > 0)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF7ED),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFFFDBA74)),
+            ),
+            child: Text(
+              'Sale Rate ${displaySaleRate.toStringAsFixed(2)}',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: fontSize, color: const Color(0xFFC2410C)),
+            ),
+          ),
+        if (prod.gstPercent > 0)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 8, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFFCBD5E1)),
+            ),
+            child: Text(
+              'GST $gstStr',
+              style: TextStyle(fontSize: smallFont, fontWeight: FontWeight.w700, color: const Color(0xFF475569)),
+            ),
+          ),
+        if (prod.scheme.trim().isNotEmpty)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFFFCD34D)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.local_offer_rounded, size: dense ? 10.5 : 13, color: const Color(0xFFB45309)),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    'Scheme: ${prod.scheme}',
+                    maxLines: dense ? 2 : null,
+                    overflow: dense ? TextOverflow.ellipsis : TextOverflow.visible,
+                    style: TextStyle(fontSize: smallFont, fontWeight: FontWeight.w700, color: const Color(0xFFB45309)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (showStock)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: padV),
+            decoration: BoxDecoration(
+              color: liveStock > 0
+                  ? const Color(0xFFDCFCE7)
+                  : const Color(0xFFFEE2E2),
+              borderRadius: BorderRadius.circular(radius),
+            ),
+            child: Text(
+              dense
+                  ? 'Stock: $stockStr'
+                  : 'Stock: $stockStr ${prod.defaultUnit}',
+              style: TextStyle(
+                fontSize: smallFont,
+                fontWeight: FontWeight.w700,
+                color: liveStock > 0
+                    ? const Color(0xFF15803D)
+                    : const Color(0xFFB91C1C),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Dedicated Product Photo Detail View with Prev/Next Switcher & Live CS/UT/Scheme Inputs
   void _showProductDetailSheet(List<CatalogProduct> productList, int initialIndex) {
     int currentIndex = initialIndex;
     final currentProd = productList[currentIndex];
@@ -290,6 +489,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final utModalCtrl = TextEditingController(
       text: (_cart[initKey]?.units ?? 0) > 0 ? '${_cart[initKey]!.units}' : '',
     );
+    final initScheme = _cart[initKey]?.discountPercent ?? _schemeByKey[initKey] ?? 0.0;
+    final schemeModalCtrl = TextEditingController(
+      text: _formatPercentInput(initScheme),
+    );
 
     void loadProd(CatalogProduct p) {
       final av = _activeVariantFor(p);
@@ -297,6 +500,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final existing = _cart[k];
       csModalCtrl.text = (existing?.cases ?? 0) > 0 ? '${existing!.cases}' : '';
       utModalCtrl.text = (existing?.units ?? 0) > 0 ? '${existing!.units}' : '';
+      schemeModalCtrl.text = _formatPercentInput(
+        existing?.discountPercent ?? _schemeByKey[k] ?? 0.0,
+      );
     }
 
     showModalBottomSheet(
@@ -418,7 +624,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               return DropdownMenuItem<String>(
                                 value: v.label,
                                 child: Text(
-                                  '${v.dropdownDisplayLabel()}${inCart != null ? "  ✓" : ""}',
+                                  '${v.dropdownDisplayLabel(includeMargin: false)}${inCart != null ? "  ✓" : ""}',
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 12.5,
@@ -443,96 +649,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ],
                     const SizedBox(height: 12),
 
-                    // Optional MRP, Unit Price, Active Scheme, Margin & Stock
-                    if (prod.mrp > 0 || prod.rate > 0 || prod.scheme.trim().isNotEmpty || prod.margin.trim().isNotEmpty || prod.stock > 0) ...[
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          if (prod.mrp > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE0F2FE),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFF7DD3FC)),
-                              ),
-                              child: Text(
-                                'MRP ₹${prod.mrp == prod.mrp.roundToDouble() ? '${prod.mrp.toInt()}' : prod.mrp.toStringAsFixed(2)}',
-                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0369A1)),
-                              ),
-                            ),
-                          if (prod.rate > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFFF7ED),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFFFDBA74)),
-                              ),
-                              child: Text(
-                                'Unit Price ${prod.rate.toStringAsFixed(2)}',
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFFC2410C)),
-                              ),
-                            ),
-                          if (prod.margin.trim().isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEEF2FF),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFFC7D2FE)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.percent_rounded, size: 13, color: Color(0xFF4338CA)),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Margin: ${prod.margin}',
-                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF4338CA)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          if (prod.scheme.trim().isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFEF3C7),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFFFCD34D)),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.local_offer_rounded, size: 13, color: Color(0xFFB45309)),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    'Scheme: ${prod.scheme}',
-                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          if (prod.stock > 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFDCFCE7),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                'Stock: ${prod.formattedStock} ${prod.defaultUnit}',
-                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF15803D)),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
+                    // Optional MRP, Purchase Price, Active Scheme & Stock (No Margin / No Unit Price)
+                    _buildOrderPriceBadges(prod, dense: false),
                     const SizedBox(height: 14),
 
-                    // Side-by-side Live CS & UT Inputs (Matching Image 2)
+                    // Side-by-side Live CS, UT & Scheme % Inputs
                     Row(
                       children: [
                         Expanded(
@@ -541,6 +662,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             children: [
                               Text(
                                 'CS (${prod.unitsPerCase} UT)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(height: 4),
@@ -550,13 +673,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                 decoration: InputDecoration(
                                   hintText: '0',
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
                                 onChanged: (val) {
                                   final newCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
                                   final curUt = int.tryParse(utModalCtrl.text.trim()) ?? 0;
-                                  _updateCartItem(baseProd, variant: activeVariant, cases: newCs, units: curUt, syncInputs: true);
+                                  final curSch = _parsePercentInput(schemeModalCtrl.text);
+                                  _updateCartItem(
+                                    baseProd,
+                                    variant: activeVariant,
+                                    cases: newCs,
+                                    units: curUt,
+                                    discountPercent: curSch,
+                                    syncInputs: true,
+                                  );
                                   final updated = _cart[modalCartKey];
                                   final normCsStr = (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '';
                                   final normUtStr = (updated?.units ?? 0) > 0 ? '${updated!.units}' : '';
@@ -577,13 +708,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             ],
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 'UT (1 ${prod.defaultUnit})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(height: 4),
@@ -593,13 +726,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                                 decoration: InputDecoration(
                                   hintText: '0',
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
                                 onChanged: (val) {
                                   final newUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
                                   final curCs = int.tryParse(csModalCtrl.text.trim()) ?? 0;
-                                  _updateCartItem(baseProd, variant: activeVariant, cases: curCs, units: newUt, syncInputs: true);
+                                  final curSch = _parsePercentInput(schemeModalCtrl.text);
+                                  _updateCartItem(
+                                    baseProd,
+                                    variant: activeVariant,
+                                    cases: curCs,
+                                    units: newUt,
+                                    discountPercent: curSch,
+                                    syncInputs: true,
+                                  );
                                   final updated = _cart[modalCartKey];
                                   final normCsStr = (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '';
                                   final normUtStr = (updated?.units ?? 0) > 0 ? '${updated!.units}' : '';
@@ -615,6 +756,44 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       selection: TextSelection.collapsed(offset: normUtStr.length),
                                     );
                                   }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Scheme %',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 4),
+                              TextField(
+                                controller: schemeModalCtrl,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                                ],
+                                decoration: InputDecoration(
+                                  hintText: '0',
+                                  suffixText: '%',
+                                  suffixStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                ),
+                                onChanged: (val) {
+                                  final parsedSch = _parsePercentInput(val);
+                                  _updateCartItem(
+                                    baseProd,
+                                    variant: activeVariant,
+                                    discountPercent: parsedSch,
+                                    syncSchemeText: true,
+                                  );
                                 },
                               ),
                             ],
@@ -644,6 +823,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     ).then((_) {
       csModalCtrl.dispose();
       utModalCtrl.dispose();
+      schemeModalCtrl.dispose();
     });
   }
 
@@ -710,6 +890,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       await provider.addSalesOrder(order);
 
       if (!mounted) return;
+      setState(() => _isSubmitting = false);
 
       await showDialog(
         context: context,
@@ -812,7 +993,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final it = order.items[i];
       buffer.writeln('${i + 1}. *${it.productName}*');
       if (it.rate > 0) {
-        buffer.writeln('   CS: ${it.cases} | UT: ${it.units} | Rate: ₹${it.rate.toStringAsFixed(2)} | Subtotal: ₹${it.subtotal.toStringAsFixed(2)}');
+        final discTag = it.discountPercent > 0
+            ? ' | Scheme: ${_formatPercentLabel(it.discountPercent)}'
+            : '';
+        buffer.writeln('   CS: ${it.cases} | UT: ${it.units} | Sale Rate: ₹${(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate).toStringAsFixed(2)}$discTag | Net: ₹${it.subtotal.toStringAsFixed(2)}');
       } else {
         buffer.writeln('   CS: ${it.cases} | UT: ${it.units} (${it.totalUnits} ${it.unit})');
       }
@@ -1356,9 +1540,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     final cartItem = _cart[cartKey];
                     final casesVal = cartItem?.cases ?? 0;
                     final unitsVal = cartItem?.units ?? 0;
+                    final schemeVal = cartItem?.discountPercent ?? _schemeByKey[cartKey] ?? 0.0;
 
                     final csCtrl = _getCsController(cartKey, casesVal);
                     final utCtrl = _getUtController(cartKey, unitsVal);
+                    final schemeCtrl = _getSchemeController(cartKey, schemeVal);
 
                     final otherPackItems = baseProduct.hasVariants
                         ? _cart.values
@@ -1505,7 +1691,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                     children: [
                                                       Expanded(
                                                         child: Text(
-                                                          v.dropdownDisplayLabel(),
+                                                          v.dropdownDisplayLabel(includeMargin: false),
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
                                                           style: TextStyle(
@@ -1542,6 +1728,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                   nextKey,
                                                   existing?.cases ?? 0,
                                                   existing?.units ?? 0,
+                                                  discountPercent: existing?.discountPercent ?? _schemeByKey[nextKey] ?? 0.0,
+                                                  syncSchemeText: true,
                                                 );
                                               });
                                             },
@@ -1551,220 +1739,51 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     ],
                                     const SizedBox(height: 5),
 
-                                    if (product.mrp > 0 ||
-                                        product.rate > 0 ||
-                                        product.margin.trim().isNotEmpty ||
-                                        product.scheme.trim().isNotEmpty ||
-                                        product.stock > 0) ...[
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        crossAxisAlignment: WrapCrossAlignment.center,
-                                        children: [
-                                          if (product.mrp > 0)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFE0F2FE),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFF7DD3FC)),
-                                              ),
-                                              child: Text(
-                                                'MRP ₹${product.mrp == product.mrp.roundToDouble() ? '${product.mrp.toInt()}' : product.mrp.toStringAsFixed(2)}',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w800,
-                                                  fontSize: 11,
-                                                  color: Color(0xFF0369A1),
-                                                ),
-                                              ),
-                                            ),
-                                          if (product.rate > 0)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFFFF7ED),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFFFDBA74)),
-                                              ),
-                                              child: Text(
-                                                'Unit Price ${product.rate.toStringAsFixed(2)}',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: 11,
-                                                  color: Color(0xFFC2410C),
-                                                ),
-                                              ),
-                                            ),
-                                          if (product.margin.trim().isNotEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFEEF2FF),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFFC7D2FE)),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  const Icon(Icons.percent_rounded, size: 10.5, color: Color(0xFF4338CA)),
-                                                  const SizedBox(width: 3),
-                                                  Flexible(
-                                                    child: Text(
-                                                      'Margin: ${product.margin}',
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 10,
-                                                        fontWeight: FontWeight.w700,
-                                                        color: Color(0xFF4338CA),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          if (product.scheme.trim().isNotEmpty)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFFEF3C7),
-                                                borderRadius: BorderRadius.circular(4),
-                                                border: Border.all(color: const Color(0xFFFCD34D)),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  const Icon(Icons.local_offer_rounded, size: 10.5, color: Color(0xFFB45309)),
-                                                  const SizedBox(width: 4),
-                                                  Flexible(
-                                                    child: Text(
-                                                      'Scheme: ${product.scheme}',
-                                                      maxLines: 2,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 10,
-                                                        fontWeight: FontWeight.w700,
-                                                        color: Color(0xFFB45309),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          if (product.stock > 0)
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFDCFCE7),
-                                                borderRadius: BorderRadius.circular(4),
-                                              ),
-                                              child: Text(
-                                                'Stock: ${product.formattedStock}',
-                                                style: const TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF15803D),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
+                                    _buildOrderPriceBadges(product, dense: true),
                                     const SizedBox(height: 8),
 
-                                    // Direct Numeric Input Boxes
+                                    // Direct Numeric Input Boxes: CS | UT | Scheme %
                                     Row(
                                       children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'CS (${product.unitsPerCase} UT)',
-                                                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                                              ),
-                                              const SizedBox(height: 3),
-                                              SizedBox(
-                                                height: 38,
-                                                child: TextField(
-                                                  controller: csCtrl,
-                                                  keyboardType: TextInputType.number,
-                                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF0F172A)),
-                                                  decoration: InputDecoration(
-                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                                    filled: true,
-                                                    fillColor: casesVal > 0 ? const Color(0xFFEFF6FF) : Colors.white,
-                                                    border: OutlineInputBorder(
-                                                      borderRadius: BorderRadius.circular(8),
-                                                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                                                    ),
-                                                    enabledBorder: OutlineInputBorder(
-                                                      borderRadius: BorderRadius.circular(8),
-                                                      borderSide: BorderSide(
-                                                        color: casesVal > 0 ? _bookingBlue : const Color(0xFFCBD5E1),
-                                                        width: casesVal > 0 ? 1.4 : 1.0,
-                                                      ),
-                                                    ),
-                                                    focusedBorder: OutlineInputBorder(
-                                                      borderRadius: BorderRadius.circular(8),
-                                                      borderSide: const BorderSide(color: _bookingBlue, width: 1.6),
-                                                    ),
-                                                  ),
-                                                  onChanged: (val) {
-                                                    final parsedCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                                    _updateCartItem(baseProduct, variant: activeVariant, cases: parsedCs);
-                                                  },
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                                        _buildCompactOrderInput(
+                                          key: ValueKey('order_cs_input_$cartKey'),
+                                          label: 'CS (${product.unitsPerCase} UT)',
+                                          controller: csCtrl,
+                                          isActive: casesVal > 0,
+                                          onChanged: (val) {
+                                            final parsedCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
+                                            _updateCartItem(baseProduct, variant: activeVariant, cases: parsedCs);
+                                          },
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                'UT (1 ${product.defaultUnit})',
-                                                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                                              ),
-                                              const SizedBox(height: 3),
-                                              SizedBox(
-                                                height: 38,
-                                                child: TextField(
-                                                  controller: utCtrl,
-                                                  keyboardType: TextInputType.number,
-                                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: Color(0xFF0F172A)),
-                                                  decoration: InputDecoration(
-                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                                    filled: true,
-                                                    fillColor: unitsVal > 0 ? const Color(0xFFEFF6FF) : Colors.white,
-                                                    border: OutlineInputBorder(
-                                                      borderRadius: BorderRadius.circular(8),
-                                                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                                                    ),
-                                                    enabledBorder: OutlineInputBorder(
-                                                      borderRadius: BorderRadius.circular(8),
-                                                      borderSide: BorderSide(
-                                                        color: unitsVal > 0 ? _bookingBlue : const Color(0xFFCBD5E1),
-                                                        width: unitsVal > 0 ? 1.4 : 1.0,
-                                                      ),
-                                                    ),
-                                                    focusedBorder: OutlineInputBorder(
-                                                      borderRadius: BorderRadius.circular(8),
-                                                      borderSide: const BorderSide(color: _bookingBlue, width: 1.6),
-                                                    ),
-                                                  ),
-                                                  onChanged: (val) {
-                                                    final parsedUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                                    _updateCartItem(baseProduct, variant: activeVariant, units: parsedUt);
-                                                  },
-                                                ),
-                                              ),
-                                            ],
-                                          ),
+                                        const SizedBox(width: 6),
+                                        _buildCompactOrderInput(
+                                          key: ValueKey('order_ut_input_$cartKey'),
+                                          label: 'UT (1 ${product.defaultUnit})',
+                                          controller: utCtrl,
+                                          isActive: unitsVal > 0,
+                                          onChanged: (val) {
+                                            final parsedUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
+                                            _updateCartItem(baseProduct, variant: activeVariant, units: parsedUt);
+                                          },
+                                        ),
+                                        const SizedBox(width: 6),
+                                        _buildCompactOrderInput(
+                                          key: ValueKey('order_scheme_input_$cartKey'),
+                                          label: 'Scheme %',
+                                          controller: schemeCtrl,
+                                          isActive: schemeVal > 0,
+                                          decimal: true,
+                                          suffixText: '%',
+                                          activeFillColor: const Color(0xFFFEF3C7),
+                                          activeBorderColor: const Color(0xFFD97706),
+                                          onChanged: (val) {
+                                            final parsedSch = _parsePercentInput(val);
+                                            _updateCartItem(
+                                              baseProduct,
+                                              variant: activeVariant,
+                                              discountPercent: parsedSch,
+                                            );
+                                          },
                                         ),
                                       ],
                                     ),
@@ -1820,6 +1839,82 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCompactOrderInput({
+    Key? key,
+    required String label,
+    required TextEditingController controller,
+    required bool isActive,
+    required ValueChanged<String> onChanged,
+    bool decimal = false,
+    String? suffixText,
+    Color activeFillColor = const Color(0xFFEFF6FF),
+    Color activeBorderColor = _bookingBlue,
+  }) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF64748B),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 3),
+          SizedBox(
+            height: 38,
+            child: TextField(
+              key: key,
+              controller: controller,
+              keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+              inputFormatters: [
+                decimal
+                    ? FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))
+                    : FilteringTextInputFormatter.digitsOnly,
+              ],
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: Color(0xFF0F172A),
+              ),
+              decoration: InputDecoration(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                suffixText: suffixText,
+                suffixStyle: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF64748B),
+                ),
+                filled: true,
+                fillColor: isActive ? activeFillColor : Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(
+                    color: isActive ? activeBorderColor : const Color(0xFFCBD5E1),
+                    width: isActive ? 1.4 : 1.0,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: activeBorderColor, width: 1.6),
+                ),
+              ),
+              onChanged: onChanged,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1963,6 +2058,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 _selectedFirm = ord.firm;
                 for (final item in ord.items) {
                   _cart[item.cartKey] = item.copyWith();
+                  if (item.discountPercent > 0) {
+                    _schemeByKey[item.cartKey] = item.discountPercent;
+                  }
                   if (item.variantLabel != null &&
                       item.variantLabel!.isNotEmpty) {
                     _selectedVariantLabelByProduct[item.productId] =
@@ -1972,6 +2070,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     item.cartKey,
                     item.cases,
                     item.units,
+                    discountPercent: item.discountPercent,
+                    syncSchemeText: true,
                   );
                 }
                 _tabController.animateTo(2);
@@ -2109,7 +2209,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             onPressed: () {
                               setState(() {
                                 _cart.remove(item.cartKey);
-                                _syncControllersForProduct(item.cartKey, 0, 0);
+                                _schemeByKey.remove(item.cartKey);
+                                _syncControllersForProduct(
+                                  item.cartKey,
+                                  0,
+                                  0,
+                                  discountPercent: 0.0,
+                                  syncSchemeText: true,
+                                );
                               });
                             },
                           ),
@@ -2117,13 +2224,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       ),
                       const SizedBox(height: 8),
 
-                      // Clean Aligned Table Grid (Matching Image 5)
+                      // Clean Aligned Table Grid
                       Row(
                         children: [
                           if (itemHasRate)
                             Expanded(
                               flex: 3,
-                              child: _buildTableCell('UT Price', item.rate.toStringAsFixed(2), align: TextAlign.left),
+                              child: _buildTableCell(
+                                'Sale Rate',
+                                (item.saleRateWithGst > 0
+                                        ? item.saleRateWithGst
+                                        : item.rate)
+                                    .toStringAsFixed(2),
+                                align: TextAlign.left,
+                              ),
                             )
                           else
                             Expanded(
@@ -2138,6 +2252,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             flex: 2,
                             child: _buildTableCell('UT', '${item.units}', align: TextAlign.center, isBoldVal: true),
                           ),
+                          if (item.discountPercent > 0)
+                            Expanded(
+                              flex: 2,
+                              child: _buildTableCell('Scheme', _formatPercentLabel(item.discountPercent), align: TextAlign.center, isBoldVal: true),
+                            ),
                           if (item.totalWeightKg > 0)
                             Expanded(
                               flex: 2,
@@ -2275,6 +2394,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   void _showOrderItemEditDialog(OrderItem item) {
     final csCtrl = TextEditingController(text: '${item.cases}');
     final utCtrl = TextEditingController(text: '${item.units}');
+    final schemeCtrl = TextEditingController(text: _formatPercentInput(item.discountPercent));
     showDialog<void>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
@@ -2290,7 +2410,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           children: [
             Text(
               item.rate > 0
-                  ? '₹${item.rate.toStringAsFixed(2)}/UT  •  1 CS = ${item.unitsPerCase} UT'
+                  ? 'Sale Rate ₹${(item.saleRateWithGst > 0 ? item.saleRateWithGst : item.rate).toStringAsFixed(2)}/${item.unit}  •  1 CS = ${item.unitsPerCase} UT'
                   : '1 CS = ${item.unitsPerCase} ${item.unit}',
               style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
             ),
@@ -2305,13 +2425,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     decoration: const InputDecoration(labelText: 'Cases (CS)'),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: utCtrl,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(labelText: 'Units (UT)'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: schemeCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                    ],
+                    decoration: const InputDecoration(labelText: 'Scheme %', suffixText: '%'),
                   ),
                 ),
               ],
@@ -2324,7 +2455,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               Navigator.pop(dlgCtx);
               setState(() {
                 _cart.remove(item.cartKey);
-                _syncControllersForProduct(item.cartKey, 0, 0);
+                _schemeByKey.remove(item.cartKey);
+                _syncControllersForProduct(
+                  item.cartKey,
+                  0,
+                  0,
+                  discountPercent: 0.0,
+                  syncSchemeText: true,
+                );
               });
             },
             child: const Text('Remove', style: TextStyle(color: AppTheme.balanceDueColor)),
@@ -2334,6 +2472,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             onPressed: () {
               final newCs = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(0, 99999);
               final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(0, 99999);
+              final newSch = _parsePercentInput(schemeCtrl.text);
               final norm = OrderItem.normalizeCaseAndUnits(
                 cases: newCs,
                 units: newUt,
@@ -2341,6 +2480,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               );
               Navigator.pop(dlgCtx);
               setState(() {
+                if (newSch > 0) {
+                  _schemeByKey[item.cartKey] = newSch;
+                } else {
+                  _schemeByKey.remove(item.cartKey);
+                }
                 if (norm.cases == 0 && norm.units == 0) {
                   _cart.remove(item.cartKey);
                 } else {
@@ -2348,9 +2492,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     cases: norm.cases,
                     units: norm.units,
                     quantity: norm.totalUnits,
+                    discountPercent: newSch,
                   );
                 }
-                _syncControllersForProduct(item.cartKey, norm.cases, norm.units);
+                _syncControllersForProduct(
+                  item.cartKey,
+                  norm.cases,
+                  norm.units,
+                  discountPercent: newSch,
+                  syncSchemeText: true,
+                );
               });
             },
             child: const Text('Update'),
@@ -2360,6 +2511,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     ).then((_) {
       csCtrl.dispose();
       utCtrl.dispose();
+      schemeCtrl.dispose();
     });
   }
 

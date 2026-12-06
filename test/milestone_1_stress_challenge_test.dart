@@ -84,9 +84,9 @@ void main() {
       await tester.tap(manasItemFinder);
       await tester.pumpAndSettle();
 
-      // Verification: Firm changed to Manas Sales, company updated to Racket (first company of Manas)
+      // Verification: Firm changed to Manas Sales, company updated to Cadbury (first company of Manas)
       expect(find.text('Manas Sales'), findsWidgets);
-      expect(find.text('Racket'), findsWidgets);
+      expect(find.text('Cadbury'), findsWidgets);
 
       // Switch back to Purva Enterprises
       final manasDropdownFinder = find.byKey(const ValueKey('order_firm_Manas Sales'));
@@ -159,9 +159,9 @@ void main() {
       await tester.tap(find.text('MANAS SALES'));
       await tester.pumpAndSettle();
 
-      // Now company should be Racket (default first company of Manas)
-      expect(find.text('Racket'), findsWidgets);
-      expect(find.byKey(const ValueKey('add_prod_company_Manas Sales_Racket')), findsOneWidget);
+      // Now company should be Cadbury (default first company of Manas)
+      expect(find.text('Cadbury'), findsWidgets);
+      expect(find.byKey(const ValueKey('add_prod_company_Manas Sales_Cadbury')), findsOneWidget);
 
       // Tap PURVA ENTERPRISES button
       await tester.tap(find.text('PURVA ENTERPRISES'));

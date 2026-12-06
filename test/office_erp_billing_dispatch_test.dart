@@ -40,6 +40,7 @@ import 'package:daily_collection_app/utils/firm_details.dart';
 import 'package:daily_collection_app/utils/timeline_segment_builder.dart';
 import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
+import 'package:daily_collection_app/widgets/erp_sales_invoice_builder.dart';
 import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
 import 'package:image/image.dart' as img;
 
@@ -48,6 +49,8 @@ void main() {
 
   tearDown(() {
     OrderCatalogService.setCustomProducts(const []);
+    OrderCatalogService.setReservedOrderStock(const []);
+    OrderCatalogService.setTaxonomyOverrides();
   });
 
   group('Office Laptop ERP: Purchase, Stock Allocation & Billing Conversion', () {
@@ -57,9 +60,14 @@ void main() {
       await provider.initialize();
       addTearDown(provider.dispose);
 
-      // Verify initial Dabur Amla 30 ml stock starts at 0
+      // Start variant stock at 0 to verify Purchase Inward addition accurately
+      await provider.adjustProductVariantStock(
+        productId: 'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹10 • 30ML (432/CS)',
+        newStockUnits: 0.0,
+      );
       expect(
-        OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'),
+        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
         equals(0.0),
       );
 
@@ -71,13 +79,13 @@ void main() {
         purchaseDate: DateTime(2026, 11, 13),
         items: const [
           ErpBillLineItem(
-            productId: 'dabur_dabur_amla_hair_oil',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
             productName: 'Dabur Amla Hair Oil',
-            variantLabel: '30 ml',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '30 ml',
+            variantLabel: '₹10 • 30ML (432/CS)',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹10 • 30ML (432/CS)',
             unit: 'Pcs',
             unitsPerCase: 432,
             cases: 1,
@@ -94,17 +102,17 @@ void main() {
 
       await provider.savePurchaseBill(
         purchase,
-        saleRateOverridesByItemKey: {'dabur_dabur_amla_hair_oil__30 ml': 28.0},
+        saleRateOverridesByItemKey: {'manas_dabur_dabur_amla_hair_oil__₹10 • 30ML (432/CS)': 28.0},
       );
 
       expect(provider.purchaseBills.length, 1);
       expect(
-        OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'),
+        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
         equals(450.0),
       );
       final pricing = OrderCatalogService.getLivePricing(
-        'dabur_dabur_amla_hair_oil',
-        variantLabel: '30 ml',
+        'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹10 • 30ML (432/CS)',
       );
       expect(pricing.purchaseRate, equals(22.0));
       expect(pricing.rate, equals(28.0));
@@ -116,13 +124,13 @@ void main() {
         purchase.copyWith(
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
-              company: 'Dabar',
-              category: 'Personal Care',
-              subcategory: 'Hair Care',
-              packing: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹10 • 30ML (432/CS)',
               unit: 'Pcs',
               unitsPerCase: 432,
               cases: 1,
@@ -135,7 +143,7 @@ void main() {
         ),
       );
       expect(
-        OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'),
+        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
         equals(500.0),
       );
 
@@ -143,7 +151,7 @@ void main() {
       await provider.deletePurchaseBill('pur_test_1', reverseStock: true);
       expect(provider.purchaseBills, isEmpty);
       expect(
-        OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'),
+        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
         equals(0.0),
       );
     });
@@ -154,10 +162,15 @@ void main() {
       await provider.initialize();
       addTearDown(provider.dispose);
 
-      // Stock: 180 ml has 1000 units @ Rs.50 GST 12%; 30 ml has 0 stock
+      // Stock: 180ML has 1000 units @ Rs.50 GST 12%; 30ML has 0 stock
       await provider.adjustProductVariantStock(
-        productId: 'dabur_dabur_amla_hair_oil',
-        variantLabel: '180 ml',
+        productId: 'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹10 • 30ML (432/CS)',
+        newStockUnits: 0,
+      );
+      await provider.adjustProductVariantStock(
+        productId: 'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹92 • 180ML New (48/CS)',
         newStockUnits: 1000,
         saleRate: 50.0,
         mrp: 65.0,
@@ -177,32 +190,32 @@ void main() {
         orderDate: DateTime(2026, 11, 13),
         items: [
           OrderItem(
-            productId: 'dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (180 ml)',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '180 ml',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹92 • 180ML New (48/CS)',
             rate: 50,
             quantity: 500,
-            cases: 13,
-            units: 32,
-            unitsPerCase: 36,
-            variantLabel: '180 ml',
+            cases: 10,
+            units: 20,
+            unitsPerCase: 48,
+            variantLabel: '₹92 • 180ML New (48/CS)',
           ),
           OrderItem(
-            productId: 'dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (30 ml)',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '30 ml',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (₹10 • 30ML (432/CS))',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹10 • 30ML (432/CS)',
             rate: 28,
             quantity: 10,
             cases: 0,
             units: 10,
             unitsPerCase: 432,
-            variantLabel: '30 ml', // 0 stock!
+            variantLabel: '₹10 • 30ML (432/CS)', // 0 stock!
           ),
         ],
         totalAmount: 25280,
@@ -221,18 +234,18 @@ void main() {
         orderDate: DateTime(2026, 11, 13),
         items: [
           OrderItem(
-            productId: 'dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (180 ml)',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '180 ml',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹92 • 180ML New (48/CS)',
             rate: 50,
             quantity: 400,
-            cases: 11,
-            units: 4,
-            unitsPerCase: 36,
-            variantLabel: '180 ml',
+            cases: 8,
+            units: 16,
+            unitsPerCase: 48,
+            variantLabel: '₹92 • 180ML New (48/CS)',
           ),
         ],
         totalAmount: 20000,
@@ -251,18 +264,18 @@ void main() {
         orderDate: DateTime(2026, 11, 13),
         items: [
           OrderItem(
-            productId: 'dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (180 ml)',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '180 ml',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹92 • 180ML New (48/CS)',
             rate: 50,
             quantity: 300,
-            cases: 8,
+            cases: 6,
             units: 12,
-            unitsPerCase: 36,
-            variantLabel: '180 ml',
+            unitsPerCase: 48,
+            variantLabel: '₹92 • 180ML New (48/CS)',
           ),
         ],
         totalAmount: 15000,
@@ -273,12 +286,12 @@ void main() {
       await provider.addSalesOrder(ordB);
       await provider.addSalesOrder(ordC);
 
-      // 1. Remove Zeros strips the out-of-stock 30 ml item from ordA
+      // 1. Remove Zeros strips the out-of-stock 30ML item from ordA
       final removedCount = await provider.removeZeroStockItemsFromOrders(['ord_A', 'ord_B', 'ord_C']);
       expect(removedCount, equals(1));
       final updatedOrdA = provider.salesOrders.firstWhere((o) => o.id == 'ord_A');
       expect(updatedOrdA.items.length, equals(1));
-      expect(updatedOrdA.items.first.variantLabel, equals('180 ml'));
+      expect(updatedOrdA.items.first.variantLabel, equals('₹92 • 180ML New (48/CS)'));
 
       // 2. Allocate 1000 stock across 1200 demand -> 400 / 350 / 250
       final createdBills = await provider.convertOrdersBatchToBills(
@@ -288,9 +301,9 @@ void main() {
           ordC,
         ],
         allocatedUnitsByOrderAndItemKey: {
-          'ord_A': {'dabur_dabur_amla_hair_oil__180 ml': 400},
-          'ord_B': {'dabur_dabur_amla_hair_oil__180 ml': 350},
-          'ord_C': {'dabur_dabur_amla_hair_oil__180 ml': 250},
+          'ord_A': {'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 400},
+          'ord_B': {'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 350},
+          'ord_C': {'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 250},
         },
       );
 
@@ -303,7 +316,7 @@ void main() {
       }
       // Total stock 1000 deducted cleanly to 0
       expect(
-        OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '180 ml'),
+        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹92 • 180ML New (48/CS)'),
         equals(0.0),
       );
       // Shop A invoice: 400 * 50 = 20000 taxable + 12% GST = 22400
@@ -575,18 +588,18 @@ void main() {
         orderDate: DateTime.now(),
         items: [
           OrderItem(
-            productId: 'dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (180 ml)',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '180 ml',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹92 • 180ML New (48/CS)',
             rate: 50,
-            quantity: 36,
+            quantity: 48,
             cases: 1,
             units: 0,
-            unitsPerCase: 36,
-            variantLabel: '180 ml',
+            unitsPerCase: 48,
+            variantLabel: '₹92 • 180ML New (48/CS)',
           ),
         ],
         totalAmount: 1800,
@@ -719,7 +732,7 @@ void main() {
       expect(imported.length, equals(14));
       expect(provider.purchaseBills.length, equals(14));
       final companies = OrderCatalogService.getCompanies();
-      expect(companies, containsAll(['Suhana', 'Dabar']));
+      expect(companies, containsAll(['Suhana', 'Dabur']));
       // Verify stock posted on a known imported SKU
       final suhanaSku = parsed.newProducts.first;
       expect(OrderCatalogService.getLiveStock(suhanaSku.id), greaterThan(0));
@@ -765,10 +778,10 @@ void main() {
           billDate: DateTime.now(),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '2.5 ml Sachet',
-              unitsPerCase: 1600,
+              variantLabel: '₹10 • 30ML (432/CS)',
+              unitsPerCase: 432,
               cases: 1,
               rate: 0.0,
             ),
@@ -899,7 +912,12 @@ void main() {
       addTearDown(provider.dispose);
       provider.setCurrentUser(office);
 
-      // Seed stock via Purchase Bill first
+      // Seed 0 stock -> Purchase inward 50 units -> Sales Bill 20 units -> delete restores stock
+      await provider.adjustProductVariantStock(
+        productId: 'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹10 • 30ML (432/CS)',
+        newStockUnits: 0.0,
+      );
       await provider.savePurchaseBill(
         PurchaseBillModel(
           id: 'pur_gate_1',
@@ -909,9 +927,9 @@ void main() {
           purchaseDate: DateTime.now(),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 50,
               rate: 25.0,
@@ -936,9 +954,9 @@ void main() {
           billDate: DateTime.now(),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 20,
               rate: 50.0,
@@ -950,7 +968,7 @@ void main() {
           pendingBillId: 'pb_sb_gate_1',
         ),
       );
-      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(30.0));
+      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(30.0));
 
       // Before delivery: NOT in collection getters or PendingBillsListScreen!
       expect(provider.pendingBills, isEmpty);
@@ -988,7 +1006,7 @@ void main() {
 
       // Delete Sales Bill -> restores 20 units back (30 -> 50) & cleans up Pending + Dispatch
       await provider.deleteSalesBill(sb.id, restoreStock: true);
-      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(50.0));
+      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(50.0));
       expect(provider.pendingBills, isEmpty);
       expect(provider.allPendingBills, isEmpty);
       expect(provider.salesBills, isEmpty);
@@ -1022,6 +1040,11 @@ void main() {
       addTearDown(provider.dispose);
       provider.setCurrentUser(office);
 
+      await provider.adjustProductVariantStock(
+        productId: 'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹10 • 30ML (432/CS)',
+        newStockUnits: 0.0,
+      );
       await provider.savePurchaseBill(
         PurchaseBillModel(
           id: 'pur_edit_1',
@@ -1031,9 +1054,9 @@ void main() {
           purchaseDate: DateTime(2026, 11, 29),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 100,
               rate: 20.0,
@@ -1057,9 +1080,9 @@ void main() {
           billDate: DateTime(2026, 11, 30),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 30,
               rate: 40.0,
@@ -1071,7 +1094,7 @@ void main() {
           pendingBillId: 'pb_sb_edit_1',
         ),
       );
-      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(70.0));
+      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(70.0));
 
       // Edit Sales Bill from 30 units -> 10 units (should restore +20 units => 90 live stock)
       final updatedSb = await provider.updateSalesBill(
@@ -1080,9 +1103,9 @@ void main() {
           billNumber: 'MS-ED-001A',
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 10,
               rate: 45.0,
@@ -1093,7 +1116,7 @@ void main() {
           grandTotal: 450,
         ),
       );
-      expect(OrderCatalogService.getLiveStock('dabur_dabur_amla_hair_oil', variantLabel: '30 ml'), equals(90.0));
+      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(90.0));
       expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').totalAmount, equals(450.0));
       expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').billNumber, equals('MS-ED-001A'));
       expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').isAwaitingDelivery, isTrue);
@@ -1177,9 +1200,9 @@ void main() {
         billDate: DateTime(2026, 11, 30),
         items: const [
           ErpBillLineItem(
-            productId: 'dabur_dabur_amla_hair_oil',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
             productName: 'Dabur Amla Hair Oil',
-            variantLabel: '30 ml',
+            variantLabel: '₹10 • 30ML (432/CS)',
             unit: 'Pcs',
             unitsPerCase: 24,
             cases: 1,
@@ -1203,9 +1226,9 @@ void main() {
         purchaseDate: DateTime(2026, 11, 29),
         items: const [
           ErpBillLineItem(
-            productId: 'dabur_dabur_amla_hair_oil',
+            productId: 'manas_dabur_dabur_amla_hair_oil',
             productName: 'Dabur Amla Hair Oil',
-            variantLabel: '30 ml',
+            variantLabel: '₹10 • 30ML (432/CS)',
             unit: 'Pcs',
             unitsPerCase: 24,
             cases: 2,
@@ -1307,9 +1330,9 @@ void main() {
           purchaseDate: DateTime(2026, 11, 29),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 100,
               rate: 38.0,
@@ -1334,9 +1357,9 @@ void main() {
           billDate: DateTime(2026, 11, 30),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 20,
               rate: 45.0,
@@ -1368,8 +1391,8 @@ void main() {
       );
 
       OrderCatalogService.applyStockAndRates(
-        productId: 'dabur_dabur_amla_hair_oil',
-        variantLabel: '30 ml',
+        productId: 'manas_dabur_dabur_amla_hair_oil',
+        variantLabel: '₹10 • 30ML (432/CS)',
         absoluteStockUnits: 80,
         purchaseRate: 38.0,
         saleRate: 45.0,
@@ -1405,10 +1428,10 @@ void main() {
       // Type stock item into Tally inline autocomplete and select from overlay
       await tester.enterText(
         find.byKey(const ValueKey('tally_sales_item_search')),
-        'Dabur Amla Hair Oil 30 ml',
+        'Dabur Amla Hair Oil 30ML',
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('Dabur Amla Hair Oil (30 ml)').last);
+      await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
       await tester.pumpAndSettle();
 
       // Line should be added with live units & Indian words footer updated
@@ -1433,6 +1456,11 @@ void main() {
       await tester.tap(find.text('Stock & Catalog'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Tally Stock Summary'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search SKU stock & rates...'),
+        '₹10 • 30ML',
+      );
+      await tester.pumpAndSettle();
       expect(find.textContaining('In 100 | Out 20'), findsOneWidget);
     });
 
@@ -1503,9 +1531,9 @@ void main() {
           billDate: DateTime(2026, 11, 30),
           items: const [
             ErpBillLineItem(
-              productId: 'dabur_dabur_amla_hair_oil',
+              productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
-              variantLabel: '30 ml',
+              variantLabel: '₹10 • 30ML (432/CS)',
               unitsPerCase: 432,
               units: 10,
               rate: 150.0,
@@ -1700,9 +1728,9 @@ void main() {
         const CatalogProduct(
           id: 'cust_superadmin_sync_1',
           name: 'SuperAdmin Mango Juice 1L',
-          company: 'Dabar',
-          category: 'Food',
-          subcategory: 'Juice',
+          company: 'Funfoods',
+          category: 'Sauces & Spreads',
+          subcategory: 'Mayo',
           firm: OrderCatalogService.purva,
           purchaseRate: 72.0,
           rate: 88.0,
@@ -2740,9 +2768,9 @@ void main() {
             OrderItem(
               productId: 'p_dabur_1',
               productName: 'Dabur Amla 100ml',
-              company: 'Dabar',
-              category: 'PC',
-              subcategory: 'Oil',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
               packing: 'Pcs',
               quantity: 10,
               unitsPerCase: 10,
@@ -2857,7 +2885,7 @@ void main() {
         // 2. Open Convert Order to Bill -> test Multi-Company Tick Boxes
         await tester.tap(find.text('Convert Order to Bill'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('sales_bill_company_tick_Dabar')), findsOneWidget);
+        expect(find.byKey(const ValueKey('sales_bill_company_tick_Dabur')), findsOneWidget);
         expect(find.byKey(const ValueKey('sales_bill_company_tick_Wipro')), findsOneWidget);
 
         // Untick Wipro -> only Dabur product stays visible & billed (1000 vs 1500)
@@ -3267,6 +3295,352 @@ void main() {
           ),
           isTrue,
         );
+      },
+    );
+
+    testWidgets(
+      'Order Login shows GST-added Sale Rate (no Purchase Price/Margin), converts numeric Scheme to %, calculates net GST totals, and carries Scheme into Bill Disc% & PDF (1 cv)',
+      (tester) async {
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_anbik',
+          name: 'ANBIK TRADERS',
+          address: 'Chakan',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        const fenaProd = CatalogProduct(
+          id: 'cust_fena_scheme_test',
+          name: 'Fena Scheme Test Pack',
+          company: 'Fena',
+          category: 'Home Care',
+          subcategory: 'Detergent',
+          firm: OrderCatalogService.purva,
+          packing: '24/CS',
+          mrp: 15.0,
+          rate: 10.0,
+          purchaseRate: 8.5,
+          gstPercent: 18.0,
+          hsnCode: '34029099',
+          unitsPerCase: 24,
+          stock: 100.0,
+          margin: '15%',
+        );
+        final orderUser = UserModel(
+          id: 'u_order_scheme',
+          phone: 'order_sch',
+          name: 'Order User',
+          role: UserRole.order,
+          password: 'p',
+          assignedRouteIds: [route.id],
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
+          'current_logged_in_user_id_v1': orderUser.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_custom_products_v1': [jsonEncode(fenaProd.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        provider.setCurrentUser(auth.currentUser);
+
+        tester.view.physicalSize = const Size(480, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 6),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Filter to Fena Scheme Test Pack via search
+        await tester.tap(find.byTooltip('Search SKU'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search SKU / Product name...'),
+          'Fena Scheme Test Pack',
+        );
+        await tester.pumpAndSettle();
+
+        // Shows GST-added Sale Rate 11.80 (10 * 1.18) + GST 18% + Stock: 100; hides Purchase Price, Unit Price & Margin
+        expect(find.text('Sale Rate 11.80'), findsOneWidget);
+        expect(find.text('GST 18%'), findsOneWidget);
+        expect(find.text('Stock: 100'), findsOneWidget);
+        expect(find.textContaining('Purchase Price'), findsNothing);
+        expect(find.textContaining('Unit Price'), findsNothing);
+        expect(find.textContaining('Margin'), findsNothing);
+
+        // Enter Scheme % BEFORE quantity: 5 -> treated as 5%, then CS = 1
+        // 24 UT * Rs 10 = Rs 240 base; -5% = Rs 228 taxable; +18% GST = Rs 269.04 net bill!
+        final cardSchemeField =
+            find.byKey(const ValueKey('order_scheme_input_cust_fena_scheme_test'));
+        final cardCsField =
+            find.byKey(const ValueKey('order_cs_input_cust_fena_scheme_test'));
+        await tester.enterText(cardSchemeField, '5');
+        await tester.pumpAndSettle();
+        await tester.enterText(cardCsField, '1');
+        await tester.pumpAndSettle();
+
+        // Live footer updates to GST-inclusive net total 269
+        expect(find.textContaining('269', findRichText: true), findsOneWidget);
+
+        // Go to Submit Order tab & check Sale Rate, Scheme 5%, Amount 269.04
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sale Rate'), findsOneWidget);
+        expect(find.text('11.80'), findsOneWidget);
+        expect(find.text('Scheme'), findsOneWidget);
+        expect(find.text('5%'), findsOneWidget);
+        expect(find.text('269.04'), findsWidgets);
+
+        // Submit the order & verify persisted SalesOrderModel + LIVE STOCK deduction (100 -> 76)
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Order'));
+        await tester.pumpAndSettle();
+
+        final bookedOrder = provider.salesOrders.firstWhere(
+          (o) => o.shopId == shop.id,
+        );
+        expect(bookedOrder.items.single.discountPercent, equals(5.0));
+        expect(bookedOrder.items.single.gstPercent, equals(18.0));
+        expect(bookedOrder.items.single.grossSubtotal, equals(240.0));
+        expect(bookedOrder.items.single.taxableSubtotal, closeTo(228.0, 0.01));
+        expect(bookedOrder.items.single.subtotal, closeTo(269.04, 0.01));
+        expect(bookedOrder.totalAmount, closeTo(269.04, 0.01));
+
+        // Live stock reduced from 100 -> 76 immediately after order booking!
+        expect(OrderCatalogService.getLiveStock('cust_fena_scheme_test'), equals(76.0));
+        expect(OrderCatalogService.getBaseStock('cust_fena_scheme_test'), equals(100.0));
+
+        // Convert Order to Sales Bill -> carries discountPercent into Disc% & taxable/GST/HSN calculations
+        final billItems = provider.buildBillItemsFromOrder(bookedOrder);
+        expect(billItems.single.discountPercent, equals(5.0));
+        expect(billItems.single.gstPercent, equals(18.0));
+        expect(billItems.single.hsnCode, equals('34029099'));
+        expect(billItems.single.taxableAmount, closeTo(228.0, 0.01));
+        expect(billItems.single.gstAmount, closeTo(41.04, 0.01));
+
+        final bill = await provider.convertOrderToBill(
+          order: bookedOrder,
+          items: billItems,
+          invoiceNumber: 'INV-SCH-01',
+          billDate: DateTime(2026, 12, 6),
+        );
+        expect(bill.items.single.discountPercent, equals(5.0));
+        expect(bill.subtotal, closeTo(228.0, 0.01));
+        // After converting to Billed invoice, stock remains 76 (no double deduction!)
+        expect(OrderCatalogService.getLiveStock('cust_fena_scheme_test'), equals(76.0));
+
+        // Verify Bill Builder opens with Disc% prefilled to 5 and PDF Tax Invoice renders cleanly
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: ErpSalesInvoiceBuilder(existingBill: bill),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('5'), findsWidgets);
+
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill);
+        expect(pdfBytes, isNotEmpty);
+        final xml = TallyIntegrationService.generateSalesBillsXml(
+          bills: [bill],
+          companyName: OrderCatalogService.purva,
+        );
+        expect(xml, contains('<DISCOUNT>5.00</DISCOUNT>'));
+      },
+    );
+
+    test(
+      'Live Order Stock Deduction drops 150 -> 0 immediately on booking, avoids self-block on bill convert, and restores on delete',
+      () async {
+        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        const nipId = 'purva_fena_dishwash_nip_dishwash_bar';
+        final nipProd = OrderCatalogService.findProductById(nipId)!;
+        final nipVar = nipProd.variants.first;
+        await provider.adjustProductVariantStock(
+          productId: nipId,
+          variantLabel: nipVar.label,
+          newStockUnits: 150.0,
+        );
+        expect(
+          OrderCatalogService.getLiveStock(nipId, variantLabel: nipVar.label),
+          equals(150.0),
+        );
+
+        final ord = SalesOrderModel(
+          id: 'ord_live_150',
+          orderNumber: 'ORD-LIVE-150',
+          firm: OrderCatalogService.purva,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 's1',
+          shopName: 'Anbik Traders',
+          shopMobile: '9822001122',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 6),
+          items: [
+            OrderItem(
+              productId: nipId,
+              productName: '${nipProd.name} (${nipVar.label})',
+              company: 'Fena',
+              category: nipProd.category,
+              subcategory: nipProd.subcategory,
+              packing: nipVar.label,
+              rate: nipVar.rate,
+              gstPercent: nipVar.gstPercent,
+              quantity: 150,
+              cases: 150 ~/ nipVar.unitsPerCase,
+              units: 150 % nipVar.unitsPerCase,
+              unitsPerCase: nipVar.unitsPerCase,
+              variantLabel: nipVar.label,
+            ),
+          ],
+          totalAmount: 150 * nipVar.saleRateWithGst,
+          totalQuantity: 150,
+        );
+        await provider.addSalesOrder(ord);
+
+        // Immediately drops live available stock 150 -> 0 while physical godown stock stays 150
+        expect(
+          OrderCatalogService.getLiveStock(nipId, variantLabel: nipVar.label),
+          equals(0.0),
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            nipId,
+            variantLabel: nipVar.label,
+            excludingOrderId: ord.id,
+          ),
+          equals(150.0),
+        );
+        // Converting this same order still builds bill lines (no self-block)
+        expect(provider.buildBillItemsFromOrder(ord, removeZeros: true).length, equals(1));
+
+        // Deleting unbilled order restores live stock back 0 -> 150
+        await provider.deleteSalesOrder(ord.id);
+        expect(
+          OrderCatalogService.getLiveStock(nipId, variantLabel: nipVar.label),
+          equals(150.0),
+        );
+      },
+    );
+
+    test(
+      'Firm-scoped companies never leak across Purva & Manas, and 70-pcs case invoice PDF includes (1 cv)',
+      () async {
+        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        await provider.addCatalogCompany(
+          'PurvaOnlyCo',
+          firm: OrderCatalogService.purva,
+        );
+        expect(
+          OrderCatalogService.getCompanies(OrderCatalogService.purva),
+          contains('PurvaOnlyCo'),
+        );
+        expect(
+          OrderCatalogService.getCompanies(OrderCatalogService.manas),
+          isNot(contains('PurvaOnlyCo')),
+        );
+        expect(
+          OrderCatalogService.getCompanies(OrderCatalogService.purva),
+          isNot(contains('Dabur')),
+        );
+        expect(
+          OrderCatalogService.getCompanies(OrderCatalogService.manas),
+          isNot(contains('Emami')),
+        );
+
+        // 70 Pcs case bill -> generates valid PDF cleanly with (1 cv) formatter support
+        final bill70 = SalesBillModel(
+          id: 'sb_cv_70',
+          billNumber: 'PE-CV-70',
+          firm: OrderCatalogService.purva,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 's1',
+          shopName: 'Anbik Traders',
+          billDate: DateTime(2026, 12, 6),
+          items: const [
+            ErpBillLineItem(
+              productId: 'cust_70_case',
+              productName: 'Sample 70-Pack Item',
+              company: 'Fena',
+              category: 'Home Care',
+              subcategory: 'Detergents',
+              unit: 'Pcs',
+              unitsPerCase: 70,
+              cases: 1,
+              units: 0,
+              rate: 10.0,
+              discountPercent: 2.0,
+              gstPercent: 18.0,
+              hsnCode: '34029099',
+            ),
+          ],
+          subtotal: 686.0,
+          totalGst: 123.48,
+          grandTotal: 809.48,
+          pendingBillId: 'pb_cv_70',
+        );
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill70);
+        expect(utf8.decode(pdfBytes.sublist(0, 4)), equals('%PDF'));
+
+        // Decompress FlateDecode PDF streams to verify "70 Pcs" + "(1 cv)" text rendered
+        final rawLatin1 = latin1.decode(pdfBytes);
+        final streamBuffer = StringBuffer();
+        for (final m in RegExp(r'stream\r?\n([\s\S]*?)\r?\nendstream')
+            .allMatches(rawLatin1)) {
+          final rawChunk = latin1.encode(m.group(1)!);
+          try {
+            streamBuffer.write(latin1.decode(zlib.decode(rawChunk)));
+          } catch (_) {
+            streamBuffer.write(m.group(1)!);
+          }
+        }
+        final pdfText = RegExp(r'\[\(((?:\\.|[^)\\])*)\)\]TJ')
+            .allMatches(streamBuffer.toString())
+            .map(
+              (m) => m.group(1)!.replaceAll(r'\(', '(').replaceAll(r'\)', ')'),
+            )
+            .join(' ');
+        expect(pdfText, contains('70 PCS'));
+        expect(pdfText, contains('(1 cv)'));
       },
     );
   });

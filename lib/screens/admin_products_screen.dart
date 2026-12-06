@@ -296,6 +296,18 @@ class AdminProductsScreen extends StatefulWidget {
 
 class _AdminProductsScreenState extends State<AdminProductsScreen> {
   static const Color _adminBlue = Color(0xFF15429E);
+
+  double _totalLiveStock(CatalogProduct p) => p.hasVariants
+      ? p.variants.fold<double>(
+          0.0,
+          (s, v) =>
+              s +
+              OrderCatalogService.getLiveStock(
+                p.id,
+                variantLabel: v.label,
+              ),
+        )
+      : OrderCatalogService.getLiveStock(p.id);
   static const List<String> _schemePresets = [
     '10+1 Free',
     '12+1 Free',
@@ -340,8 +352,9 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       }
       if (_quickFilter == 'Has Scheme' && p.scheme.trim().isEmpty) return false;
       if (_quickFilter == 'Has Margin' && p.margin.trim().isEmpty) return false;
-      if (_quickFilter == 'In Stock' && p.stock <= 0) return false;
-      if (_quickFilter == 'No Stock' && p.stock > 0) return false;
+      final liveStk = _totalLiveStock(p);
+      if (_quickFilter == 'In Stock' && liveStk <= 0) return false;
+      if (_quickFilter == 'No Stock' && liveStk > 0) return false;
 
       if (q.isNotEmpty) {
         final hay =
@@ -789,7 +802,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     final filtered = _filterProducts(allProducts);
     final withSchemeCount = allProducts.where((p) => p.scheme.trim().isNotEmpty).length;
     final withMarginCount = allProducts.where((p) => p.margin.trim().isNotEmpty).length;
-    final inStockCount = allProducts.where((p) => p.stock > 0).length;
+    final inStockCount =
+        allProducts.where((p) => _totalLiveStock(p) > 0).length;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -1157,7 +1171,18 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       final isManas = product.firm.toLowerCase().contains('manas');
                       final hasScheme = product.scheme.trim().isNotEmpty;
                       final hasMargin = product.margin.trim().isNotEmpty;
-                      final hasStock = product.stock > 0;
+                      final liveStock = product.hasVariants
+                          ? product.variants.fold<double>(
+                              0.0,
+                              (s, v) =>
+                                  s +
+                                  OrderCatalogService.getLiveStock(
+                                    product.id,
+                                    variantLabel: v.label,
+                                  ),
+                            )
+                          : OrderCatalogService.getLiveStock(product.id);
+                      final hasStock = liveStock > 0;
 
                       return Container(
                         padding: const EdgeInsets.all(12),
@@ -1247,7 +1272,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                                 ),
                                                 const SizedBox(width: 4),
                                                 Text(
-                                                  'Stock: ${product.formattedStock} ${product.defaultUnit}',
+                                                  'Stock: ${liveStock == liveStock.roundToDouble() ? liveStock.toInt() : liveStock.toStringAsFixed(2)} ${product.defaultUnit}',
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w700,

@@ -284,7 +284,7 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
     final timeStr = DateFormat('hh:mm a').format(ord.orderDate);
     final totalAmount = ord.items.fold<double>(
       0.0,
-      (s, it) => s + (it.rate * it.totalUnits),
+      (s, it) => s + it.subtotal,
     );
 
     return Container(
@@ -383,7 +383,7 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
                     rate: it.rate,
                     cases: it.cases,
                     units: it.units,
-                    amount: it.rate * it.totalUnits,
+                    amount: it.subtotal,
                   ),
               ],
               totalCases: ord.totalCases,

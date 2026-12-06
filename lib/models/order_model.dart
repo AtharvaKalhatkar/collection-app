@@ -139,6 +139,7 @@ class ProductPackVariant {
   final double purchaseRate;
   final double mrp;
   final double gstPercent;
+  final String hsnCode;
   final double stock;
   final String scheme;
   final String? caseNote;
@@ -152,10 +153,14 @@ class ProductPackVariant {
     this.purchaseRate = 0.0,
     this.mrp = 0.0,
     this.gstPercent = 0.0,
+    this.hsnCode = '',
     this.stock = 0.0,
     this.scheme = '',
     this.caseNote,
   });
+
+  double get saleRateWithGst =>
+      rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
 
   ProductPackVariant copyWith({
     String? label,
@@ -166,6 +171,7 @@ class ProductPackVariant {
     double? purchaseRate,
     double? mrp,
     double? gstPercent,
+    String? hsnCode,
     double? stock,
     String? scheme,
     String? caseNote,
@@ -179,6 +185,7 @@ class ProductPackVariant {
         purchaseRate: purchaseRate ?? this.purchaseRate,
         mrp: mrp ?? this.mrp,
         gstPercent: gstPercent ?? this.gstPercent,
+        hsnCode: hsnCode ?? this.hsnCode,
         stock: stock ?? this.stock,
         scheme: scheme ?? this.scheme,
         caseNote: caseNote ?? this.caseNote,
@@ -193,6 +200,7 @@ class ProductPackVariant {
         if (purchaseRate > 0) 'purchaseRate': purchaseRate,
         if (mrp > 0) 'mrp': mrp,
         if (gstPercent > 0) 'gstPercent': gstPercent,
+        if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
         if (stock > 0) 'stock': stock,
         if (scheme.isNotEmpty) 'scheme': scheme,
         if (caseNote != null && caseNote!.isNotEmpty) 'caseNote': caseNote,
@@ -208,6 +216,7 @@ class ProductPackVariant {
         purchaseRate: (json['purchaseRate'] as num?)?.toDouble() ?? 0.0,
         mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
         gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
+        hsnCode: json['hsnCode'] as String? ?? '',
         stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
         scheme: json['scheme'] as String? ?? '',
         caseNote: json['caseNote'] as String?,
@@ -240,7 +249,10 @@ class ProductPackVariant {
     final mrpPrefix = (mrp > 0 && !hasLeadingMrp)
         ? 'MRP ₹${mrp == mrp.roundToDouble() ? '${mrp.toInt()}' : mrp.toStringAsFixed(2)} • '
         : '';
-    final casePart = includeCaseTag ? ' • ${caseNote ?? '$unitsPerCase'}/CS' : '';
+    final hasCaseSuffix =
+        RegExp(r'\([^)]*/CS\)$', caseSensitive: false).hasMatch(trimmed);
+    final casePart =
+        (includeCaseTag && !hasCaseSuffix) ? ' • ${caseNote ?? '$unitsPerCase'}/CS' : '';
     final marginPart =
         (includeMargin && margin.trim().isNotEmpty) ? ' • $margin' : '';
     return '$mrpPrefix$trimmed$casePart$marginPart';
@@ -307,12 +319,11 @@ class CatalogProduct {
     if (batches.isEmpty) return const [];
     final norm = variantLabel?.trim().toLowerCase() ?? '';
     if (norm.isEmpty) return batches;
-    final matched = batches
+    return batches
         .where((b) =>
             (b.variantLabel == null || b.variantLabel!.trim().isEmpty) ||
             b.variantLabel!.trim().toLowerCase() == norm)
         .toList();
-    return matched.isNotEmpty ? matched : batches;
   }
 
   ProductBatch? batchByNoOrId(String? batchNo, {String? batchId}) {
@@ -372,12 +383,16 @@ class CatalogProduct {
       purchaseRate: variant.purchaseRate > 0 ? variant.purchaseRate : purchaseRate,
       mrp: variant.mrp > 0 ? variant.mrp : mrp,
       gstPercent: variant.gstPercent > 0 ? variant.gstPercent : gstPercent,
+      hsnCode: (variant.hsnCode.isNotEmpty) ? variant.hsnCode : hsnCode,
       stock: variant.stock,
       scheme: variant.scheme.isNotEmpty ? variant.scheme : scheme,
     );
   }
 
   double get unitPrice => rate;
+
+  double get saleRateWithGst =>
+      rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
 
   String get formattedStock {
     if (stock == stock.roundToDouble()) {
@@ -531,6 +546,8 @@ class OrderItem {
   final String subcategory;
   final String packing;
   final double rate;
+  final double gstPercent;
+  final double discountPercent;
   int quantity;
   String unit; // 'Pcs', 'Outer', 'Box', 'Nodes'
   int cases;
@@ -549,6 +566,8 @@ class OrderItem {
     this.subcategory = 'General',
     required this.packing,
     required this.rate,
+    this.gstPercent = 0.0,
+    this.discountPercent = 0.0,
     required this.quantity,
     this.unit = 'Pcs',
     this.cases = 0,
@@ -584,6 +603,8 @@ class OrderItem {
               subcategory: subcategory,
               packing: packing,
               rate: rate,
+              gstPercent: gstPercent,
+              discountPercent: discountPercent,
               quantity: quantity,
               unit: unit,
               cases: cases,
@@ -596,6 +617,9 @@ class OrderItem {
             );
 
   double get unitPrice => rate;
+
+  double get saleRateWithGst =>
+      rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
 
   int get totalUnits {
     if (cases > 0 || units > 0) {
@@ -612,10 +636,20 @@ class OrderItem {
     return weightKg * (cases > 0 ? cases : 1);
   }
 
-  double get subtotal {
+  double get grossSubtotal {
     final effectiveUnits = totalUnits;
     return rate * (effectiveUnits > 0 ? effectiveUnits : quantity);
   }
+
+  double get discountAmount =>
+      grossSubtotal * (discountPercent.clamp(0.0, 100.0) / 100.0);
+
+  double get taxableSubtotal => grossSubtotal - discountAmount;
+
+  double get gstAmount =>
+      taxableSubtotal * (gstPercent.clamp(0.0, 100.0) / 100.0);
+
+  double get subtotal => taxableSubtotal + gstAmount;
 
   double get total => subtotal;
 
@@ -627,6 +661,8 @@ class OrderItem {
     'subcategory': subcategory,
     'packing': packing,
     'rate': rate,
+    if (gstPercent > 0) 'gstPercent': gstPercent,
+    if (discountPercent > 0) 'discountPercent': discountPercent,
     'quantity': totalUnits,
     'unit': unit,
     'cases': cases,
@@ -648,6 +684,14 @@ class OrderItem {
     subcategory: json['subcategory'] as String? ?? 'General',
     packing: json['packing'] as String? ?? '',
     rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
+    gstPercent: ((json['gstPercent'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, 100.0)
+        .toDouble(),
+    discountPercent: ((json['discountPercent'] as num?)?.toDouble() ??
+            (json['schemePercent'] as num?)?.toDouble() ??
+            0.0)
+        .clamp(0.0, 100.0)
+        .toDouble(),
     quantity: (json['quantity'] as num?)?.toInt() ?? 0,
     unit: json['unit'] as String? ?? 'Pcs',
     cases: (json['cases'] as num?)?.toInt() ?? 0,
@@ -660,6 +704,9 @@ class OrderItem {
   );
 
   OrderItem copyWith({
+    double? rate,
+    double? gstPercent,
+    double? discountPercent,
     int? quantity,
     String? unit,
     int? cases,
@@ -676,7 +723,9 @@ class OrderItem {
     category: category,
     subcategory: subcategory,
     packing: packing,
-    rate: rate,
+    rate: rate ?? this.rate,
+    gstPercent: gstPercent ?? this.gstPercent,
+    discountPercent: discountPercent ?? this.discountPercent,
     quantity: quantity ?? this.quantity,
     unit: unit ?? this.unit,
     cases: cases ?? this.cases,

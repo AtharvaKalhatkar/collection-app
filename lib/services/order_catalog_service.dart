@@ -1,4 +1,4 @@
-import '../data/dabur_catalog_data.dart';
+import '../data/manas_catalog_data.dart';
 import '../data/purva_catalog_data.dart';
 import '../models/order_model.dart';
 
@@ -6,15 +6,15 @@ class OrderCatalogService {
   static const String purva = 'Purva Enterprises';
   static const String manas = 'Manas Sales';
 
-  // Default companies per firm (Purva real brands + Manas brands)
+  // Active companies per firm (exact companies from Purva & Manas catalogs)
   static const Map<String, List<String>> companiesByFirm = {
-    purva: ['Wipro', 'Fena', 'Funfood', 'Imami', 'Himalaya'],
-    manas: ['Racket', 'Imami', 'Dabar', 'Cadbury', 'Gowardhan'],
+    purva: ['Wipro', 'Fena', 'Emami', 'Funfoods'],
+    manas: ['Cadbury', 'Dabur', 'Gowardhan', 'Reckitt', 'Maha Tea'],
   };
 
-  static const List<String> defaultCompanies = ['Fena', 'Wipro', 'Funfood', 'Imami', 'Himalaya'];
-  static const List<String> defaultCategories = ['HC', 'PC', 'FC'];
-  static const List<String> defaultSubcategories = ['NSB', 'NSP', 'General'];
+  static const List<String> defaultCompanies = ['Wipro', 'Fena', 'Emami', 'Funfoods'];
+  static const List<String> defaultCategories = [];
+  static const List<String> defaultSubcategories = [];
 
   static const List<String> availableUnits = ['Pcs', 'Outer', 'Box', 'Nodes'];
 
@@ -24,6 +24,10 @@ class OrderCatalogService {
   // Hidden/deleted built-in or catalog product IDs (synced across devices)
   static final Set<String> _hiddenProductIds = {};
 
+  // Live open-order stock reservations (unbilled & non-cancelled SalesOrders)
+  static final Map<String, double> _reservedByProductVariant = {};
+  static final Map<String, Map<String, double>> _reservedByOrder = {};
+
   // Explicit taxonomy nodes (companies / categories / subcategories added or hidden
   // even before products are created or when built-in defaults are removed)
   static final List<String> _extraCompanies = [];
@@ -31,10 +35,10 @@ class OrderCatalogService {
   static final List<String> _extraSubcategories = [];
   static final Set<String> _hiddenCompanies = {};
 
-  // Built-in Purva Enterprises & Dabur (Manas Sales) catalogs (0 KB cloud DB egress)
+  // Built-in Purva Enterprises & Manas Sales catalogs (0 KB cloud DB egress)
   static const List<CatalogProduct> catalog = [
     ...purvaBuiltInCatalog,
-    ...daburBuiltInCatalog,
+    ...manasBuiltInCatalog,
   ];
 
   static bool isBuiltInProduct(String productId) =>
@@ -106,6 +110,61 @@ class OrderCatalogService {
     return merged;
   }
 
+  static ({String? firm, String? company, String name}) _parseScopedNode(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.contains('::')) {
+      return (firm: null, company: null, name: trimmed);
+    }
+    final parts = trimmed.split('::');
+    if (parts.length == 2) {
+      return (firm: parts[0].trim(), company: null, name: parts[1].trim());
+    }
+    return (
+      firm: parts[0].trim(),
+      company: parts[1].trim(),
+      name: parts.sublist(2).join('::').trim(),
+    );
+  }
+
+  static String encodeScopedNode(
+    String name, {
+    String? firm,
+    String? company,
+  }) {
+    final t = name.trim();
+    if (t.isEmpty) return '';
+    final cleanFirm = (firm == null || firm.trim().isEmpty || firm == 'All')
+        ? ''
+        : firm.trim();
+    final cleanComp = (company == null ||
+            company.trim().isEmpty ||
+            company == 'All' ||
+            company == 'All Companies')
+        ? ''
+        : company.trim();
+    if (cleanFirm.isNotEmpty && cleanComp.isNotEmpty) {
+      return '$cleanFirm::$cleanComp::$t';
+    }
+    if (cleanFirm.isNotEmpty) {
+      return '$cleanFirm::$t';
+    }
+    return t;
+  }
+
+  static bool _isCompanyHiddenForFirm(String companyName, String? firm) {
+    final cNorm = companyName.trim().toLowerCase();
+    final allFirms = firm == null || firm.trim().isEmpty || firm == 'All';
+    for (final rawHidden in _hiddenCompanies) {
+      final parsed = _parseScopedNode(rawHidden);
+      if (parsed.name.toLowerCase() != cNorm) continue;
+      if (parsed.firm == null || parsed.firm!.isEmpty) return true;
+      if (!allFirms && parsed.firm!.toLowerCase() == firm.toLowerCase()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static List<String> getCompanies([String? firm]) {
     final bool allFirms = firm == null || firm.trim().isEmpty || firm == 'All';
     final List<String> base = [];
@@ -113,9 +172,7 @@ class OrderCatalogService {
     void addUnique(String comp) {
       final trimmed = comp.trim();
       if (trimmed.isEmpty) return;
-      if (_hiddenCompanies.any((h) => h.toLowerCase() == trimmed.toLowerCase())) {
-        return;
-      }
+      if (_isCompanyHiddenForFirm(trimmed, firm)) return;
       if (!base.any((c) => c.toLowerCase() == trimmed.toLowerCase())) {
         base.add(trimmed);
       }
@@ -124,14 +181,21 @@ class OrderCatalogService {
     final seeded = allFirms
         ? <String>[
             for (final list in companiesByFirm.values) ...list,
-            ...defaultCompanies,
           ]
-        : List<String>.from(companiesByFirm[firm] ?? defaultCompanies);
+        : List<String>.from(companiesByFirm[firm] ?? const <String>[]);
     for (final c in seeded) {
       addUnique(c);
     }
-    for (final c in _extraCompanies) {
-      addUnique(c);
+    for (final rawExtra in _extraCompanies) {
+      final parsed = _parseScopedNode(rawExtra);
+      if (parsed.name.isEmpty) continue;
+      if (!allFirms &&
+          parsed.firm != null &&
+          parsed.firm!.isNotEmpty &&
+          parsed.firm!.toLowerCase() != firm.toLowerCase()) {
+        continue;
+      }
+      addUnique(parsed.name);
     }
     for (final p in allProducts) {
       if (allFirms || p.firm.toLowerCase() == firm.toLowerCase()) {
@@ -142,47 +206,73 @@ class OrderCatalogService {
   }
 
   static List<String> getCategories([String? firm, String? company]) {
+    final bool allFirms = firm == null || firm.isEmpty || firm == 'All';
+    final bool allComp =
+        company == null || company.isEmpty || company == 'All' || company == 'All Companies';
     final Set<String> categories = {};
     for (final p in allProducts) {
-      final firmMatch = firm == null || firm.isEmpty || firm == 'All' || p.firm.toLowerCase() == firm.toLowerCase();
-      final compMatch = company == null || company.isEmpty || company == 'All' || company == 'All Companies' || p.company.toLowerCase() == company.toLowerCase();
+      final firmMatch = allFirms || p.firm.toLowerCase() == firm.toLowerCase();
+      final compMatch = allComp || p.company.toLowerCase() == company.toLowerCase();
       if (firmMatch && compMatch && p.category.trim().isNotEmpty) {
         categories.add(p.category.trim());
       }
     }
-    for (final c in _extraCategories) {
-      if (c.trim().isNotEmpty &&
-          !categories.any((e) => e.toLowerCase() == c.trim().toLowerCase())) {
-        categories.add(c.trim());
+    for (final rawCat in _extraCategories) {
+      final parsed = _parseScopedNode(rawCat);
+      if (parsed.name.isEmpty) continue;
+      if (!allFirms &&
+          parsed.firm != null &&
+          parsed.firm!.isNotEmpty &&
+          parsed.firm!.toLowerCase() != firm.toLowerCase()) {
+        continue;
       }
-    }
-    if (categories.isEmpty &&
-        (firm == null || firm.toLowerCase() != purva.toLowerCase())) {
-      return List.from(defaultCategories);
+      if (!allComp &&
+          parsed.company != null &&
+          parsed.company!.isNotEmpty &&
+          parsed.company!.toLowerCase() != company.toLowerCase()) {
+        continue;
+      }
+      if (!categories.any((e) => e.toLowerCase() == parsed.name.toLowerCase())) {
+        categories.add(parsed.name);
+      }
     }
     final list = categories.toList()..sort();
     return list;
   }
 
   static List<String> getSubcategories([String? firm, String? company, String? category]) {
+    final bool allFirms = firm == null || firm.isEmpty || firm == 'All';
+    final bool allComp =
+        company == null || company.isEmpty || company == 'All' || company == 'All Companies';
+    final bool allCat =
+        category == null || category.isEmpty || category == 'All' || category == 'All Category';
     final Set<String> subcategories = {};
     for (final p in allProducts) {
-      final firmMatch = firm == null || firm.isEmpty || firm == 'All' || p.firm.toLowerCase() == firm.toLowerCase();
-      final compMatch = company == null || company.isEmpty || company == 'All' || company == 'All Companies' || p.company.toLowerCase() == company.toLowerCase();
-      final catMatch = category == null || category.isEmpty || category == 'All' || category == 'All Category' || p.category.toLowerCase() == category.toLowerCase();
+      final firmMatch = allFirms || p.firm.toLowerCase() == firm.toLowerCase();
+      final compMatch = allComp || p.company.toLowerCase() == company.toLowerCase();
+      final catMatch = allCat || p.category.toLowerCase() == category.toLowerCase();
       if (firmMatch && compMatch && catMatch && p.subcategory.trim().isNotEmpty) {
         subcategories.add(p.subcategory.trim());
       }
     }
-    for (final s in _extraSubcategories) {
-      if (s.trim().isNotEmpty &&
-          !subcategories.any((e) => e.toLowerCase() == s.trim().toLowerCase())) {
-        subcategories.add(s.trim());
+    for (final rawSub in _extraSubcategories) {
+      final parsed = _parseScopedNode(rawSub);
+      if (parsed.name.isEmpty) continue;
+      if (!allFirms &&
+          parsed.firm != null &&
+          parsed.firm!.isNotEmpty &&
+          parsed.firm!.toLowerCase() != firm.toLowerCase()) {
+        continue;
       }
-    }
-    if (subcategories.isEmpty &&
-        (firm == null || firm.toLowerCase() != purva.toLowerCase())) {
-      return List.from(defaultSubcategories);
+      if (!allComp &&
+          parsed.company != null &&
+          parsed.company!.isNotEmpty &&
+          parsed.company!.toLowerCase() != company.toLowerCase()) {
+        continue;
+      }
+      if (!subcategories.any((e) => e.toLowerCase() == parsed.name.toLowerCase())) {
+        subcategories.add(parsed.name);
+      }
     }
     final list = subcategories.toList()..sort();
     return list;
@@ -210,17 +300,24 @@ class OrderCatalogService {
       }
       if (query != null && query.trim().isNotEmpty) {
         final q = query.toLowerCase().trim();
-        final normQ = q == 'dabur' ? 'dabar' : q;
+        final normQ = q
+            .replaceAll(RegExp(r'\bdabar\b'), 'dabur')
+            .replaceAll(RegExp(r'\brack[ei]tt?\b'), 'reckitt')
+            .replaceAll(RegExp(r'\bimami\b'), 'emami')
+            .replaceAll(RegExp(r'\bfunfoods?\b'), 'funfoods')
+            .replaceAll(RegExp(r'\bononil\b'), 'odonil');
         final match = p.name.toLowerCase().contains(q) ||
+            p.name.toLowerCase().contains(normQ) ||
             p.company.toLowerCase().contains(q) ||
             p.company.toLowerCase().contains(normQ) ||
             p.category.toLowerCase().contains(q) ||
             p.subcategory.toLowerCase().contains(q) ||
             p.packing.toLowerCase().contains(q) ||
-            (q == 'ononil' && p.name.toLowerCase().contains('odonil')) ||
+            p.hsnCode.toLowerCase().contains(q) ||
             p.variants.any(
               (v) =>
                   v.label.toLowerCase().contains(q) ||
+                  v.hsnCode.toLowerCase().contains(q) ||
                   (v.mrp > 0 && v.mrp.toStringAsFixed(0) == q),
             ) ||
             (p.code != null && p.code!.toLowerCase().contains(q));
@@ -240,8 +337,57 @@ class OrderCatalogService {
     return null;
   }
 
-  /// Returns live stock in base units for a product (or specific variant / batch).
-  static double getLiveStock(
+  static String _reservationKey(String productId, String? variantLabel) =>
+      '${productId.trim()}::${(variantLabel ?? '').trim().toLowerCase()}';
+
+  /// Synchronizes open-order stock reservations from active (non-Billed, non-Cancelled)
+  /// SalesOrders so Order Login and Catalog screens immediately show live available stock.
+  static void setReservedOrderStock(Iterable<SalesOrderModel> orders) {
+    _reservedByProductVariant.clear();
+    _reservedByOrder.clear();
+    for (final ord in orders) {
+      final st = ord.status.trim().toLowerCase();
+      if (st == 'billed' || st == 'cancelled') continue;
+      final ordMap = <String, double>{};
+      for (final it in ord.items) {
+        final qty = it.totalUnits.toDouble();
+        if (qty <= 0) continue;
+        final p = findProductById(it.productId);
+        final resolvedVariant = (p != null && p.hasVariants)
+            ? (p.variantByLabel(it.variantLabel)?.label ?? it.variantLabel)
+            : it.variantLabel;
+        final key = _reservationKey(it.productId, resolvedVariant);
+        _reservedByProductVariant[key] =
+            (_reservedByProductVariant[key] ?? 0.0) + qty;
+        ordMap[key] = (ordMap[key] ?? 0.0) + qty;
+      }
+      if (ordMap.isNotEmpty) {
+        _reservedByOrder[ord.id] = ordMap;
+      }
+    }
+  }
+
+  /// Returns reserved units held by active unbilled/non-cancelled orders
+  /// (optionally excluding [excludingOrderId] when converting/editing that order).
+  static double getReservedStock(
+    String productId, {
+    String? variantLabel,
+    String? excludingOrderId,
+  }) {
+    final p = findProductById(productId);
+    final resolvedVariant = (p != null && p.hasVariants)
+        ? (p.variantByLabel(variantLabel)?.label ?? variantLabel)
+        : variantLabel;
+    final key = _reservationKey(productId, resolvedVariant);
+    double total = _reservedByProductVariant[key] ?? 0.0;
+    if (excludingOrderId != null && excludingOrderId.isNotEmpty) {
+      total -= _reservedByOrder[excludingOrderId]?[key] ?? 0.0;
+    }
+    return total > 0.0 ? total : 0.0;
+  }
+
+  /// Returns physical stock in base units before deducting unbilled order reservations.
+  static double getBaseStock(
     String productId, {
     String? variantLabel,
     String? batchNo,
@@ -261,12 +407,40 @@ class OrderCatalogService {
     return p.stock;
   }
 
-  /// Returns live effective pricing, GST, and packaging for a product/variant/batch.
+  /// Returns live available stock in base units for a product (or variant / batch),
+  /// deducting active unbilled/non-cancelled orders unless [includeOrderReservations]
+  /// is false (used by godown stock allocation vs booked demand views).
+  static double getLiveStock(
+    String productId, {
+    String? variantLabel,
+    String? batchNo,
+    String? batchId,
+    String? excludingOrderId,
+    bool includeOrderReservations = true,
+  }) {
+    final base = getBaseStock(
+      productId,
+      variantLabel: variantLabel,
+      batchNo: batchNo,
+      batchId: batchId,
+    );
+    if (!includeOrderReservations) return base;
+    final reserved = getReservedStock(
+      productId,
+      variantLabel: variantLabel,
+      excludingOrderId: excludingOrderId,
+    );
+    final avail = base - reserved;
+    return avail > 0.0 ? avail : 0.0;
+  }
+
+  /// Returns live effective pricing, GST, HSN, and packaging for a product/variant/batch.
   static ({
     double rate,
     double purchaseRate,
     double mrp,
     double gstPercent,
+    String hsnCode,
     int unitsPerCase,
     String unit,
   }) getLivePricing(
@@ -282,6 +456,7 @@ class OrderCatalogService {
         purchaseRate: 0.0,
         mrp: 0.0,
         gstPercent: 0.0,
+        hsnCode: '',
         unitsPerCase: 24,
         unit: 'Pcs',
       );
@@ -296,6 +471,7 @@ class OrderCatalogService {
       purchaseRate: resolved.purchaseRate,
       mrp: resolved.mrp,
       gstPercent: resolved.gstPercent,
+      hsnCode: resolved.hsnCode,
       unitsPerCase: resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 24,
       unit: resolved.defaultUnit,
     );
@@ -336,22 +512,32 @@ class OrderCatalogService {
       final batches = List<ProductBatch>.from(base.batches);
 
       // Seed legacy single-rate stock into Batch 1 before introducing batch inward
-      // so old-rate stock is always preserved accurately (merged if same rate, split if different)
-      if (batches.isEmpty && base.stock > 0.0001 && autoCreateBatchOnRateChange) {
+      // so old-rate stock is always preserved accurately (merged if same rate, split if different).
+      // For multi-variant products, only seed the targeted variant's existing stock so other
+      // variants' opening stock is never lumped into this variant's batch.
+      final targetVariant =
+          base.hasVariants ? base.variantByLabel(variantLabel) : null;
+      final double seedStock =
+          base.hasVariants ? (targetVariant?.stock ?? 0.0) : base.stock;
+      if (batches.isEmpty && seedStock > 0.0001 && autoCreateBatchOnRateChange) {
+        final seedPRate = targetVariant?.purchaseRate ?? base.purchaseRate;
+        final seedSRate = targetVariant?.rate ?? base.rate;
+        final seedMrp = targetVariant?.mrp ?? base.mrp;
+        final seedGst = targetVariant?.gstPercent ?? base.gstPercent;
         batches.add(
           ProductBatch(
             id: 'b_${base.id}_seed1',
             batchNo: ProductBatch.generateBatchNo(
-              purchaseRate: base.purchaseRate,
-              saleRate: base.rate,
+              purchaseRate: seedPRate,
+              saleRate: seedSRate,
               existingBatches: batches,
             ),
-            purchaseRate: base.purchaseRate,
-            saleRate: base.rate,
-            mrp: base.mrp,
-            gstPercent: base.gstPercent,
-            stock: base.stock,
-            variantLabel: variantLabel,
+            purchaseRate: seedPRate,
+            saleRate: seedSRate,
+            mrp: seedMrp,
+            gstPercent: seedGst,
+            stock: seedStock,
+            variantLabel: targetVariant?.label ?? variantLabel,
             notes: 'Opening / Previous Stock Batch',
           ),
         );
@@ -753,44 +939,91 @@ class OrderCatalogService {
   static List<String> get extraSubcategories => List.unmodifiable(_extraSubcategories);
   static Set<String> get hiddenCompanies => Set.unmodifiable(_hiddenCompanies);
 
-  static void addExtraCompany(String name) {
+  static void addExtraCompany(String name, {String? firm}) {
     final t = name.trim();
     if (t.isEmpty) return;
-    _hiddenCompanies.removeWhere((c) => c.toLowerCase() == t.toLowerCase());
-    if (!_extraCompanies.any((c) => c.toLowerCase() == t.toLowerCase())) {
-      _extraCompanies.add(t);
+    _hiddenCompanies.removeWhere((h) {
+      final p = _parseScopedNode(h);
+      if (p.name.toLowerCase() != t.toLowerCase()) return false;
+      if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
+      return p.firm == null || p.firm!.toLowerCase() == firm.trim().toLowerCase();
+    });
+    final encoded = encodeScopedNode(t, firm: firm);
+    if (!_extraCompanies.any((c) => c.toLowerCase() == encoded.toLowerCase())) {
+      _extraCompanies.add(encoded);
     }
   }
 
-  static void hideCompany(String name) {
+  static void hideCompany(String name, {String? firm}) {
     final t = name.trim();
     if (t.isEmpty) return;
-    _extraCompanies.removeWhere((c) => c.toLowerCase() == t.toLowerCase());
-    _hiddenCompanies.add(t);
+    _extraCompanies.removeWhere((c) {
+      final p = _parseScopedNode(c);
+      if (p.name.toLowerCase() != t.toLowerCase()) return false;
+      if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
+      return p.firm == null || p.firm!.toLowerCase() == firm.trim().toLowerCase();
+    });
+    _hiddenCompanies.add(encodeScopedNode(t, firm: firm));
   }
 
-  static void addExtraCategory(String name) {
-    final t = name.trim();
-    if (t.isEmpty) return;
-    if (!_extraCategories.any((c) => c.toLowerCase() == t.toLowerCase())) {
-      _extraCategories.add(t);
+  static void addExtraCategory(String name, {String? firm, String? company}) {
+    final encoded = encodeScopedNode(name, firm: firm, company: company);
+    if (encoded.isEmpty) return;
+    if (!_extraCategories.any((c) => c.toLowerCase() == encoded.toLowerCase())) {
+      _extraCategories.add(encoded);
     }
   }
 
-  static void removeExtraCategory(String name) {
-    _extraCategories.removeWhere((c) => c.toLowerCase() == name.trim().toLowerCase());
+  static void removeExtraCategory(String name, {String? firm, String? company}) {
+    final t = name.trim().toLowerCase();
+    _extraCategories.removeWhere((c) {
+      final p = _parseScopedNode(c);
+      if (p.name.toLowerCase() != t) return false;
+      if (firm != null &&
+          firm != 'All' &&
+          p.firm != null &&
+          p.firm!.toLowerCase() != firm.trim().toLowerCase()) {
+        return false;
+      }
+      if (company != null &&
+          company != 'All' &&
+          company != 'All Companies' &&
+          p.company != null &&
+          p.company!.toLowerCase() != company.trim().toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
   }
 
-  static void addExtraSubcategory(String name) {
-    final t = name.trim();
-    if (t.isEmpty) return;
-    if (!_extraSubcategories.any((c) => c.toLowerCase() == t.toLowerCase())) {
-      _extraSubcategories.add(t);
+  static void addExtraSubcategory(String name, {String? firm, String? company}) {
+    final encoded = encodeScopedNode(name, firm: firm, company: company);
+    if (encoded.isEmpty) return;
+    if (!_extraSubcategories.any((c) => c.toLowerCase() == encoded.toLowerCase())) {
+      _extraSubcategories.add(encoded);
     }
   }
 
-  static void removeExtraSubcategory(String name) {
-    _extraSubcategories.removeWhere((c) => c.toLowerCase() == name.trim().toLowerCase());
+  static void removeExtraSubcategory(String name, {String? firm, String? company}) {
+    final t = name.trim().toLowerCase();
+    _extraSubcategories.removeWhere((c) {
+      final p = _parseScopedNode(c);
+      if (p.name.toLowerCase() != t) return false;
+      if (firm != null &&
+          firm != 'All' &&
+          p.firm != null &&
+          p.firm!.toLowerCase() != firm.trim().toLowerCase()) {
+        return false;
+      }
+      if (company != null &&
+          company != 'All' &&
+          company != 'All Companies' &&
+          p.company != null &&
+          p.company!.toLowerCase() != company.trim().toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
   }
 
   /// Automatically resolves a matching bundled catalog image from [productName]

@@ -83,6 +83,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
         final liveStock = OrderCatalogService.getLiveStock(
           it.productId,
           variantLabel: it.variantLabel,
+          includeOrderReservations: false,
         );
         _allocations.putIfAbsent(key, () => {});
         _allocations[key]![ord.id] = liveStock <= 0 ? 0 : it.totalUnits;
@@ -143,6 +144,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
         final stock = OrderCatalogService.getLiveStock(
           it.productId,
           variantLabel: it.variantLabel,
+          includeOrderReservations: false,
         );
         map.putIfAbsent(
           key,

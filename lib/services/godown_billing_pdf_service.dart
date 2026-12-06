@@ -318,7 +318,7 @@ class GodownBillingPdfService {
 
                         // Items table
                         pw.TableHelper.fromTextArray(
-                          headers: ['#', 'Item Description', 'Packing', 'Qty', 'Unit', 'Rate', 'Total'],
+                          headers: ['#', 'Item Description', 'Packing', 'Qty', 'Unit', 'Rate', 'Disc%', 'Total'],
                           headerStyle: pw.TextStyle(font: devanagariBoldFont, fontSize: 7.5, color: PdfColors.white, fontWeight: pw.FontWeight.bold),
                           headerDecoration: const pw.BoxDecoration(color: PdfColors.indigo800),
                           cellStyle: pw.TextStyle(font: devanagariFont, fontSize: 7.5),
@@ -327,6 +327,11 @@ class GodownBillingPdfService {
                           cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.5),
                           data: List.generate(order.items.length, (iIdx) {
                             final item = order.items[iIdx];
+                            final discText = item.discountPercent > 0
+                                ? (item.discountPercent % 1 == 0
+                                    ? '${item.discountPercent.toInt()}%'
+                                    : '${item.discountPercent.toStringAsFixed(1)}%')
+                                : '-';
                             return [
                               '${iIdx + 1}',
                               item.productName,
@@ -334,6 +339,7 @@ class GodownBillingPdfService {
                               '${item.quantity}',
                               item.unit,
                               'INR ${item.rate.toStringAsFixed(0)}',
+                              discText,
                               'INR ${item.subtotal.toStringAsFixed(0)}',
                             ];
                           }),

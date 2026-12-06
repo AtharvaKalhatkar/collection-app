@@ -1924,7 +1924,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             Expanded(
                               flex: 5,
                               child: Text(
-                                it.productName,
+                                it.discountPercent > 0
+                                    ? '${it.productName} (${it.discountPercent % 1 == 0 ? '${it.discountPercent.toInt()}%' : '${it.discountPercent.toStringAsFixed(1)}%'} Sch)'
+                                    : it.productName,
                                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                               ),
                             ),

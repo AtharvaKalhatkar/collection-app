@@ -151,7 +151,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
           category: effective.category,
           subcategory: effective.subcategory,
           packing: activeVariant?.label ?? effective.packing,
-          rate: effective.rate,
+          rate: effective.rate > 0 ? effective.rate : effective.purchaseRate,
+          gstPercent: effective.gstPercent,
           quantity: qtyToAdd,
           unit: chosenUnit,
           unitsPerCase: effective.unitsPerCase,
@@ -200,7 +201,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
             category: effective.category,
             subcategory: effective.subcategory,
             packing: activeVariant?.label ?? effective.packing,
-            rate: effective.rate,
+            rate: effective.rate > 0 ? effective.rate : effective.purchaseRate,
+            gstPercent: effective.gstPercent,
             quantity: qty,
             unit: chosenUnit,
             unitsPerCase: effective.unitsPerCase,
@@ -653,7 +655,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                         ),
                                         Text(
                                           item.rate > 0
-                                              ? '${item.company} • ${item.packing} • ${CurrencyFormatter.format(item.rate)} / ${item.unit}'
+                                              ? '${item.company} • ${item.packing} • ${CurrencyFormatter.format(item.saleRateWithGst > 0 ? item.saleRateWithGst : item.rate)} / ${item.unit}'
                                               : '${item.company} • ${item.subcategory} • ${item.unit}',
                                           style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
                                         ),
@@ -932,7 +934,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       final it = order.items[i];
       buffer.writeln('${i + 1}. *${it.productName}* (${it.packing})');
       if (it.rate > 0) {
-        buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}* @ ${CurrencyFormatter.format(it.rate)} = ${CurrencyFormatter.format(it.subtotal)}');
+        buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}* @ ${CurrencyFormatter.format(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate)} = ${CurrencyFormatter.format(it.subtotal)}');
       } else {
         buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}*');
       }
@@ -1675,7 +1677,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}${product.margin.isNotEmpty ? " • Margin ${product.margin}" : ""}',
+                      '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',
                       style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
                     ),
                     if (baseProduct.hasVariants && activeVariant != null) ...[
@@ -1699,7 +1701,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                               return DropdownMenuItem<String>(
                                 value: v.label,
                                 child: Text(
-                                  '${v.dropdownDisplayLabel()}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                  '${v.dropdownDisplayLabel(includeMargin: false)}${vCart != null ? " (${vCart.quantity})" : ""}',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               );
@@ -1715,26 +1717,32 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         ),
                       ),
                     ],
-                    if (product.rate > 0 || product.mrp > 0) ...[
+                    if (product.saleRateWithGst > 0 || product.gstPercent > 0 || product.mrp > 0) ...[
                       const SizedBox(height: 4),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (product.rate > 0)
+                          if (product.saleRateWithGst > 0)
                             Text(
-                              CurrencyFormatter.format(product.rate),
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF10B981)),
+                              'Sale Rate ${product.saleRateWithGst.toStringAsFixed(2)}',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFFC2410C)),
                             ),
-                          if (product.mrp > 0) ...[
-                            const SizedBox(width: 8),
+                          if (product.gstPercent > 0)
+                            Text(
+                              'GST ${product.gstPercent % 1 == 0 ? '${product.gstPercent.toInt()}%' : '${product.gstPercent.toStringAsFixed(1)}%'}',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.blueGrey.shade600),
+                            ),
+                          if (product.mrp > 0)
                             Text(
                               'MRP ${CurrencyFormatter.format(product.mrp)}',
                               style: TextStyle(
                                 fontSize: 11.5,
-                                color: Colors.blueGrey.shade400,
-                                decoration: TextDecoration.lineThrough,
+                                color: Colors.blueGrey.shade500,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ],

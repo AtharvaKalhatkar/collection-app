@@ -125,10 +125,18 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
         ? rawBase
         : rawBase.where((p) => _tickedCompanies.contains(p.company)).toList();
 
+    bool hasAnyLiveStock(CatalogProduct p) => p.hasVariants
+        ? p.variants.any(
+            (v) =>
+                OrderCatalogService.getLiveStock(p.id, variantLabel: v.label) >
+                0,
+          )
+        : OrderCatalogService.getLiveStock(p.id) > 0;
+
     final products = widget.isSalesMode
         ? [
-            ...rawProducts.where((p) => p.stock > 0),
-            ...rawProducts.where((p) => p.stock <= 0),
+            ...rawProducts.where(hasAnyLiveStock),
+            ...rawProducts.where((p) => !hasAnyLiveStock(p)),
           ]
         : rawProducts;
 
@@ -388,9 +396,12 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                                 variantLabel: selectedVariant?.label,
                               ) ??
                               availBatches.first);
-                      final liveStock = selectedBatch != null
-                          ? selectedBatch.stock
-                          : (selectedVariant?.stock ?? product.stock);
+                      final liveStock = OrderCatalogService.getLiveStock(
+                        product.id,
+                        variantLabel: selectedVariant?.label,
+                        batchId: selectedBatch?.id,
+                        batchNo: selectedBatch?.batchNo,
+                      );
                       final variantResolved =
                           hasVariants ? product.resolveVariant(selectedVariant) : product;
                       final resolved = selectedBatch != null
@@ -485,7 +496,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                                                       (v) => DropdownMenuItem(
                                                         value: v.label,
                                                         child: Text(
-                                                          '${v.dropdownDisplayLabel(includeCaseTag: false, includeMargin: false)} (Stk: ${v.stock.toInt()})',
+                                                          '${v.dropdownDisplayLabel(includeCaseTag: false, includeMargin: false)} (Stk: ${OrderCatalogService.getLiveStock(product.id, variantLabel: v.label).toInt()})',
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
                                                           style: const TextStyle(fontSize: 10.5),

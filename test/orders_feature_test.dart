@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:daily_collection_app/data/dabur_catalog_data.dart';
+import 'package:daily_collection_app/data/manas_catalog_data.dart';
 import 'package:daily_collection_app/data/purva_catalog_data.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/order_model.dart';
@@ -14,14 +15,15 @@ void main() {
   group('Order Catalog Structure Verification', () {
     test('Purva Enterprises companies match specifications', () {
       final purvaCompanies = OrderCatalogService.getCompanies('Purva Enterprises');
-      expect(purvaCompanies, containsAll(['Wipro', 'Fena', 'Funfood', 'Imami', 'Himalaya']));
-      expect(purvaCompanies.length, equals(5));
+      expect(purvaCompanies, equals(['Wipro', 'Fena', 'Emami', 'Funfoods']));
     });
 
     test('Manas Sales companies match specifications', () {
       final manasCompanies = OrderCatalogService.getCompanies('Manas Sales');
-      expect(manasCompanies, containsAll(['Racket', 'Imami', 'Dabar', 'Cadbury', 'Gowardhan']));
-      expect(manasCompanies.length, equals(5));
+      expect(
+        manasCompanies,
+        equals(['Cadbury', 'Dabur', 'Gowardhan', 'Reckitt', 'Maha Tea']),
+      );
     });
 
     test('Wipro under Purva contains Soap category and Handwash products when added', () {
@@ -56,21 +58,21 @@ void main() {
       expect(soapProducts.length, greaterThanOrEqualTo(2));
     });
 
-    test('Racket under Manas contains Soap & Cleaners and Handwash products when added', () {
+    test('Reckitt under Manas contains Personal Hygiene and Handwash products', () {
       OrderCatalogService.addCustomProduct(const CatalogProduct(
         id: 'test-rkt-1',
-        name: 'Dettol Handwash Liquid',
-        category: 'Soap & Cleaners',
-        company: 'Racket',
+        name: 'Dettol Handwash Test Pack',
+        category: 'Personal Hygiene',
+        company: 'Reckitt',
         firm: 'Manas Sales',
         rate: 85.0,
       ));
 
-      final racketProducts = OrderCatalogService.getProducts(
+      final reckittProducts = OrderCatalogService.getProducts(
         firm: 'Manas Sales',
-        company: 'Racket',
+        company: 'Reckitt',
       );
-      final hasHandwash = racketProducts.any((p) => p.name.toLowerCase().contains('handwash'));
+      final hasHandwash = reckittProducts.any((p) => p.name.toLowerCase().contains('handwash'));
       expect(hasHandwash, isTrue);
     });
   });
@@ -238,69 +240,90 @@ void main() {
     });
   });
 
-  group('Dabur Official Catalog & Pack Variants Verification', () {
-    test('Dabur built-in catalog has 111 products, 330 pack variants, and valid asset files', () {
-      expect(daburBuiltInCatalog.length, equals(111));
-      final totalVariants = daburBuiltInCatalog.fold<int>(
+  group('Manas & Dabur Official Excel Catalog Verification', () {
+    test('Manas built-in catalog has all 195 families, 1574 variants, HSN/GST, 100 stock, and valid assets', () {
+      expect(manasBuiltInCatalog.length, equals(195));
+      expect(daburBuiltInCatalog.length, equals(73));
+      final totalVariants = manasBuiltInCatalog.fold<int>(
         0,
         (sum, p) => sum + p.variants.length,
       );
-      expect(totalVariants, equals(330));
+      expect(totalVariants, equals(1574));
 
-      for (final p in daburBuiltInCatalog) {
+      final daburVariants = daburBuiltInCatalog.fold<int>(
+        0,
+        (sum, p) => sum + p.variants.length,
+      );
+      expect(daburVariants, equals(533));
+
+      for (final p in manasBuiltInCatalog) {
         expect(p.firm, equals(OrderCatalogService.manas));
-        expect(p.company, equals('Dabar'));
+        expect(
+          const {'Cadbury', 'Dabur', 'Gowardhan', 'Reckitt', 'Maha Tea'},
+          contains(p.company),
+        );
         expect(p.photoUrl, isNotNull);
-        expect(p.photoUrl!.startsWith('asset:assets/images/dabur/'), isTrue);
+        expect(
+          p.photoUrl!.startsWith('asset:assets/images/dabur/') ||
+              p.photoUrl!.startsWith('asset:assets/images/manas/'),
+          isTrue,
+        );
         final assetPath = p.photoUrl!.substring('asset:'.length);
         expect(File(assetPath).existsSync(), isTrue, reason: 'Missing asset: $assetPath');
+        expect(p.hsnCode, isNotEmpty, reason: 'Missing HSN for ${p.name}');
+        for (final v in p.variants) {
+          expect(v.stock, equals(100.0), reason: '${p.name} / ${v.label}');
+          expect(v.hsnCode, isNotEmpty, reason: 'Missing HSN on ${p.name}/${v.label}');
+        }
       }
     });
 
-    test('Dabar hierarchy under Manas Sales resolves Categories -> Subcategories -> Products & dabur search alias', () {
+    test('Dabur hierarchy under Manas Sales resolves clean Categories -> Subcategories -> Products & alias', () {
       OrderCatalogService.setCustomProducts(const []);
-      final cats = OrderCatalogService.getCategories(OrderCatalogService.manas, 'Dabar');
-      expect(cats, containsAll(['Personal Care', 'Home Care', 'Health Care', 'Oral Care']));
+      final cats = OrderCatalogService.getCategories(OrderCatalogService.manas, 'Dabur');
+      expect(cats, containsAll(['Hair Care', 'Oral Care', 'Juices & Beverages', 'Home Care']));
+      expect(cats, isNot(contains('HC')));
+      expect(cats, isNot(contains('PC')));
 
-      final pcSubs = OrderCatalogService.getSubcategories(
+      final hcSubs = OrderCatalogService.getSubcategories(
         OrderCatalogService.manas,
-        'Dabar',
-        'Personal Care',
+        'Dabur',
+        'Hair Care',
       );
-      expect(pcSubs, containsAll(['Hair Care', 'Shampoo', 'Skin Care']));
+      expect(hcSubs, containsAll(['Hair Oils', 'Shampoos']));
 
       final hairOils = OrderCatalogService.getProducts(
         firm: OrderCatalogService.manas,
-        company: 'Dabar',
-        category: 'Personal Care',
-        subcategory: 'Hair Care',
+        company: 'Dabur',
+        category: 'Hair Care',
+        subcategory: 'Hair Oils',
       );
       final amla = hairOils.firstWhere((p) => p.name == 'Dabur Amla Hair Oil');
       expect(amla.hasVariants, isTrue);
-      expect(amla.variants.length, equals(8));
+      expect(amla.variants.length, greaterThanOrEqualTo(20));
 
-      final pack30 = amla.resolveVariant(amla.variantByLabel('30 ml'));
+      final pack30 = amla.resolveVariant(amla.variantByLabel('₹10 • 30ML (432/CS)'));
       expect(pack30.unitsPerCase, equals(432));
-      expect(pack30.margin, equals('30%'));
-      expect(pack30.packing, equals('30 ml'));
+      expect(pack30.hsnCode, equals('33059011'));
+      expect(pack30.gstPercent, equals(5.0));
 
       final aliasSearch = OrderCatalogService.getProducts(
         firm: OrderCatalogService.manas,
-        query: 'dabur amla',
+        query: 'dabar amla',
       );
       expect(aliasSearch.any((p) => p.id == amla.id), isTrue);
     });
   });
 
   group('Purva Official Excel & Catalog Verification', () {
-    test('Purva catalog loads all 124 product families, 798 variants, 100 opening stock, MRP-wise order, and valid photos', () {
+    test('Purva catalog loads all 77 product families, 640 variants, 4 companies, 100 stock, HSN/GST & photos', () {
       OrderCatalogService.setCustomProducts(const []);
-      expect(purvaBuiltInCatalog.length, equals(124));
+      expect(purvaBuiltInCatalog.length, equals(77));
       final totalVariants = purvaBuiltInCatalog.fold<int>(
         0,
         (sum, p) => sum + p.variants.length,
       );
-      expect(totalVariants, equals(798));
+      expect(totalVariants, equals(640));
 
       final cats = OrderCatalogService.getCategories(OrderCatalogService.purva);
       expect(cats, isNot(contains('HC')));
@@ -309,6 +332,7 @@ void main() {
 
       for (final p in purvaBuiltInCatalog) {
         expect(p.firm, equals(OrderCatalogService.purva));
+        expect(const {'Wipro', 'Fena', 'Emami', 'Funfoods'}, contains(p.company));
         expect(p.photoUrl, isNotNull);
         expect(p.photoUrl!.startsWith('asset:assets/images/purva/'), isTrue);
         final assetPath = p.photoUrl!.substring('asset:'.length);
@@ -321,6 +345,7 @@ void main() {
           // Every variant starts with clean 100 opening stock
           expect(v.stock, equals(100.0), reason: '${p.name} / ${v.label}');
           expect(v.mrp, greaterThan(0), reason: '${p.name} / ${v.label}');
+          expect(v.hsnCode, isNotEmpty, reason: 'Missing HSN on ${p.name}/${v.label}');
           // Variants must be sorted MRP-wise ascending and have unique labels
           expect(v.mrp >= prevMrp, isTrue, reason: 'Unsorted MRP in ${p.name}');
           prevMrp = v.mrp;
@@ -390,22 +415,22 @@ void main() {
         orderDate: DateTime(2026, 11, 29),
         items: [
           OrderItem(
-            productId: 'dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (30 ml)',
-            company: 'Dabar',
-            category: 'Personal Care',
-            subcategory: 'Hair Care',
-            packing: '30 ml',
-            rate: 0.0,
+            productId: 'manas_dabur_dabur_amla_hair_oil',
+            productName: 'Dabur Amla Hair Oil (₹10 • 30ML (432/CS))',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '₹10 • 30ML (432/CS)',
+            rate: 5.61,
             quantity: 432,
             cases: 1,
             unitsPerCase: 432,
             photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
             photoBase64: 'LARGE_BASE64_SHOULD_BE_STRIPPED',
-            variantLabel: '30 ml',
+            variantLabel: '₹10 • 30ML (432/CS)',
           ),
         ],
-        totalAmount: 0,
+        totalAmount: 2423.52,
         totalQuantity: 432,
       );
 
@@ -415,7 +440,7 @@ void main() {
       final itemMap = items.first as Map<String, dynamic>;
       expect(itemMap['photoBase64'], isNull);
       expect(itemMap['photoUrl'], equals('asset:assets/images/dabur/dabur_amla_hair_oil.jpg'));
-      expect(itemMap['variantLabel'], equals('30 ml'));
+      expect(itemMap['variantLabel'], equals('₹10 • 30ML (432/CS)'));
     });
   });
 }
