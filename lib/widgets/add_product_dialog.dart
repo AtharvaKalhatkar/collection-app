@@ -130,7 +130,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
     final categories = (!_isNewCompany && _selectedCompany != null)
         ? OrderCatalogService.getCategories(_firm, _selectedCompany!)
-        : OrderCatalogService.defaultCategories;
+        : OrderCatalogService.getCategories(_firm);
     final catMatch = categories.where((c) => c.toLowerCase() == existing.category.trim().toLowerCase()).firstOrNull;
     if (catMatch != null) {
       _selectedCategory = catMatch;
@@ -699,12 +699,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     DropdownButtonFormField<String>(
                       key: ValueKey('add_prod_company_${_firm}_${existingCompanies.contains(_selectedCompany) ? _selectedCompany : "none"}'),
                       initialValue: existingCompanies.contains(_selectedCompany) ? _selectedCompany : null,
+                      isExpanded: true,
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.business_rounded, size: 20),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
-                      items: existingCompanies.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                      items: existingCompanies.map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))).toList(),
                       onChanged: (val) {
                         setState(() {
                           _selectedCompany = val;
@@ -769,12 +770,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     DropdownButtonFormField<String>(
                       key: ValueKey('add_prod_category_${_firm}_${_selectedCompany}_${existingCategories.contains(_selectedCategory) ? _selectedCategory : "none"}'),
                       initialValue: existingCategories.contains(_selectedCategory) ? _selectedCategory : null,
+                      isExpanded: true,
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.category_rounded, size: 20),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
-                      items: existingCategories.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                      items: existingCategories.map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))).toList(),
                       onChanged: (val) => setState(() {
                         _selectedCategory = val;
                         _isNewSubcategory = false;
@@ -827,12 +829,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     DropdownButtonFormField<String>(
                       key: ValueKey('add_prod_sub_${_firm}_${_selectedCompany}_${_selectedCategory}_${existingSubcategories.contains(_selectedSubcategory) ? _selectedSubcategory : "none"}'),
                       initialValue: existingSubcategories.contains(_selectedSubcategory) ? _selectedSubcategory : null,
+                      isExpanded: true,
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 20),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
-                      items: existingSubcategories.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                      items: existingSubcategories.map((s) => DropdownMenuItem(value: s, child: Text(s, overflow: TextOverflow.ellipsis))).toList(),
                       onChanged: (val) => setState(() => _selectedSubcategory = val),
                     ),
                   const SizedBox(height: 14),

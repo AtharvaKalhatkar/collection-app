@@ -124,8 +124,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   ProductPackVariant? _activeVariantFor(CatalogProduct product) {
     if (!product.hasVariants) return null;
-    return product.variantByLabel(_selectedVariantLabelByProduct[product.id]) ??
-        product.variants.first;
+    final sorted = ProductPackVariant.sortMrpWise(product.variants);
+    final chosen = _selectedVariantLabelByProduct[product.id];
+    if (chosen != null && chosen.trim().isNotEmpty) {
+      final norm = chosen.trim().toLowerCase();
+      for (final v in sorted) {
+        if (v.label.trim().toLowerCase() == norm) return v;
+      }
+    }
+    return sorted.first;
   }
 
   void _onTabChanged() {
@@ -406,13 +413,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             value: activeVariant.label,
                             isExpanded: true,
                             icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: _bookingBlue),
-                            items: baseProd.variants.map((v) {
+                            items: ProductPackVariant.sortMrpWise(baseProd.variants).map((v) {
                               final inCart = _cart[OrderItem.cartKeyFor(baseProd.id, v.label)];
-                              final caseDisplay = v.caseNote ?? '${v.unitsPerCase}';
                               return DropdownMenuItem<String>(
                                 value: v.label,
                                 child: Text(
-                                  '${v.label}  •  CS: $caseDisplay${v.margin.isNotEmpty ? "  •  ${v.margin}" : ""}${inCart != null ? "  ✓" : ""}',
+                                  '${v.dropdownDisplayLabel()}${inCart != null ? "  ✓" : ""}',
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 12.5,
@@ -437,12 +443,25 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ],
                     const SizedBox(height: 12),
 
-                    // Optional Unit Price Pill, Active Scheme, Margin & Stock
-                    if (prod.rate > 0 || prod.scheme.trim().isNotEmpty || prod.margin.trim().isNotEmpty || prod.stock > 0) ...[
+                    // Optional MRP, Unit Price, Active Scheme, Margin & Stock
+                    if (prod.mrp > 0 || prod.rate > 0 || prod.scheme.trim().isNotEmpty || prod.margin.trim().isNotEmpty || prod.stock > 0) ...[
                       Wrap(
                         spacing: 8,
                         runSpacing: 6,
                         children: [
+                          if (prod.mrp > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE0F2FE),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF7DD3FC)),
+                              ),
+                              child: Text(
+                                'MRP ₹${prod.mrp == prod.mrp.roundToDouble() ? '${prod.mrp.toInt()}' : prod.mrp.toStringAsFixed(2)}',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Color(0xFF0369A1)),
+                              ),
+                            ),
                           if (prod.rate > 0)
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1460,48 +1479,46 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                               size: 18,
                                               color: _bookingBlue,
                                             ),
-                                            selectedItemBuilder: (context) {
-                                              return baseProduct.variants.map((v) {
-                                                final caseTag = v.caseNote ?? '${v.unitsPerCase}';
-                                                return Align(
-                                                  alignment: Alignment.centerLeft,
-                                                  child: Text(
-                                                    '${v.label} • $caseTag/CS',
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: Color(0xFF1E293B),
-                                                    ),
-                                                  ),
-                                                );
-                                              }).toList();
-                                            },
-                                            items: baseProduct.variants.map((v) {
-                                              final vKey = OrderItem.cartKeyFor(baseProduct.id, v.label);
-                                              final vCart = _cart[vKey];
-                                              final caseTag = v.caseNote ?? '${v.unitsPerCase}';
-                                              return DropdownMenuItem<String>(
-                                                value: v.label,
-                                                child: Row(
-                                                  children: [
-                                                    Expanded(
-                                                      child: Text(
-                                                        '${v.label} • $caseTag/CS${v.margin.isNotEmpty ? " • ${v.margin}" : ""}',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight: vCart != null
-                                                              ? FontWeight.w800
-                                                              : FontWeight.w600,
-                                                          color: vCart != null
-                                                              ? const Color(0xFF15803D)
-                                                              : const Color(0xFF0F172A),
-                                                        ),
+                                              selectedItemBuilder: (context) {
+                                                return ProductPackVariant.sortMrpWise(baseProduct.variants).map((v) {
+                                                  return Align(
+                                                    alignment: Alignment.centerLeft,
+                                                    child: Text(
+                                                      v.dropdownDisplayLabel(includeMargin: false),
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: Color(0xFF1E293B),
                                                       ),
                                                     ),
+                                                  );
+                                                }).toList();
+                                              },
+                                              items: ProductPackVariant.sortMrpWise(baseProduct.variants).map((v) {
+                                                final vKey = OrderItem.cartKeyFor(baseProduct.id, v.label);
+                                                final vCart = _cart[vKey];
+                                                return DropdownMenuItem<String>(
+                                                  value: v.label,
+                                                  child: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: Text(
+                                                          v.dropdownDisplayLabel(),
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight: vCart != null
+                                                                ? FontWeight.w800
+                                                                : FontWeight.w600,
+                                                            color: vCart != null
+                                                                ? const Color(0xFF15803D)
+                                                                : const Color(0xFF0F172A),
+                                                          ),
+                                                        ),
+                                                      ),
                                                     if (vCart != null)
                                                       Text(
                                                         '${vCart.cases}C ${vCart.units}U',
@@ -1534,7 +1551,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     ],
                                     const SizedBox(height: 5),
 
-                                    if (product.rate > 0 ||
+                                    if (product.mrp > 0 ||
+                                        product.rate > 0 ||
                                         product.margin.trim().isNotEmpty ||
                                         product.scheme.trim().isNotEmpty ||
                                         product.stock > 0) ...[
@@ -1543,6 +1561,23 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         runSpacing: 4,
                                         crossAxisAlignment: WrapCrossAlignment.center,
                                         children: [
+                                          if (product.mrp > 0)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFE0F2FE),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: const Color(0xFF7DD3FC)),
+                                              ),
+                                              child: Text(
+                                                'MRP ₹${product.mrp == product.mrp.roundToDouble() ? '${product.mrp.toInt()}' : product.mrp.toStringAsFixed(2)}',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 11,
+                                                  color: Color(0xFF0369A1),
+                                                ),
+                                              ),
+                                            ),
                                           if (product.rate > 0)
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),

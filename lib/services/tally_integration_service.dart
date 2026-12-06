@@ -1716,8 +1716,8 @@ class TallyIntegrationService {
     }
 
     final samples = [
-      ['Santoor Soap 100g', 240, 'Pcs', 'Wipro', 'HC', 'General', 24, '10+1 Free', 'Purva Enterprises'],
-      ['Fena Detergent 1kg', 85, 'Pcs', 'Fena', 'HC', 'NSB', 20, '2% Cash Disc', 'Purva Enterprises'],
+      ['Santoor Soap 100g', 100, 'Pcs', 'Wipro', 'Personal Care', 'Soaps', 24, '10+1 Free', 'Purva Enterprises'],
+      ['Fena Detergent 1kg', 100, 'Pcs', 'Fena', 'Home Care', 'Detergents & Wash', 20, '2% Cash Disc', 'Purva Enterprises'],
       ['Dettol Original 75g', 120, 'Pcs', 'Racket', 'PC', 'NSP', 36, '1 CS + 2 Pcs Free', 'Manas Sales'],
     ];
 

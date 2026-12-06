@@ -629,11 +629,22 @@ void main() {
       // Tab 0: Sales Billing -> Order -> Bill
       expect(find.text('Convert Order to Bill'), findsOneWidget);
 
-      // Switch Sales inner mode to Manual Sales Bill -> full ErpCatalogBrowserPane visible with Dabur catalog!
+      // Switch Sales inner mode to Manual Sales Bill -> full ErpCatalogBrowserPane visible with Purva & Dabur catalog!
       await tester.tap(find.text('Manual Sales Bill').last);
       await tester.pumpAndSettle();
       expect(find.byType(ErpCatalogBrowserPane), findsOneWidget);
+      expect(find.textContaining('Fena Detergent Powder'), findsWidgets);
+      await tester.enterText(
+        find.byKey(const ValueKey('erp_catalog_search_input')),
+        'Dabur Amla Hair Oil',
+      );
+      await tester.pumpAndSettle();
       expect(find.textContaining('Dabur Amla Hair Oil'), findsWidgets);
+      await tester.enterText(
+        find.byKey(const ValueKey('erp_catalog_search_input')),
+        '',
+      );
+      await tester.pumpAndSettle();
 
       // Tab 1: Purchase (Manual & Import Excel)
       await tester.tap(find.text('Purchase (0)'));

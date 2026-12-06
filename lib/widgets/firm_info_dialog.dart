@@ -218,6 +218,7 @@ ${FirmDetailsHelper.manasCurrent.formattedShareText}
                         _FirmBadge(label: 'Fena'),
                         _FirmBadge(label: 'Funfood'),
                         _FirmBadge(label: 'Imami'),
+                        _FirmBadge(label: 'Himalaya'),
                       ],
                     ),
                     const SizedBox(height: 10),

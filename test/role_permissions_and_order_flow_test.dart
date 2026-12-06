@@ -700,17 +700,17 @@ void main() {
       expect(find.text('Auto Generate'), findsOneWidget);
       expect(find.text('Gallery'), findsOneWidget);
 
-      // Enter product name -> auto-generates product image & saves cleanly without MRP/Rate
+      // Enter non-catalog product name -> auto-generates graphic & saves cleanly without MRP/Rate
       await tester.enterText(
         find.widgetWithText(TextFormField, 'e.g. Santoor White 100g (MRP 40)'),
-        'Santoor Soap MRP 10',
+        'Local Biscuit MRP 10',
       );
       await tester.pumpAndSettle();
       expect(find.text('Auto-Generated'), findsOneWidget);
       await tester.tap(find.text('Save Product'));
       await tester.pumpAndSettle();
 
-      final saved = collection.customProducts.where((p) => p.name == 'Santoor Soap MRP 10').toList();
+      final saved = collection.customProducts.where((p) => p.name == 'Local Biscuit MRP 10').toList();
       expect(saved.length, 1);
       expect(saved.first.photoUrl, startsWith('auto:'));
       expect(saved.first.rate, 0.0);

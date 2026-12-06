@@ -76,7 +76,7 @@ class FirmDetailsHelper {
     ifscCode: 'UBIN0570575',
     upiId: '8459671694@okbizaxis',
     mobileNumber: '+91 84596 71694',
-    companies: ['Wipro', 'Fena', 'Funfood', 'Imami'],
+    companies: ['Wipro', 'Fena', 'Funfood', 'Imami', 'Himalaya'],
     primaryColor: AppTheme.purvaPrimary,
     lightColor: AppTheme.purvaLight,
     address: 'CHAKAN, TAL - KHED, DIST - PUNE',

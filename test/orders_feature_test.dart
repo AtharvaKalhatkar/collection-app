@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:daily_collection_app/data/dabur_catalog_data.dart';
+import 'package:daily_collection_app/data/purva_catalog_data.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
@@ -13,8 +14,8 @@ void main() {
   group('Order Catalog Structure Verification', () {
     test('Purva Enterprises companies match specifications', () {
       final purvaCompanies = OrderCatalogService.getCompanies('Purva Enterprises');
-      expect(purvaCompanies, containsAll(['Wipro', 'Fena', 'Funfood', 'Imami']));
-      expect(purvaCompanies.length, equals(4));
+      expect(purvaCompanies, containsAll(['Wipro', 'Fena', 'Funfood', 'Imami', 'Himalaya']));
+      expect(purvaCompanies.length, equals(5));
     });
 
     test('Manas Sales companies match specifications', () {
@@ -288,6 +289,57 @@ void main() {
         query: 'dabur amla',
       );
       expect(aliasSearch.any((p) => p.id == amla.id), isTrue);
+    });
+  });
+
+  group('Purva Official Excel & Catalog Verification', () {
+    test('Purva catalog loads all 124 product families, 798 variants, 100 opening stock, MRP-wise order, and valid photos', () {
+      OrderCatalogService.setCustomProducts(const []);
+      expect(purvaBuiltInCatalog.length, equals(124));
+      final totalVariants = purvaBuiltInCatalog.fold<int>(
+        0,
+        (sum, p) => sum + p.variants.length,
+      );
+      expect(totalVariants, equals(798));
+
+      final cats = OrderCatalogService.getCategories(OrderCatalogService.purva);
+      expect(cats, isNot(contains('HC')));
+      expect(cats, isNot(contains('PC')));
+      expect(cats, isNot(contains('FC')));
+
+      for (final p in purvaBuiltInCatalog) {
+        expect(p.firm, equals(OrderCatalogService.purva));
+        expect(p.photoUrl, isNotNull);
+        expect(p.photoUrl!.startsWith('asset:assets/images/purva/'), isTrue);
+        final assetPath = p.photoUrl!.substring('asset:'.length);
+        expect(File(assetPath).existsSync(), isTrue, reason: 'Missing asset: $assetPath');
+
+        expect(p.variants, isNotEmpty);
+        final labels = <String>{};
+        double prevMrp = -1;
+        for (final v in p.variants) {
+          // Every variant starts with clean 100 opening stock
+          expect(v.stock, equals(100.0), reason: '${p.name} / ${v.label}');
+          expect(v.mrp, greaterThan(0), reason: '${p.name} / ${v.label}');
+          // Variants must be sorted MRP-wise ascending and have unique labels
+          expect(v.mrp >= prevMrp, isTrue, reason: 'Unsorted MRP in ${p.name}');
+          prevMrp = v.mrp;
+          expect(labels.add(v.label), isTrue, reason: 'Duplicate variant ${v.label} in ${p.name}');
+        }
+      }
+
+      // ProductPackVariant.sortMrpWise sorts arbitrary variant order ascending by MRP
+      final unsorted = [
+        const ProductPackVariant(label: '500ml', unitsPerCase: 24, mrp: 199),
+        const ProductPackVariant(label: '50ml', unitsPerCase: 72, mrp: 45),
+        const ProductPackVariant(label: '100ml', unitsPerCase: 48, mrp: 89),
+      ];
+      final sorted = ProductPackVariant.sortMrpWise(unsorted);
+      expect(sorted.map((v) => v.mrp).toList(), equals([45, 89, 199]));
+      expect(
+        sorted.first.dropdownDisplayLabel(),
+        equals('MRP ₹45 • 50ml • 72/CS'),
+      );
     });
   });
 

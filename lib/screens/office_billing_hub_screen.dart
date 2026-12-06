@@ -1689,20 +1689,26 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final sumClosingValue =
         flatRows.fold<double>(0.0, (s, r) => s + r.closingValue);
 
+    final customIds = OrderCatalogService.customProducts.map((c) => c.id).toSet();
+    int priorityFor(dynamic row) {
+      final hasMovement = row.inwardUnits > 0 ||
+          row.outwardUnits > 0 ||
+          row.product.batches.isNotEmpty ||
+          customIds.contains(row.product.id) ||
+          !OrderCatalogService.isBuiltInProduct(row.product.id);
+      if (hasMovement) return 0;
+      if (row.stock > 0) return 1;
+      return 2;
+    }
+
     flatRows.sort((a, b) {
-      final aActive = a.stock > 0 ||
-          a.inwardUnits > 0 ||
-          a.outwardUnits > 0 ||
-          a.product.batches.isNotEmpty;
-      final bActive = b.stock > 0 ||
-          b.inwardUnits > 0 ||
-          b.outwardUnits > 0 ||
-          b.product.batches.isNotEmpty;
-      if (aActive != bActive) return aActive ? -1 : 1;
+      final pa = priorityFor(a);
+      final pb = priorityFor(b);
+      if (pa != pb) return pa.compareTo(pb);
       return a.product.name.toLowerCase().compareTo(b.product.name.toLowerCase());
     });
 
-    final displayRows = flatRows.take(250).toList();
+    final displayRows = flatRows;
 
     return Padding(
       padding: const EdgeInsets.all(14),

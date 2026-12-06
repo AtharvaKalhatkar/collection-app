@@ -362,11 +362,19 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                     itemBuilder: (context, index) {
                       final product = products[index];
                       final hasVariants = product.hasVariants;
+                      final sortedVariants = hasVariants
+                          ? ProductPackVariant.sortMrpWise(product.variants)
+                          : const <ProductPackVariant>[];
                       final selectedLabel = hasVariants
-                          ? (_selectedVariants[product.id] ?? product.variants.first.label)
+                          ? (_selectedVariants[product.id] ?? sortedVariants.first.label)
                           : null;
                       final selectedVariant = hasVariants
-                          ? (product.variantByLabel(selectedLabel) ?? product.variants.first)
+                          ? (sortedVariants
+                                  .where((v) =>
+                                      v.label.trim().toLowerCase() ==
+                                      (selectedLabel ?? '').trim().toLowerCase())
+                                  .firstOrNull ??
+                              sortedVariants.first)
                           : null;
                       final availBatches =
                           product.batchesForVariant(selectedVariant?.label);
@@ -472,12 +480,12 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                                                   fontWeight: FontWeight.w700,
                                                   color: Color(0xFF0F172A),
                                                 ),
-                                                items: product.variants
+                                                items: sortedVariants
                                                     .map(
                                                       (v) => DropdownMenuItem(
                                                         value: v.label,
                                                         child: Text(
-                                                          '${v.label} (Stk: ${v.stock.toInt()})',
+                                                          '${v.dropdownDisplayLabel(includeCaseTag: false, includeMargin: false)} (Stk: ${v.stock.toInt()})',
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
                                                           style: const TextStyle(fontSize: 10.5),

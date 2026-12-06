@@ -120,8 +120,15 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
 
   ProductPackVariant? _activeVariantFor(CatalogProduct product) {
     if (!product.hasVariants) return null;
-    return product.variantByLabel(_selectedVariantByProduct[product.id]) ??
-        product.variants.first;
+    final sorted = ProductPackVariant.sortMrpWise(product.variants);
+    final chosen = _selectedVariantByProduct[product.id];
+    if (chosen != null && chosen.trim().isNotEmpty) {
+      final norm = chosen.trim().toLowerCase();
+      for (final v in sorted) {
+        if (v.label.trim().toLowerCase() == norm) return v;
+      }
+    }
+    return sorted.first;
   }
 
   // Cart Operations
@@ -1687,13 +1694,12 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             isDense: true,
                             isExpanded: true,
                             style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                            items: baseProduct.variants.map((v) {
+                            items: ProductPackVariant.sortMrpWise(baseProduct.variants).map((v) {
                               final vCart = _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)];
-                              final caseTag = v.caseNote ?? '${v.unitsPerCase}';
                               return DropdownMenuItem<String>(
                                 value: v.label,
                                 child: Text(
-                                  '${v.label} • $caseTag/CS${v.margin.isNotEmpty ? " • ${v.margin}" : ""}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                  '${v.dropdownDisplayLabel()}${vCart != null ? " (${vCart.quantity})" : ""}',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               );

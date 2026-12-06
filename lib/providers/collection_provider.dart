@@ -84,6 +84,7 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDeletedSalesBills = 'deleted_sales_bill_ids_v1';
   static const String _keyDeletedDispatches = 'deleted_dispatch_ids_v1';
   static const String _keyPreferEnglishOutlets = 'prefer_english_outlets_v1';
+  static const String _keyPurvaRealCatalogResetV1 = 'purva_real_catalog_reset_v1';
 
   bool _preferEnglishOutlets = false;
 
@@ -650,6 +651,59 @@ class CollectionProvider extends ChangeNotifier {
       );
       _dirtyProductIds.removeAll(_locallyDeletedProductIds);
     }
+
+    // One-time cleanup: clear legacy Purva Enterprises dummy test items & dummy
+    // categories/subcategories (HC/PC/FC/NSB/NSP/General) before real catalog loads.
+    final purvaResetDone = await _storage.loadBoolFlag(_keyPurvaRealCatalogResetV1);
+    if (!purvaResetDone) {
+      const legacyDummyNames = {
+        'fena p',
+        'fena soap',
+        'no 50ml',
+        'santoor soap',
+      };
+      final removedIds = <String>{};
+      _customProducts.removeWhere((p) {
+        final isLegacyPurva = p.firm == OrderCatalogService.purva &&
+            (p.id.startsWith('cust-179') ||
+                legacyDummyNames.contains(p.name.trim().toLowerCase()));
+        if (isLegacyPurva) removedIds.add(p.id);
+        return isLegacyPurva;
+      });
+      if (removedIds.isNotEmpty) {
+        _locallyDeletedProductIds.addAll(removedIds);
+        _dirtyProductIds.removeAll(removedIds);
+        await _storage.saveCustomProducts(_customProducts);
+        await _storage.saveIdSet(
+            _keyDeletedProducts, _locallyDeletedProductIds);
+        await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      }
+
+      const legacyDummyCats = {'hc', 'pc', 'fc'};
+      const legacyDummySubs = {'nsb', 'nsp', 'general'};
+      bool taxChanged = false;
+      final prevCatCount = _extraCategories.length;
+      _extraCategories
+          .removeWhere((c) => legacyDummyCats.contains(c.trim().toLowerCase()));
+      if (_extraCategories.length != prevCatCount) taxChanged = true;
+
+      final prevSubCount = _extraSubcategories.length;
+      _extraSubcategories
+          .removeWhere((s) => legacyDummySubs.contains(s.trim().toLowerCase()));
+      if (_extraSubcategories.length != prevSubCount) taxChanged = true;
+
+      const realPurvaCos = {'wipro', 'fena', 'funfood', 'imami', 'himalaya'};
+      final prevHiddenCount = _hiddenCompanies.length;
+      _hiddenCompanies
+          .removeWhere((c) => realPurvaCos.contains(c.trim().toLowerCase()));
+      if (_hiddenCompanies.length != prevHiddenCount) taxChanged = true;
+
+      if (taxChanged) {
+        await _saveTaxonomySets();
+      }
+      await _storage.saveBoolFlag(_keyPurvaRealCatalogResetV1, true);
+    }
+
     OrderCatalogService.setCustomProducts(_customProducts);
     OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
 

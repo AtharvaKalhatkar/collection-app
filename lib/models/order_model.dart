@@ -212,6 +212,39 @@ class ProductPackVariant {
         scheme: json['scheme'] as String? ?? '',
         caseNote: json['caseNote'] as String?,
       );
+
+  /// Sorts variants MRP-wise ascending whenever at least one variant has MRP > 0
+  /// (preserving original relative order on ties or when no MRPs exist).
+  static List<ProductPackVariant> sortMrpWise(List<ProductPackVariant> variants) {
+    if (variants.length <= 1) return variants;
+    if (!variants.any((v) => v.mrp > 0)) return variants;
+    final indexed = variants.asMap().entries.toList();
+    indexed.sort((a, b) {
+      final am = a.value.mrp > 0 ? a.value.mrp : double.infinity;
+      final bm = b.value.mrp > 0 ? b.value.mrp : double.infinity;
+      final cmp = am.compareTo(bm);
+      if (cmp != 0) return cmp;
+      return a.key.compareTo(b.key);
+    });
+    return indexed.map((e) => e.value).toList(growable: false);
+  }
+
+  /// Formats variant dropdown label placing MRP first whenever MRP > 0.
+  String dropdownDisplayLabel({
+    bool includeCaseTag = true,
+    bool includeMargin = true,
+  }) {
+    final trimmed = label.trim();
+    final hasLeadingMrp =
+        trimmed.startsWith('₹') || trimmed.toUpperCase().startsWith('MRP');
+    final mrpPrefix = (mrp > 0 && !hasLeadingMrp)
+        ? 'MRP ₹${mrp == mrp.roundToDouble() ? '${mrp.toInt()}' : mrp.toStringAsFixed(2)} • '
+        : '';
+    final casePart = includeCaseTag ? ' • ${caseNote ?? '$unitsPerCase'}/CS' : '';
+    final marginPart =
+        (includeMargin && margin.trim().isNotEmpty) ? ' • $margin' : '';
+    return '$mrpPrefix$trimmed$casePart$marginPart';
+  }
 }
 
 class CatalogProduct {
