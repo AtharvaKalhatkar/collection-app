@@ -244,24 +244,36 @@ class _AddProductDialogState extends State<AddProductDialog> {
       category: _currentCategoryName(),
     );
     if (force) {
-      _generateAiCutout(fallbackUrl: suggested);
+      _generateAiCutout(fallbackUrl: suggested, preferExternalPhoto: true);
+      return;
+    }
+    // Preserve saved product image while editing existing SKU unless user taps Auto Generate.
+    if (_isEditing &&
+        ((_photoBase64 != null && _photoBase64!.isNotEmpty) ||
+            _photoUrlController.text.trim().isNotEmpty)) {
       return;
     }
     _photoBase64 = null;
     _photoUrlController.text = suggested;
-    if (!suggested.startsWith('asset:')) {
+    if (!suggested.startsWith('asset:') && !_isEditing) {
       _aiDebounceTimer = Timer(const Duration(milliseconds: 900), () async {
         if (!mounted || _manualPhotoOverride) return;
         final hasAiReady = AiProductImageService.testGenerator != null ||
             ((await BillOcrService.getApiKey())?.trim().isNotEmpty ?? false);
         if (hasAiReady && mounted && !_manualPhotoOverride) {
-          await _generateAiCutout(fallbackUrl: suggested);
+          await _generateAiCutout(
+            fallbackUrl: suggested,
+            preferExternalPhoto: false,
+          );
         }
       });
     }
   }
 
-  Future<void> _generateAiCutout({String? fallbackUrl}) async {
+  Future<void> _generateAiCutout({
+    String? fallbackUrl,
+    bool preferExternalPhoto = false,
+  }) async {
     final name = _productNameController.text.trim();
     if (name.isEmpty || _generatingAiImage) return;
     final comp = _currentCompanyName();
@@ -276,16 +288,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
       productName: name,
       company: comp,
       category: cat,
+      preferExternalPhoto: preferExternalPhoto,
     );
     if (!mounted) return;
 
     if (res.success && res.base64Png != null && res.base64Png!.isNotEmpty) {
       setState(() {
         _generatingAiImage = false;
-        _aiMissingKey = false;
+        _aiMissingKey = res.missingApiKey;
         _photoBase64 = res.base64Png;
         _photoUrlController.clear();
-        _aiImageStatusNote = 'AI studio cutout generated (no background).';
+        _aiImageStatusNote =
+            res.statusNote ?? 'AI studio cutout generated (no background).';
       });
     } else {
       final fb = fallbackUrl ??
@@ -1022,14 +1036,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       ),
                       child: Stack(
                         children: [
-                          Positioned.fill(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(7),
-                              child: CustomPaint(
-                                painter: _TransparencyCheckerPainter(),
+                          if (previewBytes != null)
+                            Positioned.fill(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(7),
+                                child: CustomPaint(
+                                  painter: _TransparencyCheckerPainter(),
+                                ),
                               ),
                             ),
-                          ),
                           Center(
                             child: _generatingAiImage
                                 ? const Column(
