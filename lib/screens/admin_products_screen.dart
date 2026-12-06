@@ -14,6 +14,7 @@ import '../utils/quick_alert.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/product_batch_dialog.dart';
 
 class AdminProductsScreen extends StatefulWidget {
   const AdminProductsScreen({super.key});
@@ -1258,6 +1259,53 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                               ],
                                             ),
                                           ),
+                                          // Price-Tagged Batch Manager Chip (Tap to Add / View Batches)
+                                          InkWell(
+                                            key: ValueKey('admin_batch_btn_${product.id}'),
+                                            onTap: () async {
+                                              await ProductBatchManagerDialog.show(
+                                                context,
+                                                product: product,
+                                              );
+                                              if (mounted) setState(() {});
+                                            },
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: product.batches.isNotEmpty
+                                                    ? const Color(0xFFEEF2FF)
+                                                    : const Color(0xFFF0FDFA),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: product.batches.isNotEmpty
+                                                      ? const Color(0xFFC7D2FE)
+                                                      : const Color(0xFF99F6E4),
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.layers_outlined,
+                                                    size: 12,
+                                                    color: Color(0xFF0F766E),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    product.batches.isNotEmpty
+                                                        ? 'Batches (${product.batches.length})'
+                                                        : '+ Batch',
+                                                    style: const TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: Color(0xFF0F766E),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
                                           // Margin Pill (Tap to Set / Change)
                                           InkWell(
                                             onTap: () => _showQuickMarginDialog(product, provider),
@@ -1350,6 +1398,23 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                               ),
                                             ),
                                           ),
+                                          for (final b in product.batches.take(4))
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFECFEFF),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: const Color(0xFFA5F3FC)),
+                                              ),
+                                              child: Text(
+                                                '${b.batchNo}: ${b.formattedStock} @ ₹${b.effectiveRate.toStringAsFixed(2)}',
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF0E7490),
+                                                ),
+                                              ),
+                                            ),
                                         ],
                                       ),
                                     ],

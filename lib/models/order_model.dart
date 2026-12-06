@@ -1,3 +1,135 @@
+class ProductBatch {
+  final String id;
+  final String batchNo;
+  final double purchaseRate;
+  final double saleRate;
+  final double mrp;
+  final double gstPercent;
+  final double stock;
+  final String? supplierName;
+  final String? variantLabel;
+  final DateTime receivedDate;
+  final String? notes;
+
+  ProductBatch({
+    required this.id,
+    required this.batchNo,
+    this.purchaseRate = 0.0,
+    this.saleRate = 0.0,
+    this.mrp = 0.0,
+    this.gstPercent = 0.0,
+    this.stock = 0.0,
+    this.supplierName,
+    this.variantLabel,
+    DateTime? receivedDate,
+    this.notes,
+  }) : receivedDate = receivedDate ?? DateTime.now();
+
+  static String formatPriceToken(double rate) {
+    if (rate <= 0) return '0';
+    if ((rate - rate.roundToDouble()).abs() < 0.005) {
+      return '${rate.round()}';
+    }
+    return rate.toStringAsFixed(2);
+  }
+
+  /// Auto-generates a human-readable, rate-encoded batch number such as
+  /// `B-R9.30-01` or `B-P9-S10-01` so every invoice/stock row immediately
+  /// identifies the price batch it came from.
+  static String generateBatchNo({
+    required double purchaseRate,
+    required double saleRate,
+    Iterable<ProductBatch> existingBatches = const [],
+  }) {
+    final p = purchaseRate < 0 ? 0.0 : purchaseRate;
+    final s = saleRate < 0 ? 0.0 : saleRate;
+    final String base;
+    if (p > 0 && s > 0 && (p - s).abs() > 0.005) {
+      base = 'B-P${formatPriceToken(p)}-S${formatPriceToken(s)}';
+    } else if (p > 0) {
+      base = 'B-R${formatPriceToken(p)}';
+    } else if (s > 0) {
+      base = 'B-R${formatPriceToken(s)}';
+    } else {
+      base = 'B-STK';
+    }
+
+    final taken = existingBatches
+        .map((b) => b.batchNo.trim().toUpperCase())
+        .toSet();
+    int seq = 1;
+    String candidate = '$base-${seq.toString().padLeft(2, '0')}';
+    while (taken.contains(candidate.toUpperCase())) {
+      seq++;
+      candidate = '$base-${seq.toString().padLeft(2, '0')}';
+    }
+    return candidate;
+  }
+
+  double get effectiveRate => saleRate > 0 ? saleRate : purchaseRate;
+
+  String get formattedStock =>
+      stock == stock.roundToDouble() ? '${stock.toInt()}' : stock.toStringAsFixed(2);
+
+  ProductBatch copyWith({
+    String? id,
+    String? batchNo,
+    double? purchaseRate,
+    double? saleRate,
+    double? mrp,
+    double? gstPercent,
+    double? stock,
+    String? supplierName,
+    String? variantLabel,
+    DateTime? receivedDate,
+    String? notes,
+  }) =>
+      ProductBatch(
+        id: id ?? this.id,
+        batchNo: batchNo ?? this.batchNo,
+        purchaseRate: purchaseRate ?? this.purchaseRate,
+        saleRate: saleRate ?? this.saleRate,
+        mrp: mrp ?? this.mrp,
+        gstPercent: gstPercent ?? this.gstPercent,
+        stock: stock ?? this.stock,
+        supplierName: supplierName ?? this.supplierName,
+        variantLabel: variantLabel ?? this.variantLabel,
+        receivedDate: receivedDate ?? this.receivedDate,
+        notes: notes ?? this.notes,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'batchNo': batchNo,
+        'purchaseRate': purchaseRate,
+        'saleRate': saleRate,
+        if (mrp > 0) 'mrp': mrp,
+        if (gstPercent > 0) 'gstPercent': gstPercent,
+        'stock': stock,
+        if (supplierName != null && supplierName!.isNotEmpty)
+          'supplierName': supplierName,
+        if (variantLabel != null && variantLabel!.isNotEmpty)
+          'variantLabel': variantLabel,
+        'receivedDate': receivedDate.toIso8601String(),
+        if (notes != null && notes!.isNotEmpty) 'notes': notes,
+      };
+
+  factory ProductBatch.fromJson(Map<String, dynamic> json) => ProductBatch(
+        id: json['id'] as String? ?? 'batch_${DateTime.now().microsecondsSinceEpoch}',
+        batchNo: json['batchNo'] as String? ?? 'B-01',
+        purchaseRate: (json['purchaseRate'] as num?)?.toDouble() ?? 0.0,
+        saleRate: (json['saleRate'] as num?)?.toDouble() ?? 0.0,
+        mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
+        gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
+        stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
+        supplierName: json['supplierName'] as String?,
+        variantLabel: json['variantLabel'] as String?,
+        receivedDate: DateTime.tryParse(json['receivedDate'] as String? ?? '') ??
+            DateTime.now(),
+        notes: json['notes'] as String?,
+      );
+}
+
 class ProductPackVariant {
   final String label;
   final int unitsPerCase;
@@ -106,6 +238,7 @@ class CatalogProduct {
   final String scheme;
   final String margin;
   final List<ProductPackVariant> variants;
+  final List<ProductBatch> batches;
 
   const CatalogProduct({
     required this.id,
@@ -131,9 +264,59 @@ class CatalogProduct {
     this.scheme = '',
     this.margin = '',
     this.variants = const [],
+    this.batches = const [],
   });
 
   bool get hasVariants => variants.isNotEmpty;
+  bool get hasBatches => batches.isNotEmpty;
+
+  List<ProductBatch> batchesForVariant(String? variantLabel) {
+    if (batches.isEmpty) return const [];
+    final norm = variantLabel?.trim().toLowerCase() ?? '';
+    if (norm.isEmpty) return batches;
+    final matched = batches
+        .where((b) =>
+            (b.variantLabel == null || b.variantLabel!.trim().isEmpty) ||
+            b.variantLabel!.trim().toLowerCase() == norm)
+        .toList();
+    return matched.isNotEmpty ? matched : batches;
+  }
+
+  ProductBatch? batchByNoOrId(String? batchNo, {String? batchId}) {
+    if (batches.isEmpty) return null;
+    if (batchId != null && batchId.trim().isNotEmpty) {
+      for (final b in batches) {
+        if (b.id == batchId.trim()) return b;
+      }
+    }
+    if (batchNo != null && batchNo.trim().isNotEmpty) {
+      final norm = batchNo.trim().toLowerCase();
+      for (final b in batches) {
+        if (b.batchNo.trim().toLowerCase() == norm) return b;
+      }
+    }
+    return null;
+  }
+
+  ProductBatch? activeBatchForSale({String? variantLabel}) {
+    final candidates = batchesForVariant(variantLabel);
+    if (candidates.isEmpty) return null;
+    for (final b in candidates) {
+      if (b.stock > 0.0001) return b;
+    }
+    return candidates.first;
+  }
+
+  CatalogProduct resolveBatch(ProductBatch? batch) {
+    if (batch == null) return this;
+    return copyWith(
+      rate: batch.saleRate > 0 ? batch.saleRate : rate,
+      purchaseRate: batch.purchaseRate > 0 ? batch.purchaseRate : purchaseRate,
+      mrp: batch.mrp > 0 ? batch.mrp : mrp,
+      gstPercent: batch.gstPercent > 0 ? batch.gstPercent : gstPercent,
+      stock: batch.stock,
+    );
+  }
 
   ProductPackVariant? variantByLabel(String? label) {
     if (variants.isEmpty) return null;
@@ -196,6 +379,7 @@ class CatalogProduct {
     String? scheme,
     String? margin,
     List<ProductPackVariant>? variants,
+    List<ProductBatch>? batches,
   }) =>
       CatalogProduct(
         id: id ?? this.id,
@@ -221,6 +405,7 @@ class CatalogProduct {
         scheme: scheme ?? this.scheme,
         margin: margin ?? this.margin,
         variants: variants ?? this.variants,
+        batches: batches ?? this.batches,
       );
 
   Map<String, dynamic> toJson() => {
@@ -248,6 +433,8 @@ class CatalogProduct {
     'margin': margin,
     if (variants.isNotEmpty)
       'variants': variants.map((v) => v.toJson()).toList(),
+    if (batches.isNotEmpty)
+      'batches': batches.map((b) => b.toJson()).toList(),
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -276,6 +463,10 @@ class CatalogProduct {
     variants: (json['variants'] as List<dynamic>? ?? const [])
         .whereType<Map>()
         .map((v) => ProductPackVariant.fromJson(Map<String, dynamic>.from(v)))
+        .toList(),
+    batches: (json['batches'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((b) => ProductBatch.fromJson(Map<String, dynamic>.from(b)))
         .toList(),
   );
 }
@@ -336,9 +527,15 @@ class OrderItem {
     this.variantLabel,
   });
 
-  static String cartKeyFor(String productId, [String? variantLabel]) {
+  static String cartKeyFor(
+    String productId, [
+    String? variantLabel,
+    String? batchNo,
+  ]) {
     final trimmed = variantLabel?.trim() ?? '';
-    return trimmed.isEmpty ? productId : '${productId}__$trimmed';
+    final base = trimmed.isEmpty ? productId : '${productId}__$trimmed';
+    final cleanBatch = batchNo?.trim() ?? '';
+    return cleanBatch.isEmpty ? base : '$base@@$cleanBatch';
   }
 
   String get cartKey => cartKeyFor(productId, variantLabel);

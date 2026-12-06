@@ -19,6 +19,8 @@ class ErpBillLineItem {
   final double discountPercent;
   final double gstPercent;
   final String hsnCode;
+  final String? batchId;
+  final String? batchNo;
 
   const ErpBillLineItem({
     required this.productId,
@@ -37,14 +39,21 @@ class ErpBillLineItem {
     this.discountPercent = 0.0,
     this.gstPercent = 0.0,
     this.hsnCode = '',
+    this.batchId,
+    this.batchNo,
   });
 
-  String get itemKey => OrderItem.cartKeyFor(productId, variantLabel);
+  String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
 
   String get displayName =>
       (variantLabel != null && variantLabel!.trim().isNotEmpty && !productName.contains('(${variantLabel!.trim()})'))
           ? '$productName (${variantLabel!.trim()})'
           : productName;
+
+  String get displayNameWithBatch =>
+      (batchNo != null && batchNo!.trim().isNotEmpty)
+          ? '$displayName [Batch: ${batchNo!.trim()}]'
+          : displayName;
 
   int get safeUnitsPerCase => unitsPerCase > 0 ? unitsPerCase : 1;
 
@@ -81,6 +90,8 @@ class ErpBillLineItem {
     double? discountPercent,
     double? gstPercent,
     String? hsnCode,
+    String? batchId,
+    String? batchNo,
   }) =>
       ErpBillLineItem(
         productId: productId ?? this.productId,
@@ -99,6 +110,8 @@ class ErpBillLineItem {
         discountPercent: discountPercent ?? this.discountPercent,
         gstPercent: gstPercent ?? this.gstPercent,
         hsnCode: hsnCode ?? this.hsnCode,
+        batchId: batchId ?? this.batchId,
+        batchNo: batchNo ?? this.batchNo,
       );
 
   Map<String, dynamic> toJson() => {
@@ -118,6 +131,8 @@ class ErpBillLineItem {
         'discountPercent': discountPercent,
         'gstPercent': gstPercent,
         if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
+        if (batchId != null && batchId!.isNotEmpty) 'batchId': batchId,
+        if (batchNo != null && batchNo!.isNotEmpty) 'batchNo': batchNo,
       };
 
   factory ErpBillLineItem.fromJson(Map<String, dynamic> json) => ErpBillLineItem(
@@ -137,6 +152,8 @@ class ErpBillLineItem {
         discountPercent: (json['discountPercent'] as num?)?.toDouble() ?? 0.0,
         gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
         hsnCode: json['hsnCode'] as String? ?? '',
+        batchId: json['batchId'] as String?,
+        batchNo: json['batchNo'] as String?,
       );
 
   OrderItem toOrderItem() => OrderItem(

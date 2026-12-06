@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -6,10 +7,13 @@ import 'package:provider/provider.dart';
 
 import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
+import '../services/ai_product_image_service.dart';
+import '../services/bill_ocr_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import 'clean_ui.dart';
+import 'product_batch_dialog.dart';
 
 class AddProductDialog extends StatefulWidget {
   final String? initialFirm;
@@ -63,7 +67,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
   bool _showUrlField = false;
   bool _manualPhotoOverride = false;
   bool _isSaving = false;
+  bool _generatingAiImage = false;
+  bool _aiMissingKey = false;
+  String? _aiImageStatusNote;
   String? _photoBase64;
+  Timer? _aiDebounceTimer;
+  List<ProductBatch> _batches = const [];
   late final String _draftId = 'cust-${DateTime.now().millisecondsSinceEpoch}';
 
   bool get _isEditing => widget.existingProduct != null;
@@ -100,6 +109,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
       }
       _hsnController.text = existing.hsnCode;
       _gstPercent = existing.gstPercent;
+      _batches = List<ProductBatch>.from(existing.batches);
       _initFromExisting(existing);
     } else {
       _firm = widget.initialFirm ?? OrderCatalogService.purva;
@@ -191,6 +201,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   @override
   void dispose() {
+    _aiDebounceTimer?.cancel();
     _newCompanyController.dispose();
     _newCategoryController.dispose();
     _newSubcategoryController.dispose();
@@ -217,11 +228,14 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   void _refreshAutoImage({bool force = false}) {
     if (_manualPhotoOverride && !force) return;
+    _aiDebounceTimer?.cancel();
     final name = _productNameController.text.trim();
     if (name.isEmpty) {
       if (_photoBase64 == null && _photoUrlController.text.startsWith('auto:')) {
         _photoUrlController.clear();
       }
+      _aiImageStatusNote = null;
+      _aiMissingKey = false;
       return;
     }
     final suggested = OrderCatalogService.suggestAutoPhotoUrl(
@@ -229,8 +243,111 @@ class _AddProductDialogState extends State<AddProductDialog> {
       company: _currentCompanyName(),
       category: _currentCategoryName(),
     );
+    if (force) {
+      _generateAiCutout(fallbackUrl: suggested);
+      return;
+    }
     _photoBase64 = null;
     _photoUrlController.text = suggested;
+    if (!suggested.startsWith('asset:')) {
+      _aiDebounceTimer = Timer(const Duration(milliseconds: 900), () async {
+        if (!mounted || _manualPhotoOverride) return;
+        final hasAiReady = AiProductImageService.testGenerator != null ||
+            ((await BillOcrService.getApiKey())?.trim().isNotEmpty ?? false);
+        if (hasAiReady && mounted && !_manualPhotoOverride) {
+          await _generateAiCutout(fallbackUrl: suggested);
+        }
+      });
+    }
+  }
+
+  Future<void> _generateAiCutout({String? fallbackUrl}) async {
+    final name = _productNameController.text.trim();
+    if (name.isEmpty || _generatingAiImage) return;
+    final comp = _currentCompanyName();
+    final cat = _currentCategoryName();
+    setState(() {
+      _generatingAiImage = true;
+      _aiMissingKey = false;
+      _aiImageStatusNote = null;
+    });
+
+    final res = await AiProductImageService.generateTransparentCutout(
+      productName: name,
+      company: comp,
+      category: cat,
+    );
+    if (!mounted) return;
+
+    if (res.success && res.base64Png != null && res.base64Png!.isNotEmpty) {
+      setState(() {
+        _generatingAiImage = false;
+        _aiMissingKey = false;
+        _photoBase64 = res.base64Png;
+        _photoUrlController.clear();
+        _aiImageStatusNote = 'AI studio cutout generated (no background).';
+      });
+    } else {
+      final fb = fallbackUrl ??
+          OrderCatalogService.suggestAutoPhotoUrl(
+            name,
+            company: comp,
+            category: cat,
+          );
+      setState(() {
+        _generatingAiImage = false;
+        _aiMissingKey = res.missingApiKey;
+        if (_photoBase64 == null && _photoUrlController.text.trim().isEmpty) {
+          _photoUrlController.text = fb;
+        }
+        _aiImageStatusNote = res.missingApiKey
+            ? 'Set Gemini API Key for live AI cutout (no bg).'
+            : (res.errorMessage ?? 'AI image failed; fallback badge shown.');
+      });
+    }
+  }
+
+  Future<void> _showQuickGeminiKeyDialog() async {
+    final existingKey = await BillOcrService.getApiKey() ?? '';
+    final ctrl = TextEditingController(text: existingKey);
+    if (!mounted) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Gemini AI Key (Product Images & OCR)'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            labelText: 'Gemini API Key',
+            hintText: 'AIzaSy...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final cloud = await BillOcrService.syncFromCloud();
+              if (cloud != null && cloud.isNotEmpty) ctrl.text = cloud;
+            },
+            child: const Text('Pull Cloud Key'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await BillOcrService.saveApiKey(ctrl.text.trim());
+              if (dlgCtx.mounted) Navigator.pop(dlgCtx, true);
+            },
+            child: const Text('Save Key'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && mounted) {
+      await _generateAiCutout();
+    }
   }
 
   Future<void> _pickFromDevice(ImageSource source) async {
@@ -337,6 +454,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         scheme: scheme,
         margin: margin,
         variants: existing?.variants ?? const [],
+        batches: _batches,
       );
 
       final provider = Provider.of<CollectionProvider>(context, listen: false);
@@ -803,14 +921,23 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       Expanded(
                         child: OutlinedButton.icon(
                           key: const ValueKey('add_prod_auto_image_btn'),
-                          onPressed: _productNameController.text.trim().isEmpty
+                          onPressed: (_productNameController.text.trim().isEmpty || _generatingAiImage)
                               ? null
-                              : () => setState(() {
-                                    _manualPhotoOverride = false;
-                                    _refreshAutoImage(force: true);
-                                  }),
-                          icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-                          label: const Text('Auto Generate', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                              : () {
+                                  _manualPhotoOverride = false;
+                                  _refreshAutoImage(force: true);
+                                },
+                          icon: _generatingAiImage
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.auto_awesome_rounded, size: 17),
+                          label: Text(
+                            _generatingAiImage ? 'Generating...' : 'Auto Generate',
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -844,10 +971,50 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       onChanged: (_) => setState(() => _manualPhotoOverride = true),
                     ),
                   ],
-                  if (previewBytes != null || _photoUrlController.text.trim().isNotEmpty) ...[
+                  if (_aiImageStatusNote != null) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          _aiMissingKey ? Icons.key_outlined : Icons.auto_awesome,
+                          size: 13.5,
+                          color: _aiMissingKey
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFF0F766E),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            _aiImageStatusNote!,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _aiMissingKey
+                                  ? const Color(0xFF92400E)
+                                  : const Color(0xFF0F766E),
+                            ),
+                          ),
+                        ),
+                        if (_aiMissingKey)
+                          TextButton(
+                            key: const ValueKey('add_prod_set_gemini_key_btn'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            onPressed: _showQuickGeminiKeyDialog,
+                            child: const Text(
+                              'Set Gemini Key',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (previewBytes != null || _photoUrlController.text.trim().isNotEmpty || _generatingAiImage) ...[
                     const SizedBox(height: 8),
                     Container(
-                      height: 96,
+                      height: 104,
                       decoration: BoxDecoration(
                         color: const Color(0xFFF8FAFC),
                         borderRadius: BorderRadius.circular(8),
@@ -855,41 +1022,95 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       ),
                       child: Stack(
                         children: [
-                          Center(
+                          Positioned.fill(
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: SizedBox(
-                                width: 92,
-                                height: 92,
-                                child: CatalogProductImage(
-                                  photoBase64: _photoBase64,
-                                  photoUrl: _photoUrlController.text.trim(),
-                                  fit: BoxFit.contain,
-                                  iconSize: 32,
-                                  cacheWidth: 260,
+                              borderRadius: BorderRadius.circular(7),
+                              child: CustomPaint(
+                                painter: _TransparencyCheckerPainter(),
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: _generatingAiImage
+                                ? const Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(
+                                        width: 24,
+                                        height: 24,
+                                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                                      ),
+                                      SizedBox(height: 6),
+                                      Text(
+                                        'Generating AI Cutout (No BG)...',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                    ],
+                                  )
+                                : ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: SizedBox(
+                                      width: 96,
+                                      height: 96,
+                                      child: CatalogProductImage(
+                                        photoBase64: _photoBase64,
+                                        photoUrl: _photoUrlController.text.trim(),
+                                        fit: BoxFit.contain,
+                                        iconSize: 32,
+                                        cacheWidth: 260,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          if (!_generatingAiImage)
+                            Positioned(
+                              top: 4,
+                              left: 6,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF0F766E).withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  _photoBase64 != null && _photoBase64!.isNotEmpty
+                                      ? (_manualPhotoOverride ? 'Gallery / No-BG Cutout' : 'AI Cutout (No BG)')
+                                      : (_photoUrlController.text.startsWith('asset:')
+                                          ? 'Matched Catalog'
+                                          : (_photoUrlController.text.startsWith('auto:')
+                                              ? 'Auto-Generated'
+                                              : 'Custom Photo')),
+                                  style: const TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.w700),
                                 ),
                               ),
                             ),
-                          ),
-                          Positioned(
-                            top: 4,
-                            left: 6,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0F766E).withValues(alpha: 0.9),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                _photoUrlController.text.startsWith('asset:')
-                                    ? 'Matched Catalog'
-                                    : (_photoUrlController.text.startsWith('auto:')
-                                        ? 'Auto-Generated'
-                                        : 'Custom Photo'),
-                                style: const TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.w700),
+                          if (!_generatingAiImage && previewBytes != null)
+                            Positioned(
+                              bottom: 4,
+                              left: 6,
+                              child: InkWell(
+                                key: const ValueKey('add_prod_strip_bg_btn'),
+                                onTap: () {
+                                  final cutout = ImageCompressHelper.removeBackgroundToTransparentPng(previewBytes);
+                                  setState(() {
+                                    _photoBase64 = ImageCompressHelper.compressProductPhotoBase64(cutout);
+                                    _aiImageStatusNote = 'Background removed cleanly into transparent PNG!';
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(5),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.7),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: const Text(
+                                    'Remove BG',
+                                    style: TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
                           Positioned(
                             top: 4,
                             right: 4,
@@ -918,9 +1139,50 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   ],
                   if (_showSchemeAndStock) ...[
                     const SizedBox(height: 14),
-                    const Text(
-                      '8. Rates, GST %, Scheme & Stock (ERP)',
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            '8. Rates, GST %, Scheme & Stock (ERP)',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
+                          ),
+                        ),
+                        if (_isEditing)
+                          OutlinedButton.icon(
+                            key: const ValueKey('add_prod_manage_batches_btn'),
+                            onPressed: () async {
+                              final updated = await ProductBatchManagerDialog.show(
+                                context,
+                                product: widget.existingProduct!.copyWith(
+                                  batches: _batches,
+                                ),
+                              );
+                              if (updated != null && mounted) {
+                                setState(() {
+                                  _batches = List<ProductBatch>.from(updated.batches);
+                                  _stockController.text = updated.formattedStock;
+                                  if (updated.purchaseRate > 0) {
+                                    _purchaseRateController.text =
+                                        updated.purchaseRate.toStringAsFixed(2);
+                                  }
+                                  if (updated.rate > 0) {
+                                    _saleRateController.text =
+                                        updated.rate.toStringAsFixed(2);
+                                  }
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.layers_outlined, size: 14),
+                            label: Text(
+                              'Batches (${_batches.length})',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -1095,4 +1357,25 @@ class _AddProductDialogState extends State<AddProductDialog> {
       ),
     );
   }
+}
+
+class _TransparencyCheckerPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const double cell = 10;
+    final light = Paint()..color = const Color(0xFFFFFFFF);
+    final dark = Paint()..color = const Color(0xFFF1F5F9);
+    for (double y = 0; y < size.height; y += cell) {
+      for (double x = 0; x < size.width; x += cell) {
+        final odd = ((x ~/ cell) + (y ~/ cell)).isOdd;
+        canvas.drawRect(
+          Rect.fromLTWH(x, y, cell, cell),
+          odd ? dark : light,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

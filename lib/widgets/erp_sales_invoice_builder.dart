@@ -280,11 +280,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     });
   }
 
-  void _addCatalogItem(CatalogProduct base, ProductPackVariant? chosenVariant) {
+  void _addCatalogItem(
+    CatalogProduct base,
+    ProductPackVariant? chosenVariant, [
+    ProductBatch? chosenBatch,
+  ]) {
     final chosen =
         chosenVariant ?? (base.hasVariants ? base.variants.first : null);
-    final resolved = base.resolveVariant(chosen);
-    final key = OrderItem.cartKeyFor(base.id, chosen?.label);
+    final variantResolved = base.resolveVariant(chosen);
+    final batch =
+        chosenBatch ?? variantResolved.activeBatchForSale(variantLabel: chosen?.label);
+    final resolved =
+        batch != null ? variantResolved.resolveBatch(batch) : variantResolved;
+    final key = OrderItem.cartKeyFor(base.id, chosen?.label, batch?.batchNo);
     final idx = _rows.indexWhere((r) => r.itemKey == key);
     if (idx != -1) {
       setState(() {
@@ -315,6 +323,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       rate: initialRate,
       gstPercent: rowGst,
       hsnCode: base.hsnCode.isNotEmpty ? base.hsnCode : (base.code ?? ''),
+      batchId: batch?.id,
+      batchNo: batch?.batchNo,
     );
     setState(() {
       _rows.add(newRow);
@@ -583,6 +593,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         if (mounted) setState(() {});
                       },
                       onAddItem: _addCatalogItem,
+                      onAddBatchItem: _addCatalogItem,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -648,6 +659,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         if (mounted) setState(() {});
                       },
                       onAddItem: _addCatalogItem,
+                      onAddBatchItem: _addCatalogItem,
                     )
                   : _buildInvoicePane(
                       context,
@@ -676,6 +688,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       final stock = OrderCatalogService.getLiveStock(
         r.productId,
         variantLabel: r.variantLabel,
+        batchId: r.batchId,
+        batchNo: r.batchNo,
       );
       return stock <= 0.0001;
     }).length;
@@ -1365,8 +1379,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                       scrollDirection: Axis.horizontal,
                       child: DataTable(
                         headingRowHeight: 36,
-                        dataRowMinHeight: 46,
-                        dataRowMaxHeight: 54,
+                        dataRowMinHeight: 48,
+                        dataRowMaxHeight: 74,
                         columnSpacing: 11,
                         headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
                         columns: const [
@@ -1386,9 +1400,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         rows: List.generate(displayedRows.length, (i) {
                           final r = displayedRows[i];
                           final origIdx = _rows.indexOf(r);
+                          final prod = OrderCatalogService.findProductById(r.productId);
+                          final rowBatches = prod?.batchesForVariant(r.variantLabel) ??
+                              const <ProductBatch>[];
                           final stk = OrderCatalogService.getLiveStock(
                             r.productId,
                             variantLabel: r.variantLabel,
+                            batchId: r.batchId,
+                            batchNo: r.batchNo,
                           );
                           final isOver = r.totalUnits > stk;
                           return DataRow(
@@ -1405,7 +1424,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                               DataCell(Text('${i + 1}', style: const TextStyle(fontSize: 11.5))),
                               DataCell(
                                 SizedBox(
-                                  width: 190,
+                                  width: 215,
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1420,6 +1439,74 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                         '${r.company} • ${r.unitsPerCase} UT/CS',
                                         style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
                                       ),
+                                      if (rowBatches.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 2),
+                                          child: Container(
+                                            height: 22,
+                                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEEF2FF),
+                                              borderRadius: BorderRadius.circular(5),
+                                              border: Border.all(color: const Color(0xFFC7D2FE)),
+                                            ),
+                                            child: DropdownButtonHideUnderline(
+                                              child: DropdownButton<String>(
+                                                key: ValueKey('sales_row_batch_$origIdx'),
+                                                value: rowBatches.any((b) => b.id == r.batchId)
+                                                    ? r.batchId
+                                                    : rowBatches.first.id,
+                                                isExpanded: true,
+                                                isDense: true,
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF3730A3),
+                                                ),
+                                                items: rowBatches
+                                                    .map(
+                                                      (b) => DropdownMenuItem(
+                                                        value: b.id,
+                                                        child: Text(
+                                                          '${b.batchNo} • ₹${b.effectiveRate.toStringAsFixed(2)} (${b.formattedStock} UT)',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: const TextStyle(fontSize: 10),
+                                                        ),
+                                                      ),
+                                                    )
+                                                    .toList(),
+                                                onChanged: (bid) {
+                                                  if (bid == null) return;
+                                                  final picked = rowBatches
+                                                      .where((b) => b.id == bid)
+                                                      .firstOrNull;
+                                                  if (picked == null) return;
+                                                  setState(() {
+                                                    r.batchId = picked.id;
+                                                    r.batchNo = picked.batchNo;
+                                                    if (picked.mrp > 0) r.mrp = picked.mrp;
+                                                    if (picked.gstPercent > 0) {
+                                                      r.gstPercent = picked.gstPercent;
+                                                    }
+                                                    final baseSale = picked.saleRate > 0
+                                                        ? picked.saleRate
+                                                        : picked.purchaseRate;
+                                                    if (baseSale > 0) {
+                                                      final nextRate =
+                                                          _rateIncludesGst && r.gstPercent > 0
+                                                              ? baseSale *
+                                                                  (1 + r.gstPercent / 100.0)
+                                                              : baseSale;
+                                                      r.rateCtrl.text =
+                                                          nextRate.toStringAsFixed(2);
+                                                    }
+                                                  });
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -1655,9 +1742,11 @@ class _SalesDraftRow {
   final String packing;
   final String unit;
   final int unitsPerCase;
-  final double mrp;
+  double mrp;
   final String hsnCode;
   double gstPercent;
+  String? batchId;
+  String? batchNo;
   bool included = true;
 
   final TextEditingController csCtrl;
@@ -1686,6 +1775,8 @@ class _SalesDraftRow {
     required this.gstPercent,
     double discountPercent = 0.0,
     this.hsnCode = '',
+    this.batchId,
+    this.batchNo,
   })  : csCtrl = TextEditingController(text: '$cases'),
         utCtrl = TextEditingController(text: '$units'),
         rateCtrl = TextEditingController(text: rate > 0 ? rate.toStringAsFixed(2) : '0'),
@@ -1710,9 +1801,11 @@ class _SalesDraftRow {
         gstPercent: it.gstPercent,
         discountPercent: it.discountPercent,
         hsnCode: it.hsnCode,
+        batchId: it.batchId,
+        batchNo: it.batchNo,
       );
 
-  String get itemKey => OrderItem.cartKeyFor(productId, variantLabel);
+  String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
   String get displayName =>
       (variantLabel != null &&
               variantLabel!.trim().isNotEmpty &&
@@ -1763,6 +1856,8 @@ class _SalesDraftRow {
         discountPercent: disc,
         gstPercent: gstPercent,
         hsnCode: hsnCode,
+        batchId: batchId,
+        batchNo: batchNo,
       );
 
   void dispose() {

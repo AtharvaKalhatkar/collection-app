@@ -257,13 +257,12 @@ class SalesInvoicePdfService {
   }) {
     final dateStr = DateFormat('dd-MMM-yy').format(bill.billDate);
     final taxableSub = _round2(bill.subtotal);
-    // Symmetric intra-state CGST + SGST calculation matching Tally Prime; IGST 0.00
+    // Symmetric intra-state CGST + SGST calculation matching Tally Prime
     final double cgstAmt = bill.totalGst > 0
         ? _round2(bill.totalGst / 2.0)
         : 0.0;
     final double sgstAmt = cgstAmt;
-    const double igstAmt = 0.0;
-    final double exactAfterTax = taxableSub + cgstAmt + sgstAmt + igstAmt;
+    final double exactAfterTax = taxableSub + cgstAmt + sgstAmt;
     final double grand = bill.grandTotal;
     final double roundOff = _round2(grand - exactAfterTax);
     final String roundOffText = roundOff < 0
@@ -461,14 +460,13 @@ class SalesInvoicePdfService {
                   ),
                 ),
 
-                // 3. Column-Aligned Totals Row (Qty | Taxable | CGST | SGST | IGST | Grand Total)
+                // 3. Column-Aligned Totals Row (Qty | Taxable | CGST | SGST | Grand Total)
                 _buildTotalFooterRow(
                   totalUnits: bill.totalUnits,
                   unitLabel: primaryUnit,
                   taxableText: showTotals ? _inAmountFmt.format(taxableSub) : '',
                   cgstText: showTotals ? _inAmountFmt.format(cgstAmt) : '',
                   sgstText: showTotals ? _inAmountFmt.format(sgstAmt) : '',
-                  igstText: showTotals ? _inAmountFmt.format(igstAmt) : '',
                   grandText: showTotals
                       ? '$rupeePrefix${_inAmountFmt.format(grand)}'
                       : 'Contd...',
@@ -611,9 +609,9 @@ class SalesInvoicePdfService {
     );
   }
 
-  // Exact flex weights for 12 GST itemized columns (sum = 100):
-  // Sl(3) | Desc(24) | HSN(7) | GST%(5) | Qty(8) | Rate(7) | Disc(5) | Taxable(9) | CGST(7) | SGST(7) | IGST(6) | Total(12)
-  static const _colFlex = [3, 24, 7, 5, 8, 7, 5, 9, 7, 7, 6, 12];
+  // Exact flex weights for 11 GST itemized columns (sum = 100):
+  // Sl(3) | Desc(27) | HSN(7) | GST%(5) | Qty(8) | Rate(7) | Disc(5) | Taxable(10) | CGST(8) | SGST(8) | Total(12)
+  static const _colFlex = [3, 27, 7, 5, 8, 7, 5, 10, 8, 8, 12];
 
   static pw.Widget _gridCell(
     String text, {
@@ -689,8 +687,7 @@ class SalesInvoicePdfService {
           _gridCell('Taxable', flex: _colFlex[7], style: headerStyle, align: pw.TextAlign.center),
           _gridCell('CGST', flex: _colFlex[8], style: headerStyle, align: pw.TextAlign.center),
           _gridCell('SGST', flex: _colFlex[9], style: headerStyle, align: pw.TextAlign.center),
-          _gridCell('IGST', flex: _colFlex[10], style: headerStyle, align: pw.TextAlign.center),
-          _gridCell('Total Amt', flex: _colFlex[11], style: headerStyle, align: pw.TextAlign.center, rightBorder: false),
+          _gridCell('Total Amt', flex: _colFlex[10], style: headerStyle, align: pw.TextAlign.center, rightBorder: false),
         ],
       ),
     );
@@ -708,13 +705,12 @@ class SalesInvoicePdfService {
         : '${item.gstPercent.toStringAsFixed(1)}%';
     final rowCgst = item.gstAmount > 0 ? _round2(item.gstAmount / 2.0) : 0.0;
     final rowSgst = rowCgst;
-    const rowIgst = 0.0;
-    final rowTotal = _round2(item.taxableAmount + rowCgst + rowSgst + rowIgst);
+    final rowTotal = _round2(item.taxableAmount + rowCgst + rowSgst);
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
         _gridCell('$slNo', flex: _colFlex[0], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
-        _gridCell(_toEnglish(item.displayName), flex: _colFlex[1], style: boldStyle, rightBorder: false),
+        _gridCell(_toEnglish(item.displayNameWithBatch), flex: _colFlex[1], style: boldStyle, rightBorder: false),
         _gridCell(item.hsnCode, flex: _colFlex[2], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
         _gridCell(gstText, flex: _colFlex[3], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
         _gridCell('${item.totalUnits} $unit', flex: _colFlex[4], style: boldStyle, align: pw.TextAlign.right, rightBorder: false, maxLines: 1),
@@ -752,16 +748,8 @@ class SalesInvoicePdfService {
           maxLines: 1,
         ),
         _gridCell(
-          _inAmountFmt.format(rowIgst),
-          flex: _colFlex[10],
-          style: smallStyle,
-          align: pw.TextAlign.right,
-          rightBorder: false,
-          maxLines: 1,
-        ),
-        _gridCell(
           _inAmountFmt.format(rowTotal),
-          flex: _colFlex[11],
+          flex: _colFlex[10],
           style: boldStyle,
           align: pw.TextAlign.right,
           rightBorder: false,
@@ -799,11 +787,11 @@ class SalesInvoicePdfService {
             ),
           ),
         ),
-        for (int i = 2; i < 11; i++)
+        for (int i = 2; i < 10; i++)
           _gridCell('', flex: _colFlex[i], style: smallStyle, rightBorder: false, padding: tightPad),
         _gridCell(
           val,
-          flex: _colFlex[11],
+          flex: _colFlex[10],
           style: style,
           align: pw.TextAlign.right,
           rightBorder: false,
@@ -821,7 +809,6 @@ class SalesInvoicePdfService {
     required String taxableText,
     required String cgstText,
     required String sgstText,
-    required String igstText,
     required String grandText,
     required pw.TextStyle smallStyle,
     required pw.TextStyle boldStyle,
@@ -845,8 +832,7 @@ class SalesInvoicePdfService {
           _gridCell(taxableText, flex: _colFlex[7], style: boldStyle, align: pw.TextAlign.right, maxLines: 1),
           _gridCell(cgstText, flex: _colFlex[8], style: boldStyle, align: pw.TextAlign.right, maxLines: 1),
           _gridCell(sgstText, flex: _colFlex[9], style: boldStyle, align: pw.TextAlign.right, maxLines: 1),
-          _gridCell(igstText, flex: _colFlex[10], style: smallStyle, align: pw.TextAlign.right, maxLines: 1),
-          _gridCell(grandText, flex: _colFlex[11], style: boldStyle, align: pw.TextAlign.right, rightBorder: false, maxLines: 1),
+          _gridCell(grandText, flex: _colFlex[10], style: boldStyle, align: pw.TextAlign.right, rightBorder: false, maxLines: 1),
         ],
       ),
     );
@@ -1087,11 +1073,11 @@ class SalesInvoicePdfService {
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(
                 children: [
-                  Expanded(flex: 3, child: Text(it.displayName)),
+                  Expanded(flex: 3, child: Text(it.displayNameWithBatch)),
                   Expanded(
                     flex: 4,
                     child: Text(
-                      '${it.totalUnits} ${it.unit.toUpperCase()} × ${it.rate.toStringAsFixed(2)} | Tax: ${it.taxableAmount.toStringAsFixed(2)} | CGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | SGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | IGST: 0.00 | Total: ${CurrencyFormatter.format(it.lineTotal)}',
+                      '${it.totalUnits} ${it.unit.toUpperCase()} × ${it.rate.toStringAsFixed(2)} | Tax: ${it.taxableAmount.toStringAsFixed(2)} | CGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | SGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | Total: ${CurrencyFormatter.format(it.lineTotal)}',
                       textAlign: TextAlign.right,
                     ),
                   ),
@@ -1099,7 +1085,7 @@ class SalesInvoicePdfService {
               ),
             ),
           const Divider(height: 16),
-          Text('Taxable: ${CurrencyFormatter.format(bill.subtotal)} | CGST: ${cgst.toStringAsFixed(2)} | SGST: ${cgst.toStringAsFixed(2)} | IGST: 0.00 | Round Off: ${bill.roundOff.toStringAsFixed(2)}'),
+          Text('Taxable: ${CurrencyFormatter.format(bill.subtotal)} | CGST: ${cgst.toStringAsFixed(2)} | SGST: ${cgst.toStringAsFixed(2)} | Round Off: ${bill.roundOff.toStringAsFixed(2)}'),
           Text(
             'Total: ${CurrencyFormatter.format(bill.grandTotal)} (${CurrencyFormatter.toIndianWords(bill.grandTotal)})',
             style: const TextStyle(fontWeight: FontWeight.w800),
@@ -1491,7 +1477,7 @@ class SalesInvoicePdfService {
                               Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 2),
                                 child: Text(
-                                  '${it.displayName} • ${it.totalUnits} ${it.unit} × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
+                                  '${it.displayNameWithBatch} • ${it.totalUnits} ${it.unit} × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
                                 ),
                               ),
                           ],

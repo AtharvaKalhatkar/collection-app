@@ -4528,7 +4528,8 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
-  Future<Set<String>> _applySinglePurchaseBillToInventory(
+  Future<({Set<String> touchedIds, Map<String, ProductBatch> resolvedBatches})>
+      _applySinglePurchaseBillToInventory(
     PurchaseBillModel bill, {
     PurchaseBillModel? oldBill,
     Map<String, double>? saleRateOverridesByItemKey,
@@ -4539,6 +4540,8 @@ _Daily Collection Pro Cash Verification_
         ({
           String productId,
           String? variantLabel,
+          String? batchId,
+          String? batchNo,
           double deltaUnits,
           double? pRate,
           double? sRate,
@@ -4552,6 +4555,8 @@ _Daily Collection Pro Cash Verification_
         adjustments[key] = (
           productId: oldIt.productId,
           variantLabel: oldIt.variantLabel,
+          batchId: oldIt.batchId,
+          batchNo: oldIt.batchNo,
           deltaUnits: -oldIt.totalUnits.toDouble(),
           pRate: null,
           sRate: null,
@@ -4562,9 +4567,10 @@ _Daily Collection Pro Cash Verification_
     }
     for (final it in bill.items) {
       final key = it.itemKey;
-      final prevDelta = adjustments[key]?.deltaUnits ?? 0.0;
+      final prev = adjustments[key];
+      final prevDelta = prev?.deltaUnits ?? 0.0;
       // Preserve real billing rate over Rs 0.05-0.20 promo/scheme lines in Excel imports
-      final existingRate = adjustments[key]?.pRate;
+      final existingRate = prev?.pRate;
       final double? chosenPurchaseRate = it.rate > 0
           ? (existingRate != null && existingRate > it.rate && it.rate < 1.0
               ? existingRate
@@ -4573,34 +4579,45 @@ _Daily Collection Pro Cash Verification_
       adjustments[key] = (
         productId: it.productId,
         variantLabel: it.variantLabel,
+        batchId: it.batchId ?? prev?.batchId,
+        batchNo: it.batchNo ?? prev?.batchNo,
         deltaUnits: prevDelta + it.totalUnits.toDouble(),
         pRate: chosenPurchaseRate,
-        sRate: saleRateOverridesByItemKey?[key],
-        mrp: mrpOverridesByItemKey?[key] ?? (it.mrp > 0 ? it.mrp : null),
+        sRate: saleRateOverridesByItemKey?[key] ?? prev?.sRate,
+        mrp: mrpOverridesByItemKey?[key] ?? (it.mrp > 0 ? it.mrp : prev?.mrp),
         gst: it.gstPercent,
       );
     }
 
     final touchedProductIds = <String>{};
-    for (final adj in adjustments.values) {
-      final updated = OrderCatalogService.applyStockAndRates(
+    final resolvedBatches = <String, ProductBatch>{};
+    for (final entry in adjustments.entries) {
+      final adj = entry.value;
+      if (OrderCatalogService.findProductById(adj.productId) == null) continue;
+      final res = OrderCatalogService.applyStockAndRatesDetailed(
         productId: adj.productId,
         variantLabel: adj.variantLabel,
+        batchId: adj.batchId,
+        batchNo: adj.batchNo,
         stockDeltaUnits: adj.deltaUnits,
         purchaseRate: adj.pRate,
         saleRate: adj.sRate,
         mrp: adj.mrp,
         gstPercent: adj.gst,
+        autoCreateBatchOnRateChange: adj.deltaUnits > 0,
+        batchSupplier: bill.supplierName,
+        batchDate: bill.purchaseDate,
       );
-      if (updated != null) {
-        await _upsertUpdatedProductOverride(updated);
-        touchedProductIds.add(updated.id);
+      await _upsertUpdatedProductOverride(res.product);
+      touchedProductIds.add(res.product.id);
+      if (res.batch != null) {
+        resolvedBatches[entry.key] = res.batch!;
       }
     }
-    return touchedProductIds;
+    return (touchedIds: touchedProductIds, resolvedBatches: resolvedBatches);
   }
 
-  /// Saves a Purchase Bill and posts net stock + rate updates into inventory.
+  /// Saves a Purchase Bill and posts net stock + batch rate updates into inventory.
   Future<PurchaseBillModel> savePurchaseBill(
     PurchaseBillModel bill, {
     Map<String, double>? saleRateOverridesByItemKey,
@@ -4609,14 +4626,23 @@ _Daily Collection Pro Cash Verification_
     final oldIdx = _purchaseBills.indexWhere((b) => b.id == bill.id);
     final oldBill = oldIdx != -1 ? _purchaseBills[oldIdx] : null;
 
-    final touchedProductIds = await _applySinglePurchaseBillToInventory(
+    final invRes = await _applySinglePurchaseBillToInventory(
       bill,
       oldBill: oldBill,
       saleRateOverridesByItemKey: saleRateOverridesByItemKey,
       mrpOverridesByItemKey: mrpOverridesByItemKey,
     );
+    final touchedProductIds = invRes.touchedIds;
+    final resolvedItems = bill.items.map((it) {
+      final matchedBatch = invRes.resolvedBatches[it.itemKey];
+      if (matchedBatch == null) return it;
+      return it.copyWith(
+        batchId: matchedBatch.id,
+        batchNo: matchedBatch.batchNo,
+      );
+    }).toList();
 
-    final savedBill = bill.copyWith(stockPosted: true);
+    final savedBill = bill.copyWith(items: resolvedItems, stockPosted: true);
     _locallyDeletedPurchaseBillIds.remove(savedBill.id);
     if (oldIdx != -1) {
       _purchaseBills[oldIdx] = savedBill;
@@ -4692,14 +4718,22 @@ _Daily Collection Pro Cash Verification_
         }
       }
 
-      final touched = await _applySinglePurchaseBillToInventory(
+      final invRes = await _applySinglePurchaseBillToInventory(
         normalizedBill,
         oldBill: oldBill,
         saleRateOverridesByItemKey: saleRateOverrides.isEmpty ? null : saleRateOverrides,
       );
-      touchedProductIds.addAll(touched);
+      touchedProductIds.addAll(invRes.touchedIds);
 
-      final saved = normalizedBill.copyWith(stockPosted: true);
+      final resolvedItems = normalizedBill.items.map((it) {
+        final matchedBatch = invRes.resolvedBatches[it.itemKey];
+        if (matchedBatch == null) return it;
+        return it.copyWith(
+          batchId: matchedBatch.id,
+          batchNo: matchedBatch.batchNo,
+        );
+      }).toList();
+      final saved = normalizedBill.copyWith(items: resolvedItems, stockPosted: true);
       _locallyDeletedPurchaseBillIds.remove(saved.id);
       if (oldIdx != -1) {
         _purchaseBills[oldIdx] = saved;
@@ -4737,6 +4771,8 @@ _Daily Collection Pro Cash Verification_
         final updated = OrderCatalogService.applyStockAndRates(
           productId: it.productId,
           variantLabel: it.variantLabel,
+          batchId: it.batchId,
+          batchNo: it.batchNo,
           stockDeltaUnits: -it.totalUnits.toDouble(),
         );
         if (updated != null) {
@@ -4764,6 +4800,8 @@ _Daily Collection Pro Cash Verification_
   Future<void> adjustProductVariantStock({
     required String productId,
     String? variantLabel,
+    String? batchId,
+    String? batchNo,
     required double newStockUnits,
     double? purchaseRate,
     double? saleRate,
@@ -4773,6 +4811,8 @@ _Daily Collection Pro Cash Verification_
     final updated = OrderCatalogService.applyStockAndRates(
       productId: productId,
       variantLabel: variantLabel,
+      batchId: batchId,
+      batchNo: batchNo,
       absoluteStockUnits: newStockUnits,
       purchaseRate: purchaseRate,
       saleRate: saleRate,
@@ -4783,6 +4823,36 @@ _Daily Collection Pro Cash Verification_
     await _upsertUpdatedProductOverride(updated);
     notifyListeners();
     await _flushDirtyCustomProducts({updated.id});
+  }
+
+  Future<CatalogProduct?> upsertProductBatch({
+    required String productId,
+    required ProductBatch batch,
+  }) async {
+    final updated = OrderCatalogService.upsertProductBatch(
+      productId: productId,
+      batch: batch,
+    );
+    if (updated == null) return null;
+    await _upsertUpdatedProductOverride(updated);
+    notifyListeners();
+    await _flushDirtyCustomProducts({updated.id});
+    return updated;
+  }
+
+  Future<CatalogProduct?> deleteProductBatch({
+    required String productId,
+    required String batchId,
+  }) async {
+    final updated = OrderCatalogService.deleteProductBatch(
+      productId: productId,
+      batchId: batchId,
+    );
+    if (updated == null) return null;
+    await _upsertUpdatedProductOverride(updated);
+    notifyListeners();
+    await _flushDirtyCustomProducts({updated.id});
+    return updated;
   }
 
   /// Removes all line items from an order whose current live stock is zero.
@@ -4859,6 +4929,8 @@ _Daily Collection Pro Cash Verification_
         final updated = OrderCatalogService.applyStockAndRates(
           productId: it.productId,
           variantLabel: it.variantLabel,
+          batchId: it.batchId,
+          batchNo: it.batchNo,
           stockDeltaUnits: -it.totalUnits.toDouble(),
         );
         if (updated != null) {
@@ -4920,6 +4992,8 @@ _Daily Collection Pro Cash Verification_
         final updated = OrderCatalogService.applyStockAndRates(
           productId: it.productId,
           variantLabel: it.variantLabel,
+          batchId: it.batchId,
+          batchNo: it.batchNo,
           stockDeltaUnits: it.totalUnits.toDouble(),
         );
         if (updated != null) {
@@ -5005,23 +5079,36 @@ _Daily Collection Pro Cash Verification_
     );
 
     // Net unit deltas: restore old billed qty and deduct new billed qty
-    final Map<String, ({String productId, String? variantLabel, double deltaUnits})> deltas = {};
+    final Map<
+        String,
+        ({
+          String productId,
+          String? variantLabel,
+          String? batchId,
+          String? batchNo,
+          double deltaUnits,
+        })> deltas = {};
     for (final oldIt in existingBill.items) {
       if (oldIt.totalUnits <= 0) continue;
       final key = oldIt.itemKey;
       deltas[key] = (
         productId: oldIt.productId,
         variantLabel: oldIt.variantLabel,
+        batchId: oldIt.batchId,
+        batchNo: oldIt.batchNo,
         deltaUnits: (deltas[key]?.deltaUnits ?? 0.0) + oldIt.totalUnits.toDouble(),
       );
     }
     for (final newIt in savedBill.items) {
       if (newIt.totalUnits <= 0) continue;
       final key = newIt.itemKey;
+      final prev = deltas[key];
       deltas[key] = (
         productId: newIt.productId,
         variantLabel: newIt.variantLabel,
-        deltaUnits: (deltas[key]?.deltaUnits ?? 0.0) - newIt.totalUnits.toDouble(),
+        batchId: newIt.batchId ?? prev?.batchId,
+        batchNo: newIt.batchNo ?? prev?.batchNo,
+        deltaUnits: (prev?.deltaUnits ?? 0.0) - newIt.totalUnits.toDouble(),
       );
     }
 
@@ -5031,6 +5118,8 @@ _Daily Collection Pro Cash Verification_
       final updated = OrderCatalogService.applyStockAndRates(
         productId: d.productId,
         variantLabel: d.variantLabel,
+        batchId: d.batchId,
+        batchNo: d.batchNo,
         stockDeltaUnits: d.deltaUnits,
       );
       if (updated != null) {
@@ -5147,6 +5236,7 @@ _Daily Collection Pro Cash Verification_
       final prod = OrderCatalogService.allProducts
           .where((p) => p.id == it.productId)
           .firstOrNull;
+      final activeBatch = prod?.activeBatchForSale(variantLabel: it.variantLabel);
       final upc = it.unitsPerCase > 0
           ? it.unitsPerCase
           : pricing.unitsPerCase;
@@ -5174,6 +5264,8 @@ _Daily Collection Pro Cash Verification_
         hsnCode: prod == null
             ? ''
             : (prod.hsnCode.isNotEmpty ? prod.hsnCode : (prod.code ?? '')),
+        batchId: activeBatch?.id,
+        batchNo: activeBatch?.batchNo,
       ));
     }
     return list;

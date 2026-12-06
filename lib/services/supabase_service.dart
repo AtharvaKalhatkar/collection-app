@@ -1415,9 +1415,9 @@ using (bucket_id = 'product-images');
   }
 
   // --- Custom Products Master Cloud Sync (Stored in app_users with prefix cp_) ---
-  String _productStoragePath(String productId) {
+  String _productStoragePath(String productId, {bool isPng = false}) {
     final safe = productId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return 'products/$safe.jpg';
+    return 'products/$safe.${isPng ? 'png' : 'jpg'}';
   }
 
   /// Checks whether the public `product-images` Supabase Storage bucket is ready.
@@ -1453,21 +1453,22 @@ using (bucket_id = 'product-images');
   }) async {
     if (imageBytes.isEmpty) return null;
     final compressed = ImageCompressHelper.compressProductPhotoBytes(imageBytes);
+    final isPng = ImageCompressHelper.isPngBytes(compressed);
 
     if (testPhotoUploader != null) {
       return testPhotoUploader!(productId, compressed);
     }
     if (!await _ensureReady()) return null;
 
-    final path = _productStoragePath(productId);
+    final path = _productStoragePath(productId, isPng: isPng);
     try {
       await client.storage.from(productImagesBucket).uploadBinary(
             path,
             compressed,
-            fileOptions: const FileOptions(
+            fileOptions: FileOptions(
               cacheControl: '31536000',
               upsert: true,
-              contentType: 'image/jpeg',
+              contentType: isPng ? 'image/png' : 'image/jpeg',
             ),
           );
       _cachedBucketReady = true;
@@ -1493,6 +1494,7 @@ using (bucket_id = 'product-images');
     try {
       await client.storage.from(productImagesBucket).remove([
         _productStoragePath(productId),
+        _productStoragePath(productId, isPng: true),
       ]);
     } catch (_) {}
   }

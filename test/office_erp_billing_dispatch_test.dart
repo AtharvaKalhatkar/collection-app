@@ -27,8 +27,10 @@ import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
+import 'package:daily_collection_app/services/ai_product_image_service.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
+import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/utils/marathi_search_helper.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
@@ -36,8 +38,10 @@ import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/utils/currency_formatter.dart';
 import 'package:daily_collection_app/utils/firm_details.dart';
 import 'package:daily_collection_app/utils/timeline_segment_builder.dart';
+import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
 import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
+import 'package:image/image.dart' as img;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -2970,6 +2974,288 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('driver_subtab_route_pending')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('driver_bill_card_pb_route_old')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Multi-Batch Price Tracking (Cadbury ₹9 / ₹9.30 / ₹7), Purchase auto-batch, Sales batch switcher & AI No-BG Image Cutout',
+      (tester) async {
+        // 1. Verify transparent PNG cutout background removal preserves product core while clearing outer background
+        final synthetic = img.Image(width: 40, height: 40);
+        img.fill(synthetic, color: img.ColorRgb8(255, 255, 255)); // Pure white studio bg
+        img.fillRect(
+          synthetic,
+          x1: 10,
+          y1: 10,
+          x2: 30,
+          y2: 30,
+          color: img.ColorRgb8(102, 45, 145), // Purple Cadbury pack center
+        );
+        // White inner label text inside purple wrapper (must STAY opaque!)
+        img.fillRect(
+          synthetic,
+          x1: 16,
+          y1: 16,
+          x2: 24,
+          y2: 24,
+          color: img.ColorRgb8(255, 255, 255),
+        );
+        final rawPng = Uint8List.fromList(img.encodePng(synthetic));
+        final cutoutBytes = ImageCompressHelper.removeBackgroundToTransparentPng(rawPng);
+        final decodedCutout = img.decodePng(cutoutBytes)!;
+        expect(decodedCutout.getPixel(1, 1).a.toInt(), equals(0)); // Outer border transparent
+        expect(decodedCutout.getPixel(12, 12).a.toInt(), equals(255)); // Pack opaque
+        expect(decodedCutout.getPixel(20, 20).a.toInt(), equals(255)); // Inner white text opaque!
+
+        // 2. Setup ERP with Office user + Cadbury 10 Rs initially at ₹9.00 (20 UT)
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_cad_shop',
+          name: 'Ganesh Stores',
+          address: 'Main Road',
+          mobileNumber: '9876500001',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        const cadburyInit = CatalogProduct(
+          id: 'p_cad_10',
+          name: 'Cadbury Dairy Milk 10 Rs',
+          company: 'Cadbury',
+          category: 'FC',
+          subcategory: 'Chocolate',
+          firm: OrderCatalogService.manas,
+          purchaseRate: 8.20,
+          rate: 9.00,
+          mrp: 10.0,
+          gstPercent: 18.0,
+          stock: 20.0,
+          defaultUnit: 'Pcs',
+          unitsPerCase: 24,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_custom_products_v1': [jsonEncode(cadburyInit.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        // 3. Purchase 1 arrives at ₹9.30 -> auto-preserves old 20 UT @ ₹9 as Batch 1 AND creates ₹9.30 Batch 2!
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pur_cad_930',
+            billNumber: 'PUR-CAD-01',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Mondelez Depot',
+            purchaseDate: DateTime.now(),
+            items: const [
+              ErpBillLineItem(
+                productId: 'p_cad_10',
+                productName: 'Cadbury Dairy Milk 10 Rs',
+                company: 'Cadbury',
+                category: 'FC',
+                subcategory: 'Chocolate',
+                packing: 'Pcs',
+                unit: 'Pcs',
+                unitsPerCase: 24,
+                cases: 1,
+                units: 6, // 30 UT
+                mrp: 10.0,
+                rate: 8.50,
+                gstPercent: 18.0,
+              ),
+            ],
+            subtotal: 255.0,
+            totalGst: 45.9,
+            grandTotal: 300.9,
+          ),
+          saleRateOverridesByItemKey: {
+            OrderItem.cartKeyFor('p_cad_10'): 9.30,
+          },
+        );
+
+        // Purchase 2 arrives at ₹7.00 -> creates ₹7.00 Batch 3!
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pur_cad_700',
+            billNumber: 'PUR-CAD-02',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Scheme Clearance',
+            purchaseDate: DateTime.now(),
+            items: const [
+              ErpBillLineItem(
+                productId: 'p_cad_10',
+                productName: 'Cadbury Dairy Milk 10 Rs',
+                company: 'Cadbury',
+                category: 'FC',
+                subcategory: 'Chocolate',
+                packing: 'Pcs',
+                unit: 'Pcs',
+                unitsPerCase: 24,
+                cases: 0,
+                units: 10,
+                mrp: 10.0,
+                rate: 6.40,
+                gstPercent: 18.0,
+              ),
+            ],
+            subtotal: 64.0,
+            totalGst: 11.52,
+            grandTotal: 75.52,
+          ),
+          saleRateOverridesByItemKey: {
+            OrderItem.cartKeyFor('p_cad_10'): 7.00,
+          },
+        );
+
+        final multiBatchProd = OrderCatalogService.findProductById('p_cad_10')!;
+        expect(multiBatchProd.batches.length, equals(3));
+        expect(multiBatchProd.stock, equals(60.0)); // 20 + 30 + 10
+        expect(multiBatchProd.batches[0].batchNo, contains('9'));
+        expect(multiBatchProd.batches[1].batchNo, contains('9.30'));
+        expect(multiBatchProd.batches[2].batchNo, contains('7'));
+        expect(multiBatchProd.batches[0].stock, equals(20.0));
+        expect(multiBatchProd.batches[1].stock, equals(30.0));
+        expect(multiBatchProd.batches[2].stock, equals(10.0));
+
+        // 4. Desktop UI check: Open OfficeBillingHub -> F8 Sales Manual -> Add Cadbury -> select ₹9.30 batch -> Save & verify batch deduction + PDF!
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Check Stock & Catalog shows Batches (3) and Batch Manager opens cleanly
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('stock_manage_batches_p_cad_10')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('stock_manage_batches_p_cad_10')));
+        await tester.pumpAndSettle();
+        expect(find.text('Active Rate Batches'), findsOneWidget);
+        expect(find.textContaining('B-P8.50-S9.30-01'), findsWidgets);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+
+        // Switch to Sales Billing -> Manual Sales Bill -> add Cadbury & switch batch to ₹9.30!
+        await tester.ensureVisible(find.text('Sales Billing (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sales Billing (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('tally_sales_item_search')),
+          'Cadbury Dairy Milk 10 Rs',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Cadbury Dairy Milk 10 Rs').last);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('sales_row_batch_0')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('sales_row_batch_0')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('B-P8.50-S9.30-01').last);
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('save_sales_bill_button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('save_sales_bill_button')));
+        await tester.pumpAndSettle();
+        // Print popup -> Choose No (New Bill)
+        if (find.text('No (New Bill)').evaluate().isNotEmpty) {
+          await tester.tap(find.text('No (New Bill)'));
+          await tester.pumpAndSettle();
+        }
+
+        // Batch 2 (₹9.30) deducted 24 UT (from 30 -> 6), while Batch 1 (20) & Batch 3 (10) untouched!
+        final afterSale = OrderCatalogService.findProductById('p_cad_10')!;
+        expect(afterSale.batches[0].stock, equals(20.0));
+        expect(afterSale.batches[1].stock, equals(6.0));
+        expect(afterSale.batches[2].stock, equals(10.0));
+        expect(provider.salesBills.length, equals(1));
+        expect(provider.salesBills.first.items.first.batchNo, equals('B-P8.50-S9.30-01'));
+        final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+          provider.salesBills.first,
+        );
+        expect(pdfBytes.length, greaterThan(500));
+
+        // 5. Verify AddProductDialog AI Cutout generation (No BG PNG) via testGenerator
+        AiProductImageService.testGenerator = ({
+          required String productName,
+          String company = '',
+          String category = '',
+        }) async =>
+            AiImageGenResult(
+              success: true,
+              pngBytes: cutoutBytes,
+              base64Png: base64Encode(cutoutBytes),
+              modelUsed: 'gemini-2.5-flash-image',
+            );
+        addTearDown(() => AiProductImageService.testGenerator = null);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: AddProductDialog(enableSchemeAndStock: true)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_name_field')),
+          'Cadbury Shots 2 Rs',
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('add_prod_auto_image_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('add_prod_auto_image_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('AI Cutout (No BG)'), findsOneWidget);
+        await tester.tap(find.text('Save Product'));
+        await tester.pumpAndSettle();
+
+        final aiSaved = OrderCatalogService.allProducts
+            .where((p) => p.name == 'Cadbury Shots 2 Rs')
+            .firstOrNull;
+        expect(aiSaved, isNotNull);
+        expect(aiSaved!.photoBase64, isNotNull);
+        expect(
+          ImageCompressHelper.isPngBytes(
+            ImageCompressHelper.safeBase64Decode(aiSaved.photoBase64!)!,
+          ),
+          isTrue,
+        );
       },
     );
   });

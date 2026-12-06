@@ -24,6 +24,7 @@ import '../widgets/erp_receipt_collection_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/erp_stock_allocation_panel.dart';
+import '../widgets/product_batch_dialog.dart';
 import '../widgets/tally_day_book_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../widgets/tally_voucher_widgets.dart';
@@ -1619,13 +1620,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final inwardByKey = <String, int>{};
     for (final pb in provider.purchaseBills) {
       for (final it in pb.items) {
-        inwardByKey[it.itemKey] = (inwardByKey[it.itemKey] ?? 0) + it.totalUnits;
+        final baseKey = OrderItem.cartKeyFor(it.productId, it.variantLabel);
+        inwardByKey[baseKey] = (inwardByKey[baseKey] ?? 0) + it.totalUnits;
       }
     }
     final outwardByKey = <String, int>{};
     for (final sb in provider.salesBills) {
       for (final it in sb.items) {
-        outwardByKey[it.itemKey] = (outwardByKey[it.itemKey] ?? 0) + it.totalUnits;
+        final baseKey = OrderItem.cartKeyFor(it.productId, it.variantLabel);
+        outwardByKey[baseKey] = (outwardByKey[baseKey] ?? 0) + it.totalUnits;
       }
     }
 
@@ -1686,7 +1689,20 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final sumClosingValue =
         flatRows.fold<double>(0.0, (s, r) => s + r.closingValue);
 
-    final displayRows = flatRows.take(200).toList();
+    flatRows.sort((a, b) {
+      final aActive = a.stock > 0 ||
+          a.inwardUnits > 0 ||
+          a.outwardUnits > 0 ||
+          a.product.batches.isNotEmpty;
+      final bActive = b.stock > 0 ||
+          b.inwardUnits > 0 ||
+          b.outwardUnits > 0 ||
+          b.product.batches.isNotEmpty;
+      if (aActive != bActive) return aActive ? -1 : 1;
+      return a.product.name.toLowerCase().compareTo(b.product.name.toLowerCase());
+    });
+
+    final displayRows = flatRows.take(250).toList();
 
     return Padding(
       padding: const EdgeInsets.all(14),
@@ -1894,6 +1910,45 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               '${item.product.firm} • ${item.product.company} › ${item.product.category} › ${item.product.subcategory} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%',
                               style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                             ),
+                            if (item.product.batches.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Wrap(
+                                  spacing: 5,
+                                  runSpacing: 4,
+                                  children: item.product.batches
+                                      .map(
+                                        (b) => Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: b.stock > 0
+                                                ? const Color(0xFFEEF2FF)
+                                                : const Color(0xFFF1F5F9),
+                                            borderRadius: BorderRadius.circular(5),
+                                            border: Border.all(
+                                              color: b.stock > 0
+                                                  ? const Color(0xFFC7D2FE)
+                                                  : const Color(0xFFE2E8F0),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '${b.batchNo}: ${b.formattedStock} UT @ ₹${b.effectiveRate.toStringAsFixed(2)}',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: b.stock > 0
+                                                  ? const Color(0xFF3730A3)
+                                                  : const Color(0xFF64748B),
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1929,6 +1984,23 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                     ? const Color(0xFF15803D)
                                     : const Color(0xFFB91C1C),
                               ),
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            key: ValueKey('stock_manage_batches_${item.product.id}'),
+                            onPressed: () async {
+                              await ProductBatchManagerDialog.show(
+                                context,
+                                product: item.product,
+                              );
+                              if (mounted) setState(() {});
+                            },
+                            icon: const Icon(Icons.layers_outlined, size: 14),
+                            label: Text(
+                              item.product.batches.isNotEmpty
+                                  ? 'Batches (${item.product.batches.length})'
+                                  : '+ Batch',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                             ),
                           ),
                           OutlinedButton(

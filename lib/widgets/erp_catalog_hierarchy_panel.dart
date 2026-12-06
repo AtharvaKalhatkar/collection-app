@@ -8,6 +8,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
 import 'clean_ui.dart';
+import 'product_batch_dialog.dart';
 
 /// Dedicated Catalog & Stock Hierarchy Explorer allowing Office Staff and Super
 /// Admin to browse, add, rename/edit, and delete Companies -> Categories ->
@@ -451,7 +452,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                               ),
                                             ),
                                             Text(
-                                              '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk ${p.formattedStock} • Sale ${CurrencyFormatter.format(p.rate)}',
+                                              '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk ${p.formattedStock} • Sale ${CurrencyFormatter.format(p.rate)}${p.batches.isNotEmpty ? " • ${p.batches.length} Batches" : ""}',
                                               style: const TextStyle(
                                                 fontSize: 10.5,
                                                 color: Color(0xFF64748B),
@@ -459,6 +460,22 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                             ),
                                           ],
                                         ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Manage Batches (${p.batches.length})',
+                                        icon: const Icon(
+                                          Icons.layers_outlined,
+                                          size: 17,
+                                          color: Color(0xFF0F766E),
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () async {
+                                          await ProductBatchManagerDialog.show(
+                                            context,
+                                            product: p,
+                                          );
+                                          if (mounted) setState(() {});
+                                        },
                                       ),
                                       IconButton(
                                         tooltip: 'Edit Product',

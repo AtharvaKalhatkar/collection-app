@@ -201,6 +201,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           purchaseRate: it.rate,
           saleRate: pricing.rate,
           gstPercent: it.gstPercent,
+          batchId: it.batchId,
+          batchNo: it.batchNo,
         ),
       );
     }
@@ -1138,8 +1140,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       scrollDirection: Axis.horizontal,
                       child: DataTable(
                         headingRowHeight: 36,
-                        dataRowMinHeight: 46,
-                        dataRowMaxHeight: 54,
+                        dataRowMinHeight: 48,
+                        dataRowMaxHeight: 72,
                         columnSpacing: 12,
                         headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
                         columns: const [
@@ -1158,6 +1160,23 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         ],
                         rows: List.generate(_lines.length, (idx) {
                           final row = _lines[idx];
+                          final prod = OrderCatalogService.findProductById(row.productId);
+                          final sRateInput =
+                              double.tryParse(row.saleRateCtrl.text.trim()) ?? 0.0;
+                          final existingMatch = prod?.batches.where((b) {
+                            final sameVar = (b.variantLabel ?? '') == (row.variantLabel ?? '');
+                            final sameP = row.purchaseRate <= 0 ||
+                                (b.purchaseRate - row.purchaseRate).abs() <= 0.005;
+                            final sameS = sRateInput <= 0 ||
+                                b.saleRate <= 0 ||
+                                (b.saleRate - sRateInput).abs() <= 0.005;
+                            return sameVar && sameP && sameS;
+                          }).firstOrNull;
+                          final previewBatchLabel = row.batchNo != null
+                              ? 'Batch: ${row.batchNo}'
+                              : (existingMatch != null
+                                  ? 'Match: ${existingMatch.batchNo}'
+                                  : 'New: ${ProductBatch.generateBatchNo(purchaseRate: row.purchaseRate, saleRate: sRateInput, existingBatches: prod?.batches ?? const [])}');
                           final curStk = OrderCatalogService.getLiveStock(
                             row.productId,
                             variantLabel: row.variantLabel,
@@ -1167,7 +1186,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               DataCell(Text('${idx + 1}', style: const TextStyle(fontSize: 11.5))),
                               DataCell(
                                 SizedBox(
-                                  width: 195,
+                                  width: 205,
                                   child: Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1181,6 +1200,28 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                       Text(
                                         '${row.company} • ${row.unitsPerCase} UT/CS',
                                         style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                                      ),
+                                      Container(
+                                        margin: const EdgeInsets.only(top: 2),
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: existingMatch != null
+                                              ? const Color(0xFFDCFCE7)
+                                              : const Color(0xFFEEF2FF),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          previewBatchLabel,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: existingMatch != null
+                                                ? const Color(0xFF15803D)
+                                                : const Color(0xFF3730A3),
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2211,6 +2252,8 @@ class _PurchaseDraftRow {
   final String unit;
   final int unitsPerCase;
   double gstPercent;
+  final String? batchId;
+  final String? batchNo;
 
   final TextEditingController csCtrl;
   final TextEditingController utCtrl;
@@ -2239,6 +2282,8 @@ class _PurchaseDraftRow {
     required double purchaseRate,
     required double saleRate,
     required this.gstPercent,
+    this.batchId,
+    this.batchNo,
   })  : csCtrl = TextEditingController(text: '$cases'),
         utCtrl = TextEditingController(text: '$units'),
         pRateCtrl = TextEditingController(
@@ -2247,7 +2292,7 @@ class _PurchaseDraftRow {
         saleRateCtrl = TextEditingController(
             text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '0');
 
-  String get itemKey => OrderItem.cartKeyFor(productId, variantLabel);
+  String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
   String get displayName =>
       (variantLabel != null &&
               variantLabel!.trim().isNotEmpty &&
@@ -2279,6 +2324,8 @@ class _PurchaseDraftRow {
         mrp: mrp,
         rate: purchaseRate,
         gstPercent: gstPercent,
+        batchId: batchId,
+        batchNo: batchNo,
       );
 
   void dispose() {

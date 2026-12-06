@@ -15,6 +15,11 @@ class ErpCatalogBrowserPane extends StatefulWidget {
   final bool isSalesMode;
   final VoidCallback? onAddNewProduct;
   final void Function(CatalogProduct product, ProductPackVariant? variant) onAddItem;
+  final void Function(
+    CatalogProduct product,
+    ProductPackVariant? variant,
+    ProductBatch? batch,
+  )? onAddBatchItem;
 
   const ErpCatalogBrowserPane({
     super.key,
@@ -22,6 +27,7 @@ class ErpCatalogBrowserPane extends StatefulWidget {
     this.isSalesMode = false,
     this.onAddNewProduct,
     required this.onAddItem,
+    this.onAddBatchItem,
   });
 
   @override
@@ -39,6 +45,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
 
   // Remembers selected pack variant label per product.id
   final Map<String, String> _selectedVariants = {};
+  final Map<String, String> _selectedBatches = {};
 
   @override
   void dispose() {
@@ -361,9 +368,26 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                       final selectedVariant = hasVariants
                           ? (product.variantByLabel(selectedLabel) ?? product.variants.first)
                           : null;
-                      final liveStock = selectedVariant?.stock ?? product.stock;
-                      final resolved =
+                      final availBatches =
+                          product.batchesForVariant(selectedVariant?.label);
+                      final selBatchId = _selectedBatches[product.id];
+                      final selectedBatch = availBatches.isEmpty
+                          ? null
+                          : (availBatches
+                                  .where((b) => b.id == selBatchId)
+                                  .firstOrNull ??
+                              product.activeBatchForSale(
+                                variantLabel: selectedVariant?.label,
+                              ) ??
+                              availBatches.first);
+                      final liveStock = selectedBatch != null
+                          ? selectedBatch.stock
+                          : (selectedVariant?.stock ?? product.stock);
+                      final variantResolved =
                           hasVariants ? product.resolveVariant(selectedVariant) : product;
+                      final resolved = selectedBatch != null
+                          ? variantResolved.resolveBatch(selectedBatch)
+                          : variantResolved;
                       final displayRate = widget.isSalesMode
                           ? resolved.rate
                           : (resolved.purchaseRate > 0 ? resolved.purchaseRate : resolved.rate);
@@ -516,6 +540,51 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                                           color: Color(0xFF334155),
                                         ),
                                       ),
+                                      if (availBatches.isNotEmpty &&
+                                          selectedBatch != null)
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(maxWidth: 165),
+                                          child: Container(
+                                            height: 24,
+                                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEEF2FF),
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(
+                                                color: const Color(0xFFC7D2FE),
+                                              ),
+                                            ),
+                                            child: DropdownButtonHideUnderline(
+                                              child: DropdownButton<String>(
+                                                value: selectedBatch.id,
+                                                isExpanded: true,
+                                                isDense: true,
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF3730A3),
+                                                ),
+                                                items: availBatches
+                                                    .map(
+                                                      (b) => DropdownMenuItem(
+                                                        value: b.id,
+                                                        child: Text(
+                                                          '${b.batchNo} • ${b.formattedStock} UT',
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: const TextStyle(fontSize: 10),
+                                                        ),
+                                                      ),
+                                                    )
+                                                    .toList(),
+                                                onChanged: (bid) {
+                                                  if (bid == null) return;
+                                                  setState(() => _selectedBatches[product.id] = bid);
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ],
@@ -523,7 +592,17 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                             ),
                             const SizedBox(width: 8),
                             FilledButton.icon(
-                              onPressed: () => widget.onAddItem(product, selectedVariant),
+                              onPressed: () {
+                                if (widget.onAddBatchItem != null) {
+                                  widget.onAddBatchItem!(
+                                    product,
+                                    selectedVariant,
+                                    selectedBatch,
+                                  );
+                                } else {
+                                  widget.onAddItem(product, selectedVariant);
+                                }
+                              },
                               icon: const Icon(Icons.add_rounded, size: 15),
                               label: const Text('Add', style: TextStyle(fontSize: 11.5)),
                               style: FilledButton.styleFrom(
