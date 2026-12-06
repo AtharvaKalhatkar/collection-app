@@ -70,18 +70,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return double.parse(rounded2.toStringAsFixed(2)).toString();
   }
 
-  static String _formatPercentLabel(double pct) {
-    if (pct <= 0) return '0%';
-    final rounded2 = (pct * 100).round() / 100.0;
-    if (rounded2 <= 0) return '0.01%';
-    if ((rounded2 - rounded2.roundToDouble()).abs() < 0.005) {
-      return '${rounded2.round()}%';
-    }
-    if ((rounded2 * 10 - (rounded2 * 10).roundToDouble()).abs() < 0.01) {
-      return '${rounded2.toStringAsFixed(1)}%';
-    }
-    return '${rounded2.toStringAsFixed(2)}%';
-  }
+  static String _formatPercentLabel(double pct) =>
+      pct <= 0 ? '0%' : OrderItem.formatDiscountPercent(pct);
 
   static String _formatRupeeCompact(double amt) {
     if (amt <= 0) return '₹0';
@@ -303,7 +293,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final curPct =
           _schemeByKey[cartKey] ?? _cart[cartKey]?.discountPercent ?? 0.0;
       final nextAmt = curPct > 0
-          ? double.parse((caseSaleVal * curPct / 100.0).toStringAsFixed(2))
+          ? double.parse(
+              OrderItem.caseSchemeFromDiscountPercent(
+                discountPercent: curPct,
+                rate: effective.rate > 0 ? effective.rate : effective.purchaseRate,
+                gstPercent: effective.gstPercent,
+                unitsPerCase: effective.unitsPerCase,
+              ).toStringAsFixed(2),
+            )
           : (_schemeCaseAmtByKey[cartKey] ?? 0.0);
       setState(() {
         _schemeAmtModeKeys.add(cartKey);
@@ -616,19 +613,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         : '${prod.gstPercent.toStringAsFixed(1)}%';
 
     String? liveSchemeLabel;
-    bool exceedsCaseVal = false;
     if (showLiveScheme) {
       final effCaseAmt = activeSchemePerCase > 0
           ? activeSchemePerCase
-          : (caseSaleVal > 0 ? caseSaleVal * activeSchemePct / 100.0 : 0.0);
-      exceedsCaseVal =
-          isCaseAmtMode && caseSaleVal > 0 && effCaseAmt > caseSaleVal + 0.005;
+          : (caseSaleVal > 0
+              ? caseSaleVal * (1.0 - (activeSchemePct / 100.0))
+              : 0.0);
       if (isCaseAmtMode && effCaseAmt > 0) {
-        final pctLabel = exceedsCaseVal
-            ? '100% Max'
-            : _formatPercentLabel(activeSchemePct);
-        liveSchemeLabel =
-            'Scheme: ${_formatRupeeCompact(effCaseAmt)}/CS ($pctLabel)';
+        liveSchemeLabel = activeSchemePct > 0
+            ? 'Case ${_formatRupeeCompact(effCaseAmt)}/CS • Disc ${_formatPercentLabel(activeSchemePct)}'
+            : 'Case ${_formatRupeeCompact(effCaseAmt)}/CS • 0% Disc';
       } else if (activeSchemePct > 0) {
         liveSchemeLabel = effCaseAmt > 0
             ? 'Scheme: ${_formatPercentLabel(activeSchemePct)} (${_formatRupeeCompact(effCaseAmt)}/CS)'
@@ -684,24 +678,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           Container(
             padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: padV),
             decoration: BoxDecoration(
-              color: exceedsCaseVal
-                  ? const Color(0xFFFEE2E2)
-                  : const Color(0xFFFEF3C7),
+              color: const Color(0xFFFEF3C7),
               borderRadius: BorderRadius.circular(radius),
-              border: Border.all(
-                color: exceedsCaseVal
-                    ? const Color(0xFFFCA5A5)
-                    : const Color(0xFFFCD34D),
-              ),
+              border: Border.all(color: const Color(0xFFFCD34D)),
             ),
             child: Text(
               liveSchemeLabel,
               style: TextStyle(
                 fontSize: smallFont,
                 fontWeight: FontWeight.w800,
-                color: exceedsCaseVal
-                    ? const Color(0xFFB91C1C)
-                    : const Color(0xFFB45309),
+                color: const Color(0xFFB45309),
               ),
             ),
           )
@@ -1338,11 +1324,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final it = order.items[i];
       buffer.writeln('${i + 1}. *${it.productName}*');
       if (it.rate > 0) {
-        final discTag = it.schemePerCase > 0
-            ? ' | Scheme: ${_formatRupeeCompact(it.schemePerCase)}/CS (${_formatPercentLabel(it.discountPercent)})'
-            : (it.discountPercent > 0
-                ? ' | Scheme: ${_formatPercentLabel(it.discountPercent)}'
-                : '');
+        final discTag = it.discountPercent > 0
+            ? ' | Scheme: ${_formatPercentLabel(it.discountPercent)}'
+            : '';
         buffer.writeln('   CS: ${it.cases} | UT: ${it.units} | Sale Rate: ₹${(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate).toStringAsFixed(2)}$discTag | Net: ₹${it.subtotal.toStringAsFixed(2)}');
       } else {
         buffer.writeln('   CS: ${it.cases} | UT: ${it.units} (${it.totalUnits} ${it.unit})');
@@ -2157,6 +2141,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           isActive: schemeVal > 0 ||
                                               (isSchemeAmtMode && schemeCaseAmtVal > 0),
                                           decimal: true,
+                                          hintText: isSchemeAmtMode &&
+                                                  _caseSaleValueFor(product) > 0
+                                              ? '${_caseSaleValueFor(product).round()}'
+                                              : null,
                                           prefixText: isSchemeAmtMode ? '₹' : null,
                                           suffixText: isSchemeAmtMode ? '/CS' : '%',
                                           activeFillColor: const Color(0xFFFEF3C7),
@@ -2244,6 +2232,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     required bool isActive,
     required ValueChanged<String> onChanged,
     bool decimal = false,
+    String? hintText,
     String? prefixText,
     String? suffixText,
     Color activeFillColor = const Color(0xFFEFF6FF),
@@ -2283,6 +2272,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               ),
               decoration: InputDecoration(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                hintText: hintText,
+                hintStyle: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF94A3B8),
+                ),
                 prefixText: prefixText,
                 prefixStyle: const TextStyle(
                   fontSize: 11.5,
@@ -2668,9 +2663,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               flex: 2,
                               child: _buildTableCell(
                                 'Scheme',
-                                item.schemePerCase > 0
-                                    ? '${_formatRupeeCompact(item.schemePerCase)}/cs (${_formatPercentLabel(item.discountPercent)})'
-                                    : _formatPercentLabel(item.discountPercent),
+                                _formatPercentLabel(item.discountPercent),
                                 align: TextAlign.center,
                                 isBoldVal: true,
                               ),
@@ -2908,7 +2901,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   if (useAmt) {
                                     final pct = _parsePercentInput(schemeCtrl.text);
                                     final amt = pct > 0
-                                        ? double.parse((itemCaseSaleVal * pct / 100.0).toStringAsFixed(2))
+                                        ? double.parse(
+                                            OrderItem.caseSchemeFromDiscountPercent(
+                                              discountPercent: pct,
+                                              rate: item.rate,
+                                              gstPercent: item.gstPercent,
+                                              unitsPerCase: item.unitsPerCase,
+                                            ).toStringAsFixed(2),
+                                          )
                                         : 0.0;
                                     editCaseAmt = true;
                                     schemeCtrl.text = _formatNumInput(amt);
@@ -2935,7 +2935,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
                           ],
                           decoration: InputDecoration(
-                            hintText: '0',
+                            hintText: editCaseAmt && itemCaseSaleVal > 0
+                                ? '${itemCaseSaleVal.round()}'
+                                : '0',
                             prefixText: editCaseAmt ? '₹' : null,
                             suffixText: editCaseAmt ? '/CS' : '%',
                           ),

@@ -3401,7 +3401,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Live footer updates to GST-inclusive net total 269
-        expect(find.textContaining('269', findRichText: true), findsOneWidget);
+        expect(find.text('Total: 269', findRichText: true), findsOneWidget);
 
         // Go to Submit Order tab & check Sale Rate, Scheme 5%, Amount 269.04
         await tester.tap(find.byTooltip('Review & Submit Order'));
@@ -3645,7 +3645,7 @@ void main() {
     );
 
     testWidgets(
-      'Order Login Scheme supports per-Case Amount (₹/CS) <-> Percent (%) bidirectional conversion, exact paise math & Edit restore',
+      'Order Login Scheme ₹ mode sets target selling price per Case (e.g. ₹500/CS), converts to exact Disc%, and prints only % in Bill Disc col',
       (tester) async {
         final route = RouteModel(id: 'r1', name: 'Chakan');
         final shop = ShopModel(
@@ -3656,21 +3656,22 @@ void main() {
           routeId: route.id,
           routeName: route.name,
         );
-        const baseRate = 33.64 / 1.18;
+        // Sale Rate incl 18% GST = 26.67; 24/CS = 640.08/CS -> target Rs 500/CS = 21.8848% disc
+        const baseRate = 26.67 / 1.18;
         const custProd = CatalogProduct(
-          id: 'cust_dermicool_amt',
-          name: 'Dermicool Case Scheme Test',
-          company: 'Emami',
+          id: 'cust_nip_case_rate',
+          name: 'Nip Case Rate Test Bar',
+          company: 'Fena',
           firm: OrderCatalogService.purva,
-          category: 'Personal Care',
-          subcategory: 'Talc',
-          packing: '₹50 • 50g',
-          mrp: 50.0,
+          category: 'Home Care',
+          subcategory: 'Dishwash',
+          packing: '₹30 • 24/CS',
+          mrp: 30.0,
           rate: baseRate,
-          purchaseRate: 24.0,
+          purchaseRate: 19.0,
           gstPercent: 18.0,
-          hsnCode: '33049190',
-          unitsPerCase: 144,
+          hsnCode: '34029099',
+          unitsPerCase: 24,
           stock: 500.0,
         );
         final orderUser = UserModel(
@@ -3724,58 +3725,59 @@ void main() {
         await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextField, 'Search SKU / Product name...'),
-          'Dermicool Case Scheme Test',
+          'Nip Case Rate Test Bar',
         );
         await tester.pumpAndSettle();
 
-        // Switch Scheme field from % -> ₹/CS mode
+        // Switch Scheme field from % -> ₹/CS mode (target selling price for 1 case)
         await tester.tap(
-          find.byKey(const ValueKey('order_scheme_mode_amt_cust_dermicool_amt')),
+          find.byKey(const ValueKey('order_scheme_mode_amt_cust_nip_case_rate')),
         );
         await tester.pumpAndSettle();
 
-        // Enter ₹100 per case scheme, then 1 CS -> 144 * 33.64 = 4844.16 - 100 = 4744.16 exact!
+        // Enter ₹500 per case (sell 24 UT case for ₹500 instead of ₹640.08 -> 21.88% disc!)
         final schField = find.byKey(
-          const ValueKey('order_scheme_input_cust_dermicool_amt'),
+          const ValueKey('order_scheme_input_cust_nip_case_rate'),
         );
         final csField = find.byKey(
-          const ValueKey('order_cs_input_cust_dermicool_amt'),
+          const ValueKey('order_cs_input_cust_nip_case_rate'),
         );
-        await tester.enterText(schField, '100');
+        await tester.enterText(schField, '500');
         await tester.pumpAndSettle();
         await tester.enterText(csField, '1');
         await tester.pumpAndSettle();
 
-        expect(find.text('Scheme: ₹100/CS (2.06%)'), findsOneWidget);
-        expect(find.textContaining('4744', findRichText: true), findsOneWidget);
+        expect(find.text('Case ₹500/CS • Disc 21.88%'), findsOneWidget);
+        expect(find.textContaining('500', findRichText: true), findsWidgets);
 
-        // Increase to 2 CS -> scheme scales to ₹200 off (9688.32 - 200 = 9488.32)
+        // Increase to 2 CS -> 2 cases * ₹500 = ₹1,000 exact!
         await tester.enterText(csField, '2');
         await tester.pumpAndSettle();
-        expect(find.textContaining('9488', findRichText: true), findsOneWidget);
+        expect(find.textContaining('1000', findRichText: true), findsOneWidget);
 
-        // Toggle ₹ -> % converts 100/4844.16 -> 2.06% in input box, then back to ₹/CS with 100
+        // Toggle ₹ -> % converts 500/640.08 -> 21.88% in input box, then back to ₹/CS with 500
         await tester.tap(
-          find.byKey(const ValueKey('order_scheme_mode_pct_cust_dermicool_amt')),
+          find.byKey(const ValueKey('order_scheme_mode_pct_cust_nip_case_rate')),
         );
         await tester.pumpAndSettle();
         final pctText =
             tester.widget<TextField>(schField).controller!.text;
-        expect(pctText, equals('2.06'));
+        expect(pctText, equals('21.88'));
 
         await tester.tap(
-          find.byKey(const ValueKey('order_scheme_mode_amt_cust_dermicool_amt')),
+          find.byKey(const ValueKey('order_scheme_mode_amt_cust_nip_case_rate')),
         );
         await tester.pumpAndSettle();
-        await tester.enterText(schField, '100');
+        await tester.enterText(schField, '500');
         await tester.enterText(csField, '1');
         await tester.pumpAndSettle();
 
-        // Review & Submit -> shows ₹100/cs (2.06%) and exact 4744.16
+        // Review & Submit -> Scheme column shows ONLY percent (21.88%), never ₹500/cs!
         await tester.tap(find.byTooltip('Review & Submit Order'));
         await tester.pumpAndSettle();
-        expect(find.text('₹100/cs (2.06%)'), findsOneWidget);
-        expect(find.text('4744.16'), findsWidgets);
+        expect(find.text('21.88%'), findsOneWidget);
+        expect(find.textContaining('500/cs'), findsNothing);
+        expect(find.text('500.00'), findsWidgets);
 
         await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Order'));
         await tester.pumpAndSettle();
@@ -3783,11 +3785,11 @@ void main() {
         final bookedOrder = provider.salesOrders.firstWhere(
           (o) => o.shopId == shop.id,
         );
-        expect(bookedOrder.items.single.schemePerCase, equals(100.0));
-        expect(bookedOrder.items.single.discountPercent, closeTo(2.06434, 0.001));
-        expect(bookedOrder.totalAmount, closeTo(4744.16, 0.01));
+        expect(bookedOrder.items.single.schemePerCase, equals(500.0));
+        expect(bookedOrder.items.single.discountPercent, closeTo(21.8848, 0.001));
+        expect(bookedOrder.totalAmount, closeTo(500.0, 0.01));
 
-        // Edit saved order restores ₹/CS mode with 100
+        // Edit saved order restores ₹/CS mode with 500
         await tester.pumpWidget(
           MultiProvider(
             providers: [
@@ -3810,16 +3812,16 @@ void main() {
         await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextField, 'Search SKU / Product name...'),
-          'Dermicool Case Scheme Test',
+          'Nip Case Rate Test Bar',
         );
         await tester.pumpAndSettle();
         expect(
           tester.widget<TextField>(schField).controller!.text,
-          equals('100'),
+          equals('500'),
         );
-        expect(find.text('Scheme: ₹100/CS (2.06%)'), findsOneWidget);
+        expect(find.text('Case ₹500/CS • Disc 21.88%'), findsOneWidget);
 
-        // Convert to Tax Invoice PDF -> prints 2.06% in Disc%
+        // Convert to Tax Invoice PDF -> Disc% prints ONLY 21.88% (never 500 in Disc), Total Amt = 500.00
         final billItems = provider.buildBillItemsFromOrder(bookedOrder);
         final bill = await provider.convertOrderToBill(
           order: bookedOrder,
@@ -3843,9 +3845,10 @@ void main() {
             .allMatches(streamBuffer.toString())
             .map((m) => m.group(1)!.replaceAll(r'\(', '(').replaceAll(r'\)', ')'))
             .join(' ');
-        expect(pdfText, contains('2.06%'));
-        expect(pdfText, contains('144 PCS'));
+        expect(pdfText, contains('21.88%'));
+        expect(pdfText, contains('24 PCS'));
         expect(pdfText, contains('(1 cv)'));
+        expect(pdfText, contains('500.00'));
       },
     );
   });

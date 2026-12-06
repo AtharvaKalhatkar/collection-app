@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart' as ll;
 import '../models/user_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/erp_billing_models.dart';
+import '../models/order_model.dart';
 import '../models/shop_model.dart';
 import '../models/collection_model.dart';
 import '../providers/auth_provider.dart';
@@ -1995,7 +1996,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                             if (salesBill.items[i].gstPercent >
                                                 0)
                                               Text(
-                                                'GST ${salesBill.items[i].gstPercent.toInt()}%${salesBill.items[i].discountPercent > 0 ? " • Disc ${salesBill.items[i].discountPercent.toStringAsFixed(0)}%" : ""}',
+                                                'GST ${salesBill.items[i].gstPercent.toInt()}%${salesBill.items[i].discountPercent > 0 ? " • Disc ${OrderItem.formatDiscountPercent(salesBill.items[i].discountPercent)}" : ""}',
                                                 style: const TextStyle(
                                                   fontSize: 10.5,
                                                   color: Color(0xFF64748B),

@@ -328,9 +328,7 @@ class GodownBillingPdfService {
                           data: List.generate(order.items.length, (iIdx) {
                             final item = order.items[iIdx];
                             final discText = item.discountPercent > 0
-                                ? (item.discountPercent % 1 == 0
-                                    ? '${item.discountPercent.toInt()}%'
-                                    : '${item.discountPercent.toStringAsFixed(1)}%')
+                                ? OrderItem.formatDiscountPercent(item.discountPercent)
                                 : '-';
                             return [
                               '${iIdx + 1}',

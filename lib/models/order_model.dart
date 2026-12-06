@@ -539,8 +539,10 @@ class OrderItem {
     }
     return (cases: safeCases, units: safeUnits, totalUnits: total);
   }
-  /// Converts a per-case scheme rupee amount into the equivalent `discountPercent`
-  /// against the GST-inclusive case sale value (`saleRateWithGst * unitsPerCase`).
+  /// Converts a target selling price for 1 Case (`schemePerCase`, GST-inclusive)
+  /// into the equivalent `discountPercent` against the catalog Case value
+  /// (`saleRateWithGst * unitsPerCase`).
+  /// Example: 1 CS = ₹640.08, target = ₹500 -> `(640.08 - 500) / 640.08 * 100 = 21.8848%`.
   static double discountPercentForCaseScheme({
     required double schemePerCase,
     required double rate,
@@ -552,13 +554,13 @@ class OrderItem {
     final saleRateWithGst =
         rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0));
     final caseValueWithGst = saleRateWithGst * safeUpc;
-    if (caseValueWithGst <= 0) return 0.0;
-    return ((schemePerCase / caseValueWithGst) * 100.0)
+    if (caseValueWithGst <= 0 || schemePerCase >= caseValueWithGst) return 0.0;
+    return (((caseValueWithGst - schemePerCase) / caseValueWithGst) * 100.0)
         .clamp(0.0, 100.0)
         .toDouble();
   }
 
-  /// Derives the per-case scheme rupee savings from a percentage discount.
+  /// Derives the discounted 1-Case selling price (`₹/CS`, GST-inclusive) from `discountPercent`.
   static double caseSchemeFromDiscountPercent({
     required double discountPercent,
     required double rate,
@@ -571,7 +573,21 @@ class OrderItem {
         rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0));
     return saleRateWithGst *
         safeUpc *
-        (discountPercent.clamp(0.0, 100.0) / 100.0);
+        (1.0 - (discountPercent.clamp(0.0, 100.0) / 100.0));
+  }
+
+  /// Formats a discount/scheme percentage cleanly up to 2 trimmed decimals (e.g. `5%`, `2.5%`, `21.88%`).
+  static String formatDiscountPercent(double pct) {
+    if (pct <= 0) return '';
+    final rounded2 = (pct * 100).round() / 100.0;
+    if (rounded2 <= 0) return '0.01%';
+    if ((rounded2 - rounded2.roundToDouble()).abs() < 0.005) {
+      return '${rounded2.round()}%';
+    }
+    if ((rounded2 * 10 - (rounded2 * 10).roundToDouble()).abs() < 0.01) {
+      return '${rounded2.toStringAsFixed(1)}%';
+    }
+    return '${rounded2.toStringAsFixed(2)}%';
   }
 
   final String productId;

@@ -918,7 +918,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
                         ),
                         Text(
-                          '${it.subcategory} • 1 CS = ${it.unitsPerCase} UT${it.discountPercent > 0 ? " • Sch ${it.discountPercent % 1 == 0 ? '${it.discountPercent.toInt()}%' : '${it.discountPercent.toStringAsFixed(1)}%'}" : ""}',
+                          '${it.subcategory} • 1 CS = ${it.unitsPerCase} UT${it.discountPercent > 0 ? " • Sch ${OrderItem.formatDiscountPercent(it.discountPercent)}" : ""}',
                           style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
                         ),
                       ],
