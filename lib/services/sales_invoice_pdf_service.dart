@@ -613,6 +613,18 @@ class SalesInvoicePdfService {
   // Sl(3) | Desc(27) | HSN(7) | GST%(5) | Qty(8) | Rate(7) | Disc(5) | Taxable(10) | CGST(8) | SGST(8) | Total(12)
   static const _colFlex = [3, 27, 7, 5, 8, 7, 5, 10, 8, 8, 12];
 
+  static String _formatDiscPercent(double pct) {
+    if (pct <= 0) return '';
+    final rounded2 = (pct * 100).round() / 100.0;
+    if ((rounded2 - rounded2.roundToDouble()).abs() < 0.005) {
+      return '${rounded2.round()}%';
+    }
+    if ((rounded2 * 10 - (rounded2 * 10).roundToDouble()).abs() < 0.01) {
+      return '${rounded2.toStringAsFixed(1)}%';
+    }
+    return '${rounded2.toStringAsFixed(2)}%';
+  }
+
   static pw.Widget _qtyCellWithCases({
     required String qtyText,
     required String? cvText,
@@ -768,11 +780,7 @@ class SalesInvoicePdfService {
         ),
         _gridCell(item.rate.toStringAsFixed(2), flex: _colFlex[5], style: smallStyle, align: pw.TextAlign.right, rightBorder: false, maxLines: 1),
         _gridCell(
-          item.discountPercent > 0
-              ? (item.discountPercent % 1 == 0
-                  ? '${item.discountPercent.toInt()}%'
-                  : '${item.discountPercent.toStringAsFixed(1)}%')
-              : '',
+          item.discountPercent > 0 ? _formatDiscPercent(item.discountPercent) : '',
           flex: _colFlex[6],
           style: smallStyle,
           align: pw.TextAlign.right,

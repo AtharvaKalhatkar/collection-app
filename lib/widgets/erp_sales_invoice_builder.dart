@@ -1785,11 +1785,17 @@ class _SalesDraftRow {
         rateCtrl = TextEditingController(text: rate > 0 ? rate.toStringAsFixed(2) : '0'),
         discCtrl = TextEditingController(
           text: discountPercent > 0
-              ? (discountPercent % 1 == 0
-                  ? '${discountPercent.toInt()}'
-                  : discountPercent.toStringAsFixed(1))
+              ? _formatEditableDisc(discountPercent)
               : '0',
         );
+
+  static String _formatEditableDisc(double pct) {
+    final rounded2 = (pct * 100).round() / 100.0;
+    if ((rounded2 - rounded2.roundToDouble()).abs() < 0.005) {
+      return '${rounded2.round()}';
+    }
+    return double.parse(rounded2.toStringAsFixed(2)).toString();
+  }
 
   factory _SalesDraftRow.fromLineItem(ErpBillLineItem it) => _SalesDraftRow(
         productId: it.productId,

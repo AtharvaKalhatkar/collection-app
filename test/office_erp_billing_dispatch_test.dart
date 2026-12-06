@@ -3643,5 +3643,210 @@ void main() {
         expect(pdfText, contains('(1 cv)'));
       },
     );
+
+    testWidgets(
+      'Order Login Scheme supports per-Case Amount (₹/CS) <-> Percent (%) bidirectional conversion, exact paise math & Edit restore',
+      (tester) async {
+        final route = RouteModel(id: 'r1', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_amt_sch',
+          name: 'Nilesh Super Market',
+          address: 'Chakan',
+          mobileNumber: '9988776655',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        const baseRate = 33.64 / 1.18;
+        const custProd = CatalogProduct(
+          id: 'cust_dermicool_amt',
+          name: 'Dermicool Case Scheme Test',
+          company: 'Emami',
+          firm: OrderCatalogService.purva,
+          category: 'Personal Care',
+          subcategory: 'Talc',
+          packing: '₹50 • 50g',
+          mrp: 50.0,
+          rate: baseRate,
+          purchaseRate: 24.0,
+          gstPercent: 18.0,
+          hsnCode: '33049190',
+          unitsPerCase: 144,
+          stock: 500.0,
+        );
+        final orderUser = UserModel(
+          id: 'u_order_amt_sch',
+          phone: 'order_amt_sch',
+          name: 'Order User',
+          role: UserRole.order,
+          password: 'p',
+          assignedRouteIds: [route.id],
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
+          'current_logged_in_user_id_v1': orderUser.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_custom_products_v1': [jsonEncode(custProd.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        provider.setCurrentUser(auth.currentUser);
+        addTearDown(auth.dispose);
+        addTearDown(provider.dispose);
+
+        tester.view.physicalSize = const Size(360, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 6),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Search SKU'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search SKU / Product name...'),
+          'Dermicool Case Scheme Test',
+        );
+        await tester.pumpAndSettle();
+
+        // Switch Scheme field from % -> ₹/CS mode
+        await tester.tap(
+          find.byKey(const ValueKey('order_scheme_mode_amt_cust_dermicool_amt')),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter ₹100 per case scheme, then 1 CS -> 144 * 33.64 = 4844.16 - 100 = 4744.16 exact!
+        final schField = find.byKey(
+          const ValueKey('order_scheme_input_cust_dermicool_amt'),
+        );
+        final csField = find.byKey(
+          const ValueKey('order_cs_input_cust_dermicool_amt'),
+        );
+        await tester.enterText(schField, '100');
+        await tester.pumpAndSettle();
+        await tester.enterText(csField, '1');
+        await tester.pumpAndSettle();
+
+        expect(find.text('Scheme: ₹100/CS (2.06%)'), findsOneWidget);
+        expect(find.textContaining('4744', findRichText: true), findsOneWidget);
+
+        // Increase to 2 CS -> scheme scales to ₹200 off (9688.32 - 200 = 9488.32)
+        await tester.enterText(csField, '2');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('9488', findRichText: true), findsOneWidget);
+
+        // Toggle ₹ -> % converts 100/4844.16 -> 2.06% in input box, then back to ₹/CS with 100
+        await tester.tap(
+          find.byKey(const ValueKey('order_scheme_mode_pct_cust_dermicool_amt')),
+        );
+        await tester.pumpAndSettle();
+        final pctText =
+            tester.widget<TextField>(schField).controller!.text;
+        expect(pctText, equals('2.06'));
+
+        await tester.tap(
+          find.byKey(const ValueKey('order_scheme_mode_amt_cust_dermicool_amt')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(schField, '100');
+        await tester.enterText(csField, '1');
+        await tester.pumpAndSettle();
+
+        // Review & Submit -> shows ₹100/cs (2.06%) and exact 4744.16
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        expect(find.text('₹100/cs (2.06%)'), findsOneWidget);
+        expect(find.text('4744.16'), findsWidgets);
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Order'));
+        await tester.pumpAndSettle();
+
+        final bookedOrder = provider.salesOrders.firstWhere(
+          (o) => o.shopId == shop.id,
+        );
+        expect(bookedOrder.items.single.schemePerCase, equals(100.0));
+        expect(bookedOrder.items.single.discountPercent, closeTo(2.06434, 0.001));
+        expect(bookedOrder.totalAmount, closeTo(4744.16, 0.01));
+
+        // Edit saved order restores ₹/CS mode with 100
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              key: const ValueKey('edit_amt_order_app'),
+              home: OutletOrderBookingScreen(
+                key: const ValueKey('edit_amt_order_screen'),
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 6),
+                existingOrder: bookedOrder,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Search SKU'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search SKU / Product name...'),
+          'Dermicool Case Scheme Test',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(schField).controller!.text,
+          equals('100'),
+        );
+        expect(find.text('Scheme: ₹100/CS (2.06%)'), findsOneWidget);
+
+        // Convert to Tax Invoice PDF -> prints 2.06% in Disc%
+        final billItems = provider.buildBillItemsFromOrder(bookedOrder);
+        final bill = await provider.convertOrderToBill(
+          order: bookedOrder,
+          items: billItems,
+          invoiceNumber: 'PE-AMT-SCH-01',
+          billDate: DateTime(2026, 12, 6),
+        );
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill);
+        final rawLatin1 = latin1.decode(pdfBytes);
+        final streamBuffer = StringBuffer();
+        for (final m in RegExp(r'stream\r?\n([\s\S]*?)\r?\nendstream')
+            .allMatches(rawLatin1)) {
+          try {
+            streamBuffer.write(latin1.decode(zlib.decode(latin1.encode(m.group(1)!))));
+          } catch (_) {
+            streamBuffer.write(m.group(1)!);
+          }
+        }
+        final pdfText = RegExp(r'\[\(((?:\\.|[^)\\])*)\)\]TJ')
+            .allMatches(streamBuffer.toString())
+            .map((m) => m.group(1)!.replaceAll(r'\(', '(').replaceAll(r'\)', ')'))
+            .join(' ');
+        expect(pdfText, contains('2.06%'));
+        expect(pdfText, contains('144 PCS'));
+        expect(pdfText, contains('(1 cv)'));
+      },
+    );
   });
 }

@@ -539,6 +539,41 @@ class OrderItem {
     }
     return (cases: safeCases, units: safeUnits, totalUnits: total);
   }
+  /// Converts a per-case scheme rupee amount into the equivalent `discountPercent`
+  /// against the GST-inclusive case sale value (`saleRateWithGst * unitsPerCase`).
+  static double discountPercentForCaseScheme({
+    required double schemePerCase,
+    required double rate,
+    double gstPercent = 0.0,
+    required int unitsPerCase,
+  }) {
+    if (schemePerCase <= 0 || rate <= 0) return 0.0;
+    final safeUpc = unitsPerCase > 0 ? unitsPerCase : 1;
+    final saleRateWithGst =
+        rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0));
+    final caseValueWithGst = saleRateWithGst * safeUpc;
+    if (caseValueWithGst <= 0) return 0.0;
+    return ((schemePerCase / caseValueWithGst) * 100.0)
+        .clamp(0.0, 100.0)
+        .toDouble();
+  }
+
+  /// Derives the per-case scheme rupee savings from a percentage discount.
+  static double caseSchemeFromDiscountPercent({
+    required double discountPercent,
+    required double rate,
+    double gstPercent = 0.0,
+    required int unitsPerCase,
+  }) {
+    if (discountPercent <= 0 || rate <= 0) return 0.0;
+    final safeUpc = unitsPerCase > 0 ? unitsPerCase : 1;
+    final saleRateWithGst =
+        rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0));
+    return saleRateWithGst *
+        safeUpc *
+        (discountPercent.clamp(0.0, 100.0) / 100.0);
+  }
+
   final String productId;
   final String productName;
   final String company;
@@ -548,6 +583,7 @@ class OrderItem {
   final double rate;
   final double gstPercent;
   final double discountPercent;
+  final double schemePerCase;
   int quantity;
   String unit; // 'Pcs', 'Outer', 'Box', 'Nodes'
   int cases;
@@ -568,6 +604,7 @@ class OrderItem {
     required this.rate,
     this.gstPercent = 0.0,
     this.discountPercent = 0.0,
+    this.schemePerCase = 0.0,
     required this.quantity,
     this.unit = 'Pcs',
     this.cases = 0,
@@ -605,6 +642,7 @@ class OrderItem {
               rate: rate,
               gstPercent: gstPercent,
               discountPercent: discountPercent,
+              schemePerCase: schemePerCase,
               quantity: quantity,
               unit: unit,
               cases: cases,
@@ -620,6 +658,15 @@ class OrderItem {
 
   double get saleRateWithGst =>
       rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
+
+  double get effectiveSchemePerCase => schemePerCase > 0
+      ? schemePerCase
+      : caseSchemeFromDiscountPercent(
+          discountPercent: discountPercent,
+          rate: rate,
+          gstPercent: gstPercent,
+          unitsPerCase: unitsPerCase,
+        );
 
   int get totalUnits {
     if (cases > 0 || units > 0) {
@@ -663,6 +710,7 @@ class OrderItem {
     'rate': rate,
     if (gstPercent > 0) 'gstPercent': gstPercent,
     if (discountPercent > 0) 'discountPercent': discountPercent,
+    if (schemePerCase > 0) 'schemePerCase': schemePerCase,
     'quantity': totalUnits,
     'unit': unit,
     'cases': cases,
@@ -692,6 +740,9 @@ class OrderItem {
             0.0)
         .clamp(0.0, 100.0)
         .toDouble(),
+    schemePerCase: ((json['schemePerCase'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, 999999.0)
+        .toDouble(),
     quantity: (json['quantity'] as num?)?.toInt() ?? 0,
     unit: json['unit'] as String? ?? 'Pcs',
     cases: (json['cases'] as num?)?.toInt() ?? 0,
@@ -707,6 +758,7 @@ class OrderItem {
     double? rate,
     double? gstPercent,
     double? discountPercent,
+    double? schemePerCase,
     int? quantity,
     String? unit,
     int? cases,
@@ -726,6 +778,7 @@ class OrderItem {
     rate: rate ?? this.rate,
     gstPercent: gstPercent ?? this.gstPercent,
     discountPercent: discountPercent ?? this.discountPercent,
+    schemePerCase: schemePerCase ?? this.schemePerCase,
     quantity: quantity ?? this.quantity,
     unit: unit ?? this.unit,
     cases: cases ?? this.cases,
