@@ -19,9 +19,9 @@ import '../widgets/payment_receipt_dialog.dart';
 import '../widgets/payment_qr_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../utils/firm_details.dart';
-import '../utils/qr_data.dart';
 import '../services/location_tracking_service.dart';
 import '../widgets/smooth_map_controls.dart';
+import '../widgets/split_payment_sheet.dart';
 
 class DriverDashboardScreen extends StatefulWidget {
   const DriverDashboardScreen({super.key});
@@ -33,6 +33,7 @@ class DriverDashboardScreen extends StatefulWidget {
 class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     with TickerProviderStateMixin {
   int _currentTab = 0;
+  int _billSubTab = 0; // 0: Delivery Bills (Dispatched) | 1: Route Pending Bills
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   late final MapController _mapController;
@@ -132,10 +133,48 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     }
   }
 
-  void _showCollectPaymentDialog(BuildContext context, PendingBillModel bill) {
+  Future<void> _showCollectPaymentDialog(
+    BuildContext context,
+    PendingBillModel bill, {
+    bool isDeliveryFlow = true,
+  }) =>
+      _runDriverPaymentSheet(
+        context,
+        bill,
+        isDeliveryFlow: isDeliveryFlow,
+        allowZeroCredit: false,
+        prefillFullCash: true,
+        title: 'Collect Payment (Cash + Online + Pending)',
+        submitLabel: 'Save & Verify',
+      );
+
+  Future<void> _showDeliveredActionSheet(
+    BuildContext context,
+    PendingBillModel bill,
+  ) =>
+      _runDriverPaymentSheet(
+        context,
+        bill,
+        isDeliveryFlow: true,
+        allowZeroCredit: true,
+        prefillFullCash: false,
+        title: 'Delivered — Enter Payment or Credit',
+        submitLabel: 'Confirm Delivered',
+      );
+
+  Future<void> _runDriverPaymentSheet(
+    BuildContext context,
+    PendingBillModel bill, {
+    required bool isDeliveryFlow,
+    required bool allowZeroCredit,
+    required bool prefillFullCash,
+    required String title,
+    required String submitLabel,
+  }) async {
     final provider = context.read<CollectionProvider>();
     final auth = context.read<AuthProvider>();
     final currentUser = auth.currentUser;
+    if (currentUser == null) return;
 
     final shop = provider.shops.firstWhere(
       (s) => s.id == bill.shopId,
@@ -149,766 +188,69 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       ),
     );
 
-    final amountCtrl = TextEditingController(
-      text: bill.balanceDue.toStringAsFixed(0),
+    final res = await SplitPaymentBottomSheet.show(
+      context,
+      bill: bill,
+      shopDisplayName: provider.formatOutletDisplay(bill.shopName),
+      title: title,
+      allowZeroCredit: allowZeroCredit,
+      prefillFullCash: prefillFullCash,
+      submitLabel: submitLabel,
     );
-    final chequeNoCtrl = TextEditingController();
-    final refNoCtrl = TextEditingController();
+    if (res == null || !context.mounted) return;
 
-    PaymentMode selectedMode = PaymentMode.cash;
-
-    List<String> getBanksForSelection(String firm, PaymentMode mode) {
-      final isPurva = firm == 'Purva Enterprises';
-      switch (mode) {
-        case PaymentMode.upi:
-          return isPurva ? ['Union Bank'] : ['CC Bank', 'Current Bank'];
-        case PaymentMode.netBanking:
-          return isPurva ? ['Union Bank', 'RSBL'] : ['CC Bank', 'Current Bank'];
-        case PaymentMode.cheque:
-          return isPurva ? ['RSBL', 'Union Bank'] : ['CC Bank', 'Current Bank'];
-        case PaymentMode.cash:
-          return [];
+    if (allowZeroCredit && res.totalPaid <= 0.001) {
+      await provider.markDeliveryPending(
+        bill: bill,
+        driver: currentUser,
+        note: res.note ?? 'Delivered (Credit)',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Bill #${bill.billNumber} marked Delivered (Balance Pending: ${CurrencyFormatter.format(bill.balanceDue)})',
+            ),
+            backgroundColor: const Color(0xFF0F766E),
+          ),
+        );
       }
+      return;
     }
 
-    String? selectedBank;
+    if (isDeliveryFlow) {
+      await provider.markDeliverySplitPaid(
+        bill: bill,
+        splits: res.legs,
+        collectionDate: DateTime.now(),
+        collectorName: currentUser.plainName,
+      );
+    } else {
+      await provider.recordSplitCollectionForPendingBill(
+        pendingBill: bill,
+        splits: res.legs,
+        collectionDate: DateTime.now(),
+        collectorName: currentUser.plainName,
+      );
+    }
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (bottomSheetCtx) => StatefulBuilder(
-        builder: (ctx, setDlgState) {
-          final isPurva = bill.businessName == 'Purva Enterprises';
-          final availableBanks = getBanksForSelection(bill.businessName, selectedMode);
-          if (availableBanks.isNotEmpty && (selectedBank == null || !availableBanks.contains(selectedBank))) {
-            selectedBank = availableBanks.first;
-          } else if (availableBanks.isEmpty) {
-            selectedBank = null;
-          }
-
-          final enteredAmount = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-          final balanceRemaining = (bill.balanceDue - enteredAmount);
-
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
-              child: Container(
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black26, blurRadius: 20, spreadRadius: 4),
-                  ],
-                ),
-                padding: EdgeInsets.only(
-                  left: 20,
-                  right: 20,
-                  top: 12,
-                  bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Grab Handle
-                      Center(
-                        child: Container(
-                          width: 44,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 14),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade300,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ),
-
-                      // Header Row
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF10B981).withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(Icons.payments_rounded, color: Color(0xFF059669), size: 22),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Collect Payment',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 17,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  bill.shopName,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.blueGrey.shade700,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 22, color: Colors.blueGrey),
-                            tooltip: 'Close',
-                            onPressed: () => Navigator.pop(bottomSheetCtx),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Invoice & Balance Due Summary Card
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.getBusinessLightColor(bill.businessName),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: AppTheme.getBusinessBorderColor(bill.businessName)),
-                                  ),
-                                  child: Text(
-                                    bill.businessName,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppTheme.getBusinessTextColor(bill.businessName),
-                                    ),
-                                  ),
-                                ),
-                                Row(
-                                  children: [
-                                    const Text('Bill No: ', style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
-                                    Text(
-                                      bill.billNumber,
-                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            const Divider(height: 16, thickness: 0.8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('Total Bill Amount', style: TextStyle(fontSize: 11, color: Colors.blueGrey)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.format(bill.totalAmount),
-                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
-                                    ),
-                                  ],
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    const Text('Balance Due', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFDC2626))),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      CurrencyFormatter.format(bill.balanceDue),
-                                      style: const TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w900,
-                                        color: Color(0xFFDC2626),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Quick Action Buttons: Send Bank Details & Show QR
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                FirmDetailsHelper.showQuickShareModal(
-                                  context,
-                                  defaultFirm: bill.businessName,
-                                  recipientMobile: shop.mobileNumber,
-                                  recipientName: bill.shopName,
-                                );
-                              },
-                              icon: const Icon(Icons.chat_bubble_outline, size: 15, color: Color(0xFF15803D)),
-                              label: const Text(
-                                'WhatsApp Bank Details',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF15803D)),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                side: const BorderSide(color: Color(0xFF86EFAC)),
-                                backgroundColor: const Color(0xFFF0FDF4),
-                                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () => PaymentQrDialog.show(context, initialFirm: bill.businessName),
-                              icon: const Icon(Icons.qr_code_2_rounded, size: 16, color: Color(0xFF1D4ED8)),
-                              label: const Text(
-                                'Show UPI QR',
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1D4ED8)),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                side: const BorderSide(color: Color(0xFFBFDBFE)),
-                                backgroundColor: const Color(0xFFEFF6FF),
-                                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Collected Amount Field
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'Collected Amount (₹)',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
-                              ),
-                              // Quick shortcut chip: Full Due
-                              InkWell(
-                                onTap: () {
-                                  setDlgState(() {
-                                    amountCtrl.text = bill.balanceDue.toStringAsFixed(0);
-                                  });
-                                },
-                                borderRadius: BorderRadius.circular(6),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFFCBD5E1)),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.check, size: 12, color: Color(0xFF0F172A)),
-                                      SizedBox(width: 4),
-                                      Text('Full Due', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: amountCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
-                            onChanged: (_) => setDlgState(() {}),
-                            decoration: InputDecoration(
-                              prefixIcon: const Padding(
-                                padding: EdgeInsets.only(left: 14, right: 8),
-                                child: Text('₹', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                              ),
-                              prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
-                              filled: true,
-                              fillColor: Colors.white,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: AppTheme.primary, width: 1.5),
-                              ),
-                              suffixIcon: amountCtrl.text.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(Icons.clear, size: 18, color: Colors.blueGrey),
-                                      onPressed: () {
-                                        setDlgState(() {
-                                          amountCtrl.clear();
-                                        });
-                                      },
-                                    )
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          // Live balance status feedback
-                          if (enteredAmount > 0)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 2),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    balanceRemaining <= 0 ? Icons.check_circle : Icons.info_outline,
-                                    size: 13,
-                                    color: balanceRemaining <= 0 ? const Color(0xFF16A34A) : const Color(0xFFD97706),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    balanceRemaining <= 0
-                                        ? 'Full Payment • Remaining: ₹0'
-                                        : 'Partial Payment • Remaining: ${CurrencyFormatter.format(balanceRemaining)}',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: balanceRemaining <= 0 ? const Color(0xFF16A34A) : const Color(0xFFD97706),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-
-                      // Payment Mode Grid (4 Equal Symmetrical Columns)
-                      const Text(
-                        'Payment Mode:',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          PaymentMode.cash,
-                          PaymentMode.upi,
-                          PaymentMode.netBanking,
-                          PaymentMode.cheque,
-                        ].map((mode) {
-                          final isSel = selectedMode == mode;
-                          Color modeColor;
-                          switch (mode) {
-                            case PaymentMode.cash:
-                              modeColor = AppTheme.cashColor;
-                              break;
-                            case PaymentMode.upi:
-                              modeColor = AppTheme.upiColor;
-                              break;
-                            case PaymentMode.cheque:
-                              modeColor = AppTheme.chequeColor;
-                              break;
-                            case PaymentMode.netBanking:
-                              modeColor = AppTheme.netBankingColor;
-                              break;
-                          }
-
-                          return Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 3),
-                              child: InkWell(
-                                onTap: () {
-                                  setDlgState(() {
-                                    selectedMode = mode;
-                                    final banks = getBanksForSelection(bill.businessName, mode);
-                                    selectedBank = banks.isNotEmpty ? banks.first : null;
-                                  });
-                                },
-                                borderRadius: BorderRadius.circular(10),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
-                                  decoration: BoxDecoration(
-                                    color: isSel ? modeColor : Colors.white,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: isSel ? modeColor : const Color(0xFFE2E8F0),
-                                      width: isSel ? 1.6 : 1.0,
-                                    ),
-                                    boxShadow: isSel
-                                        ? [
-                                            BoxShadow(
-                                              color: modeColor.withValues(alpha: 0.25),
-                                              blurRadius: 4,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ]
-                                        : null,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        mode.icon,
-                                        size: 20,
-                                        color: isSel ? Colors.white : modeColor,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        mode.label,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                          color: isSel ? Colors.white : const Color(0xFF334155),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-
-                      // Deposit Bank Selector (Union Bank / RSBL / Central Bank)
-                      if (availableBanks.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Deposit To Bank:',
-                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
-                            ),
-                            Text(
-                              bill.businessName,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: isPurva ? AppTheme.purvaPrimary : AppTheme.manasPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: availableBanks.map((b) {
-                            final isSel = selectedBank == b;
-                            return Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 3),
-                                child: InkWell(
-                                  onTap: () => setDlgState(() => selectedBank = b),
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: isSel
-                                          ? (isPurva ? AppTheme.purvaPrimary : AppTheme.manasPrimary)
-                                          : Colors.grey.shade100,
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: isSel
-                                            ? (isPurva ? AppTheme.purvaPrimary : AppTheme.manasPrimary)
-                                            : AppTheme.border,
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        b,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: isSel ? Colors.white : Colors.blueGrey.shade800,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-
-                      // UPI Quick Card
-                      if (selectedMode == PaymentMode.upi) ...[
-                        const SizedBox(height: 12),
-                        Builder(
-                          builder: (ctx) {
-                            final firmInfo = FirmDetailsHelper.getInfo(
-                              bill.businessName,
-                              bankHint: selectedBank,
-                            );
-                            final isManasCc = !isPurva && firmInfo.accountNumber == FirmDetailsHelper.manasCc.accountNumber;
-                            return Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0xFFBFDBFE)),
-                              ),
-                              child: Column(
-                                children: [
-                                  Row(
-                                    children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(6),
-                                        child: isManasCc
-                                            ? Image.asset(
-                                                'assets/images/qr_manas_sales.png',
-                                                width: 44,
-                                                height: 44,
-                                                fit: BoxFit.cover,
-                                              )
-                                            : Image.memory(
-                                                isPurva ? QrData.purvaBytes : QrData.manasBytes,
-                                                width: 44,
-                                                height: 44,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (context, error, stackTrace) => const Icon(Icons.qr_code, size: 44),
-                                              ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              '${firmInfo.shortName} UPI QR (${firmInfo.accountType})',
-                                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A)),
-                                            ),
-                                            Text(
-                                              'A/c No: ${firmInfo.accountNumber}',
-                                              style: const TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w800,
-                                                fontFamily: 'monospace',
-                                                color: Color(0xFF0F172A),
-                                              ),
-                                            ),
-                                            Text(
-                                              firmInfo.upiId,
-                                              style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade700),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      ElevatedButton.icon(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppTheme.primary,
-                                          foregroundColor: Colors.white,
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                        ),
-                                        icon: const Icon(Icons.fullscreen, size: 16),
-                                        onPressed: () => PaymentQrDialog.show(
-                                          context,
-                                          initialFirm: bill.businessName,
-                                          initialBankHint: selectedBank,
-                                        ),
-                                        label: const Text('Show QR', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-
-                      // Net Banking Card
-                      if (selectedMode == PaymentMode.netBanking) ...[
-                        const SizedBox(height: 12),
-                        Builder(
-                          builder: (ctx) {
-                            final firmInfo = FirmDetailsHelper.getInfo(
-                              bill.businessName,
-                              bankHint: selectedBank,
-                            );
-                            return Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF0FDF4),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0xFFBBF7D0)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        '${firmInfo.shortName} Bank Details',
-                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
-                                      ),
-                                      Text(
-                                        firmInfo.accountType,
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF15803D)),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Bank: ${firmInfo.bankName} (${firmInfo.branch}) • A/c: ${firmInfo.accountNumber}',
-                                    style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade800),
-                                  ),
-                                  Text(
-                                    'IFSC: ${firmInfo.ifscCode}',
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade800),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-
-                      // Cheque Number Input
-                      if (selectedMode == PaymentMode.cheque) ...[
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: chequeNoCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Cheque Number (Optional)',
-                            hintText: 'e.g. 123456',
-                            filled: true,
-                            fillColor: Colors.white,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                        ),
-                      ],
-
-                      // UTR Reference Input
-                      if (selectedMode == PaymentMode.upi || selectedMode == PaymentMode.netBanking) ...[
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: refNoCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'UTR / Transaction Reference (Optional)',
-                            hintText: 'e.g. UPI Ref / NEFT Ref',
-                            filled: true,
-                            fillColor: Colors.white,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 18),
-
-                      // Action Buttons (Cancel and Save & Verify)
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 1,
-                            child: OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                side: const BorderSide(color: Color(0xFFCBD5E1)),
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                              onPressed: () => Navigator.pop(bottomSheetCtx),
-                              child: const Text(
-                                'Cancel',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF64748B)),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 2,
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                elevation: 1,
-                              ),
-                              icon: const Icon(Icons.check_circle_outline, size: 18),
-                              label: const Text(
-                                'Save & Verify',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                              ),
-                              onPressed: () async {
-                                final amount = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                                if (amount < 0 || (bill.totalAmount > 0.001 && amount <= 0)) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Please enter a valid collection amount')),
-                                  );
-                                  return;
-                                }
-
-                                Navigator.pop(bottomSheetCtx);
-
-                                // Record payment + mark dispatch Paid atomically
-                                await provider.markDeliveryPaid(
-                                  bill: bill,
-                                  collectedAmount: amount,
-                                  paymentMode: selectedMode,
-                                  collectionDate: DateTime.now(),
-                                  bankName: selectedBank,
-                                  chequeNumber: selectedMode == PaymentMode.cheque ? chequeNoCtrl.text.trim() : null,
-                                  referenceNumber: (selectedMode == PaymentMode.upi || selectedMode == PaymentMode.netBanking) ? refNoCtrl.text.trim() : null,
-                                );
-
-                                if (!context.mounted) return;
-
-                                // Show 2-Factor verification receipt for customer
-                                final remaining = (bill.balanceDue - amount) > 0 ? (bill.balanceDue - amount) : 0.0;
-                                final driverName = currentUser?.name ?? 'user1';
-
-                                await PaymentReceiptDialog.show(
-                                  context,
-                                  customerName: provider.formatOutletDisplay(bill.shopName),
-                                  customerMobile: shop.mobileNumber,
-                                  firmName: bill.businessName,
-                                  billNo: bill.billNumber,
-                                  billTotal: bill.totalAmount,
-                                  amountCollected: amount,
-                                  balanceRemaining: remaining,
-                                  paymentMode: selectedMode,
-                                  salesmanName: driverName,
-                                  collectionDate: DateTime.now(),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+    if (!context.mounted) return;
+    final remaining = (bill.balanceDue - res.totalPaid) > 0
+        ? (bill.balanceDue - res.totalPaid)
+        : 0.0;
+    await PaymentReceiptDialog.show(
+      context,
+      customerName: provider.formatOutletDisplay(bill.shopName),
+      customerMobile: shop.mobileNumber,
+      firmName: bill.businessName,
+      billNo: bill.billNumber,
+      billTotal: bill.totalAmount,
+      amountCollected: res.totalPaid,
+      balanceRemaining: remaining,
+      paymentMode: res.primaryMode,
+      modeBreakdownText: res.breakdownSummary,
+      salesmanName: currentUser.plainName,
+      collectionDate: DateTime.now(),
     );
   }
 
@@ -919,24 +261,24 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     if (user == null) return;
 
     final noteCtrl = TextEditingController();
-    final confirm = await showDialog<bool>(
+    final choice = await showDialog<String>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
-        title: const Text('Mark Delivery Pending (Credit)?'),
+        title: const Text('Mark Delivery Pending / Cancel'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Bill #${bill.billNumber} (${provider.formatOutletDisplay(bill.shopName)}) for ${CurrencyFormatter.format(bill.balanceDue)} will stay in Pending Bills for Collection staff.',
-              style: const TextStyle(fontSize: 13),
+              'Bill #${bill.billNumber} (${provider.formatOutletDisplay(bill.shopName)}) • ${CurrencyFormatter.format(bill.balanceDue)}',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: noteCtrl,
               decoration: const InputDecoration(
-                labelText: 'Delivery Note (Optional)',
-                hintText: 'e.g. Delivered, will pay next visit',
+                labelText: 'Delivery Note / Reason (Optional)',
+                hintText: 'e.g. Shop closed / pay later',
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
@@ -945,25 +287,45 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, false),
-            child: const Text('Cancel'),
+            onPressed: () => Navigator.pop(dlgCtx),
+            child: const Text('Close'),
+          ),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.balanceDueColor,
+              side: const BorderSide(color: Color(0xFFFCA5A5)),
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, 'cancel_bill'),
+            child: const Text('Cancel Bill'),
+          ),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFFB45309),
+              side: const BorderSide(color: Color(0xFFFCD34D)),
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, 'reassign'),
+            child: const Text('Pending (Re-assign)'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFD97706),
               foregroundColor: Colors.white,
             ),
-            onPressed: () => Navigator.pop(dlgCtx, true),
+            onPressed: () => Navigator.pop(dlgCtx, 'collection'),
             child: const Text('Mark Pending for Collection'),
           ),
         ],
       ),
     );
-    if (confirm == true) {
+    final note = noteCtrl.text.trim();
+    noteCtrl.dispose();
+
+    if (!context.mounted || choice == null) return;
+    if (choice == 'collection') {
       await provider.markDeliveryPending(
         bill: bill,
         driver: user,
-        note: noteCtrl.text.trim(),
+        note: note,
       );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -973,8 +335,35 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         );
       }
+    } else if (choice == 'reassign') {
+      await provider.markDeliveryRescheduled(
+        bill: bill,
+        driver: user,
+        note: note,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Bill #${bill.billNumber} returned Pending to Office Assign!'),
+            backgroundColor: const Color(0xFFD97706),
+          ),
+        );
+      }
+    } else if (choice == 'cancel_bill') {
+      await provider.markDeliveryCancelled(
+        bill: bill,
+        actor: user,
+        note: note,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Bill #${bill.billNumber} marked Cancelled.'),
+            backgroundColor: AppTheme.balanceDueColor,
+          ),
+        );
+      }
     }
-    noteCtrl.dispose();
   }
 
   @override
@@ -994,6 +383,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         .where((b) => provider.getDispatchForBill(b.id)?.isCompleted == true)
         .toList();
     final hasAnyDispatch = allDispatchedBills.isNotEmpty || completedTodayBills.isNotEmpty;
+    final allRoutePending = provider.getRoutePendingBillsForDriver(user);
+    final routePendingBills = allRoutePending.where((b) {
+      if (_searchQuery.trim().isEmpty) return true;
+      final q = _searchQuery.toLowerCase().trim();
+      return MarathiSearchHelper.matches(b.shopName, q) ||
+          b.billNumber.toLowerCase().contains(q);
+    }).toList();
+    final hasAnyWork = hasAnyDispatch || allRoutePending.isNotEmpty;
 
     final dispatchedRoutesSet = allDispatchedBills
         .map((b) => b.routeName)
@@ -1139,7 +536,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ],
       ),
-      body: !hasAnyDispatch
+      body: !hasAnyWork
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24.0),
@@ -1232,8 +629,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   child: IndexedStack(
                     index: _currentTab,
                     children: [
-                      // Tab 0: Delivery Pending Bills
-                      _buildDeliveryBillsTab(deliveryBills),
+                      // Tab 0: Delivery Pending Bills + Route Pending
+                      _buildDeliveryBillsTab(
+                        deliveryBills,
+                        routePendingBills: routePendingBills,
+                      ),
                       // Tab 1: Route Outlets & Navigation
                       _buildOutletsTab(routeShops),
                       // Tab 2: Delivery Map (ONLY Driver Assigned Outlets)
@@ -1297,29 +697,48 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     );
   }
 
-  Widget _buildDeliveryBillsTab(List<PendingBillModel> bills) {
-    if (bills.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.done_all_rounded, size: 54, color: Colors.green.shade400),
-              const SizedBox(height: 12),
-              const Text('No Pending Bills on this Route', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              Text('All bills on your assigned route are settled!', style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13)),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final totalPendingAmount = bills.fold(0.0, (s, b) => s + b.balanceDue);
+  Widget _buildDeliveryBillsTab(
+    List<PendingBillModel> bills, {
+    List<PendingBillModel> routePendingBills = const [],
+  }) {
+    final activeList = _billSubTab == 1 ? routePendingBills : bills;
+    final isRoutePendingMode = _billSubTab == 1;
+    final totalPendingAmount = activeList.fold(0.0, (s, b) => s + b.balanceDue);
 
     return Column(
       children: [
+        if (routePendingBills.isNotEmpty || _billSubTab == 1)
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            color: Colors.white,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ChoiceChip(
+                    key: const ValueKey('driver_subtab_delivery_bills'),
+                    label: Text(
+                      'Delivery Bills (${bills.length})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    selected: _billSubTab == 0,
+                    onSelected: (_) => setState(() => _billSubTab = 0),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: ChoiceChip(
+                    key: const ValueKey('driver_subtab_route_pending'),
+                    label: Text(
+                      'Route Pending (${routePendingBills.length})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    selected: _billSubTab == 1,
+                    onSelected: (_) => setState(() => _billSubTab = 1),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           color: const Color(0xFFEFF6FF),
@@ -1328,7 +747,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             children: [
               Expanded(
                 child: Text(
-                  '${bills.length} Pending Bills to Deliver',
+                  isRoutePendingMode
+                      ? '${activeList.length} Pending Route Bill(s) to Collect'
+                      : '${activeList.length} Pending Bills to Deliver',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E3A8A)),
@@ -1343,180 +764,240 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(12),
-            itemCount: bills.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (ctx, idx) {
-              final provider = ctx.watch<CollectionProvider>();
-              final bill = bills[idx];
-              final salesBill = provider.getSalesBillForPendingBill(bill);
-              final dateStr = DateFormat('dd MMM yyyy').format(bill.invoiceDate);
-
-              return Card(
-                elevation: 0,
-                clipBehavior: Clip.antiAlias,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: Colors.blueGrey.shade200),
-                ),
-                child: InkWell(
-                  key: ValueKey('driver_bill_card_${bill.id}'),
-                  onTap: () => _showDriverBillDetailSheet(context, bill),
+          child: activeList.isEmpty
+              ? Center(
                   child: Padding(
-                    padding: const EdgeInsets.all(14.0),
+                    padding: const EdgeInsets.all(24.0),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
+                        Icon(Icons.done_all_rounded, size: 54, color: Colors.green.shade400),
+                        const SizedBox(height: 12),
+                        const Text('No Pending Bills on this Route', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 6),
+                        Text('All bills on your assigned route are settled!', style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: activeList.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (ctx, idx) {
+                    final provider = ctx.watch<CollectionProvider>();
+                    final bill = activeList[idx];
+                    final salesBill = provider.getSalesBillForPendingBill(bill);
+                    final dateStr = DateFormat('dd MMM yyyy').format(bill.invoiceDate);
+
+                    return Card(
+                      elevation: 0,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: Colors.blueGrey.shade200),
+                      ),
+                      child: InkWell(
+                        key: ValueKey('driver_bill_card_${bill.id}'),
+                        onTap: () => _showDriverBillDetailSheet(
+                          context,
+                          bill,
+                          isDeliveryFlow: !isRoutePendingMode,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14.0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    provider.formatOutletDisplay(bill.shopName),
-                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
-                                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFEFF6FF),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: const Color(0xFFBFDBFE),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        const Icon(
-                                          Icons.receipt_long_outlined,
-                                          size: 13,
-                                          color: Color(0xFF1D4ED8),
+                                        Text(
+                                          provider.formatOutletDisplay(bill.shopName),
+                                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                                         ),
-                                        const SizedBox(width: 4),
-                                        Flexible(
-                                          child: Text(
-                                            salesBill != null
-                                                ? '${salesBill.items.length} items (${salesBill.totalUnits} UT) • View bill'
-                                                : (bill.hasPhoto
-                                                    ? 'Photo Bill • View'
-                                                    : 'Tap to view bill'),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: Color(0xFF1D4ED8),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
+                                          style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEFF6FF),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(
+                                              color: const Color(0xFFBFDBFE),
                                             ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.receipt_long_outlined,
+                                                size: 13,
+                                                color: Color(0xFF1D4ED8),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Flexible(
+                                                child: Text(
+                                                  salesBill != null
+                                                      ? '${salesBill.items.length} items (${salesBill.totalUnits} UT) • View bill'
+                                                      : (bill.hasPhoto
+                                                          ? 'Photo Bill • View'
+                                                          : 'Tap to view bill'),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Color(0xFF1D4ED8),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        CurrencyFormatter.format(bill.balanceDue),
+                                        style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w900,
+                                          color: Color(0xFFDC2626),
+                                        ),
+                                      ),
+                                      Text(
+                                        'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
+                                        style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
+                                      ),
+                                    ],
+                                  ),
                                 ],
                               ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  CurrencyFormatter.format(bill.balanceDue),
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFFDC2626),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (!isRoutePendingMode)
+                                    ElevatedButton.icon(
+                                      key: ValueKey('driver_delivered_btn_${bill.id}'),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF0F766E),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 11,
+                                          vertical: 9,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.task_alt_rounded, size: 16),
+                                      label: const Text(
+                                        'Delivered',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                      ),
+                                      onPressed: () => _showDeliveredActionSheet(context, bill),
+                                    ),
+                                  ElevatedButton.icon(
+                                    key: ValueKey('driver_paid_btn_${bill.id}'),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF10B981),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 11,
+                                        vertical: 9,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.payments_outlined, size: 16),
+                                    label: Text(
+                                      isRoutePendingMode ? 'Collect' : 'Paid',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                    ),
+                                    onPressed: () => _showCollectPaymentDialog(
+                                      context,
+                                      bill,
+                                      isDeliveryFlow: !isRoutePendingMode,
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
-                                  style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
-                                ),
-                              ],
-                            ),
-                          ],
+                                  if (!isRoutePendingMode)
+                                    OutlinedButton.icon(
+                                      key: ValueKey('driver_pending_btn_${bill.id}'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFFD97706),
+                                        side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 11,
+                                          vertical: 9,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                      ),
+                                      icon: const Icon(Icons.schedule_send_outlined, size: 16),
+                                      label: const Text(
+                                        'Pending',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                      ),
+                                      onPressed: () => _confirmMarkPending(context, bill),
+                                    ),
+                                  IconButton.outlined(
+                                    tooltip: 'Show QR',
+                                    icon: const Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
+                                    onPressed: () => PaymentQrDialog.show(context, initialFirm: bill.businessName),
+                                  ),
+                                  IconButton.outlined(
+                                    tooltip: 'Send Bank Details',
+                                    icon: const Icon(Icons.chat_bubble_outline, size: 18, color: Color(0xFF10B981)),
+                                    onPressed: () {
+                                      final p = context.read<CollectionProvider>();
+                                      final shop = p.shops.firstWhere(
+                                        (s) => s.id == bill.shopId,
+                                        orElse: () => ShopModel(
+                                          id: bill.shopId,
+                                          name: bill.shopName,
+                                          routeId: bill.routeId,
+                                          routeName: bill.routeName,
+                                          mobileNumber: '',
+                                          address: '',
+                                        ),
+                                      );
+                                      FirmDetailsHelper.showQuickShareModal(
+                                        context,
+                                        defaultFirm: bill.businessName,
+                                        recipientMobile: shop.mobileNumber,
+                                        recipientName: bill.shopName,
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF10B981),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 10),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              icon: const Icon(Icons.payments_outlined, size: 17),
-                              label: const Text('Paid', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold)),
-                              onPressed: () => _showCollectPaymentDialog(context, bill),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFD97706),
-                                side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
-                                padding: const EdgeInsets.symmetric(vertical: 10),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              icon: const Icon(Icons.schedule_send_outlined, size: 17),
-                              label: const Text('Pending', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold)),
-                              onPressed: () => _confirmMarkPending(context, bill),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          IconButton.outlined(
-                            tooltip: 'Show QR',
-                            icon: const Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
-                            onPressed: () => PaymentQrDialog.show(context, initialFirm: bill.businessName),
-                          ),
-                          const SizedBox(width: 4),
-                          IconButton.outlined(
-                            tooltip: 'Send Bank Details',
-                            icon: const Icon(Icons.chat_bubble_outline, size: 18, color: Color(0xFF10B981)),
-                            onPressed: () {
-                              final p = context.read<CollectionProvider>();
-                              final shop = p.shops.firstWhere(
-                                (s) => s.id == bill.shopId,
-                                orElse: () => ShopModel(
-                                  id: bill.shopId,
-                                  name: bill.shopName,
-                                  routeId: bill.routeId,
-                                  routeName: bill.routeName,
-                                  mobileNumber: '',
-                                  address: '',
-                                ),
-                              );
-                              FirmDetailsHelper.showQuickShareModal(
-                                context,
-                                defaultFirm: bill.businessName,
-                                recipientMobile: shop.mobileNumber,
-                                recipientName: bill.shopName,
-                              );
-                            },
-                          ),
-                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-                ),
-              );
-            },
-          ),
         ),
       ],
     );
@@ -2270,8 +1751,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   /// (items, quantities, rates, GST, totals, notes or photo — no PDF viewer).
   void _showDriverBillDetailSheet(
     BuildContext context,
-    PendingBillModel bill,
-  ) {
+    PendingBillModel bill, {
+    bool isDeliveryFlow = true,
+  }) {
     final provider = context.read<CollectionProvider>();
     final SalesBillModel? salesBill = provider.getSalesBillForPendingBill(bill);
     final shop = provider.getShopById(bill.shopId);
@@ -2684,6 +2166,30 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   ),
                   child: Row(
                     children: [
+                      if (isDeliveryFlow) ...[
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F766E),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            icon: const Icon(Icons.task_alt_rounded, size: 17),
+                            label: const Text(
+                              'Delivered',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              _showDeliveredActionSheet(context, bill);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       Expanded(
                         child: ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(
@@ -2695,44 +2201,50 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             ),
                           ),
                           icon: const Icon(Icons.payments_outlined, size: 18),
-                          label: const Text(
-                            'Paid',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                          label: Text(
+                            isDeliveryFlow ? 'Paid' : 'Collect',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                           onPressed: () {
                             Navigator.of(sheetCtx).pop();
-                            _showCollectPaymentDialog(context, bill);
+                            _showCollectPaymentDialog(
+                              context,
+                              bill,
+                              isDeliveryFlow: isDeliveryFlow,
+                            );
                           },
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFD97706),
-                            side: const BorderSide(
-                              color: Color(0xFFF59E0B),
-                              width: 1.5,
+                      if (isDeliveryFlow) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFD97706),
+                              side: const BorderSide(
+                                color: Color(0xFFF59E0B),
+                                width: 1.5,
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
-                            padding: const EdgeInsets.symmetric(vertical: 11),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
+                            icon: const Icon(
+                              Icons.schedule_send_outlined,
+                              size: 18,
                             ),
+                            label: const Text(
+                              'Pending',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            onPressed: () {
+                              Navigator.of(sheetCtx).pop();
+                              _confirmMarkPending(context, bill);
+                            },
                           ),
-                          icon: const Icon(
-                            Icons.schedule_send_outlined,
-                            size: 18,
-                          ),
-                          label: const Text(
-                            'Pending',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          onPressed: () {
-                            Navigator.of(sheetCtx).pop();
-                            _confirmMarkPending(context, bill);
-                          },
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

@@ -12,6 +12,7 @@ import 'add_pending_bill_screen.dart';
 import '../widgets/payment_qr_dialog.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/payment_receipt_dialog.dart';
+import '../widgets/split_payment_sheet.dart';
 import '../widgets/clean_ui.dart';
 import '../utils/qr_data.dart';
 import '../utils/firm_details.dart';
@@ -1774,6 +1775,69 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                 ],
               ],
               const SizedBox(height: 28),
+
+              if (selectedBill != null) ...[
+                OutlinedButton.icon(
+                  key: const ValueKey('make_coll_split_btn'),
+                  icon: const Icon(Icons.call_split_rounded, size: 18),
+                  label: const Text(
+                    'Split Payment (Cash + Online + Pending)',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0F766E),
+                    side: const BorderSide(color: Color(0xFF14B8A6), width: 1.4),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: _isSaving
+                      ? null
+                      : () async {
+                          final res = await SplitPaymentBottomSheet.show(
+                            context,
+                            bill: selectedBill,
+                            shopDisplayName: provider.formatOutletDisplay(selectedBill.shopName),
+                            prefillFullCash: false,
+                          );
+                          if (res == null || res.totalPaid <= 0 || !mounted) return;
+                          setState(() => _isSaving = true);
+                          try {
+                            await provider.recordSplitCollectionForPendingBill(
+                              pendingBill: selectedBill,
+                              splits: res.legs,
+                              collectionDate: _collectionDate,
+                            );
+                            if (context.mounted) {
+                              if (_selectedRouteId != null) {
+                                _persistRoute(_selectedRouteId!);
+                              }
+                              final shop = provider.getShopById(selectedBill.shopId);
+                              final rem = (selectedBill.balanceDue - res.totalPaid) > 0
+                                  ? (selectedBill.balanceDue - res.totalPaid)
+                                  : 0.0;
+                              await PaymentReceiptDialog.show(
+                                context,
+                                customerName: provider.formatOutletDisplay(selectedBill.shopName),
+                                customerMobile: shop?.mobileNumber ?? '',
+                                firmName: selectedBill.businessName,
+                                billNo: selectedBill.billNumber,
+                                billTotal: selectedBill.totalAmount,
+                                amountCollected: res.totalPaid,
+                                balanceRemaining: rem,
+                                paymentMode: res.primaryMode,
+                                modeBreakdownText: res.breakdownSummary,
+                                salesmanName: provider.salesmanName,
+                                collectionDate: _collectionDate,
+                              );
+                              if (context.mounted) Navigator.pop(context);
+                            }
+                          } finally {
+                            if (mounted) setState(() => _isSaving = false);
+                          }
+                        },
+                ),
+                const SizedBox(height: 10),
+              ],
 
               // 8. DIRECT SAVE BUTTON (NO PHOTO, NO NOTES)
               ElevatedButton.icon(

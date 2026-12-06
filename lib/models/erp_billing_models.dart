@@ -476,7 +476,7 @@ class DeliveryDispatchModel {
   final String driverId;
   final String driverName;
   final String vehicleNo;
-  final String status; // 'assigned', 'delivered_paid', 'delivered_pending'
+  final String status; // 'assigned', 'delivered_paid', 'delivered_pending', 'pending_redelivery', 'cancelled'
   final String assignedBy;
   final DateTime assignedAt;
   final DateTime? completedAt;
@@ -506,7 +506,13 @@ class DeliveryDispatchModel {
   String get id => pendingBillId;
 
   bool get isActiveForDriver => status == 'assigned';
-  bool get isCompleted => status == 'delivered_paid' || status == 'delivered_pending';
+  bool get isDelivered =>
+      status == 'delivered' ||
+      status == 'delivered_paid' ||
+      status == 'delivered_pending';
+  bool get isPendingReassign => status == 'pending_redelivery';
+  bool get isCancelled => status == 'cancelled';
+  bool get isCompleted => isDelivered || isCancelled;
 
   DeliveryDispatchModel copyWith({
     String? pendingBillId,

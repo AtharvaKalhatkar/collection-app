@@ -23,6 +23,13 @@ class OrderCatalogService {
   // Hidden/deleted built-in or catalog product IDs (synced across devices)
   static final Set<String> _hiddenProductIds = {};
 
+  // Explicit taxonomy nodes (companies / categories / subcategories added or hidden
+  // even before products are created or when built-in defaults are removed)
+  static final List<String> _extraCompanies = [];
+  static final List<String> _extraCategories = [];
+  static final List<String> _extraSubcategories = [];
+  static final Set<String> _hiddenCompanies = {};
+
   // Built-in Dabur catalog (zero Supabase DB/egress footprint, bundled local images)
   static const List<CatalogProduct> catalog = daburBuiltInCatalog;
 
@@ -100,24 +107,30 @@ class OrderCatalogService {
 
   static List<String> getCompanies([String? firm]) {
     final bool allFirms = firm == null || firm.trim().isEmpty || firm == 'All';
-    final List<String> base = allFirms
-        ? <String>[
-            for (final list in companiesByFirm.values) ...list,
-          ]
-        : List<String>.from(companiesByFirm[firm] ?? defaultCompanies);
+    final List<String> base = [];
 
     void addUnique(String comp) {
       final trimmed = comp.trim();
       if (trimmed.isEmpty) return;
+      if (_hiddenCompanies.any((h) => h.toLowerCase() == trimmed.toLowerCase())) {
+        return;
+      }
       if (!base.any((c) => c.toLowerCase() == trimmed.toLowerCase())) {
         base.add(trimmed);
       }
     }
 
-    if (allFirms) {
-      for (final c in defaultCompanies) {
-        addUnique(c);
-      }
+    final seeded = allFirms
+        ? <String>[
+            for (final list in companiesByFirm.values) ...list,
+            ...defaultCompanies,
+          ]
+        : List<String>.from(companiesByFirm[firm] ?? defaultCompanies);
+    for (final c in seeded) {
+      addUnique(c);
+    }
+    for (final c in _extraCompanies) {
+      addUnique(c);
     }
     for (final p in allProducts) {
       if (allFirms || p.firm.toLowerCase() == firm.toLowerCase()) {
@@ -136,6 +149,12 @@ class OrderCatalogService {
         categories.add(p.category.trim());
       }
     }
+    for (final c in _extraCategories) {
+      if (c.trim().isNotEmpty &&
+          !categories.any((e) => e.toLowerCase() == c.trim().toLowerCase())) {
+        categories.add(c.trim());
+      }
+    }
     if (categories.isEmpty) {
       return List.from(defaultCategories);
     }
@@ -151,6 +170,12 @@ class OrderCatalogService {
       final catMatch = category == null || category.isEmpty || category == 'All' || category == 'All Category' || p.category.toLowerCase() == category.toLowerCase();
       if (firmMatch && compMatch && catMatch && p.subcategory.trim().isNotEmpty) {
         subcategories.add(p.subcategory.trim());
+      }
+    }
+    for (final s in _extraSubcategories) {
+      if (s.trim().isNotEmpty &&
+          !subcategories.any((e) => e.toLowerCase() == s.trim().toLowerCase())) {
+        subcategories.add(s.trim());
       }
     }
     if (subcategories.isEmpty) {
@@ -323,5 +348,119 @@ class OrderCatalogService {
 
     addCustomProduct(updated);
     return updated;
+  }
+
+  /// Registers / updates / removes explicit taxonomy labels so Company, Category
+  /// and Subcategory hierarchies can be managed cleanly even without SKUs yet.
+  static void setTaxonomyOverrides({
+    Iterable<String> extraCompanies = const [],
+    Iterable<String> extraCategories = const [],
+    Iterable<String> extraSubcategories = const [],
+    Iterable<String> hiddenCompanies = const [],
+  }) {
+    _extraCompanies
+      ..clear()
+      ..addAll(extraCompanies.where((e) => e.trim().isNotEmpty));
+    _extraCategories
+      ..clear()
+      ..addAll(extraCategories.where((e) => e.trim().isNotEmpty));
+    _extraSubcategories
+      ..clear()
+      ..addAll(extraSubcategories.where((e) => e.trim().isNotEmpty));
+    _hiddenCompanies
+      ..clear()
+      ..addAll(hiddenCompanies.where((e) => e.trim().isNotEmpty));
+  }
+
+  static List<String> get extraCompanies => List.unmodifiable(_extraCompanies);
+  static List<String> get extraCategories => List.unmodifiable(_extraCategories);
+  static List<String> get extraSubcategories => List.unmodifiable(_extraSubcategories);
+  static Set<String> get hiddenCompanies => Set.unmodifiable(_hiddenCompanies);
+
+  static void addExtraCompany(String name) {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    _hiddenCompanies.removeWhere((c) => c.toLowerCase() == t.toLowerCase());
+    if (!_extraCompanies.any((c) => c.toLowerCase() == t.toLowerCase())) {
+      _extraCompanies.add(t);
+    }
+  }
+
+  static void hideCompany(String name) {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    _extraCompanies.removeWhere((c) => c.toLowerCase() == t.toLowerCase());
+    _hiddenCompanies.add(t);
+  }
+
+  static void addExtraCategory(String name) {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    if (!_extraCategories.any((c) => c.toLowerCase() == t.toLowerCase())) {
+      _extraCategories.add(t);
+    }
+  }
+
+  static void removeExtraCategory(String name) {
+    _extraCategories.removeWhere((c) => c.toLowerCase() == name.trim().toLowerCase());
+  }
+
+  static void addExtraSubcategory(String name) {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    if (!_extraSubcategories.any((c) => c.toLowerCase() == t.toLowerCase())) {
+      _extraSubcategories.add(t);
+    }
+  }
+
+  static void removeExtraSubcategory(String name) {
+    _extraSubcategories.removeWhere((c) => c.toLowerCase() == name.trim().toLowerCase());
+  }
+
+  /// Automatically resolves a matching bundled catalog image from [productName]
+  /// or returns a deterministic `'auto:...'` pack graphic URI when no bundled
+  /// asset matches.
+  static String suggestAutoPhotoUrl(
+    String productName, {
+    String company = '',
+    String category = '',
+  }) {
+    final trimmed = productName.trim();
+    if (trimmed.isEmpty) return '';
+
+    final tokens = trimmed
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 3 && w != 'mrp' && w != 'pcs' && w != 'box')
+        .toSet();
+
+    if (tokens.isNotEmpty) {
+      CatalogProduct? bestMatch;
+      int bestScore = 0;
+      for (final p in allProducts) {
+        final photo = p.photoUrl?.trim() ?? '';
+        if (!photo.startsWith('asset:')) continue;
+        final pWords = p.name
+            .toLowerCase()
+            .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+            .split(RegExp(r'\s+'))
+            .where((w) => w.length >= 3)
+            .toSet();
+        int score = 0;
+        for (final t in tokens) {
+          if (pWords.contains(t)) score += 2;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestMatch = p;
+        }
+      }
+      if (bestMatch != null && bestScore >= 3) {
+        return bestMatch.photoUrl!;
+      }
+    }
+
+    return 'auto:${Uri.encodeComponent(trimmed)}|${Uri.encodeComponent(company.trim())}|${Uri.encodeComponent(category.trim())}';
   }
 }

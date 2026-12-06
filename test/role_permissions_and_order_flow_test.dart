@@ -691,24 +691,28 @@ void main() {
       expect(find.textContaining('MRP (₹)'), findsNothing);
       expect(find.textContaining('Weight (Kg/Case)'), findsNothing);
 
-      // Selectors & Photo buttons exist
+      // Selectors & Photo buttons exist (No Camera option; Auto Generate + Gallery)
       expect(find.text('4. Subcategory'), findsOneWidget);
       expect(find.text('+ New Subcategory'), findsOneWidget);
       expect(find.text('6. Packaging Unit'), findsOneWidget);
       expect(find.text('Units Per Case (CS)'), findsOneWidget);
-      expect(find.text('Camera'), findsOneWidget);
+      expect(find.text('Camera'), findsNothing);
+      expect(find.text('Auto Generate'), findsOneWidget);
       expect(find.text('Gallery'), findsOneWidget);
 
-      // Enter product name & save without MRP/Rate
+      // Enter product name -> auto-generates product image & saves cleanly without MRP/Rate
       await tester.enterText(
         find.widgetWithText(TextFormField, 'e.g. Santoor White 100g (MRP 40)'),
         'Santoor Soap MRP 10',
       );
+      await tester.pumpAndSettle();
+      expect(find.text('Auto-Generated'), findsOneWidget);
       await tester.tap(find.text('Save Product'));
       await tester.pumpAndSettle();
 
       final saved = collection.customProducts.where((p) => p.name == 'Santoor Soap MRP 10').toList();
       expect(saved.length, 1);
+      expect(saved.first.photoUrl, startsWith('auto:'));
       expect(saved.first.rate, 0.0);
       expect(saved.first.mrp, 0.0);
       expect(saved.first.weightKg, 0.0);

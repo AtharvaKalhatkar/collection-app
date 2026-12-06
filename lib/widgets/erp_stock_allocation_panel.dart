@@ -40,6 +40,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
   // itemKey -> TextEditingControllers keyed by orderId
   final Map<String, Map<String, TextEditingController>> _allocCtrls = {};
   final Map<String, TextEditingController> _stockAdjustCtrls = {};
+  final Set<String> _excludedCompanies = {};
   bool _converting = false;
   late List<SalesOrderModel> _workingOrders;
 
@@ -176,7 +177,19 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final demands = _buildDemands();
+    final allDemands = _buildDemands();
+    final companies = allDemands
+        .map((d) => d.company.trim().isEmpty ? 'Other' : d.company.trim())
+        .toSet()
+        .toList()
+      ..sort();
+    final demands = allDemands
+        .where(
+          (d) => !_excludedCompanies.contains(
+            d.company.trim().isEmpty ? 'Other' : d.company.trim(),
+          ),
+        )
+        .toList();
     final zeroSkus = demands.where((d) => d.liveStock <= 0.0001).length;
     final shortageSkus = demands.where((d) => d.liveStock > 0 && d.totalOrderedUnits > d.liveStock).length;
 
@@ -237,11 +250,35 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Chip(
                     avatar: const Icon(Icons.inventory_2_outlined, size: 15),
                     label: Text('${demands.length} Ordered SKUs'),
                   ),
+                  if (companies.length > 1) ...[
+                    const Text(
+                      'Companies:',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                    ...companies.map((comp) {
+                      final isChecked = !_excludedCompanies.contains(comp);
+                      return FilterChip(
+                        key: ValueKey('alloc_company_tick_$comp'),
+                        label: Text(comp, style: const TextStyle(fontSize: 11)),
+                        selected: isChecked,
+                        showCheckmark: true,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (v) => setState(() {
+                          if (v) {
+                            _excludedCompanies.remove(comp);
+                          } else {
+                            _excludedCompanies.add(comp);
+                          }
+                        }),
+                      );
+                    }),
+                  ],
                   if (shortageSkus > 0)
                     Chip(
                       backgroundColor: const Color(0xFFFEF3C7),
@@ -291,11 +328,24 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                         ? null
                         : () async {
                             setState(() => _converting = true);
+                            final excludedItemKeys = allDemands
+                                .where(
+                                  (d) => _excludedCompanies.contains(
+                                    d.company.trim().isEmpty
+                                        ? 'Other'
+                                        : d.company.trim(),
+                                  ),
+                                )
+                                .map((d) => d.itemKey)
+                                .toSet();
                             final byOrder = <String, Map<String, int>>{};
                             for (final entry in _allocations.entries) {
+                              final isExcluded =
+                                  excludedItemKeys.contains(entry.key);
                               for (final oEntry in entry.value.entries) {
                                 byOrder.putIfAbsent(oEntry.key, () => {});
-                                byOrder[oEntry.key]![entry.key] = oEntry.value;
+                                byOrder[oEntry.key]![entry.key] =
+                                    isExcluded ? 0 : oEntry.value;
                               }
                             }
                             final auth = context.read<AuthProvider>();

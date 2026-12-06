@@ -35,6 +35,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
   String _selectedCategory = 'All Category';
   String _selectedSubcategory = 'All Subcategory';
   String _query = '';
+  final Set<String> _tickedCompanies = {};
 
   // Remembers selected pack variant label per product.id
   final Map<String, String> _selectedVariants = {};
@@ -60,6 +61,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
       _selectedCategory = 'All Category';
       _selectedSubcategory = 'All Subcategory';
       _query = '';
+      _tickedCompanies.clear();
       _searchController.clear();
     });
   }
@@ -69,6 +71,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
       _selectedCompany != 'All Companies' ||
       _selectedCategory != 'All Category' ||
       _selectedSubcategory != 'All Subcategory' ||
+      _tickedCompanies.isNotEmpty ||
       _query.trim().isNotEmpty;
 
   @override
@@ -101,13 +104,19 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
       _selectedSubcategory = 'All Subcategory';
     }
 
-    final rawProducts = OrderCatalogService.getProducts(
+    final allCompanyNames = OrderCatalogService.getCompanies(_effectiveFirm);
+    _tickedCompanies.removeWhere((c) => !allCompanyNames.contains(c));
+
+    final rawBase = OrderCatalogService.getProducts(
       firm: _effectiveFirm,
       company: _effectiveCompany,
       category: _effectiveCategory,
       subcategory: _effectiveSubcategory,
       query: _query,
     );
+    final rawProducts = _tickedCompanies.isEmpty
+        ? rawBase
+        : rawBase.where((p) => _tickedCompanies.contains(p.company)).toList();
 
     final products = widget.isSalesMode
         ? [
@@ -268,6 +277,49 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                     );
                   },
                 ),
+                if (allCompanyNames.length > 1) ...[
+                  const SizedBox(height: 6),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        FilterChip(
+                          label: const Text('All Companies', style: TextStyle(fontSize: 10.5)),
+                          selected: _tickedCompanies.isEmpty,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          onSelected: (_) => setState(() {
+                            _tickedCompanies.clear();
+                            _selectedCompany = 'All Companies';
+                          }),
+                        ),
+                        const SizedBox(width: 4),
+                        ...allCompanyNames.map((comp) {
+                          final checked = _tickedCompanies.contains(comp);
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: FilterChip(
+                              key: ValueKey('catalog_company_tick_$comp'),
+                              label: Text(comp, style: const TextStyle(fontSize: 10.5)),
+                              selected: checked,
+                              showCheckmark: true,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              onSelected: (v) => setState(() {
+                                _selectedCompany = 'All Companies';
+                                if (v) {
+                                  _tickedCompanies.add(comp);
+                                } else {
+                                  _tickedCompanies.remove(comp);
+                                }
+                              }),
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

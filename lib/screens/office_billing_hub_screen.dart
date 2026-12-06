@@ -16,8 +16,11 @@ import '../widgets/add_party_dialog.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/assign_routes_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/erp_catalog_hierarchy_panel.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
+import '../widgets/erp_delivery_process_panel.dart';
 import '../widgets/erp_purchase_bill_panel.dart';
+import '../widgets/erp_receipt_collection_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/erp_stock_allocation_panel.dart';
@@ -82,14 +85,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   String _stockCompanyFilter = 'All Companies';
   String _stockCategoryFilter = 'All Category';
   String _stockSubcategoryFilter = 'All Subcategory';
+  bool _stockShowHierarchy = false;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 5,
+      length: 7,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 4),
+      initialIndex: widget.initialTab.clamp(0, 6),
     );
     _tabController.addListener(_onTabChanged);
   }
@@ -118,7 +122,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       });
     } else {
       _dayBookDateNotifier.value = picked;
-      _tabController.animateTo(3);
+      _tabController.animateTo(5);
     }
   }
 
@@ -159,11 +163,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       for (final d in provider.deliveryDispatches) d.pendingBillId: d,
     };
     final readyForDispatchCount = provider.allPendingBills
-        .where((b) =>
-            provider.isBillForDeliveryDispatch(b) &&
-            b.status != 'paid' &&
-            !b.isPaid &&
-            dispatchMap[b.id] == null)
+        .where((b) {
+          if (!provider.isBillForDeliveryDispatch(b) ||
+              b.status == 'paid' ||
+              b.isPaid) {
+            return false;
+          }
+          final disp = dispatchMap[b.id];
+          return disp == null || disp.isPendingReassign;
+        })
         .length;
     final activeDispatchCount = provider.deliveryDispatches
         .where((d) => d.isActiveForDriver)
@@ -191,12 +199,20 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           _tabController.animateTo(2);
           setState(() {});
         },
-        const SingleActivator(LogicalKeyboardKey.f10): () {
+        const SingleActivator(LogicalKeyboardKey.f3): () {
           _tabController.animateTo(3);
           setState(() {});
         },
-        const SingleActivator(LogicalKeyboardKey.f5): () {
+        const SingleActivator(LogicalKeyboardKey.f6): () {
           _tabController.animateTo(4);
+          setState(() {});
+        },
+        const SingleActivator(LogicalKeyboardKey.f10): () {
+          _tabController.animateTo(5);
+          setState(() {});
+        },
+        const SingleActivator(LogicalKeyboardKey.f5): () {
+          _tabController.animateTo(6);
           setState(() {});
         },
         const SingleActivator(LogicalKeyboardKey.f2): _pickTallyGlobalDate,
@@ -326,10 +342,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelPadding: const EdgeInsets.symmetric(horizontal: 10),
           labelColor: AppTheme.primary,
           unselectedLabelColor: AppTheme.textSecondary,
           indicatorColor: AppTheme.primary,
-          labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+          labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
           tabs: [
             Tab(text: 'Sales Billing (${salesBills.length})'),
             Tab(text: 'Purchase (${purchaseBills.length})'),
@@ -338,6 +356,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
                   : 'Delivery Dispatch ($activeDispatchCount Active)',
             ),
+            const Tab(text: 'Delivery Process'),
+            const Tab(text: 'Receipt Collection'),
             const Tab(text: 'Day Book (F10)'),
             const Tab(text: 'Stock & Catalog'),
           ],
@@ -398,7 +418,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     color: const Color(0xFFD97706),
                     label: 'Pending Collection',
                     value: CurrencyFormatter.format(totalPendingCol),
-                    onTap: widget.onOpenOverview,
+                    onTap: () => _tabController.animateTo(4),
                   ),
                 ],
               ),
@@ -447,17 +467,31 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   onTap: () => _tabController.animateTo(2),
                 ),
                 TallyKeyHintPill(
+                  keyLabel: 'F3',
+                  actionLabel: 'Process',
+                  isActive: _tabController.index == 3,
+                  activeColor: const Color(0xFFD97706),
+                  onTap: () => _tabController.animateTo(3),
+                ),
+                TallyKeyHintPill(
+                  keyLabel: 'F6',
+                  actionLabel: 'Receipt',
+                  isActive: _tabController.index == 4,
+                  activeColor: const Color(0xFF0F766E),
+                  onTap: () => _tabController.animateTo(4),
+                ),
+                TallyKeyHintPill(
                   keyLabel: 'F10',
                   actionLabel: 'Day Book',
-                  isActive: _tabController.index == 3,
+                  isActive: _tabController.index == 5,
                   activeColor: const Color(0xFF7C3AED),
-                  onTap: () => _tabController.animateTo(3),
+                  onTap: () => _tabController.animateTo(5),
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'STK',
                   actionLabel: 'Stock',
-                  isActive: _tabController.index == 4,
-                  onTap: () => _tabController.animateTo(4),
+                  isActive: _tabController.index == 6,
+                  onTap: () => _tabController.animateTo(6),
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'F2',
@@ -509,6 +543,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 _buildSalesBillingWorkspace(provider, bookedCount),
                 ErpPurchaseBillPanel(editBillNotifier: _purchaseEditNotifier),
                 const ErpDeliveryDispatchPanel(),
+                ErpDeliveryProcessPanel(
+                  onSwitchToAssign: () => _tabController.animateTo(2),
+                ),
+                const ErpReceiptCollectionPanel(),
                 TallyDayBookPanel(
                   dateFilterNotifier: _dayBookDateNotifier,
                   onSwitchToSales: () {
@@ -1655,6 +1693,35 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            children: [
+              ChoiceChip(
+                key: const ValueKey('stock_view_summary_chip'),
+                avatar: const Icon(Icons.inventory_2_outlined, size: 15),
+                label: const Text(
+                  'Stock Summary',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                selected: !_stockShowHierarchy,
+                onSelected: (_) => setState(() => _stockShowHierarchy = false),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                key: const ValueKey('stock_view_hierarchy_chip'),
+                avatar: const Icon(Icons.account_tree_outlined, size: 15),
+                label: const Text(
+                  'Companies & Categories',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                selected: _stockShowHierarchy,
+                onSelected: (_) => setState(() => _stockShowHierarchy = true),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_stockShowHierarchy)
+            const Expanded(child: ErpCatalogHierarchyPanel())
+          else ...[
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -1938,6 +2005,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               },
             ),
           ),
+          ],
         ],
       ),
     );

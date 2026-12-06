@@ -67,18 +67,23 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     final filteredBills = provider.allPendingBills.where((bill) {
       if (!provider.isBillForDeliveryDispatch(bill)) return false;
       final disp = dispatchMap[bill.id];
+      final isPendingReassign = disp?.isPendingReassign == true;
       if (_assignFilter == 'Unassigned') {
-        if (disp != null || bill.status == 'paid' || bill.isPaid) return false;
+        if (bill.status == 'paid' || bill.isPaid) return false;
+        if (disp != null && !isPendingReassign) return false;
       } else if (_assignFilter == 'Dispatched') {
-        if (disp == null) return false;
+        if (disp == null || isPendingReassign) return false;
       } else {
-        if (disp == null && (bill.status == 'paid' || bill.isPaid)) {
+        if ((disp == null || isPendingReassign) &&
+            (bill.status == 'paid' || bill.isPaid)) {
           return false;
         }
       }
-      if (!_allDates &&
+      if (!isPendingReassign &&
+          !_allDates &&
           !_isSameDay(bill.invoiceDate, _selectedDate) &&
-          !_isSameDay(bill.deliveryDate, _selectedDate)) {
+          !_isSameDay(bill.deliveryDate, _selectedDate) &&
+          !(disp != null && _isSameDay(disp.dispatchDate, _selectedDate))) {
         return false;
       }
       if (_selectedFirm != 'All' && bill.businessName != _selectedFirm) {
@@ -383,6 +388,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 await _showAssignedDispatchesDialog(
                                   context,
                                   highlightDriverId: driver.id,
+                                  initialDate: _selectedDate,
+                                  initialAllDates: false,
                                 );
                               }
                             },
@@ -397,6 +404,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                       onPressed: () => _showAssignedDispatchesDialog(
                         context,
                         highlightDriverId: _selectedDriverId,
+                        initialDate: _selectedDate,
+                        initialAllDates: false,
                       ),
                       icon: const Icon(Icons.assignment_turned_in_outlined,
                           size: 17),
@@ -520,7 +529,30 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                   ],
                                 ),
                               ),
-                              if (disp != null) ...[
+                              if (disp != null && disp.isPendingReassign)
+                                Container(
+                                  margin: const EdgeInsets.only(right: 10),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF3C7),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: const Color(0xFFF59E0B),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'Pending • ${DateFormat('dd MMM').format(disp.dispatchDate)}',
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                  ),
+                                )
+                              else if (disp != null) ...[
                                 Container(
                                   margin: const EdgeInsets.only(right: 10),
                                   padding: const EdgeInsets.symmetric(
@@ -528,16 +560,18 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                   decoration: BoxDecoration(
                                     color: disp.status == 'assigned'
                                         ? const Color(0xFFE0F2FE)
-                                        : (disp.status == 'delivered_paid'
-                                            ? const Color(0xFFDCFCE7)
-                                            : const Color(0xFFFEF3C7)),
+                                        : (disp.isCancelled
+                                            ? const Color(0xFFFEE2E2)
+                                            : (disp.status == 'delivered_paid'
+                                                ? const Color(0xFFDCFCE7)
+                                                : const Color(0xFFFEF3C7))),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        'Driver: ${disp.driverName} (${_statusTag(disp)})',
+                                        '${disp.vehicleNo.isNotEmpty ? "${disp.vehicleNo} • " : ""}${disp.driverName} (${_statusTag(disp)})',
                                         style: const TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w800),
@@ -573,22 +607,30 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
   }
 
   String _statusTag(DeliveryDispatchModel d) {
-    if (d.status == 'delivered_paid') return 'Paid';
-    if (d.status == 'delivered_pending') return 'Pending Coll';
+    if (d.status == 'delivered_paid') return 'Delivered (Paid)';
+    if (d.status == 'delivered_pending' || d.status == 'delivered') {
+      return 'Delivered (Credit)';
+    }
+    if (d.status == 'pending_redelivery') return 'Pending';
+    if (d.status == 'cancelled') return 'Cancelled';
     return 'Assigned';
   }
 
   Future<void> _showAssignedDispatchesDialog(
     BuildContext context, {
     String? highlightDriverId,
+    DateTime? initialDate,
+    bool initialAllDates = false,
   }) async {
-    String filterDriverId = 'ALL';
+    DateTime popupDate = initialDate ?? DateTime.now();
+    bool popupAllDates = initialAllDates;
+    String filterVehicleKey = 'ALL';
+
     await showDialog<void>(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (dlgCtx, setDlgState) => Consumer2<CollectionProvider, AuthProvider>(
           builder: (ctx, provider, auth, _) {
-            final allDispatches = provider.deliveryDispatches;
             final billById = <String, PendingBillModel>{
               for (final b in provider.allPendingBills) b.id: b,
             };
@@ -596,39 +638,78 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
               for (final u in auth.users) u.id: u,
             };
 
-            // Group dispatches by driver
-            final Map<String, List<DeliveryDispatchModel>> grouped = {};
-            for (final d in allDispatches) {
-              grouped.putIfAbsent(d.driverId, () => []).add(d);
-            }
-            final driverIds = grouped.keys.toList()
-              ..sort((a, b) {
-                if (a == highlightDriverId) return -1;
-                if (b == highlightDriverId) return 1;
-                final na = grouped[a]!.first.driverName;
-                final nb = grouped[b]!.first.driverName;
-                return na.compareTo(nb);
-              });
-            if (filterDriverId != 'ALL' && !grouped.containsKey(filterDriverId)) {
-              filterDriverId = 'ALL';
-            }
-            final visibleDriverIds = filterDriverId == 'ALL'
-                ? driverIds
-                : driverIds.where((id) => id == filterDriverId).toList();
+            final dateScoped = provider.deliveryDispatches.where((d) {
+              if (d.isPendingReassign) return false;
+              if (!popupAllDates && !_isSameDay(d.dispatchDate, popupDate)) {
+                return false;
+              }
+              return true;
+            }).toList();
 
-            final totalBills = visibleDriverIds.fold<int>(
+            // Group assigned bills by Date + Vehicle + Driver so user can see
+            // exact vehicle count & exact bills per vehicle cleanly!
+            String groupKeyOf(DeliveryDispatchModel d) {
+              final veh = d.vehicleNo.trim().isEmpty
+                  ? 'No Vehicle'
+                  : d.vehicleNo.trim();
+              final datePart = DateFormat('yyyy-MM-dd').format(d.dispatchDate);
+              return '$datePart|$veh|${d.driverId}';
+            }
+
+            final Map<String, List<DeliveryDispatchModel>> grouped = {};
+            for (final d in dateScoped) {
+              grouped.putIfAbsent(groupKeyOf(d), () => []).add(d);
+            }
+            final groupKeys = grouped.keys.toList()
+              ..sort((a, b) {
+                final da = grouped[a]!.first;
+                final db = grouped[b]!.first;
+                final dateCmp = db.dispatchDate.compareTo(da.dispatchDate);
+                if (dateCmp != 0) return dateCmp;
+                if (da.driverId == highlightDriverId &&
+                    db.driverId != highlightDriverId) {
+                  return -1;
+                }
+                if (db.driverId == highlightDriverId &&
+                    da.driverId != highlightDriverId) {
+                  return 1;
+                }
+                return da.vehicleNo.compareTo(db.vehicleNo);
+              });
+
+            final vehicleOptions = dateScoped
+                .map((d) =>
+                    d.vehicleNo.trim().isEmpty ? 'No Vehicle' : d.vehicleNo.trim())
+                .toSet()
+                .toList()
+              ..sort();
+            if (filterVehicleKey != 'ALL' &&
+                !vehicleOptions.contains(filterVehicleKey)) {
+              filterVehicleKey = 'ALL';
+            }
+
+            final visibleKeys = filterVehicleKey == 'ALL'
+                ? groupKeys
+                : groupKeys.where((k) {
+                    final d = grouped[k]!.first;
+                    final veh = d.vehicleNo.trim().isEmpty
+                        ? 'No Vehicle'
+                        : d.vehicleNo.trim();
+                    return veh == filterVehicleKey;
+                  }).toList();
+
+            final totalBills = visibleKeys.fold<int>(
               0,
-              (s, id) => s + grouped[id]!.length,
+              (s, k) => s + grouped[k]!.length,
             );
-            final totalAmt = visibleDriverIds.fold<double>(
+            final totalAmt = visibleKeys.fold<double>(
               0.0,
-              (s, id) =>
+              (s, k) =>
                   s +
-                  grouped[id]!.fold<double>(
+                  grouped[k]!.fold<double>(
                     0.0,
                     (bs, d) =>
-                        bs +
-                        (billById[d.pendingBillId]?.totalAmount ?? 0.0),
+                        bs + (billById[d.pendingBillId]?.totalAmount ?? 0.0),
                   ),
             );
 
@@ -657,7 +738,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           ),
                         ),
                         Text(
-                          '$totalBills Bill(s) • ${CurrencyFormatter.format(totalAmt)}',
+                          '${popupAllDates ? "All Dates" : DateFormat("dd MMM yyyy").format(popupDate)} • $totalBills Bill(s) • ${CurrencyFormatter.format(totalAmt)}',
                           style: const TextStyle(
                             fontSize: 12,
                             color: Color(0xFF64748B),
@@ -674,71 +755,159 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                 ],
               ),
               content: SizedBox(
-                width: 680,
-                height: 460,
-                child: allDispatches.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'No bills are currently assigned to any driver.\nSelect bills and click Assign to dispatch.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Color(0xFF64748B)),
-                        ),
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (driverIds.length > 1) ...[
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: ChoiceChip(
-                                      label: Text(
-                                        'All (${allDispatches.length})',
-                                        style: const TextStyle(fontSize: 11.5),
-                                      ),
-                                      selected: filterDriverId == 'ALL',
-                                      onSelected: (_) => setDlgState(
-                                        () => filterDriverId = 'ALL',
-                                      ),
-                                    ),
+                width: 720,
+                height: 490,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Date + Vehicle Filter Strip
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.chevron_left, size: 19),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setDlgState(() {
+                                popupAllDates = false;
+                                popupDate = popupDate.subtract(
+                                  const Duration(days: 1),
+                                );
+                              }),
+                            ),
+                            InkWell(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: dlgCtx,
+                                  initialDate: popupDate,
+                                  firstDate: DateTime(2020),
+                                  lastDate: DateTime(2035),
+                                );
+                                if (picked != null) {
+                                  setDlgState(() {
+                                    popupAllDates = false;
+                                    popupDate = picked;
+                                  });
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: popupAllDates
+                                      ? const Color(0xFFF1F5F9)
+                                      : const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFBFDBFE),
                                   ),
-                                  ...driverIds.map((id) {
-                                    final name = grouped[id]!.first.driverName;
-                                    final cnt = grouped[id]!.length;
-                                    return Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: ChoiceChip(
-                                        label: Text(
-                                          '$name ($cnt)',
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                          ),
-                                        ),
-                                        selected: filterDriverId == id,
-                                        onSelected: (_) => setDlgState(
-                                          () => filterDriverId = id,
-                                        ),
-                                      ),
-                                    );
-                                  }),
-                                ],
+                                ),
+                                child: Text(
+                                  popupAllDates
+                                      ? 'All Dates'
+                                      : DateFormat('dd MMM yyyy').format(popupDate),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 8),
+                            IconButton(
+                              icon: const Icon(Icons.chevron_right, size: 19),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => setDlgState(() {
+                                popupAllDates = false;
+                                popupDate = popupDate.add(
+                                  const Duration(days: 1),
+                                );
+                              }),
+                            ),
                           ],
-                          Expanded(
-                            child: ListView.separated(
-                              itemCount: visibleDriverIds.length,
+                        ),
+                        ChoiceChip(
+                          label: const Text('Today', style: TextStyle(fontSize: 11.5)),
+                          selected: !popupAllDates &&
+                              _isSameDay(popupDate, DateTime.now()),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setDlgState(() {
+                            popupAllDates = false;
+                            popupDate = DateTime.now();
+                          }),
+                        ),
+                        ChoiceChip(
+                          label: const Text('All Dates', style: TextStyle(fontSize: 11.5)),
+                          selected: popupAllDates,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setDlgState(
+                            () => popupAllDates = !popupAllDates,
+                          ),
+                        ),
+                        if (vehicleOptions.isNotEmpty) ...[
+                          const Text('|', style: TextStyle(color: Color(0xFFCBD5E1))),
+                          ChoiceChip(
+                            label: Text(
+                              'All Vehicles (${dateScoped.length})',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            selected: filterVehicleKey == 'ALL',
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => setDlgState(
+                              () => filterVehicleKey = 'ALL',
+                            ),
+                          ),
+                          ...vehicleOptions.map((veh) {
+                            final cnt = dateScoped
+                                .where((d) =>
+                                    (d.vehicleNo.trim().isEmpty
+                                        ? 'No Vehicle'
+                                        : d.vehicleNo.trim()) ==
+                                    veh)
+                                .length;
+                            return ChoiceChip(
+                              label: Text(
+                                '$veh ($cnt)',
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                              selected: filterVehicleKey == veh,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) => setDlgState(
+                                () => filterVehicleKey = veh,
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+                    const Divider(height: 16),
+                    Expanded(
+                      child: visibleKeys.isEmpty
+                          ? Center(
+                              child: Text(
+                                popupAllDates
+                                    ? 'No bills assigned yet.\nSelect bills and click Assign.'
+                                    : 'No bills assigned for ${DateFormat("dd MMM yyyy").format(popupDate)}.\nChange date or tap All Dates.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Color(0xFF64748B)),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: visibleKeys.length,
                               separatorBuilder: (_, _) =>
                                   const SizedBox(height: 12),
-                              itemBuilder: (ctx, dIdx) {
-                                final dId = visibleDriverIds[dIdx];
-                                final list = grouped[dId]!;
+                              itemBuilder: (ctx, idx) {
+                                final list = grouped[visibleKeys[idx]]!;
                                 final first = list.first;
-                                final driverUser = driverById[dId];
+                                final driverUser = driverById[first.driverId];
+                                final vehLabel = first.vehicleNo.trim().isEmpty
+                                    ? 'Unassigned Vehicle'
+                                    : first.vehicleNo.trim();
                                 final driverTotal = list.fold<double>(
                                   0.0,
                                   (s, d) =>
@@ -747,7 +916,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                           0.0),
                                 );
                                 final isHighlighted =
-                                    dId == highlightDriverId;
+                                    first.driverId == highlightDriverId;
 
                                 return Container(
                                   decoration: BoxDecoration(
@@ -782,14 +951,14 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                         child: Row(
                                           children: [
                                             const Icon(
-                                              Icons.person_pin_circle_outlined,
+                                              Icons.local_shipping_outlined,
                                               size: 18,
                                               color: Color(0xFF0369A1),
                                             ),
                                             const SizedBox(width: 6),
                                             Expanded(
                                               child: Text(
-                                                '${first.driverName}${first.vehicleNo.isNotEmpty ? " • ${first.vehicleNo}" : ""} • ${list.length} bill(s) • ${CurrencyFormatter.format(driverTotal)}',
+                                                '${DateFormat("dd MMM").format(first.dispatchDate)} • $vehLabel • ${first.driverName} • ${list.length} bill(s) • ${CurrencyFormatter.format(driverTotal)}',
                                                 style: const TextStyle(
                                                   fontWeight: FontWeight.w800,
                                                   fontSize: 12.5,
@@ -906,12 +1075,15 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                 decoration: BoxDecoration(
                                                   color: d.status == 'assigned'
                                                       ? const Color(0xFFE0F2FE)
-                                                      : (d.status ==
-                                                              'delivered_paid'
+                                                      : (d.isCancelled
                                                           ? const Color(
-                                                              0xFFDCFCE7)
-                                                          : const Color(
-                                                              0xFFFEF3C7)),
+                                                              0xFFFEE2E2)
+                                                          : (d.status ==
+                                                                  'delivered_paid'
+                                                              ? const Color(
+                                                                  0xFFDCFCE7)
+                                                              : const Color(
+                                                                  0xFFFEF3C7))),
                                                   borderRadius:
                                                       BorderRadius.circular(5),
                                                 ),
@@ -978,9 +1150,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 );
                               },
                             ),
-                          ),
-                        ],
-                      ),
+                    ),
+                  ],
+                ),
               ),
               actions: [
                 FilledButton(

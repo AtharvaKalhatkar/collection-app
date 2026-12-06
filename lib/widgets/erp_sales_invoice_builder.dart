@@ -63,8 +63,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   bool _mobileShowCatalog = false;
   bool _showDesktopCatalog = true;
   bool _rateIncludesGst = false;
+  bool _onlyShowIncludedInGrid = true;
   String _salesLedger = TallyLedgerCatalog.autoLedger;
   final List<_SalesDraftRow> _rows = [];
+
+  Iterable<_SalesDraftRow> get _includedRows =>
+      _rows.where((r) => r.included);
 
   @override
   void initState() {
@@ -157,7 +161,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     final shop = _selectedShop;
     final srcOrder = widget.sourceOrder;
     final existing = widget.existingBill;
-    final validItems = _rows
+    final validItems = _includedRows
         .map((r) => r.toLineItem(rateIncludesGst: _rateIncludesGst))
         .where((i) => i.totalUnits > 0)
         .toList();
@@ -215,18 +219,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   }
 
   Future<void> _promptAcceptVoucher() async {
-    if (_saving || _rows.isEmpty) return;
-    final subtotal = _rows.fold<double>(
+    final activeRows = _includedRows.toList();
+    if (_saving || activeRows.isEmpty) return;
+    final subtotal = activeRows.fold<double>(
         0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
-    final totalGst =
-        _rows.fold<double>(0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
+    final totalGst = activeRows.fold<double>(
+        0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
     final roundedGrand = (subtotal + totalGst).roundToDouble();
     final action = await showDialog<String>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
         title: const Text('Accept Sales Voucher?'),
         content: Text(
-          'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${_rows.length} items)\nPress Enter to Save now, or Preview first.',
+          'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\nPress Enter to Save now, or Preview first.',
         ),
         actions: [
           TextButton(
@@ -327,7 +332,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
       _focusAndSelect(_shopSearchFocus);
       return;
     }
-    final validItems = _rows
+    final validItems = _includedRows
         .map((r) => r.toLineItem(rateIncludesGst: _rateIncludesGst))
         .where((i) => i.totalUnits > 0)
         .toList();
@@ -666,24 +671,34 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
     List<ShopModel> dropdownShops, {
     bool isWide = true,
   }) {
-    final zeroStockCount = _rows.where((r) {
+    final activeRows = _includedRows.toList();
+    final zeroStockCount = activeRows.where((r) {
       final stock = OrderCatalogService.getLiveStock(
         r.productId,
         variantLabel: r.variantLabel,
       );
       return stock <= 0.0001;
     }).length;
-    final zeroRateCount = _rows.where((r) => r.rate <= 0.0001 && r.totalUnits > 0).length;
+    final zeroRateCount = activeRows.where((r) => r.rate <= 0.0001 && r.totalUnits > 0).length;
 
-    final subtotal = _rows.fold<double>(
+    final subtotal = activeRows.fold<double>(
         0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
-    final totalGst = _rows.fold<double>(
+    final totalGst = activeRows.fold<double>(
         0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
     final exactTotal = subtotal + totalGst;
     final roundedGrand = exactTotal.roundToDouble();
     final activeShopId = _selectedShop?.id ?? widget.sourceOrder?.shopId;
     final partyBal =
         activeShopId != null ? provider.getTotalBalanceForShop(activeShopId) : 0.0;
+
+    final billCompanies = _rows
+        .map((r) => r.company.trim().isEmpty ? 'Other' : r.company.trim())
+        .toSet()
+        .toList()
+      ..sort();
+    final displayedRows = _onlyShowIncludedInGrid
+        ? _rows.where((r) => r.included).toList()
+        : _rows;
 
     return Container(
       decoration: BoxDecoration(
@@ -1233,26 +1248,112 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
             ),
           ),
 
+          if (_rows.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: const BoxDecoration(
+                color: Color(0xFFF8FAFC),
+                border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    'Companies in Bill:',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                  FilterChip(
+                    key: const ValueKey('sales_bill_company_tick_all'),
+                    label: Text(
+                      'All (${activeRows.length}/${_rows.length})',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    selected: activeRows.length == _rows.length,
+                    showCheckmark: true,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (v) => setState(() {
+                      for (final r in _rows) {
+                        r.included = v;
+                      }
+                    }),
+                  ),
+                  for (final comp in billCompanies)
+                    Builder(
+                      builder: (_) {
+                        final compRows = _rows.where(
+                          (r) =>
+                              (r.company.trim().isEmpty
+                                  ? 'Other'
+                                  : r.company.trim()) ==
+                              comp,
+                        );
+                        final incCount = compRows.where((r) => r.included).length;
+                        final allCompIncluded = incCount == compRows.length;
+                        return FilterChip(
+                          key: ValueKey('sales_bill_company_tick_$comp'),
+                          label: Text(
+                            '$comp ($incCount/${compRows.length})',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          selected: allCompIncluded,
+                          showCheckmark: true,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (checked) => setState(() {
+                            for (final r in compRows) {
+                              r.included = checked;
+                            }
+                          }),
+                        );
+                      },
+                    ),
+                  if (activeRows.length < _rows.length)
+                    ChoiceChip(
+                      label: Text(
+                        _onlyShowIncludedInGrid
+                            ? 'Show Excluded (${_rows.length - activeRows.length})'
+                            : 'Only Ticked Visible',
+                        style: const TextStyle(fontSize: 10.5),
+                      ),
+                      selected: !_onlyShowIncludedInGrid,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(
+                        () => _onlyShowIncludedInGrid = !_onlyShowIncludedInGrid,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
           // Invoice Lines Grid
           gridSlot(
-            _rows.isEmpty
-                ? const Center(
+            displayedRows.isEmpty
+                ? Center(
                     child: SingleChildScrollView(
-                      padding: EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(14),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.add_shopping_cart_rounded, size: 32, color: Color(0xFF94A3B8)),
-                          SizedBox(height: 6),
+                          const Icon(Icons.add_shopping_cart_rounded, size: 32, color: Color(0xFF94A3B8)),
+                          const SizedBox(height: 6),
                           Text(
-                            'No items added',
-                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            _rows.isEmpty
+                                ? 'No items added'
+                                : 'No ticked products selected for this bill',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                           ),
-                          SizedBox(height: 3),
+                          const SizedBox(height: 3),
                           Text(
-                            'Search SKU above or click + Add',
+                            _rows.isEmpty
+                                ? 'Search SKU above or click + Add'
+                                : 'Tick a company box above to include its products',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
                           ),
                         ],
                       ),
@@ -1269,6 +1370,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         columnSpacing: 11,
                         headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
                         columns: const [
+                          DataColumn(label: Text('Use', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
                           DataColumn(label: Text('#', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
                           DataColumn(label: Text('Item & Pack', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
                           DataColumn(label: Text('Live Stk', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
@@ -1281,8 +1383,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                           DataColumn(label: Text('Amount', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
                           DataColumn(label: Text('', style: TextStyle(fontSize: 11.5))),
                         ],
-                        rows: List.generate(_rows.length, (i) {
-                          final r = _rows[i];
+                        rows: List.generate(displayedRows.length, (i) {
+                          final r = displayedRows[i];
+                          final origIdx = _rows.indexOf(r);
                           final stk = OrderCatalogService.getLiveStock(
                             r.productId,
                             variantLabel: r.variantLabel,
@@ -1290,6 +1393,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                           final isOver = r.totalUnits > stk;
                           return DataRow(
                             cells: [
+                              DataCell(
+                                Checkbox(
+                                  key: ValueKey('sales_row_include_checkbox_$origIdx'),
+                                  value: r.included,
+                                  visualDensity: VisualDensity.compact,
+                                  onChanged: (v) =>
+                                      setState(() => r.included = v ?? true),
+                                ),
+                              ),
                               DataCell(Text('${i + 1}', style: const TextStyle(fontSize: 11.5))),
                               DataCell(
                                 SizedBox(
@@ -1410,7 +1522,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                   onPressed: () {
                                     setState(() {
                                       r.dispose();
-                                      _rows.removeAt(i);
+                                      _rows.remove(r);
                                     });
                                   },
                                 ),
@@ -1430,15 +1542,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
             totalGst: totalGst,
             roundOff: roundedGrand - exactTotal,
             grandTotal: roundedGrand,
-            totalCases: _rows.fold<int>(0, (s, r) => s + r.cases),
-            totalLooseUnits: _rows.fold<int>(0, (s, r) => s + r.units),
-            totalUnits: _rows.fold<int>(0, (s, r) => s + r.totalUnits),
+            totalCases: activeRows.fold<int>(0, (s, r) => s + r.cases),
+            totalLooseUnits: activeRows.fold<int>(0, (s, r) => s + r.units),
+            totalUnits: activeRows.fold<int>(0, (s, r) => s + r.totalUnits),
             leadingActions: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 OutlinedButton.icon(
                   key: const ValueKey('sales_builder_preview_btn'),
-                  onPressed: _rows.isEmpty ? null : _previewCurrentBill,
+                  onPressed: activeRows.isEmpty ? null : _previewCurrentBill,
                   icon: const Icon(Icons.visibility_outlined, size: 15),
                   label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
                   style: OutlinedButton.styleFrom(
@@ -1546,6 +1658,7 @@ class _SalesDraftRow {
   final double mrp;
   final String hsnCode;
   double gstPercent;
+  bool included = true;
 
   final TextEditingController csCtrl;
   final TextEditingController utCtrl;

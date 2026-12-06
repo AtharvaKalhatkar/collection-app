@@ -10,7 +10,6 @@ import '../services/order_catalog_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import 'clean_ui.dart';
-import 'in_app_bill_camera_screen.dart';
 
 class AddProductDialog extends StatefulWidget {
   final String? initialFirm;
@@ -62,6 +61,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
   bool _isNewCategory = false;
   bool _isNewSubcategory = false;
   bool _showUrlField = false;
+  bool _manualPhotoOverride = false;
   bool _isSaving = false;
   String? _photoBase64;
   late final String _draftId = 'cust-${DateTime.now().millisecondsSinceEpoch}';
@@ -207,35 +207,30 @@ class _AddProductDialogState extends State<AddProductDialog> {
     super.dispose();
   }
 
-  Future<void> _capturePhoto() async {
-    try {
-      final result = await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => const InAppBillCameraScreen(),
-          fullscreenDialog: true,
-        ),
-      );
-      if (result != null && mounted) {
-        String? captured;
-        if (result is List<String> && result.isNotEmpty) {
-          captured = result.first;
-        } else if (result is String && result.isNotEmpty) {
-          captured = result;
-        }
-        if (captured != null) {
-          final bytes = ImageCompressHelper.safeBase64Decode(captured);
-          setState(() {
-            _photoUrlController.clear();
-            _photoBase64 = bytes != null
-                ? ImageCompressHelper.compressProductPhotoBase64(bytes)
-                : captured;
-          });
-        }
+  String _currentCompanyName() => _isNewCompany
+      ? _newCompanyController.text.trim()
+      : (_selectedCompany ?? _newCompanyController.text.trim());
+
+  String _currentCategoryName() => _isNewCategory
+      ? _newCategoryController.text.trim()
+      : (_selectedCategory ?? _newCategoryController.text.trim());
+
+  void _refreshAutoImage({bool force = false}) {
+    if (_manualPhotoOverride && !force) return;
+    final name = _productNameController.text.trim();
+    if (name.isEmpty) {
+      if (_photoBase64 == null && _photoUrlController.text.startsWith('auto:')) {
+        _photoUrlController.clear();
       }
-    } catch (_) {
-      await _pickFromDevice(ImageSource.camera);
+      return;
     }
+    final suggested = OrderCatalogService.suggestAutoPhotoUrl(
+      name,
+      company: _currentCompanyName(),
+      category: _currentCategoryName(),
+    );
+    _photoBase64 = null;
+    _photoUrlController.text = suggested;
   }
 
   Future<void> _pickFromDevice(ImageSource source) async {
@@ -251,6 +246,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         final bytes = await picked.readAsBytes();
         final compressed = ImageCompressHelper.compressProductPhotoBase64(bytes);
         setState(() {
+          _manualPhotoOverride = true;
           _photoUrlController.clear();
           _photoBase64 = compressed;
         });
@@ -715,6 +711,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   TextFormField(
                     key: const ValueKey('add_prod_name_field'),
                     controller: _productNameController,
+                    onChanged: (_) => setState(() => _refreshAutoImage()),
                     decoration: InputDecoration(
                       hintText: 'e.g. Santoor White 100g (MRP 40)',
                       prefixIcon: const Icon(Icons.shopping_bag_outlined, size: 20),
@@ -779,13 +776,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 7. Add Photo (Camera / Gallery / Optional URL)
+                  // 7. Auto-Generated Product Image (Type product name -> auto image; Gallery / URL optional; No Camera)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Expanded(
                         child: Text(
-                          '7. Product Photo (Optional)',
+                          '7. Product Image (Auto-Generated)',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
                         ),
@@ -805,9 +802,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: _capturePhoto,
-                          icon: const Icon(Icons.camera_alt_outlined, size: 17),
-                          label: const Text('Camera', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                          key: const ValueKey('add_prod_auto_image_btn'),
+                          onPressed: _productNameController.text.trim().isEmpty
+                              ? null
+                              : () => setState(() {
+                                    _manualPhotoOverride = false;
+                                    _refreshAutoImage(force: true);
+                                  }),
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                          label: const Text('Auto Generate', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -838,7 +841,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
-                      onChanged: (_) => setState(() {}),
+                      onChanged: (_) => setState(() => _manualPhotoOverride = true),
                     ),
                   ],
                   if (previewBytes != null || _photoUrlController.text.trim().isNotEmpty) ...[
@@ -856,6 +859,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(8),
                               child: SizedBox(
+                                width: 92,
                                 height: 92,
                                 child: CatalogProductImage(
                                   photoBase64: _photoBase64,
@@ -869,10 +873,30 @@ class _AddProductDialogState extends State<AddProductDialog> {
                           ),
                           Positioned(
                             top: 4,
+                            left: 6,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F766E).withValues(alpha: 0.9),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                _photoUrlController.text.startsWith('asset:')
+                                    ? 'Matched Catalog'
+                                    : (_photoUrlController.text.startsWith('auto:')
+                                        ? 'Auto-Generated'
+                                        : 'Custom Photo'),
+                                style: const TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 4,
                             right: 4,
                             child: InkWell(
                               onTap: () {
                                 setState(() {
+                                  _manualPhotoOverride = true;
                                   _photoBase64 = null;
                                   _photoUrlController.clear();
                                 });

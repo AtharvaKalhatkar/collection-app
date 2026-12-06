@@ -1401,6 +1401,8 @@ void main() {
       expect(find.textContaining('INR '), findsWidgets);
 
       // Open Tally Day Book (F10)
+      await tester.ensureVisible(find.text('Day Book (F10)'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Day Book (F10)'));
       await tester.pumpAndSettle();
       expect(find.text('F10 : DAY BOOK'), findsOneWidget);
@@ -1411,6 +1413,8 @@ void main() {
       expect(find.text('F6 Receipt'), findsOneWidget);
 
       // Open Stock Summary tab
+      await tester.ensureVisible(find.text('Stock & Catalog'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Stock & Catalog'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Tally Stock Summary'), findsOneWidget);
@@ -1668,6 +1672,8 @@ void main() {
       );
 
       // 4. Stock & Catalog tab also exposes dedicated Add New Item button
+      await tester.ensureVisible(find.text('Stock & Catalog'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Stock & Catalog'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('stock_tab_add_item_btn')), findsOneWidget);
@@ -2682,6 +2688,288 @@ void main() {
         );
         expect(find.text('Taxable Subtotal'), findsOneWidget);
         expect(find.text('Grand Total'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Multi-Company Tick-Box bill filtering, 12-Col GST PDF, Catalog Hierarchy CRUD, Delivery Process, Route Pending & Mixed Split Cash+Online+Pending',
+      (WidgetTester tester) async {
+        OrderCatalogService.setHiddenProductIds(const []);
+        OrderCatalogService.setTaxonomyOverrides();
+
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+        final route = RouteModel(id: 'r_split', name: 'Chakan Route');
+        final shop = ShopModel(
+          id: 's_split_1',
+          name: 'Shree Sai Super Market',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9822011223',
+          address: 'Main Road Chakan',
+        );
+
+        final today = DateTime.now();
+        final multiOrder = SalesOrderModel(
+          id: 'ord_multi_co',
+          orderNumber: 'ORD-MC-01',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          orderDate: today,
+          salesmanName: 'Akash',
+          items: [
+            OrderItem(
+              productId: 'p_dabur_1',
+              productName: 'Dabur Amla 100ml',
+              company: 'Dabar',
+              category: 'PC',
+              subcategory: 'Oil',
+              packing: 'Pcs',
+              quantity: 10,
+              unitsPerCase: 10,
+              cases: 1,
+              rate: 100,
+            ),
+            OrderItem(
+              productId: 'p_wipro_1',
+              productName: 'Santoor Soap 100g',
+              company: 'Wipro',
+              category: 'PC',
+              subcategory: 'Soap',
+              packing: 'Pcs',
+              quantity: 10,
+              unitsPerCase: 10,
+              cases: 1,
+              rate: 50,
+            ),
+          ],
+          totalAmount: 1500,
+          totalQuantity: 20,
+        );
+
+        // Older unpaid pending bill on driver's route for Route Pending test
+        final oldPendingBill = PendingBillModel(
+          id: 'pb_route_old',
+          businessName: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: today.subtract(const Duration(days: 2)),
+          deliveryDate: today.subtract(const Duration(days: 2)),
+          billNumber: 'PE-OLD-001',
+          totalAmount: 10000,
+          status: 'pending',
+        );
+
+        final driverWithRoute = UserModel(
+          id: driver.id,
+          phone: driver.phone,
+          name: driver.name,
+          role: UserRole.driver,
+          password: driver.password,
+          assignedRouteIds: [route.id],
+          isActive: true,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driverWithRoute.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_sales_orders_v1': [jsonEncode(multiOrder.toJson())],
+          'app_pending_bills_v1': [jsonEncode(oldPendingBill.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        provider.setCurrentUser(office);
+        addTearDown(provider.dispose);
+
+        // 1. 12-column GST PDF generates validly
+        final sampleSb = SalesBillModel(
+          id: 'sb_pdf_12',
+          billNumber: 'PE-2612-100',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          billDate: today,
+          items: const [
+            ErpBillLineItem(
+              productId: 'p_dabur_1',
+              productName: 'Dabur Amla 100ml',
+              gstPercent: 18,
+              unitsPerCase: 10,
+              cases: 1,
+              rate: 100,
+              unit: 'PCS',
+            ),
+          ],
+          subtotal: 1000,
+          totalGst: 180,
+          roundOff: 0,
+          grandTotal: 1180,
+          pendingBillId: 'pb_sb_pdf_12',
+        );
+        final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(sampleSb);
+        expect(utf8.decode(pdfBytes.sublist(0, 4)), equals('%PDF'));
+
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 2. Open Convert Order to Bill -> test Multi-Company Tick Boxes
+        await tester.tap(find.text('Convert Order to Bill'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('sales_bill_company_tick_Dabar')), findsOneWidget);
+        expect(find.byKey(const ValueKey('sales_bill_company_tick_Wipro')), findsOneWidget);
+
+        // Untick Wipro -> only Dabur product stays visible & billed (1000 vs 1500)
+        await tester.tap(find.byKey(const ValueKey('sales_bill_company_tick_Wipro')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Dabur Amla 100ml'), findsWidgets);
+        expect(find.byKey(const ValueKey('save_sales_bill_button')), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        // 3. Dedicated Stock & Catalog Hierarchy (Add Company & Category)
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('stock_view_hierarchy_chip')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('hierarchy_add_company_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('hierarchy_add_company_btn')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).last, 'Britannia');
+        await tester.tap(find.text('Add Company'));
+        await tester.pumpAndSettle();
+        expect(OrderCatalogService.getCompanies(), contains('Britannia'));
+
+        // 4. Receipt Collection F6 workspace: mixed ₹3,000 Cash + ₹5,000 UPI -> ₹2,000 Remaining Pending!
+        await tester.ensureVisible(find.text('Receipt Collection'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Receipt Collection'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('erp_receipt_bill_pb_route_old')), findsOneWidget);
+        await tester.enterText(find.byKey(const ValueKey('split_cash_input')), '3000');
+        await tester.enterText(find.byKey(const ValueKey('split_upi_input')), '5000');
+        await tester.pumpAndSettle();
+        expect(find.text('₹8,000'), findsWidgets);
+        expect(find.text('₹2,000'), findsWidgets);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('split_payment_submit_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('split_payment_submit_btn')));
+        await tester.pumpAndSettle();
+
+        final updatedOldBill = provider.getPendingBillById('pb_route_old')!;
+        expect(updatedOldBill.collectedAmount, equals(8000));
+        expect(updatedOldBill.balanceDue, equals(2000));
+        expect(updatedOldBill.status, equals('partial'));
+        expect(
+          provider.collections.where((c) => c.paymentMode == PaymentMode.cash).first.collectedAmount,
+          equals(3000),
+        );
+        expect(
+          provider.collections.where((c) => c.paymentMode == PaymentMode.upi).first.collectedAmount,
+          equals(5000),
+        );
+
+        // 5. Delivery Process tab: tracks Delivered / Pending / Cancelled & moves Pending back to Assign with Pending tag
+        final sb2 = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_proc_1',
+            billNumber: 'PE-PROC-1',
+            firm: OrderCatalogService.purva,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: today,
+            items: sampleSb.items,
+            subtotal: 1000,
+            totalGst: 180,
+            roundOff: 0,
+            grandTotal: 1180,
+            pendingBillId: 'pb_proc_1',
+          ),
+          deductStock: false,
+        );
+        final pbProc = provider.getPendingBillById(sb2.pendingBillId)!;
+        await provider.dispatchBillsToDriver(
+          bills: [pbProc],
+          driver: driverWithRoute,
+          dispatchDate: today,
+          vehicleNo: 'MH 14 GD 6212',
+        );
+        await tester.ensureVisible(find.text('Delivery Process'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delivery Process'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('MH 14 GD 6212'), findsWidgets);
+        await tester.tap(find.byKey(const ValueKey('dp_reassign_pb_proc_1')));
+        await tester.pumpAndSettle();
+        expect(provider.getDispatchForBill('pb_proc_1')?.isPendingReassign, isTrue);
+
+        // Switch to Delivery Dispatch -> Pending bill appears in Assign list with Pending • Date tag
+        await tester.ensureVisible(find.text('Delivery Dispatch (1 Ready)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Pending • '), findsOneWidget);
+
+        // 6. Driver Login: sees Delivered button AND Route Pending tab with ₹2,000 remaining bill!
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('current_logged_in_user_id_v1', driverWithRoute.id);
+        await auth.initialize();
+        provider.setCurrentUser(driverWithRoute);
+        await provider.dispatchBillsToDriver(
+          bills: [pbProc],
+          driver: driverWithRoute,
+          dispatchDate: today,
+          vehicleNo: 'MH 14 GD 6212',
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: DriverDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('driver_delivered_btn_pb_proc_1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('driver_subtab_route_pending')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('driver_subtab_route_pending')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('driver_bill_card_pb_route_old')), findsOneWidget);
       },
     );
   });

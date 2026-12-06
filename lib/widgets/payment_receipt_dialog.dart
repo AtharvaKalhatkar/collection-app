@@ -15,6 +15,7 @@ class PaymentReceiptDialog extends StatefulWidget {
   final double amountCollected;
   final double balanceRemaining;
   final PaymentMode paymentMode;
+  final String? modeBreakdownText;
   final String salesmanName;
   final DateTime collectionDate;
 
@@ -28,6 +29,7 @@ class PaymentReceiptDialog extends StatefulWidget {
     required this.amountCollected,
     required this.balanceRemaining,
     required this.paymentMode,
+    this.modeBreakdownText,
     required this.salesmanName,
     required this.collectionDate,
   });
@@ -42,6 +44,7 @@ class PaymentReceiptDialog extends StatefulWidget {
     required double amountCollected,
     required double balanceRemaining,
     required PaymentMode paymentMode,
+    String? modeBreakdownText,
     required String salesmanName,
     required DateTime collectionDate,
   }) {
@@ -58,6 +61,7 @@ class PaymentReceiptDialog extends StatefulWidget {
         amountCollected: amountCollected,
         balanceRemaining: balanceRemaining,
         paymentMode: paymentMode,
+        modeBreakdownText: modeBreakdownText,
         salesmanName: salesmanName,
         collectionDate: collectionDate,
       ),
@@ -94,7 +98,7 @@ Dear ${widget.customerName},
 Payment received with thanks:
 • Bill No: ${widget.billNo}
 • Bill Amount: ${CurrencyFormatter.format(widget.billTotal)}
-• Received: ${CurrencyFormatter.format(widget.amountCollected)} (${widget.paymentMode.label})
+• Received: ${CurrencyFormatter.format(widget.amountCollected)} (${widget.modeBreakdownText ?? widget.paymentMode.label})
 • Balance Remaining: ${CurrencyFormatter.format(widget.balanceRemaining <= 0 ? 0 : widget.balanceRemaining)}
 • Collected By: ${widget.salesmanName}
 • Date: $dateStr

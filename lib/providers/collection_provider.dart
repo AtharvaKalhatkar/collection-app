@@ -67,6 +67,10 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDirtyPurchasePartiesFlag = 'dirty_purchase_parties_flag_v1';
   static const String _keyHiddenProducts = 'hidden_product_ids_v1';
   static const String _keyDirtyHiddenProductsFlag = 'dirty_hidden_products_flag_v1';
+  static const String _keyExtraCompanies = 'extra_catalog_companies_v1';
+  static const String _keyExtraCategories = 'extra_catalog_categories_v1';
+  static const String _keyExtraSubcategories = 'extra_catalog_subcategories_v1';
+  static const String _keyHiddenCompanies = 'hidden_catalog_companies_v1';
   static const String _keyDirtyPurchaseBills = 'dirty_purchase_bill_ids_v1';
   static const String _keyDirtySalesBills = 'dirty_sales_bill_ids_v1';
   static const String _keyDirtyDispatches = 'dirty_dispatch_ids_v1';
@@ -97,6 +101,10 @@ class CollectionProvider extends ChangeNotifier {
   bool _dirtyPurchasePartiesFlag = false;
   bool _dirtyHiddenProductsFlag = false;
   Set<String> _hiddenProductIds = {};
+  Set<String> _extraCompanies = {};
+  Set<String> _extraCategories = {};
+  Set<String> _extraSubcategories = {};
+  Set<String> _hiddenCompanies = {};
   Set<String> _dirtyPurchaseBillIds = {};
   Set<String> _dirtySalesBillIds = {};
   Set<String> _dirtyDispatchIds = {};
@@ -155,6 +163,16 @@ class CollectionProvider extends ChangeNotifier {
         await _storage.loadIdSet(_keyDeletedDispatches);
     _routeOutletOrders = await _storage.loadRouteOutletOrders();
     _preferEnglishOutlets = await _storage.loadBoolFlag(_keyPreferEnglishOutlets);
+    _extraCompanies = await _storage.loadIdSet(_keyExtraCompanies);
+    _extraCategories = await _storage.loadIdSet(_keyExtraCategories);
+    _extraSubcategories = await _storage.loadIdSet(_keyExtraSubcategories);
+    _hiddenCompanies = await _storage.loadIdSet(_keyHiddenCompanies);
+    OrderCatalogService.setTaxonomyOverrides(
+      extraCompanies: _extraCompanies,
+      extraCategories: _extraCategories,
+      extraSubcategories: _extraSubcategories,
+      hiddenCompanies: _hiddenCompanies,
+    );
   }
 
   /// Merges an authoritative cloud list [cloudItems] with [localItems] using
@@ -3355,6 +3373,94 @@ class CollectionProvider extends ChangeNotifier {
     }
   }
 
+  /// Records mixed/split receipts (e.g. ₹3,000 Cash + ₹5,000 UPI + ₹2,000 remaining
+  /// Pending) against a single [pendingBill] atomically across all ledger counters.
+  Future<void> recordSplitCollectionForPendingBill({
+    required PendingBillModel pendingBill,
+    required List<({
+      PaymentMode mode,
+      double amount,
+      String? bankName,
+      String? chequeNumber,
+      String? referenceNumber,
+    })> splits,
+    required DateTime collectionDate,
+    bool markDeliveredDispatch = false,
+    String? collectorName,
+  }) async {
+    final validSplits = splits.where((s) => s.amount > 0.001).toList();
+    if (validSplits.isEmpty && pendingBill.totalAmount <= 0.001) {
+      await updatePendingBill(pendingBill.copyWith(status: 'paid'));
+      if (markDeliveredDispatch || getDispatchForBill(pendingBill.id) != null) {
+        await _updateDispatchStatus(pendingBill.id, 'delivered_paid');
+      }
+      return;
+    }
+    if (validSplits.isEmpty) return;
+
+    final collector =
+        (collectorName != null && collectorName.trim().isNotEmpty)
+            ? collectorName.trim()
+            : _salesmanName;
+    final totalCollectedNow = validSplits.fold<double>(
+      0.0,
+      (s, e) => s + e.amount,
+    );
+    final newCollectedTotal = pendingBill.collectedAmount + totalCollectedNow;
+    final isFullyPaid = (pendingBill.totalAmount - newCollectedTotal) <= 0.50;
+    final newStatus = isFullyPaid ? 'paid' : 'partial';
+
+    double runningCollected = pendingBill.collectedAmount;
+    for (final leg in validSplits) {
+      runningCollected += leg.amount;
+      final remainingAfterLeg = pendingBill.totalAmount - runningCollected;
+      final entry = CollectionModel(
+        id: _uuid.v4(),
+        businessName: pendingBill.businessName,
+        shopId: pendingBill.shopId,
+        shopName: pendingBill.shopName,
+        routeId: pendingBill.routeId,
+        routeName: pendingBill.routeName,
+        billNumber: pendingBill.billNumber,
+        billAmount: pendingBill.totalAmount,
+        collectedAmount: leg.amount,
+        balanceRemaining: remainingAfterLeg > 0 ? remainingAfterLeg : 0.0,
+        paymentMode: leg.mode,
+        chequeNumber: leg.chequeNumber,
+        bankName: leg.bankName,
+        referenceNumber: leg.referenceNumber,
+        salesmanName: collector,
+        collectedAt: collectionDate,
+        billDate: pendingBill.invoiceDate,
+        photoBase64: isFullyPaid
+            ? null
+            : (pendingBill.allPhotos.isNotEmpty ? pendingBill.allPhotos.first : null),
+        photosBase64: isFullyPaid ? const [] : pendingBill.allPhotos,
+      );
+      await addCollection(entry, syncPendingBill: false);
+    }
+
+    final updatedBill = pendingBill.copyWith(
+      collectedAmount: newCollectedTotal,
+      status: newStatus,
+      clearPhoto: isFullyPaid,
+    );
+    await updatePendingBill(updatedBill);
+
+    if (isFullyPaid) {
+      await _purgePhotoForSettledBill(pendingBill.billNumber, pendingBill.shopId);
+    }
+
+    final disp = getDispatchForBill(pendingBill.id);
+    if (disp != null) {
+      if (isFullyPaid) {
+        await _updateDispatchStatus(pendingBill.id, 'delivered_paid');
+      } else if (markDeliveredDispatch) {
+        await _updateDispatchStatus(pendingBill.id, 'delivered_pending');
+      }
+    }
+  }
+
   List<CollectionModel> getCollectionsForMode(PaymentMode mode, {DateTime? forDate, String? business}) {
     return getFilteredCollections(forDate: forDate).where((c) {
       if (business != null && business.isNotEmpty && business != 'All') {
@@ -4024,6 +4130,201 @@ _Daily Collection Pro Cash Verification_
         await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
       }
     }
+  }
+
+  Future<void> _saveTaxonomySets() async {
+    OrderCatalogService.setTaxonomyOverrides(
+      extraCompanies: _extraCompanies,
+      extraCategories: _extraCategories,
+      extraSubcategories: _extraSubcategories,
+      hiddenCompanies: _hiddenCompanies,
+    );
+    await _storage.saveIdSet(_keyExtraCompanies, _extraCompanies);
+    await _storage.saveIdSet(_keyExtraCategories, _extraCategories);
+    await _storage.saveIdSet(_keyExtraSubcategories, _extraSubcategories);
+    await _storage.saveIdSet(_keyHiddenCompanies, _hiddenCompanies);
+  }
+
+  Future<void> _bulkUpdateCatalogProducts(List<CatalogProduct> updated) async {
+    if (updated.isEmpty) return;
+    for (final item in updated) {
+      _customProducts.removeWhere((p) => p.id == item.id);
+      _customProducts.add(item);
+      OrderCatalogService.addCustomProduct(item);
+      _dirtyProductIds.add(item.id);
+    }
+    await _storage.saveCustomProducts(_customProducts);
+    await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    notifyListeners();
+    if (await _supabase.saveCustomProductsBulk(updated)) {
+      _dirtyProductIds.removeAll(updated.map((e) => e.id));
+      await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    }
+  }
+
+  Future<void> addCatalogCompany(String name) async {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    _hiddenCompanies.removeWhere((c) => c.toLowerCase() == t.toLowerCase());
+    _extraCompanies.add(t);
+    await _saveTaxonomySets();
+    notifyListeners();
+  }
+
+  Future<void> renameCatalogCompany(String oldName, String newName) async {
+    final oldNorm = oldName.trim().toLowerCase();
+    final next = newName.trim();
+    if (oldNorm.isEmpty || next.isEmpty) return;
+    _extraCompanies.removeWhere((c) => c.toLowerCase() == oldNorm);
+    _extraCompanies.add(next);
+    if (OrderCatalogService.companiesByFirm.values
+        .expand((e) => e)
+        .followedBy(OrderCatalogService.defaultCompanies)
+        .any((c) => c.toLowerCase() == oldNorm)) {
+      _hiddenCompanies.add(oldName.trim());
+    }
+    await _saveTaxonomySets();
+
+    final toUpdate = OrderCatalogService.allProducts
+        .where((p) => p.company.trim().toLowerCase() == oldNorm)
+        .map((p) => p.copyWith(company: next))
+        .toList();
+    await _bulkUpdateCatalogProducts(toUpdate);
+    notifyListeners();
+  }
+
+  Future<void> deleteCatalogCompany(String name) async {
+    final norm = name.trim().toLowerCase();
+    if (norm.isEmpty) return;
+    _extraCompanies.removeWhere((c) => c.toLowerCase() == norm);
+    _hiddenCompanies.add(name.trim());
+    await _saveTaxonomySets();
+
+    final ids = OrderCatalogService.allProducts
+        .where((p) => p.company.trim().toLowerCase() == norm)
+        .map((p) => p.id)
+        .toList();
+    for (final id in ids) {
+      await deleteCustomProduct(id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> addCatalogCategory(String name) async {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    _extraCategories.add(t);
+    await _saveTaxonomySets();
+    notifyListeners();
+  }
+
+  Future<void> renameCatalogCategory(
+    String company,
+    String oldCat,
+    String newCat,
+  ) async {
+    final compNorm = company.trim().toLowerCase();
+    final oldNorm = oldCat.trim().toLowerCase();
+    final next = newCat.trim();
+    if (oldNorm.isEmpty || next.isEmpty) return;
+    _extraCategories.removeWhere((c) => c.toLowerCase() == oldNorm);
+    _extraCategories.add(next);
+    await _saveTaxonomySets();
+
+    final toUpdate = OrderCatalogService.allProducts
+        .where(
+          (p) =>
+              (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
+              p.category.trim().toLowerCase() == oldNorm,
+        )
+        .map((p) => p.copyWith(category: next))
+        .toList();
+    await _bulkUpdateCatalogProducts(toUpdate);
+    notifyListeners();
+  }
+
+  Future<void> deleteCatalogCategory(String company, String category) async {
+    final compNorm = company.trim().toLowerCase();
+    final catNorm = category.trim().toLowerCase();
+    if (catNorm.isEmpty) return;
+    _extraCategories.removeWhere((c) => c.toLowerCase() == catNorm);
+    await _saveTaxonomySets();
+
+    final ids = OrderCatalogService.allProducts
+        .where(
+          (p) =>
+              (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
+              p.category.trim().toLowerCase() == catNorm,
+        )
+        .map((p) => p.id)
+        .toList();
+    for (final id in ids) {
+      await deleteCustomProduct(id);
+    }
+    notifyListeners();
+  }
+
+  Future<void> addCatalogSubcategory(String name) async {
+    final t = name.trim();
+    if (t.isEmpty) return;
+    _extraSubcategories.add(t);
+    await _saveTaxonomySets();
+    notifyListeners();
+  }
+
+  Future<void> renameCatalogSubcategory(
+    String company,
+    String category,
+    String oldSub,
+    String newSub,
+  ) async {
+    final compNorm = company.trim().toLowerCase();
+    final catNorm = category.trim().toLowerCase();
+    final oldNorm = oldSub.trim().toLowerCase();
+    final next = newSub.trim();
+    if (oldNorm.isEmpty || next.isEmpty) return;
+    _extraSubcategories.removeWhere((s) => s.toLowerCase() == oldNorm);
+    _extraSubcategories.add(next);
+    await _saveTaxonomySets();
+
+    final toUpdate = OrderCatalogService.allProducts
+        .where(
+          (p) =>
+              (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
+              (catNorm.isEmpty || p.category.trim().toLowerCase() == catNorm) &&
+              p.subcategory.trim().toLowerCase() == oldNorm,
+        )
+        .map((p) => p.copyWith(subcategory: next))
+        .toList();
+    await _bulkUpdateCatalogProducts(toUpdate);
+    notifyListeners();
+  }
+
+  Future<void> deleteCatalogSubcategory(
+    String company,
+    String category,
+    String subcategory,
+  ) async {
+    final compNorm = company.trim().toLowerCase();
+    final catNorm = category.trim().toLowerCase();
+    final subNorm = subcategory.trim().toLowerCase();
+    if (subNorm.isEmpty) return;
+    _extraSubcategories.removeWhere((s) => s.toLowerCase() == subNorm);
+    await _saveTaxonomySets();
+
+    final ids = OrderCatalogService.allProducts
+        .where(
+          (p) =>
+              (compNorm.isEmpty || p.company.trim().toLowerCase() == compNorm) &&
+              (catNorm.isEmpty || p.category.trim().toLowerCase() == catNorm) &&
+              p.subcategory.trim().toLowerCase() == subNorm,
+        )
+        .map((p) => p.id)
+        .toList();
+    for (final id in ids) {
+      await deleteCustomProduct(id);
+    }
+    notifyListeners();
   }
 
   String _normProductToken(String input) =>
@@ -5178,6 +5479,81 @@ _Daily Collection Pro Cash Verification_
     }
     await _updateDispatchStatus(bill.id, 'delivered_paid');
   }
+
+  /// Pending / partial route bills assigned via [driver.assignedRouteIds] that
+  /// are NOT active delivery stops on the current dispatched list, so drivers
+  /// can also collect pending route balances seamlessly.
+  List<PendingBillModel> getRoutePendingBillsForDriver(UserModel driver) {
+    final activeDispatchIds = {
+      for (final d in _deliveryDispatches)
+        if (d.driverId == driver.id && d.isActiveForDriver) d.pendingBillId,
+    };
+    final allowedRoutes = driver.effectiveAssignedRouteIds.toSet();
+    if (allowedRoutes.isEmpty) return const [];
+    return _pendingBills
+        .where(
+          (b) =>
+              !isBillAwaitingDelivery(b) &&
+              !b.isPaid &&
+              b.balanceDue > 0.50 &&
+              allowedRoutes.contains(b.routeId) &&
+              !activeDispatchIds.contains(b.id),
+        )
+        .toList()
+      ..sort((a, b) => b.invoiceDate.compareTo(a.invoiceDate));
+  }
+
+  /// Driver marks delivery PENDING RE-DELIVERY (not delivered today -> returns to
+  /// Dispatch Assign tab with a `Pending • dd MMM` badge so office can re-assign).
+  Future<void> markDeliveryRescheduled({
+    required PendingBillModel bill,
+    required UserModel driver,
+    String? note,
+  }) async {
+    await _updateDispatchStatus(
+      bill.id,
+      'pending_redelivery',
+      note: (note != null && note.trim().isNotEmpty)
+          ? note.trim()
+          : 'Returned Pending by ${driver.plainName}',
+    );
+  }
+
+  /// Driver or Office marks a dispatched bill as CANCELLED.
+  Future<void> markDeliveryCancelled({
+    required PendingBillModel bill,
+    required UserModel actor,
+    String? note,
+  }) async {
+    await _updateDispatchStatus(
+      bill.id,
+      'cancelled',
+      note: (note != null && note.trim().isNotEmpty)
+          ? note.trim()
+          : 'Cancelled by ${actor.plainName}',
+    );
+  }
+
+  /// Records goods delivered on credit / partial or split payment from Driver login.
+  Future<void> markDeliverySplitPaid({
+    required PendingBillModel bill,
+    required List<({
+      PaymentMode mode,
+      double amount,
+      String? bankName,
+      String? chequeNumber,
+      String? referenceNumber,
+    })> splits,
+    required DateTime collectionDate,
+    String? collectorName,
+  }) =>
+      recordSplitCollectionForPendingBill(
+        pendingBill: bill,
+        splits: splits,
+        collectionDate: collectionDate,
+        markDeliveredDispatch: true,
+        collectorName: collectorName,
+      );
 
   /// Driver selects PENDING at outlet: promotes the bill from awaiting_delivery
   /// into Pending Bills for Collection staff and completes this delivery stop.

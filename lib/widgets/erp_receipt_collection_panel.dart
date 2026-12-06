@@ -1,0 +1,792 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../models/collection_model.dart';
+import '../models/pending_bill_model.dart';
+import '../providers/auth_provider.dart';
+import '../providers/collection_provider.dart';
+import '../utils/currency_formatter.dart';
+import '../utils/marathi_search_helper.dart';
+import '../utils/theme.dart';
+import 'payment_receipt_dialog.dart';
+import 'split_payment_sheet.dart';
+
+/// Dedicated ERP F6 Receipt Collection workspace in Billing ERP:
+/// Select any Pending / Partial bill on the left -> record single or mixed split
+/// payments (e.g., Cash ₹3,000 + Online/UPI ₹5,000 leaving ₹2,000 Pending) ->
+/// review live Cash/Online breakdown & recorded receipts register on the right.
+class ErpReceiptCollectionPanel extends StatefulWidget {
+  const ErpReceiptCollectionPanel({super.key});
+
+  @override
+  State<ErpReceiptCollectionPanel> createState() =>
+      _ErpReceiptCollectionPanelState();
+}
+
+class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+  String _firmFilter = 'ALL';
+  String _routeFilter = 'ALL';
+  DateTime _receiptDate = DateTime.now();
+  bool _allDatesReceipts = false;
+  String? _selectedPendingBillId;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<CollectionProvider>();
+    final auth = context.watch<AuthProvider>();
+
+    // Pending & Partial collection bills across firms/routes
+    final pendingQueue = provider.allPendingBills.where((b) {
+      if (b.isPaid || b.balanceDue <= 0.50) return false;
+      if (_firmFilter != 'ALL' && b.businessName != _firmFilter) return false;
+      if (_routeFilter != 'ALL' && b.routeId != _routeFilter) return false;
+      if (_searchQuery.trim().isNotEmpty) {
+        final q = _searchQuery.trim().toLowerCase();
+        final shopEn = provider.formatOutletDisplay(b.shopName).toLowerCase();
+        if (!MarathiSearchHelper.matches(b.shopName, q) &&
+            !shopEn.contains(q) &&
+            !b.billNumber.toLowerCase().contains(q) &&
+            !b.routeName.toLowerCase().contains(q)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) => b.invoiceDate.compareTo(a.invoiceDate));
+
+    PendingBillModel? selectedBill;
+    if (_selectedPendingBillId != null) {
+      for (final b in pendingQueue) {
+        if (b.id == _selectedPendingBillId) {
+          selectedBill = b;
+          break;
+        }
+      }
+    }
+    selectedBill ??= pendingQueue.isNotEmpty ? pendingQueue.first : null;
+    if (selectedBill != null) {
+      _selectedPendingBillId = selectedBill.id;
+    } else {
+      _selectedPendingBillId = null;
+    }
+
+    // Receipts for selected date / all dates
+    final receipts = provider.collections.where((c) {
+      if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
+        return false;
+      }
+      if (_firmFilter != 'ALL' && c.businessName != _firmFilter) return false;
+      if (_searchQuery.trim().isNotEmpty) {
+        final q = _searchQuery.trim().toLowerCase();
+        final shopEn = provider.formatOutletDisplay(c.shopName).toLowerCase();
+        if (!MarathiSearchHelper.matches(c.shopName, q) &&
+            !shopEn.contains(q) &&
+            !c.billNumber.toLowerCase().contains(q)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
+
+    final totalPendingDue = pendingQueue.fold<double>(
+      0.0,
+      (s, b) => s + b.balanceDue,
+    );
+    final cashTotal = receipts
+        .where((c) => c.paymentMode == PaymentMode.cash)
+        .fold<double>(0.0, (s, c) => s + c.collectedAmount);
+    final onlineTotal = receipts
+        .where(
+          (c) =>
+              c.paymentMode == PaymentMode.upi ||
+              c.paymentMode == PaymentMode.netBanking,
+        )
+        .fold<double>(0.0, (s, c) => s + c.collectedAmount);
+    final chequeTotal = receipts
+        .where((c) => c.paymentMode == PaymentMode.cheque)
+        .fold<double>(0.0, (s, c) => s + c.collectedAmount);
+
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Top Filter & KPI Strip
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 230,
+                      child: TextField(
+                        controller: _searchCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'Search party / bill #...',
+                          prefixIcon: Icon(Icons.search, size: 18),
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        ('ALL', 'All Firms'),
+                        ('Purva Enterprises', 'Purva'),
+                        ('Manas Sales', 'Manas'),
+                      ]
+                          .map(
+                            (f) => ChoiceChip(
+                              label: Text(
+                                f.$2,
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                              selected: _firmFilter == f.$1,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) =>
+                                  setState(() => _firmFilter = f.$1),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    SizedBox(
+                      width: 170,
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('rc_route_$_routeFilter'),
+                        initialValue: _routeFilter == 'ALL' ||
+                                provider.allRoutes
+                                    .any((r) => r.id == _routeFilter)
+                            ? _routeFilter
+                            : 'ALL',
+                        isExpanded: true,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Route',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'ALL',
+                            child: Text('All Routes'),
+                          ),
+                          ...provider.allRoutes.map(
+                            (r) => DropdownMenuItem(
+                              value: r.id,
+                              child: Text(
+                                r.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => _routeFilter = v ?? 'ALL'),
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.chevron_left, size: 19),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() {
+                            _allDatesReceipts = false;
+                            _receiptDate = _receiptDate.subtract(
+                              const Duration(days: 1),
+                            );
+                          }),
+                        ),
+                        InkWell(
+                          onTap: () async {
+                            final picked = await showDatePicker(
+                              context: context,
+                              initialDate: _receiptDate,
+                              firstDate: DateTime(2020),
+                              lastDate: DateTime(2035),
+                            );
+                            if (picked != null) {
+                              setState(() {
+                                _allDatesReceipts = false;
+                                _receiptDate = picked;
+                              });
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _allDatesReceipts
+                                  ? const Color(0xFFF1F5F9)
+                                  : const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0xFFBFDBFE),
+                              ),
+                            ),
+                            child: Text(
+                              _allDatesReceipts
+                                  ? 'All Receipts'
+                                  : 'Receipt Date: ${DateFormat("dd MMM").format(_receiptDate)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.chevron_right, size: 19),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() {
+                            _allDatesReceipts = false;
+                            _receiptDate = _receiptDate.add(
+                              const Duration(days: 1),
+                            );
+                          }),
+                        ),
+                        FilterChip(
+                          label: const Text(
+                            'All',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          selected: _allDatesReceipts,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (v) =>
+                              setState(() => _allDatesReceipts = v),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _metricBadge(
+                      'Pending Queue (${pendingQueue.length})',
+                      CurrencyFormatter.format(totalPendingDue),
+                      const Color(0xFFD97706),
+                      const Color(0xFFFEF3C7),
+                    ),
+                    _metricBadge(
+                      'Cash Recv',
+                      CurrencyFormatter.format(cashTotal),
+                      const Color(0xFF15803D),
+                      const Color(0xFFDCFCE7),
+                    ),
+                    _metricBadge(
+                      'Online / UPI',
+                      CurrencyFormatter.format(onlineTotal),
+                      const Color(0xFF0369A1),
+                      const Color(0xFFE0F2FE),
+                    ),
+                    _metricBadge(
+                      'Cheque Recv',
+                      CurrencyFormatter.format(chequeTotal),
+                      const Color(0xFF7C3AED),
+                      const Color(0xFFF3E8FF),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // Split Master-Detail Body
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 860;
+                final pendingPane = _buildPendingBillsPane(
+                  provider,
+                  pendingQueue,
+                  selectedBill,
+                );
+                final entryAndRegisterPane = _buildEntryAndRegisterPane(
+                  context,
+                  provider,
+                  auth,
+                  selectedBill,
+                  receipts,
+                );
+                if (isWide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(flex: 5, child: pendingPane),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 6, child: entryAndRegisterPane),
+                    ],
+                  );
+                }
+                return Column(
+                  children: [
+                    Expanded(child: pendingPane),
+                    const SizedBox(height: 10),
+                    Expanded(child: entryAndRegisterPane),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPendingBillsPane(
+    CollectionProvider provider,
+    List<PendingBillModel> pendingQueue,
+    PendingBillModel? selectedBill,
+  ) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.pending_actions_rounded,
+                  size: 18,
+                  color: Color(0xFFD97706),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Pending / Partial Bills (${pendingQueue.length})',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: pendingQueue.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text(
+                        'No pending or partial bills match filters.\nAll selected bills are fully settled!',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Color(0xFF64748B)),
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.all(10),
+                    itemCount: pendingQueue.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 6),
+                    itemBuilder: (ctx, i) {
+                      final b = pendingQueue[i];
+                      final isSel = selectedBill?.id == b.id;
+                      final shopEn = provider.formatOutletDisplay(b.shopName);
+                      return InkWell(
+                        key: ValueKey('erp_receipt_bill_${b.id}'),
+                        onTap: () =>
+                            setState(() => _selectedPendingBillId = b.id),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isSel
+                                ? const Color(0xFFECFDF5)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isSel
+                                  ? const Color(0xFF0F766E)
+                                  : const Color(0xFFE2E8F0),
+                              width: isSel ? 1.8 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      shopEn,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Bill #${b.billNumber} • ${DateFormat("dd MMM yyyy").format(b.invoiceDate)} • ${b.businessName} • ${b.routeName}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                    if (b.collectedAmount > 0.01)
+                                      Text(
+                                        'Total ${CurrencyFormatter.format(b.totalAmount)} • Recv ${CurrencyFormatter.format(b.collectedAmount)}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F766E),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    CurrencyFormatter.format(b.balanceDue),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 14,
+                                      color: Color(0xFFDC2626),
+                                    ),
+                                  ),
+                                  Container(
+                                    margin: const EdgeInsets.only(top: 2),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: b.isPartial
+                                          ? const Color(0xFFFEF3C7)
+                                          : const Color(0xFFFEE2E2),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      b.isPartial ? 'PARTIAL' : 'PENDING',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: b.isPartial
+                                            ? const Color(0xFF92400E)
+                                            : const Color(0xFFB91C1C),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEntryAndRegisterPane(
+    BuildContext context,
+    CollectionProvider provider,
+    AuthProvider auth,
+    PendingBillModel? selectedBill,
+    List<CollectionModel> receipts,
+  ) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: const BoxDecoration(
+              color: Color(0xFF0F766E),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFACC15),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Text(
+                    'F6 : RECEIPT',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    selectedBill == null
+                        ? 'Select a Pending Bill to Receive Payment'
+                        : '${provider.formatOutletDisplay(selectedBill.shopName)} • #${selectedBill.billNumber} (Due ${CurrencyFormatter.format(selectedBill.balanceDue)})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                if (selectedBill != null) ...[
+                  if (_saving)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(20),
+                        child: CircularProgressIndicator(),
+                      ),
+                    )
+                  else
+                    SplitPaymentEntryForm(
+                      key: ValueKey('erp_rc_form_${selectedBill.id}_${selectedBill.collectedAmount}'),
+                      billTotal: selectedBill.totalAmount,
+                      balanceDue: selectedBill.balanceDue,
+                      firmName: selectedBill.businessName,
+                      allowZeroCredit: false,
+                      prefillFullCash: false,
+                      submitLabel: 'Update & Save Receipt',
+                      onSubmit: (res) async {
+                        final currentBill = selectedBill;
+                        final shop = provider.getShopById(currentBill.shopId);
+                        final remAfter =
+                            (currentBill.balanceDue - res.totalPaid) > 0
+                                ? (currentBill.balanceDue - res.totalPaid)
+                                : 0.0;
+                        setState(() => _saving = true);
+                        try {
+                          await provider.recordSplitCollectionForPendingBill(
+                            pendingBill: currentBill,
+                            splits: res.legs,
+                            collectionDate: _receiptDate,
+                            collectorName:
+                                auth.currentUser?.plainName ?? 'Office Staff',
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: const Color(0xFF15803D),
+                              content: Text(
+                                'Saved ${CurrencyFormatter.format(res.totalPaid)} (${res.breakdownSummary}) for #${currentBill.billNumber} • Balance Due: ${CurrencyFormatter.format(remAfter)}',
+                              ),
+                            ),
+                          );
+                        } finally {
+                          if (mounted) setState(() => _saving = false);
+                        }
+                        if (shop != null && context.mounted) {
+                          // Receipt already persisted cleanly; optional WhatsApp preview stays available in Recent Receipts below!
+                        }
+                      },
+                    ),
+                  const Divider(height: 24),
+                ],
+                Text(
+                  'Receipts Recorded (${receipts.length})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 13,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (receipts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Center(
+                      child: Text(
+                        'No receipts recorded for this filter.',
+                        style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                      ),
+                    ),
+                  )
+                else
+                  for (final c in receipts.take(40))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${provider.formatOutletDisplay(c.shopName)} • #${c.billNumber}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                Text(
+                                  '${c.paymentMode.label}${c.bankName != null ? " (${c.bankName})" : ""} • By ${c.salesmanName} • ${DateFormat("dd MMM hh:mm a").format(c.collectedAt)}',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                CurrencyFormatter.format(c.collectedAmount),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 13,
+                                  color: Color(0xFF15803D),
+                                ),
+                              ),
+                              if ((c.balanceRemaining ?? 0.0) > 0.5)
+                                Text(
+                                  'Due: ${CurrencyFormatter.format(c.balanceRemaining ?? 0.0)}',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFD97706),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          IconButton(
+                            tooltip: 'Share Receipt',
+                            icon: const Icon(
+                              Icons.share_outlined,
+                              size: 17,
+                              color: Color(0xFF0F766E),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              final shop = provider.getShopById(c.shopId);
+                              PaymentReceiptDialog.show(
+                                context,
+                                customerName:
+                                    provider.formatOutletDisplay(c.shopName),
+                                customerMobile: shop?.mobileNumber ?? '',
+                                firmName: c.businessName,
+                                billNo: c.billNumber,
+                                billTotal: c.billAmount,
+                                amountCollected: c.collectedAmount,
+                                balanceRemaining: c.balanceRemaining ?? 0.0,
+                                paymentMode: c.paymentMode,
+                                salesmanName: c.salesmanName,
+                                collectionDate: c.collectedAt,
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metricBadge(
+    String title,
+    String value,
+    Color fg,
+    Color bg,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '$title: ',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w900,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -124,7 +124,7 @@ void main() {
     });
 
     test('WhatsApp report text generation formats properly', () {
-      final provider = CollectionProvider();
+      final provider = CollectionProvider(autoInitialize: false);
       final handover = CashHandoverModel(
         id: 'wa-test',
         date: DateTime(2026, 10, 14),
