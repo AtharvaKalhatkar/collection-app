@@ -211,6 +211,8 @@ class PurchaseBillAiResult {
       items.where((i) => i.status == AiPurchaseMatchStatus.unmatched).length;
 }
 
+typedef AiBillInputFile = ({Uint8List bytes, String fileName, String mimeType});
+
 /// Gemini AI Vision / PDF extractor + deterministic catalog matcher for Supplier Purchase Bills.
 ///
 /// Automatically extracts Invoice No, Invoice Date (when present), Supplier Name/GSTIN,
@@ -226,6 +228,12 @@ class PurchaseBillAiService {
     required String mimeType,
     String? preferredFirm,
   })? testExtractor;
+
+  @visibleForTesting
+  static Future<PurchaseBillAiResult> Function({
+    required List<AiBillInputFile> files,
+    String? preferredFirm,
+  })? testMultiExtractor;
 
   static String mimeTypeForExtension(String ext) {
     switch (ext.trim().toLowerCase()) {
@@ -250,12 +258,39 @@ class PurchaseBillAiService {
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
     String customFormatHint = '',
     http.Client? httpClient,
+  }) =>
+      extractAndMatchPurchaseBillFiles(
+        files: [(bytes: bytes, fileName: fileName, mimeType: mimeType)],
+        preferredFirm: preferredFirm,
+        formatProfile: formatProfile,
+        customFormatHint: customFormatHint,
+        httpClient: httpClient,
+      );
+
+  static Future<PurchaseBillAiResult> extractAndMatchPurchaseBillFiles({
+    required List<AiBillInputFile> files,
+    String? preferredFirm,
+    AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
+    String customFormatHint = '',
+    http.Client? httpClient,
   }) async {
+    if (files.isEmpty) {
+      return const PurchaseBillAiResult(
+        success: false,
+        errorMessage: 'Select at least 1 bill photo or PDF.',
+      );
+    }
+    if (testMultiExtractor != null) {
+      return testMultiExtractor!(
+        files: files,
+        preferredFirm: preferredFirm ?? formatProfile.firmHint,
+      );
+    }
     if (testExtractor != null) {
       return testExtractor!(
-        bytes: bytes,
-        fileName: fileName,
-        mimeType: mimeType,
+        bytes: files.first.bytes,
+        fileName: files.first.fileName,
+        mimeType: files.first.mimeType,
         preferredFirm: preferredFirm ?? formatProfile.firmHint,
       );
     }
@@ -274,7 +309,6 @@ class PurchaseBillAiService {
       );
     }
 
-    final cleanB64 = base64Encode(bytes);
     final models = [
       'gemini-2.5-flash',
       'gemini-flash-latest',
@@ -299,6 +333,9 @@ class PurchaseBillAiService {
           final customHintBlock = customFormatHint.trim().isNotEmpty
               ? '\nUSER BILL INSTRUCTION OVERRIDE: ${customFormatHint.trim()}'
               : '';
+          final multiPageRule = files.length > 1
+              ? '\n6. MULTI-PAGE BILL (${files.length} files attached in page order): Extract and combine EVERY product row across all attached photos/pages into ONE unified "items" list. Read seller/bill header from Page 1 and final "grand_total" from the last page; skip carried-forward/brought-forward page subtotals.'
+              : '';
 
           final promptText = '''You are an expert Indian FMCG & Wholesale Distributor ERP Purchase Bill Parser for "Purva Enterprises" (Wipro, Fena, Emami, Funfoods) and "Manas Sales" (Cadbury, Dabur, Gowardhan, Reckitt, Maha Tea).
 
@@ -312,7 +349,7 @@ OUR ERP REQUIREMENTS (CRITICAL):
 2. Always report the exact "Disc.%" column into "discount_percent" (e.g. 18.20), "discount_amount" if printed, AND net row "taxable_amount" (Amount column BEFORE GST, after discount).
 3. Read EACH row's exact GST Rate% (e.g. 5% vs 18% — never guess 18% when row says 5%!). Combine CGST% + SGST% into "gst_percent" (e.g. CGST 9% + SGST 9% => gst_percent: 18, never 9!). If row GST% is blank, check the HSN/Tax Summary table at the bottom of the bill.
 4. Parse hyphenated "<Cases>-<Pcs>" qty carefully ("3-18 Box" means cases: 3, loose_units: 18, NOT 318; "0-104 Box" means cases: 0, loose_units: 104). When two quantities are stacked per row for Billed vs Actual (e.g. "1-0 Box" billed and "2-0 Box" actual below it), capture the extra units in "free_units" and total actual physical pieces in "total_units". If a FREE / 0.00 rate row appears for a scheme, set rate=0 and mark it cleanly.
-5. Map abbreviated company descriptions using our SKU Catalog Reference below and put the matching catalog name in "catalog_match_hint".
+5. Map abbreviated company descriptions using our SKU Catalog Reference below and put the matching catalog name in "catalog_match_hint".$multiPageRule
 
 CATALOG REFERENCE (Name | Company | Pack/CS | MRP | HSN | GST%):
 $catalogHint
@@ -362,12 +399,13 @@ Include every product line from the bill table (skip column headers, subtotals, 
               {
                 'parts': [
                   {'text': promptText},
-                  {
-                    'inline_data': {
-                      'mime_type': mimeType,
-                      'data': cleanB64,
+                  for (final f in files)
+                    {
+                      'inline_data': {
+                        'mime_type': f.mimeType,
+                        'data': base64Encode(f.bytes),
+                      },
                     },
-                  },
                 ],
               },
             ],
@@ -383,7 +421,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
                 headers: {'Content-Type': 'application/json'},
                 body: jsonEncode(payload),
               )
-              .timeout(const Duration(seconds: 28));
+              .timeout(Duration(seconds: files.length > 1 ? 45 : 28));
 
           if (response.statusCode != 200) {
             lastError = 'Gemini HTTP ${response.statusCode}';

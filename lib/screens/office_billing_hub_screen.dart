@@ -553,29 +553,35 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             child: TabBarView(
               controller: _tabController,
               children: [
-                _buildSalesBillingWorkspace(provider, bookedCount),
+                _KeepAliveTabSlot(
+                  child: _buildSalesBillingWorkspace(provider, bookedCount),
+                ),
                 ErpPurchaseBillPanel(
                   editBillNotifier: _purchaseEditNotifier,
                   focusTriggerNotifier: _purchaseFocusNotifier,
                 ),
-                const ErpDeliveryDispatchPanel(),
-                ErpDeliveryProcessPanel(
-                  onSwitchToAssign: () => _tabController.animateTo(2),
+                const _KeepAliveTabSlot(child: ErpDeliveryDispatchPanel()),
+                _KeepAliveTabSlot(
+                  child: ErpDeliveryProcessPanel(
+                    onSwitchToAssign: () => _tabController.animateTo(2),
+                  ),
                 ),
-                const ErpReceiptCollectionPanel(),
-                TallyDayBookPanel(
-                  dateFilterNotifier: _dayBookDateNotifier,
-                  onSwitchToSales: () {
-                    _tabController.animateTo(0);
-                    setState(() => _salesMode = _SalesSubMode.manualBill);
-                  },
-                  onSwitchToPurchase: () => _tabController.animateTo(1),
-                  onEditPurchaseBill: (pb) {
-                    _purchaseEditNotifier.value = pb;
-                    _tabController.animateTo(1);
-                  },
+                const _KeepAliveTabSlot(child: ErpReceiptCollectionPanel()),
+                _KeepAliveTabSlot(
+                  child: TallyDayBookPanel(
+                    dateFilterNotifier: _dayBookDateNotifier,
+                    onSwitchToSales: () {
+                      _tabController.animateTo(0);
+                      setState(() => _salesMode = _SalesSubMode.manualBill);
+                    },
+                    onSwitchToPurchase: () => _tabController.animateTo(1),
+                    onEditPurchaseBill: (pb) {
+                      _purchaseEditNotifier.value = pb;
+                      _tabController.animateTo(1);
+                    },
+                  ),
                 ),
-                _buildStockMasterTab(provider),
+                _KeepAliveTabSlot(child: _buildStockMasterTab(provider)),
               ],
             ),
           ),
@@ -2331,5 +2337,25 @@ class _KpiChipTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _KeepAliveTabSlot extends StatefulWidget {
+  final Widget child;
+  const _KeepAliveTabSlot({required this.child});
+
+  @override
+  State<_KeepAliveTabSlot> createState() => _KeepAliveTabSlotState();
+}
+
+class _KeepAliveTabSlotState extends State<_KeepAliveTabSlot>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

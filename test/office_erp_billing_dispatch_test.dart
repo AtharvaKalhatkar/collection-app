@@ -5159,5 +5159,182 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'AI Purchase Bill Scan accepts multiple bill photos at once and supports + Add Photos to combine pages cleanly',
+      (tester) async {
+        final office = UserModel(
+          id: 'u_off_multi_ai',
+          phone: '9999900077',
+          name: 'Office Multi AI',
+          role: UserRole.office,
+          password: '123',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        OrderCatalogService.setCustomProducts(const [
+          CatalogProduct(
+            id: 'multi_ai_nip',
+            name: 'Nip Dishwash Bar 100x4',
+            company: 'Fena',
+            category: 'Home Care',
+            subcategory: 'Dishwash',
+            packing: '100g x 4',
+            firm: OrderCatalogService.purva,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            mrp: 30,
+            purchaseRate: 24,
+            rate: 27,
+            gstPercent: 18,
+            hsnCode: '34025000',
+            stock: 10,
+          ),
+        ]);
+
+        int pickStage = 0;
+        final capturedFileCounts = <int>[];
+        ErpPurchaseAiScanPanel.testMultiFilePickerOverride = () async {
+          pickStage++;
+          if (pickStage == 1) {
+            return [
+              (
+                bytes: Uint8List.fromList([1, 2, 3]),
+                fileName: 'bill_page_1.jpg',
+                mimeType: 'image/jpeg',
+              ),
+              (
+                bytes: Uint8List.fromList([4, 5, 6]),
+                fileName: 'bill_page_2.jpg',
+                mimeType: 'image/jpeg',
+              ),
+            ];
+          }
+          return [
+            (
+              bytes: Uint8List.fromList([7, 8, 9]),
+              fileName: 'bill_page_3.png',
+              mimeType: 'image/png',
+            ),
+          ];
+        };
+        PurchaseBillAiService.testMultiExtractor = ({
+          required files,
+          preferredFirm,
+        }) async {
+          capturedFileCounts.add(files.length);
+          return PurchaseBillAiService.parseAndMatchStructuredJson(
+            preferredFirm: preferredFirm,
+            rawJsonText: jsonEncode({
+              'detected_company_format':
+                  'Multi-Page Box + Disc% (${files.length} pages)',
+              'bill_number': 'MULTI-2026-01',
+              'bill_date': '2026-12-07',
+              'supplier_name': 'Lunawat Distributors',
+              'grand_total': 1612.80,
+              'items': [
+                {
+                  'raw_name': 'Nip Dishwash Bar 100x4',
+                  'hsn_code': '34025000',
+                  'cases': files.length,
+                  'loose_units': 0,
+                  'total_units': 24 * files.length,
+                  'purchase_rate': 24.0,
+                  'discount_percent': 10.0,
+                  'mrp': 30.0,
+                  'gst_percent': 18.0,
+                },
+              ],
+            }),
+          );
+        };
+        addTearDown(() {
+          ErpPurchaseAiScanPanel.testMultiFilePickerOverride = null;
+          PurchaseBillAiService.testMultiExtractor = null;
+        });
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AI Bill Scan'));
+        await tester.pumpAndSettle();
+
+        // Pick 2 bill photos at once
+        await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
+        await tester.pumpAndSettle();
+
+        expect(capturedFileCounts, [2]);
+        expect(find.text('2 files (bill_page_1.jpg +1)'), findsOneWidget);
+        expect(find.byKey(const ValueKey('purchase_ai_add_more_btn')), findsOneWidget);
+
+        // Append a 3rd page photo -> rescans all 3 pages combined
+        await tester.tap(find.byKey(const ValueKey('purchase_ai_add_more_btn')));
+        await tester.pumpAndSettle();
+
+        expect(capturedFileCounts, [2, 3]);
+        expect(find.text('3 files (bill_page_1.jpg +2)'), findsOneWidget);
+        expect(find.text('P1'), findsWidgets);
+        expect(find.text('P3'), findsWidgets);
+
+        // Switch away to Stock & Catalog and return to Purchase -> AI scan items & files stay intact!
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('stock_view_hierarchy_chip')), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        expect(find.text('3 files (bill_page_1.jpg +2)'), findsOneWidget);
+        expect(find.text('Nip Dishwash Bar 100x4'), findsOneWidget);
+
+        // Toggle Manual Entry -> add item -> switch to Stock & Catalog -> return -> Manual draft stays intact too!
+        await tester.tap(find.text('Manual Entry'));
+        await tester.pumpAndSettle();
+        final purSearch =
+            find.byKey(const ValueKey('tally_purchase_item_search'));
+        await tester.enterText(purSearch, 'Nip');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Disc %'), findsOneWidget);
+        expect(find.textContaining('Nip Dishwash Bar 100x4'), findsWidgets);
+      },
+    );
   });
 }

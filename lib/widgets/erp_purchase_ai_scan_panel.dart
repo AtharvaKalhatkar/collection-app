@@ -188,6 +188,10 @@ class ErpPurchaseAiScanPanel extends StatefulWidget {
   static Future<({Uint8List bytes, String fileName, String mimeType})?>
       Function()? testFilePickerOverride;
 
+  @visibleForTesting
+  static Future<List<AiBillInputFile>?> Function()?
+      testMultiFilePickerOverride;
+
   const ErpPurchaseAiScanPanel({
     super.key,
     required this.defaultFirm,
@@ -200,7 +204,11 @@ class ErpPurchaseAiScanPanel extends StatefulWidget {
       _ErpPurchaseAiScanPanelState();
 }
 
-class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
+class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   late String _firm;
   final TextEditingController _billNoCtrl = TextEditingController();
   final TextEditingController _dateCtrl = TextEditingController();
@@ -221,8 +229,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
   String? _detectedFormatBanner;
   String? _errorMessage;
   String? _pickedFileName;
-  Uint8List? _previewImageBytes;
-  String _pickedMimeType = 'image/jpeg';
+  final List<AiBillInputFile> _selectedFiles = [];
+  int _activePreviewIndex = 0;
   double _printedGrandTotal = 0.0;
   final List<_AiReviewRow> _rows = [];
 
@@ -258,7 +266,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
     _supplierCtrl.clear();
     _gstinCtrl.clear();
     _pickedFileName = null;
-    _previewImageBytes = null;
+    _selectedFiles.clear();
+    _activePreviewIndex = 0;
     _printedGrandTotal = 0.0;
     _statusMessage = null;
     _detectedFormatBanner = null;
@@ -266,95 +275,73 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
     setState(() {});
   }
 
-  Future<void> _showGeminiKeyDialog() async {
-    final existing = await BillOcrService.getApiKey() ?? '';
-    final ctrl = TextEditingController(text: existing);
-    if (!mounted) return;
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        title: const Text('Gemini AI Key (Purchase Bill Scanner)'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            labelText: 'Gemini API Key',
-            hintText: 'AIzaSy...',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              final cloud = await BillOcrService.syncFromCloud();
-              if (cloud != null && cloud.isNotEmpty) ctrl.text = cloud;
-            },
-            child: const Text('Pull Cloud Key'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              await BillOcrService.saveApiKey(ctrl.text.trim());
-              if (dlgCtx.mounted) Navigator.pop(dlgCtx, true);
-            },
-            child: const Text('Save Key'),
-          ),
-        ],
-      ),
-    );
-    if (saved == true && mounted) {
-      setState(() => _missingApiKey = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Gemini AI Key saved cleanly.')),
-      );
-    }
+  String _summarizeSelectedFiles(List<AiBillInputFile> files) {
+    if (files.isEmpty) return '';
+    if (files.length == 1) return files.first.fileName;
+    final first = files.first.fileName;
+    return '${files.length} files ($first +${files.length - 1})';
   }
 
-  Future<void> _pickAndScanBill() async {
+  Future<void> _pickAndScanBill({bool append = false}) async {
     if (_scanning) return;
-    late final Uint8List scanBytes;
-    late final String fileName;
-    late final String mimeType;
+    final pickedList = <AiBillInputFile>[];
 
-    if (ErpPurchaseAiScanPanel.testFilePickerOverride != null) {
+    if (ErpPurchaseAiScanPanel.testMultiFilePickerOverride != null) {
+      final res =
+          await ErpPurchaseAiScanPanel.testMultiFilePickerOverride!.call();
+      if (res == null || res.isEmpty) return;
+      pickedList.addAll(res);
+    } else if (ErpPurchaseAiScanPanel.testFilePickerOverride != null) {
       final picked = await ErpPurchaseAiScanPanel.testFilePickerOverride!.call();
       if (picked == null) return;
-      scanBytes = picked.bytes;
-      fileName = picked.fileName;
-      mimeType = picked.mimeType;
+      pickedList.add(picked);
     } else {
       final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
       );
       if (files.isEmpty) return;
-      final file = files.first;
-      final rawBytes = await file.xFile.readAsBytes();
-      if (rawBytes.isEmpty) return;
-      scanBytes = rawBytes;
-      fileName = file.name;
-      mimeType = PurchaseBillAiService.mimeTypeForExtension(
-        file.extension ?? 'jpg',
-      );
+      for (final file in files) {
+        final rawBytes = await file.xFile.readAsBytes();
+        if (rawBytes.isEmpty) continue;
+        pickedList.add((
+          bytes: rawBytes,
+          fileName: file.name,
+          mimeType: PurchaseBillAiService.mimeTypeForExtension(
+            file.extension ?? 'jpg',
+          ),
+        ));
+      }
+      if (pickedList.isEmpty) return;
     }
 
     if (!mounted) return;
     setState(() {
+      if (!append) {
+        _selectedFiles.clear();
+        _activePreviewIndex = 0;
+      }
+      _selectedFiles.addAll(pickedList);
+    });
+    await _scanSelectedFiles();
+  }
+
+  Future<void> _scanSelectedFiles() async {
+    if (_scanning || _selectedFiles.isEmpty) return;
+    final summary = _summarizeSelectedFiles(_selectedFiles);
+    setState(() {
       _scanning = true;
       _missingApiKey = false;
       _errorMessage = null;
-      _statusMessage = 'AI scanning $fileName...';
-      _pickedFileName = fileName;
-      _pickedMimeType = mimeType;
-      _previewImageBytes = mimeType.startsWith('image/') ? scanBytes : null;
+      _pickedFileName = summary;
+      _statusMessage = _selectedFiles.length > 1
+          ? 'AI scanning ${_selectedFiles.length} bill pages together...'
+          : 'AI scanning ${_selectedFiles.first.fileName}...';
     });
 
-    final aiResult = await PurchaseBillAiService.extractAndMatchPurchaseBill(
-      bytes: scanBytes,
-      fileName: fileName,
-      mimeType: mimeType,
+    final aiResult =
+        await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
+      files: List<AiBillInputFile>.from(_selectedFiles),
       preferredFirm: _firm,
       formatProfile: _selectedFormat,
       customFormatHint: _formatHintCtrl.text.trim(),
@@ -447,6 +434,149 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
       _statusMessage =
           'AI read ${_rows.length} items: ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
     });
+  }
+
+  Future<void> _showGeminiKeyDialog() async {
+    final existing = await BillOcrService.getApiKey() ?? '';
+    final ctrl = TextEditingController(text: existing);
+    if (!mounted) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Gemini AI Key (Purchase Bill Scanner)'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            labelText: 'Gemini API Key',
+            hintText: 'AIzaSy...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final cloud = await BillOcrService.syncFromCloud();
+              if (cloud != null && cloud.isNotEmpty) ctrl.text = cloud;
+            },
+            child: const Text('Pull Cloud Key'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await BillOcrService.saveApiKey(ctrl.text.trim());
+              if (dlgCtx.mounted) Navigator.pop(dlgCtx, true);
+            },
+            child: const Text('Save Key'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && mounted) {
+      setState(() => _missingApiKey = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gemini AI Key saved cleanly.')),
+      );
+    }
+  }
+
+  void _showAttachedPagesDialog() {
+    final imageFiles = _selectedFiles
+        .where((f) => f.mimeType.startsWith('image/'))
+        .toList();
+    showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (stCtx, setDlg) => AlertDialog(
+          title: Text(
+            'Attached Bill Pages (${_selectedFiles.length})',
+          ),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (imageFiles.isNotEmpty)
+                    SizedBox(
+                      height: 360,
+                      child: Image.memory(
+                        _selectedFiles[_activePreviewIndex
+                                .clamp(0, _selectedFiles.length - 1)]
+                            .bytes,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Center(
+                          child: Icon(Icons.broken_image_outlined, size: 48),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (int i = 0; i < _selectedFiles.length; i++)
+                        InputChip(
+                          selected: i == _activePreviewIndex,
+                          label: Text(
+                            'Page ${i + 1}: ${_selectedFiles[i].fileName}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onPressed: () =>
+                              setDlg(() => _activePreviewIndex = i),
+                          onDeleted: _selectedFiles.length > 1
+                              ? () {
+                                  setState(() {
+                                    _selectedFiles.removeAt(i);
+                                    if (_activePreviewIndex >=
+                                        _selectedFiles.length) {
+                                      _activePreviewIndex =
+                                          _selectedFiles.length - 1;
+                                    }
+                                    _pickedFileName = _summarizeSelectedFiles(
+                                      _selectedFiles,
+                                    );
+                                  });
+                                  setDlg(() {});
+                                }
+                              : null,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dlgCtx),
+              child: const Text('Close'),
+            ),
+            if (!_scanning)
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(dlgCtx);
+                  _pickAndScanBill(append: true);
+                },
+                icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+                label: const Text('+ Add Photos'),
+              ),
+            FilledButton.icon(
+              onPressed: _scanning
+                  ? null
+                  : () {
+                      Navigator.pop(dlgCtx);
+                      _scanSelectedFiles();
+                    },
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Rescan Pages'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _pickCatalogSkuForRow(_AiReviewRow row) async {
@@ -743,6 +873,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final knownSuppliers =
         context.watch<CollectionProvider>().allKnownPurchaseParties;
     final actionRows = _rows.where((r) => r.needsUserAction).toList();
@@ -782,7 +913,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
               children: [
                 FilledButton.icon(
                   key: const ValueKey('purchase_ai_upload_btn'),
-                  onPressed: _scanning ? null : _pickAndScanBill,
+                  onPressed: _scanning ? null : () => _pickAndScanBill(),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF1E3A8A),
                   ),
@@ -800,10 +931,22 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                     _scanning
                         ? 'Scanning Bill with AI...'
                         : (_rows.isEmpty
-                            ? 'Upload Purchase Bill (Photo / PDF)'
+                            ? 'Upload Bill Photos / PDFs'
                             : 'Scan Another Bill'),
                   ),
                 ),
+                if (_selectedFiles.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const ValueKey('purchase_ai_add_more_btn'),
+                    onPressed: _scanning
+                        ? null
+                        : () => _pickAndScanBill(append: true),
+                    icon: const Icon(
+                      Icons.add_photo_alternate_outlined,
+                      size: 16,
+                    ),
+                    label: const Text('+ Add Photos'),
+                  ),
                 OutlinedButton.icon(
                   key: const ValueKey('purchase_ai_key_btn'),
                   onPressed: _showGeminiKeyDialog,
@@ -874,11 +1017,17 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                   ),
                 ),
                 if (_pickedFileName != null)
-                  Chip(
+                  ActionChip(
+                    key: const ValueKey('purchase_ai_files_chip'),
+                    onPressed:
+                        _selectedFiles.isNotEmpty ? _showAttachedPagesDialog : null,
                     avatar: Icon(
-                      _pickedMimeType.contains('pdf')
-                          ? Icons.picture_as_pdf_outlined
-                          : Icons.image_outlined,
+                      _selectedFiles.length > 1
+                          ? Icons.photo_library_outlined
+                          : (_selectedFiles.isNotEmpty &&
+                                  _selectedFiles.first.mimeType.contains('pdf')
+                              ? Icons.picture_as_pdf_outlined
+                              : Icons.image_outlined),
                       size: 16,
                     ),
                     label: Text(
@@ -1027,8 +1176,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            '1. Upload supplier bill photo or tax invoice PDF.\n'
-                            '2. Clear catalog SKUs auto-fill rates, GST & quantities.\n'
+                            '1. Select 1 or multiple supplier bill photos (multi-page bills) or a PDF.\n'
+                            '2. Clear catalog SKUs auto-fill rates, Disc% & GST.\n'
                             '3. Confusing items stay highlighted for your one-tap choice.\n'
                             '4. Check all details once, then proceed to save & post stock.',
                             textAlign: TextAlign.center,
@@ -1060,14 +1209,95 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                             runSpacing: 8,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              if (_previewImageBytes != null)
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: Image.memory(
-                                    _previewImageBytes!,
-                                    width: 48,
-                                    height: 48,
-                                    fit: BoxFit.cover,
+                              if (_selectedFiles
+                                  .any((f) => f.mimeType.startsWith('image/')))
+                                InkWell(
+                                  onTap: _showAttachedPagesDialog,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (int i = 0;
+                                          i < _selectedFiles.length && i < 3;
+                                          i++)
+                                        if (_selectedFiles[i]
+                                            .mimeType
+                                            .startsWith('image/'))
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              right: 4,
+                                            ),
+                                            child: Stack(
+                                              alignment: Alignment.bottomRight,
+                                              children: [
+                                                ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  child: Image.memory(
+                                                    _selectedFiles[i].bytes,
+                                                    width: 44,
+                                                    height: 44,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder: (_, _, _) =>
+                                                        Container(
+                                                      width: 44,
+                                                      height: 44,
+                                                      color: const Color(
+                                                          0xFFE2E8F0),
+                                                      alignment:
+                                                          Alignment.center,
+                                                      child: Text(
+                                                        'P${i + 1}',
+                                                        style: const TextStyle(
+                                                          fontSize: 10,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (_selectedFiles.length > 1)
+                                                  Container(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 3,
+                                                      vertical: 1,
+                                                    ),
+                                                    color: Colors.black54,
+                                                    child: Text(
+                                                      'P${i + 1}',
+                                                      style: const TextStyle(
+                                                        fontSize: 8.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                      if (_selectedFiles.length > 3)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE0E7FF),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '+${_selectedFiles.length - 3}',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF1E3A8A),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               SizedBox(

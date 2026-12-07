@@ -44,7 +44,11 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
   State<ErpSalesInvoiceBuilder> createState() => _ErpSalesInvoiceBuilderState();
 }
 
-class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
+class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   final TextEditingController _billNoCtrl = TextEditingController();
   final TextEditingController _billDateCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
@@ -822,6 +826,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final provider = context.watch<CollectionProvider>();
     final routes = provider.allRoutes;
     final routeShops = provider.allShops.where((s) {

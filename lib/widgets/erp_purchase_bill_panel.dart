@@ -37,7 +37,11 @@ class ErpPurchaseBillPanel extends StatefulWidget {
   State<ErpPurchaseBillPanel> createState() => _ErpPurchaseBillPanelState();
 }
 
-class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
+class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   _PurchaseMode _mode = _PurchaseMode.manual;
 
   // Manual entry state
@@ -800,6 +804,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final provider = context.watch<CollectionProvider>();
 
     return CallbackShortcuts(
@@ -892,12 +897,14 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           ),
           const SizedBox(height: 12),
 
-          // Main Content Area
+          // Main Content Area — IndexedStack keeps Manual, Excel & AI Scan drafts alive across mode switches
           Expanded(
-            child: switch (_mode) {
-              _PurchaseMode.manual => _buildManualPurchaseWorkspace(context),
-              _PurchaseMode.importExcel => _buildImportExcelWorkspace(context),
-              _PurchaseMode.aiScan => ErpPurchaseAiScanPanel(
+            child: IndexedStack(
+              index: _mode.index,
+              children: [
+                _buildManualPurchaseWorkspace(context),
+                _buildImportExcelWorkspace(context),
+                ErpPurchaseAiScanPanel(
                   defaultFirm: _firm,
                   onSavedToRegister: () =>
                       setState(() => _mode = _PurchaseMode.register),
@@ -964,8 +971,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     _focusAndSelect(_itemSearchFocus);
                   },
                 ),
-              _PurchaseMode.register => _buildPurchaseRegister(context, provider),
-            },
+                _buildPurchaseRegister(context, provider),
+              ],
+            ),
           ),
         ],
       ),
