@@ -311,20 +311,24 @@ class PurchaseBillAiService {
 
     final models = [
       'gemini-2.5-flash',
+      'gemini-3.5-flash',
       'gemini-flash-latest',
       'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
     ];
 
     final client = httpClient ?? http.Client();
     final ownsClient = httpClient == null;
     String? lastError;
+    var sawOverload = false;
 
     try {
       for (final model in models) {
-        try {
-          final url = Uri.parse(
-            'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
-          );
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            final url = Uri.parse(
+              'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
+            );
 
           final catalogHint = _buildCompactCatalogPromptContext(
             firm: preferredFirm ?? formatProfile.firmHint,
@@ -425,31 +429,46 @@ Include every product line from the bill table (skip column headers, subtotals, 
 
           if (response.statusCode != 200) {
             lastError = 'Gemini HTTP ${response.statusCode}';
-            continue;
+            final isTransientOverload =
+                response.statusCode == 503 || response.statusCode == 429;
+            if (isTransientOverload) {
+              sawOverload = true;
+              if (attempt == 0) {
+                if (httpClient == null) {
+                  await Future<void>.delayed(const Duration(milliseconds: 350));
+                }
+                continue;
+              }
+            }
+            break;
           }
 
           final body = jsonDecode(response.body) as Map<String, dynamic>;
           final candidates = body['candidates'] as List<dynamic>?;
-          if (candidates == null || candidates.isEmpty) continue;
+          if (candidates == null || candidates.isEmpty) break;
           final parts = candidates[0]['content']?['parts'] as List<dynamic>?;
-          if (parts == null || parts.isEmpty) continue;
+          if (parts == null || parts.isEmpty) break;
           final rawText = parts[0]['text']?.toString() ?? '';
-          if (rawText.trim().isEmpty) continue;
+          if (rawText.trim().isEmpty) break;
 
           return parseAndMatchStructuredJson(
             rawJsonText: rawText,
             preferredFirm: preferredFirm ?? formatProfile.firmHint,
             formatProfile: formatProfile,
           );
-        } catch (e) {
-          lastError = '$e';
+          } catch (e) {
+            lastError = '$e';
+            break;
+          }
         }
       }
 
       return PurchaseBillAiResult(
         success: false,
-        errorMessage: lastError ??
-            'Could not extract purchase items from uploaded file.',
+        errorMessage: sawOverload
+            ? 'Gemini AI servers are temporarily busy ($lastError). Tried backup models — please wait a few seconds and tap Upload / Retry.'
+            : (lastError ??
+                'Could not extract purchase items from uploaded file.'),
       );
     } finally {
       if (ownsClient) client.close();

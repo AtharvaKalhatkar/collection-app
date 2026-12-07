@@ -4,6 +4,8 @@ import 'package:excel/excel.dart' as xl;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart' as xml;
@@ -28,6 +30,7 @@ import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
+import 'package:daily_collection_app/services/bill_ocr_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
 import 'package:daily_collection_app/utils/image_compress_helper.dart';
@@ -6206,6 +6209,379 @@ void main() {
         );
         expect(find.textContaining('₹129 • 500ML (24/CS)'), findsWidgets);
         expect(find.textContaining('5LTR'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'F8 Manual Sales keyboard flow controls Accept Sales Voucher dialog with Arrows, Preview (Esc), Back (Esc), and Enter save',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_kbd_test', name: 'Market Route');
+        final shop = ShopModel(
+          id: 's_kbd_test',
+          name: 'A T A Kirana',
+          address: 'Main Road',
+          mobileNumber: '9822001100',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap SegmentedButton 'Manual Sales Bill' -> focus moves inside F8 voucher
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.text('F8 : SALES'), findsOneWidget);
+
+        // Pressing F5 must go to Party A/c inside F8 (not jump to Stock & Catalog tab)
+        await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+        await tester.pumpAndSettle();
+        expect(find.text('List of Ledger Accounts'), findsOneWidget);
+        expect(find.text('F8 : SALES'), findsOneWidget);
+
+        // Press F6 -> Item Entry, add 1 item & advance back to Item Search
+        await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+        await tester.pumpAndSettle();
+        final salesSearch =
+            find.byKey(const ValueKey('tally_sales_item_search'));
+        await tester.enterText(salesSearch, 'DFC citrus 129');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        // Step CS -> UT -> Rate -> Disc -> ItemSearch via Enter
+        for (var i = 0; i < 4; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          tester.widget<TextField>(salesSearch).focusNode?.hasFocus,
+          isTrue,
+        );
+
+        // Empty Enter opens Accept Sales Voucher?
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+
+        // ArrowLeft -> highlights Preview, Enter opens Tax Invoice Preview, Esc closes Preview
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Tax Invoice Preview'), findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Tax Invoice Preview'), findsNothing);
+        expect(provider.salesBills, isEmpty);
+
+        // Re-open Accept dialog (focus returned cleanly to item search), test ArrowLeft x2 + Enter = Back without saving
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsNothing);
+        expect(provider.salesBills, isEmpty);
+
+        // Re-open Accept dialog and press Enter (default Yes, Save) -> saves bill cleanly!
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(provider.salesBills.length, 1);
+
+        // Dismiss Print prompt with Esc
+        if (find.text('Print Tax Invoice?').evaluate().isNotEmpty) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+
+    test(
+      'PurchaseBillAiService retries HTTP 503 overload across backup Gemini models and reports helpful message when all overloaded',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'gemini_api_key_v1': 'test-gemini-key',
+        });
+        await BillOcrService.saveApiKey('test-gemini-key');
+
+        // Case 1: First model returns 503 twice, backup model succeeds with JSON
+        var calls = 0;
+        final recoveringClient = MockClient((req) async {
+          calls++;
+          if (req.url.path.contains('gemini-2.5-flash') && calls <= 2) {
+            return http.Response('{"error":{"message":"overloaded"}}', 503);
+          }
+          return http.Response(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {
+                        'text': jsonEncode({
+                          'detected_company_format': 'Fena Bill',
+                          'bill_number': 'FEN-503',
+                          'bill_date': '2026-12-07',
+                          'supplier_name': 'Fena Pvt Ltd',
+                          'firm_hint': 'Purva Enterprises',
+                          'grand_total': 1000,
+                          'items': [
+                            {
+                              'raw_name': 'NIP DISHWASH BAR 100X4',
+                              'catalog_match_hint': 'Nip Dishwash Bar',
+                              'brand_hint': 'Fena',
+                              'cases': 1,
+                              'loose_units': 0,
+                              'purchase_rate': 500,
+                              'rate_basis': 'per_case',
+                              'gst_percent': 18,
+                              'line_total': 1000,
+                            },
+                          ],
+                        }),
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        });
+
+        final recovered =
+            await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
+          files: [
+            (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              mimeType: 'image/jpeg',
+              fileName: 'bill.jpg',
+            ),
+          ],
+          httpClient: recoveringClient,
+        );
+        expect(calls, 3);
+        expect(recovered.success, isTrue);
+        expect(recovered.billNumber, 'FEN-503');
+        expect(recovered.items, isNotEmpty);
+
+        // Case 2: All models persistently 503 -> friendly retry hint
+        final overloadedClient = MockClient(
+          (_) async => http.Response('{"error":{"message":"busy"}}', 503),
+        );
+        final failed =
+            await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
+          files: [
+            (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              mimeType: 'image/jpeg',
+              fileName: 'bill2.jpg',
+            ),
+          ],
+          httpClient: overloadedClient,
+        );
+        expect(failed.success, isFalse);
+        expect(failed.errorMessage, contains('temporarily busy'));
+        expect(failed.errorMessage, contains('503'));
+      },
+    );
+
+    testWidgets(
+      'F8 Manual Sales blocks adding and saving 0 UT out-of-stock items',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_zero_blk', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_zero_blk',
+          name: 'Shree Traders',
+          address: 'Midc',
+          mobileNumber: '9811223344',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'zero_blk_fena_test',
+            name: 'Zero Stock Fena Soap Test',
+            company: 'Fena',
+            category: 'Home Care',
+            subcategory: 'Detergents',
+            packing: '240 g',
+            firm: OrderCatalogService.purva,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 60,
+            mrp: 10,
+            purchaseRate: 6.0,
+            rate: 6.64,
+            gstPercent: 18,
+            stock: 0,
+            availability: 'Out of Stock',
+          ),
+        );
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+
+        // Try adding zero-stock SKU from item search bar -> blocked with message, no row added
+        final salesSearch =
+            find.byKey(const ValueKey('tally_sales_item_search'));
+        await tester.enterText(salesSearch, 'Zero Stock Fena Soap Test');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.text('No items added'), findsOneWidget);
+        expect(find.textContaining('Live Stock is 0'), findsOneWidget);
+
+        // Try picking zero-stock SKU from Alt+S Stock List in Sales mode -> stays blocked in dialog
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          'Zero Stock Fena Soap Test',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Out of Stock (0 Pcs) — record Purchase Inward first'),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        // Even if an existing order carries a 0-stock row into billing, Save is blocked until Remove Zeros
+        final zeroOrder = SalesOrderModel(
+          id: 'ord_zero_blk_1',
+          orderNumber: 'ORD-ZERO-1',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'Office',
+          orderDate: DateTime(2026, 12, 7),
+          items: [
+            OrderItem(
+              productId: 'zero_blk_fena_test',
+              productName: 'Zero Stock Fena Soap Test',
+              company: 'Fena',
+              category: 'Home Care',
+              subcategory: 'Detergents',
+              packing: '240 g',
+              rate: 6.64,
+              quantity: 60,
+              cases: 1,
+              units: 0,
+              unitsPerCase: 60,
+            ),
+          ],
+          totalAmount: 470,
+          totalQuantity: 60,
+        );
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              key: const ValueKey('zero_blk_order_app'),
+              home: Scaffold(
+                body: ErpSalesInvoiceBuilder(sourceOrder: zeroOrder),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('save_sales_bill_button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('save_sales_bill_button')));
+        await tester.pumpAndSettle();
+
+        expect(provider.salesBills, isEmpty);
+        expect(find.textContaining('Out of Stock (0 UT)'), findsWidgets);
       },
     );
   });

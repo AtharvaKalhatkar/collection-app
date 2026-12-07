@@ -61,6 +61,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   DateTime? _purchaseDate; // Blank by default — operator enters Purchase Invoice Date manually
   final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
+  bool _acceptDialogOpen = false;
   String _sideContext = 'items';
   String _purchaseLedger = TallyLedgerCatalog.autoLedger;
   PurchaseBillModel? _editingBill;
@@ -162,15 +163,18 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       initialFirm: _firm,
       allowTypeSwitch: false,
     );
-    if (res?.supplier != null && mounted) {
+    if (!mounted) return;
+    if (res?.supplier != null) {
       setState(() {
         _supplierController.text = res!.supplier!.name;
         if (res.supplier!.gstin.isNotEmpty) {
           _gstinController.text = res.supplier!.gstin;
         }
       });
-      _focusAndSelect(_itemSearchFocus);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusAndSelect(_itemSearchFocus);
+    });
   }
 
   Future<void> _openCreateStockDialog() async {
@@ -181,10 +185,14 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         enableSchemeAndStock: true,
       ),
     );
-    if (created != null && mounted) {
+    if (!mounted) return;
+    if (created != null) {
       _addCatalogItemToPurchase(created, null);
-    } else if (mounted) {
+    } else {
       setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndSelect(_itemSearchFocus);
+      });
     }
   }
 
@@ -194,8 +202,13 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       preferredFirm: _firm,
       isSales: false,
     );
-    if (picked != null && mounted) {
+    if (!mounted) return;
+    if (picked != null) {
       _addCatalogItemToPurchase(picked.product, picked.variant);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndSelect(_itemSearchFocus);
+      });
     }
   }
 
@@ -520,7 +533,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   }
 
   Future<void> _promptAcceptPurchaseVoucher() async {
-    if (_saving || _lines.isEmpty) return;
+    if (_saving || _acceptDialogOpen || _lines.isEmpty) return;
     if (_resolveEnteredPurchaseDate() == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -530,38 +543,33 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _focusAndSelect(_dateFocus, _dateController);
       return;
     }
+    _acceptDialogOpen = true;
     final roundedGrand = _draftGrandTotal.roundToDouble();
-    final action = await showDialog<String>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        title: const Text('Accept Purchase Voucher?'),
-        content: Text(
-          'Purchase #${_billNoController.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${_lines.length} items)\nPress Enter to Save & Post Stock now.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, 'cancel'),
-            child: const Text('Back (Esc)'),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.pop(dlgCtx, 'preview'),
-            icon: const Icon(Icons.visibility_outlined, size: 16),
-            label: const Text('Preview'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E)),
-            autofocus: true,
-            onPressed: () => Navigator.pop(dlgCtx, 'save'),
-            child: const Text('Yes, Save (Enter)'),
-          ),
-        ],
-      ),
-    );
+    final String? action;
+    try {
+      action = await TallyAcceptVoucherDialog.show(
+        context,
+        title: 'Accept Purchase Voucher?',
+        message:
+            'Purchase #${_billNoController.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${_lines.length} items)\nPress Enter to Save & Post Stock now.',
+      );
+    } finally {
+      _acceptDialogOpen = false;
+    }
     if (!mounted) return;
     if (action == 'preview') {
       await _previewCurrentPurchaseBill();
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _focusAndSelect(_itemSearchFocus);
+        });
+      }
     } else if (action == 'save') {
       await _saveManualPurchaseBill();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndSelect(_itemSearchFocus);
+      });
     }
   }
 
@@ -879,7 +887,14 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                     ),
                   ],
                   selected: {_mode},
-                  onSelectionChanged: (s) => setState(() => _mode = s.first),
+                  onSelectionChanged: (s) {
+                    setState(() => _mode = s.first);
+                    if (s.first == _PurchaseMode.manual) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _onFocusTriggered();
+                      });
+                    }
+                  },
                 ),
               ],
             ),
@@ -974,6 +989,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, alt: true):
             _openAltSStockListDialog,
+        const SingleActivator(LogicalKeyboardKey.keyP, alt: true):
+            _openCreateSupplierDialog,
+        const SingleActivator(LogicalKeyboardKey.keyI, alt: true):
+            _openCreateStockDialog,
         const SingleActivator(LogicalKeyboardKey.f11): () {
           setState(() {
             _firm = _firm == OrderCatalogService.purva
@@ -1037,7 +1056,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           if (!_saving) _saveManualPurchaseBill();
         },
       },
-      child: LayoutBuilder(
+      child: FocusScope(
+        autofocus: true,
+        child: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 900;
           final showDockedTallyPanels = constraints.maxWidth >= 1020;
@@ -1068,6 +1089,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
         return _buildManualInvoiceSheet(context, isWide: false);
         },
+      ),
       ),
     );
   }

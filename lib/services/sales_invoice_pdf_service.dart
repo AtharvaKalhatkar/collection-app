@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -999,7 +1000,20 @@ class SalesInvoicePdfService {
     await showDialog<void>(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => Dialog(
+        builder: (ctx, setDlgState) => CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.pop(dlgCtx),
+            const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+                printSalesInvoice(ctx, bill, twoUpLandscape: twoUp),
+            const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () =>
+                printSalesInvoice(ctx, bill, twoUpLandscape: twoUp),
+            const SingleActivator(LogicalKeyboardKey.keyP): () =>
+                printSalesInvoice(ctx, bill, twoUpLandscape: twoUp),
+          },
+          child: Focus(
+            autofocus: true,
+            child: Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
           clipBehavior: Clip.antiAlias,
@@ -1105,6 +1119,8 @@ class SalesInvoicePdfService {
                 ),
               ],
             ),
+          ),
+        ),
           ),
         ),
       ),
@@ -1509,7 +1525,20 @@ class SalesInvoicePdfService {
   ) async {
     await showDialog<void>(
       context: context,
-      builder: (dlgCtx) => Dialog(
+      builder: (dlgCtx) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.pop(dlgCtx),
+          const SingleActivator(LogicalKeyboardKey.keyP, control: true): () =>
+              printPurchaseVoucher(dlgCtx, bill),
+          const SingleActivator(LogicalKeyboardKey.keyP, meta: true): () =>
+              printPurchaseVoucher(dlgCtx, bill),
+          const SingleActivator(LogicalKeyboardKey.keyP): () =>
+              printPurchaseVoucher(dlgCtx, bill),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Dialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
         clipBehavior: Clip.antiAlias,
@@ -1582,6 +1611,8 @@ class SalesInvoicePdfService {
             ],
           ),
         ),
+      ),
+      ),
       ),
     );
   }

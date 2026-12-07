@@ -677,7 +677,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                   ],
                   selected: {_salesMode},
-                  onSelectionChanged: (s) => setState(() => _salesMode = s.first),
+                  onSelectionChanged: (s) {
+                    setState(() => _salesMode = s.first);
+                    if (s.first == _SalesSubMode.manualBill) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _salesFocusNotifier.value++;
+                      });
+                    }
+                  },
                 ),
               ],
             ),

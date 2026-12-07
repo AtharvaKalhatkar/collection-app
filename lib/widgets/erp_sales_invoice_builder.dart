@@ -66,6 +66,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   String? _selectedRouteId;
   ShopModel? _selectedShop;
   bool _saving = false;
+  bool _acceptDialogOpen = false;
   bool _autoPrintPdf = false;
   bool _billNoManuallyEdited = false;
   bool _rateIncludesGst = false;
@@ -164,14 +165,17 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       allowTypeSwitch: false,
       initialRouteId: _selectedRouteId,
     );
-    if (res?.shop != null && mounted) {
+    if (!mounted) return;
+    if (res?.shop != null) {
       setState(() {
         _selectedRouteId = res!.shop!.routeId;
         _selectedShop = res.shop;
         _shopSearchCtrl.text = provider.formatBillingDisplay(res.shop!.name);
       });
-      _focusAndSelect(_itemSearchFocus);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusAndSelect(_itemSearchFocus);
+    });
   }
 
   Future<void> _openCreateStockDialog() async {
@@ -182,10 +186,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         enableSchemeAndStock: true,
       ),
     );
-    if (created != null && mounted) {
+    if (!mounted) return;
+    if (created != null) {
       _addCatalogItem(created, null);
-    } else if (mounted) {
+    } else {
       setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndSelect(_itemSearchFocus);
+      });
     }
   }
 
@@ -213,8 +221,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       preferredFirm: _firm,
       isSales: true,
     );
-    if (picked != null && mounted) {
+    if (!mounted) return;
+    if (picked != null) {
       _addCatalogItem(picked.product, picked.variant);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndSelect(_itemSearchFocus);
+      });
     }
   }
 
@@ -381,19 +394,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           keyCode: 'I',
           label: _rateIncludesGst ? 'Incl. GST' : 'Excl. GST',
           highlighted: _rateIncludesGst,
-          onPressed: () {
-            setState(() {
-              final nextIncl = !_rateIncludesGst;
-              for (final r in _rows) {
-                if (r.gstPercent > 0 && r.rate > 0) {
-                  final factor = 1.0 + (r.gstPercent / 100.0);
-                  final converted = nextIncl ? r.rate * factor : r.rate / factor;
-                  r.rateCtrl.text = converted.toStringAsFixed(2);
-                }
-              }
-              _rateIncludesGst = nextIncl;
-            });
-          },
+          onPressed: _toggleRateIncludesGst,
         ),
         TallyFKeyAction(
           keyCode: 'Alt+P',
@@ -413,6 +414,20 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           onPressed: _previewCurrentBill,
         ),
       ];
+
+  void _toggleRateIncludesGst() {
+    setState(() {
+      final nextIncl = !_rateIncludesGst;
+      for (final r in _rows) {
+        if (r.gstPercent > 0 && r.rate > 0) {
+          final factor = 1.0 + (r.gstPercent / 100.0);
+          final converted = nextIncl ? r.rate * factor : r.rate / factor;
+          r.rateCtrl.text = converted.toStringAsFixed(2);
+        }
+      }
+      _rateIncludesGst = nextIncl;
+    });
+  }
 
   void _focusAndSelect(FocusNode target, [TextEditingController? ctrl]) {
     target.requestFocus();
@@ -509,45 +524,88 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     await SalesInvoicePdfService.showSalesInvoicePreviewDialog(context, draft);
   }
 
+  double _effectiveAvailableStockFor({
+    required String productId,
+    String? variantLabel,
+    String? batchId,
+    String? batchNo,
+    required String itemKey,
+  }) {
+    final live = OrderCatalogService.getLiveStock(
+      productId,
+      variantLabel: variantLabel,
+      batchId: batchId,
+      batchNo: batchNo,
+      excludingOrderId: widget.sourceOrder?.id,
+    );
+    final existingQty = widget.existingBill == null
+        ? 0
+        : widget.existingBill!.items
+            .where((it) => it.itemKey == itemKey)
+            .fold<int>(0, (s, it) => s + it.totalUnits);
+    return live + existingQty;
+  }
+
+  List<_SalesDraftRow> _findZeroStockRows(List<_SalesDraftRow> rows) {
+    return rows.where((r) {
+      if (!r.included || r.totalUnits <= 0) return false;
+      final avail = _effectiveAvailableStockFor(
+        productId: r.productId,
+        variantLabel: r.variantLabel,
+        batchId: r.batchId,
+        batchNo: r.batchNo,
+        itemKey: r.itemKey,
+      );
+      return avail <= 0.0001;
+    }).toList();
+  }
+
   Future<void> _promptAcceptVoucher() async {
     final activeRows = _includedRows.toList();
-    if (_saving || activeRows.isEmpty) return;
+    if (_saving || _acceptDialogOpen || activeRows.isEmpty) return;
+    final zeroRows = _findZeroStockRows(activeRows);
+    if (zeroRows.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Cannot bill Out of Stock (0 UT) items: ${zeroRows.map((r) => r.productName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
+          ),
+        ),
+      );
+      return;
+    }
+    _acceptDialogOpen = true;
     final subtotal = activeRows.fold<double>(
         0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
     final totalGst = activeRows.fold<double>(
         0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
     final roundedGrand = (subtotal + totalGst).roundToDouble();
-    final action = await showDialog<String>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        title: const Text('Accept Sales Voucher?'),
-        content: Text(
-          'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\nPress Enter to Save now, or Preview first.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, 'cancel'),
-            child: const Text('Back (Esc)'),
-          ),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.pop(dlgCtx, 'preview'),
-            icon: const Icon(Icons.visibility_outlined, size: 16),
-            label: const Text('Preview'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E)),
-            autofocus: true,
-            onPressed: () => Navigator.pop(dlgCtx, 'save'),
-            child: const Text('Yes, Save (Enter)'),
-          ),
-        ],
-      ),
-    );
+    final String? action;
+    try {
+      action = await TallyAcceptVoucherDialog.show(
+        context,
+        title: 'Accept Sales Voucher?',
+        message:
+            'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\nPress Enter to Save now, or Preview first.',
+      );
+    } finally {
+      _acceptDialogOpen = false;
+    }
     if (!mounted) return;
     if (action == 'preview') {
       await _previewCurrentBill();
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _focusAndSelect(_itemSearchFocus);
+        });
+      }
     } else if (action == 'save') {
       await _saveBill();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndSelect(_itemSearchFocus);
+      });
     }
   }
 
@@ -587,6 +645,25 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final resolved =
         batch != null ? variantResolved.resolveBatch(batch) : variantResolved;
     final key = OrderItem.cartKeyFor(base.id, chosen?.label, batch?.batchNo);
+    final effectiveStock = _effectiveAvailableStockFor(
+      productId: base.id,
+      variantLabel: chosen?.label,
+      batchId: batch?.id,
+      batchNo: batch?.batchNo,
+      itemKey: key,
+    );
+    if (effectiveStock <= 0.0001) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Cannot bill ${base.name}: Live Stock is 0 ${resolved.defaultUnit}. Enter Purchase Inward first.',
+          ),
+        ),
+      );
+      _focusAndSelect(_itemSearchFocus);
+      return;
+    }
     final idx = _rows.indexWhere((r) => r.itemKey == key);
     if (idx != -1) {
       setState(() {
@@ -644,6 +721,18 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     if (validItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Add at least 1 item with Cases or Units > 0.')),
+      );
+      return;
+    }
+    final zeroRows = _findZeroStockRows(_includedRows.toList());
+    if (zeroRows.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.balanceDueColor,
+          content: Text(
+            'Cannot save Sales Bill with Out of Stock (0 UT) items: ${zeroRows.map((r) => r.productName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
+          ),
+        ),
       );
       return;
     }
@@ -846,6 +935,19 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyS, alt: true):
             _openAltSStockListDialog,
+        if (widget.sourceOrder == null)
+          const SingleActivator(LogicalKeyboardKey.keyP, alt: true): () =>
+              _openCreateOutletDialog(provider),
+        const SingleActivator(LogicalKeyboardKey.keyI, alt: true):
+            _openCreateStockDialog,
+        const SingleActivator(LogicalKeyboardKey.keyG, alt: true):
+            _toggleRateIncludesGst,
+        const SingleActivator(LogicalKeyboardKey.keyI): () {
+          final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
+          if (primaryWidget is! EditableText) {
+            _toggleRateIncludesGst();
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.f2): () {
           _focusAndSelect(_billDateFocus, _billDateCtrl);
         },
@@ -920,7 +1022,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           if (!_saving) _saveBill();
         },
       },
-      child: LayoutBuilder(
+      child: FocusScope(
+        autofocus: true,
+        child: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 820;
           final showDockedTallyPanels = constraints.maxWidth >= 1020;
@@ -963,6 +1067,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           isWide: false,
         );
         },
+      ),
       ),
     );
   }

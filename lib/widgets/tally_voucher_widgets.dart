@@ -421,6 +421,7 @@ class _TallyStockItemAutocompleteBarState
   final TextEditingController _controller = TextEditingController();
   FocusNode? _ownedFocusNode;
   bool _handledSubmitSelection = false;
+  bool _submittingEmpty = false;
   bool _hasFocus = false;
 
   FocusNode get _effectiveFocus =>
@@ -561,6 +562,11 @@ class _TallyStockItemAutocompleteBarState
                 ) {
                   void submitCurrent() {
                     if (textController.text.trim().isEmpty) {
+                      if (_submittingEmpty) return;
+                      _submittingEmpty = true;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _submittingEmpty = false;
+                      });
                       widget.onEmptyEnter?.call();
                       return;
                     }
@@ -815,7 +821,10 @@ class _TallyStockItemAutocompleteBarState
                                                 SizedBox(
                                                   width: 78,
                                                   child: Text(
-                                                    '${stk.toInt()} ${opt.unit}',
+                                                    widget.isSales &&
+                                                            stk <= 0.0001
+                                                        ? 'OUT (0 ${opt.unit})'
+                                                        : '${stk.toInt()} ${opt.unit}',
                                                     textAlign: TextAlign.right,
                                                     style: TextStyle(
                                                       fontSize: 11.5,
@@ -1169,6 +1178,209 @@ class _LedgerChip extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Full keyboard-controlled voucher accept/save dialog (`Back (Esc)` /
+/// `Preview` / `Yes, Save (Enter)`), supporting Left/Right/Up/Down/Tab,
+/// Enter/Space, Y (Save), P/Ctrl+P (Preview), and Esc/N (Back).
+class TallyAcceptVoucherDialog extends StatefulWidget {
+  final String title;
+  final String message;
+
+  const TallyAcceptVoucherDialog({
+    super.key,
+    required this.title,
+    required this.message,
+  });
+
+  static Future<String?> show(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) {
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => TallyAcceptVoucherDialog(
+        title: title,
+        message: message,
+      ),
+    );
+  }
+
+  @override
+  State<TallyAcceptVoucherDialog> createState() =>
+      _TallyAcceptVoucherDialogState();
+}
+
+class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
+  final FocusNode _dialogFocus = FocusNode();
+  int _selectedIdx = 2; // 0 = cancel, 1 = preview, 2 = save
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _dialogFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _dialogFocus.dispose();
+    super.dispose();
+  }
+
+  String _actionForIndex(int idx) => const ['cancel', 'preview', 'save'][idx];
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: _dialogFocus,
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowUp) {
+          setState(() => _selectedIdx = (_selectedIdx - 1).clamp(0, 2));
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.arrowDown) {
+          setState(() => _selectedIdx = (_selectedIdx + 1).clamp(0, 2));
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.tab) {
+          final back = HardwareKeyboard.instance.isShiftPressed;
+          setState(() {
+            _selectedIdx = back ? (_selectedIdx + 2) % 3 : (_selectedIdx + 1) % 3;
+          });
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.keyY) {
+          Navigator.of(context).pop('save');
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.keyP) {
+          Navigator.of(context).pop('preview');
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.keyN ||
+            key == LogicalKeyboardKey.escape) {
+          Navigator.of(context).pop('cancel');
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.space) {
+          Navigator.of(context).pop(_actionForIndex(_selectedIdx));
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            const Icon(Icons.task_alt_rounded, color: Color(0xFF0F766E)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.title,
+                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.message,
+              style: const TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FDFA),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFF99F6E4)),
+              ),
+              child: const Text(
+                '← / → Choose   •   Enter Confirm   •   Y Save   •   P Preview   •   Esc Back',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F766E),
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          OutlinedButton(
+            key: const ValueKey('accept_voucher_cancel_btn'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: _selectedIdx == 0
+                  ? const Color(0xFF0F172A)
+                  : Colors.white,
+              foregroundColor: _selectedIdx == 0
+                  ? Colors.white
+                  : const Color(0xFF334155),
+              side: BorderSide(
+                color: _selectedIdx == 0
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFFCBD5E1),
+                width: _selectedIdx == 0 ? 2.5 : 1,
+              ),
+            ),
+            onPressed: () => Navigator.of(context).pop('cancel'),
+            child: const Text('Back (Esc)'),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('accept_voucher_preview_btn'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: _selectedIdx == 1
+                  ? const Color(0xFFFEF3C7)
+                  : Colors.white,
+              foregroundColor: _selectedIdx == 1
+                  ? const Color(0xFF92400E)
+                  : const Color(0xFF0F172A),
+              side: BorderSide(
+                color: _selectedIdx == 1
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFFCBD5E1),
+                width: _selectedIdx == 1 ? 2.5 : 1,
+              ),
+            ),
+            onPressed: () => Navigator.of(context).pop('preview'),
+            icon: const Icon(Icons.visibility_outlined, size: 16),
+            label: const Text('Preview'),
+          ),
+          FilledButton(
+            key: const ValueKey('accept_voucher_save_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: _selectedIdx == 2
+                  ? const Color(0xFF0F766E)
+                  : const Color(0xFF64748B),
+              foregroundColor: Colors.white,
+              side: BorderSide(
+                color: _selectedIdx == 2
+                    ? const Color(0xFFFACC15)
+                    : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+            onPressed: () => Navigator.of(context).pop('save'),
+            child: const Text('Yes, Save (Enter)'),
+          ),
+        ],
       ),
     );
   }
@@ -3039,6 +3251,18 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
   final ScrollController _scrollCtrl = ScrollController();
   String _query = '';
   int _selectedIdx = 0;
+  String? _blockedNotice;
+
+  void _handleStockPick(TallyStockItemOption opt) {
+    if (widget.isSales && widget.pickMode && opt.liveStock <= 0.0001) {
+      setState(() {
+        _blockedNotice =
+            '${opt.displayName} is Out of Stock (0 ${opt.unit}) — record Purchase Inward first.';
+      });
+      return;
+    }
+    Navigator.of(context).pop(opt);
+  }
 
   @override
   void initState() {
@@ -3225,7 +3449,7 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                     if ((k == LogicalKeyboardKey.enter ||
                             k == LogicalKeyboardKey.numpadEnter) &&
                         widget.pickMode) {
-                      Navigator.of(context).pop(filtered[clampedIdx]);
+                      _handleStockPick(filtered[clampedIdx]);
                       return KeyEventResult.handled;
                     }
                     return KeyEventResult.ignored;
@@ -3238,6 +3462,7 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                     onChanged: (v) => setState(() {
                       _query = v;
                       _selectedIdx = 0;
+                      _blockedNotice = null;
                     }),
                     decoration: InputDecoration(
                       isDense: true,
@@ -3268,6 +3493,23 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
               ),
 
               // Table Header
+              if (_blockedNotice != null)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 7,
+                  ),
+                  color: const Color(0xFFFEE2E2),
+                  child: Text(
+                    _blockedNotice!,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFB91C1C),
+                    ),
+                  ),
+                ),
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -3365,7 +3607,7 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                             ),
                             onTap: () {
                               if (widget.pickMode) {
-                                Navigator.of(context).pop(opt);
+                                _handleStockPick(opt);
                               } else {
                                 setState(() => _selectedIdx = idx);
                               }
