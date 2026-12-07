@@ -99,7 +99,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
 
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
-        final shopEn = provider.formatOutletDisplay(d.shopName).toLowerCase();
+        final shopEn = provider.formatBillingDisplay(d.shopName).toLowerCase();
         if (!MarathiSearchHelper.matches(d.shopName, q) &&
             !shopEn.contains(q) &&
             !d.billNumber.toLowerCase().contains(q) &&
@@ -413,7 +413,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                     itemBuilder: (ctx, i) {
                       final d = filtered[i];
                       final bill = billById[d.pendingBillId];
-                      final shopDisplay = provider.formatOutletDisplay(
+                      final shopDisplay = provider.formatBillingDisplay(
                         bill?.shopName ?? d.shopName,
                       );
                       final actor = auth.currentUser ??
@@ -478,7 +478,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '${DateFormat("dd MMM yyyy").format(d.dispatchDate)} • ${d.driverName}${d.vehicleNo.isNotEmpty ? " (${d.vehicleNo})" : ""} • ${d.businessName} • ${d.routeName}',
+                                    '${DateFormat("dd MMM yyyy").format(d.dispatchDate)} • ${provider.formatBillingDisplay(d.driverName)}${d.vehicleNo.isNotEmpty ? " (${d.vehicleNo})" : ""} • ${d.businessName} • ${provider.formatBillingDisplay(d.routeName)}',
                                     style: const TextStyle(
                                       fontSize: 11.5,
                                       color: Color(0xFF64748B),

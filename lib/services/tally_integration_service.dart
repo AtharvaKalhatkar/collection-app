@@ -12,6 +12,7 @@ import '../models/shop_model.dart';
 import '../models/route_model.dart';
 import 'order_catalog_service.dart';
 import '../utils/file_download/file_download.dart';
+import '../utils/marathi_search_helper.dart';
 
 /// Result summary for Tally data import
 class TallyImportResult {
@@ -150,7 +151,7 @@ class TallyIntegrationService {
     for (final col in collections) {
       final tallyDate = formatTallyDate(col.collectedAt);
       final voucherNo = xmlEscape(col.id.length > 16 ? col.id.substring(0, 16) : col.id);
-      final partyName = xmlEscape(col.shopName.trim());
+      final partyName = xmlEscape(MarathiSearchHelper.toEnglishDisplay(col.shopName.trim()));
       final billNo = xmlEscape(col.billNumber.trim());
       final amount = col.collectedAmount;
       final amountStr = amount.toStringAsFixed(2);
@@ -265,10 +266,10 @@ class TallyIntegrationService {
     for (final ord in orders) {
       final tallyDate = formatTallyDate(ord.orderDate);
       final voucherNo = xmlEscape(ord.orderNumber);
-      final partyName = xmlEscape(ord.shopName.trim());
+      final partyName = xmlEscape(MarathiSearchHelper.toEnglishDisplay(ord.shopName.trim()));
       final totalStr = ord.totalAmount.toStringAsFixed(2);
       final narration = xmlEscape(
-        'Booked by: ${ord.salesmanName} | Route: ${ord.routeName}${ord.notes != null && ord.notes!.isNotEmpty ? " | Notes: ${ord.notes}" : ""}',
+        'Booked by: ${MarathiSearchHelper.toEnglishDisplay(ord.salesmanName)} | Route: ${MarathiSearchHelper.toEnglishDisplay(ord.routeName)}${ord.notes != null && ord.notes!.isNotEmpty ? " | Notes: ${MarathiSearchHelper.toEnglishDisplay(ord.notes!)}" : ""}',
       );
 
       buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
@@ -361,9 +362,11 @@ class TallyIntegrationService {
     buffer.writeln('    <DATA>');
 
     for (final s in shops) {
-      final name = xmlEscape(s.name.trim());
+      final name = xmlEscape(MarathiSearchHelper.toEnglishDisplay(s.name.trim()));
       final phone = xmlEscape(s.mobileNumber.trim());
-      final address = xmlEscape('${s.address.trim()}${s.routeName.isNotEmpty ? " [Route: ${s.routeName}]" : ""}');
+      final addrEn = MarathiSearchHelper.toEnglishDisplay(s.address.trim());
+      final routeEn = MarathiSearchHelper.toEnglishDisplay(s.routeName.trim());
+      final address = xmlEscape('$addrEn${routeEn.isNotEmpty ? " [Route: $routeEn]" : ""}');
 
       buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
       buffer.writeln('        <LEDGER NAME="$name" ACTION="Create">');
@@ -469,7 +472,7 @@ class TallyIntegrationService {
       sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value =
           xl.TextCellValue(c.id.length > 12 ? c.id.substring(0, 12) : c.id);
       sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.shopName);
+          xl.TextCellValue(MarathiSearchHelper.toEnglishDisplay(c.shopName));
       sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value =
           xl.TextCellValue(debitLedger);
       sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex)).value =
@@ -661,18 +664,18 @@ class TallyIntegrationService {
     for (final bill in bills) {
       final narrationParts = <String>[
         'Firm: ${bill.firm}',
-        'Route: ${bill.routeName}',
+        'Route: ${MarathiSearchHelper.toEnglishDisplay(bill.routeName)}',
         if (bill.orderNumber != null && bill.orderNumber!.isNotEmpty)
           'Order: ${bill.orderNumber}',
         if (bill.notes != null && bill.notes!.trim().isNotEmpty)
-          bill.notes!.trim(),
+          MarathiSearchHelper.toEnglishDisplay(bill.notes!.trim()),
       ];
       _writeInventoryVoucherXml(
         buffer: buffer,
         isSales: true,
         billNumber: bill.billNumber,
         billDate: bill.billDate,
-        partyName: bill.shopName,
+        partyName: MarathiSearchHelper.toEnglishDisplay(bill.shopName),
         firmName: bill.firm,
         items: bill.items,
         subtotal: bill.subtotal,
@@ -738,7 +741,7 @@ class TallyIntegrationService {
         isSales: false,
         billNumber: bill.billNumber,
         billDate: bill.purchaseDate,
-        partyName: bill.supplierName,
+        partyName: MarathiSearchHelper.toEnglishDisplay(bill.supplierName),
         firmName: bill.firm,
         items: bill.items,
         subtotal: bill.subtotal,
@@ -873,7 +876,7 @@ class TallyIntegrationService {
         writeLineRow(
           date: bill.billDate,
           voucherNo: bill.billNumber,
-          partyName: bill.shopName,
+          partyName: MarathiSearchHelper.toEnglishDisplay(bill.shopName),
           ledgerName: ledgerNameForGst(gstPercent: item.gstPercent, isSales: true),
           item: item,
         );
@@ -881,7 +884,7 @@ class TallyIntegrationService {
       writeRoundOffRow(
         date: bill.billDate,
         voucherNo: bill.billNumber,
-        partyName: bill.shopName,
+        partyName: MarathiSearchHelper.toEnglishDisplay(bill.shopName),
         roundOff: bill.roundOff,
       );
     }
@@ -891,7 +894,7 @@ class TallyIntegrationService {
         writeLineRow(
           date: bill.purchaseDate,
           voucherNo: bill.billNumber,
-          partyName: bill.supplierName,
+          partyName: MarathiSearchHelper.toEnglishDisplay(bill.supplierName),
           ledgerName: ledgerNameForGst(gstPercent: item.gstPercent, isSales: false),
           item: item,
         );
@@ -899,7 +902,7 @@ class TallyIntegrationService {
       writeRoundOffRow(
         date: bill.purchaseDate,
         voucherNo: bill.billNumber,
-        partyName: bill.supplierName,
+        partyName: MarathiSearchHelper.toEnglishDisplay(bill.supplierName),
         roundOff: bill.roundOff,
       );
     }

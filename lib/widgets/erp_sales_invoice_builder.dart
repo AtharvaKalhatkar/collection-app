@@ -112,7 +112,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
       if (provider.allShops.isNotEmpty) {
         _selectedShop = provider.allShops.first;
-        _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
+        _shopSearchCtrl.text = provider.formatBillingDisplay(_selectedShop!.name);
       }
     }
     _billDateCtrl.text = TallyIntegrationService.formatDisplayDate(_billDate);
@@ -168,7 +168,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       setState(() {
         _selectedRouteId = res!.shop!.routeId;
         _selectedShop = res.shop;
-        _shopSearchCtrl.text = provider.formatOutletDisplay(res.shop!.name);
+        _shopSearchCtrl.text = provider.formatBillingDisplay(res.shop!.name);
       });
       _focusAndSelect(_itemSearchFocus);
     }
@@ -272,7 +272,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             ),
             for (final r in routes)
               TallySelectionOption(
-                label: r.name as String,
+                label: provider.formatBillingDisplay(r.name as String),
                 value: r.id as String,
               ),
           ],
@@ -286,7 +286,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               if (matching.isNotEmpty) {
                 _selectedShop = matching.first;
                 _shopSearchCtrl.text =
-                    provider.formatOutletDisplay(_selectedShop!.name);
+                    provider.formatBillingDisplay(_selectedShop!.name);
               }
             });
             _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
@@ -304,7 +304,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           options: [
             for (final s in dropdownShops)
               TallySelectionOption(
-                label: provider.formatOutletDisplay(s.name),
+                label: provider.formatBillingDisplay(s.name),
                 value: s.id,
                 subtitle:
                     '₹${provider.getTotalBalanceForShop(s.id).toStringAsFixed(0)} Dr',
@@ -838,7 +838,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         dropdownShops.isNotEmpty) {
       _selectedShop = dropdownShops.first;
       if (_shopSearchCtrl.text.trim().isEmpty) {
-        _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
+        _shopSearchCtrl.text = provider.formatBillingDisplay(_selectedShop!.name);
       }
     }
 
@@ -1305,7 +1305,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           itemLabel: (val) {
                             if (val == null) return 'All Routes';
                             for (final r in routes) {
-                              if (r.id == val) return r.name as String;
+                              if (r.id == val) {
+                                return provider.formatBillingDisplay(r.name as String);
+                              }
                             }
                             return 'All Routes';
                           },
@@ -1342,14 +1344,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           onFocusGained: () => _setSideContext('party'),
                           onPreviousFocus: () => _focusAndSelect(_routeFocus),
                           displayStringForOption: (s) =>
-                              provider.formatOutletDisplay(s.name),
+                              provider.formatBillingDisplay(s.name),
                           optionsBuilder: (q) {
                             if (q.isEmpty) return dropdownShops.take(40).toList();
                             return dropdownShops
                                 .where((s) {
                                   return MarathiSearchHelper.matches(s.name, q) ||
                                       provider
-                                          .formatOutletDisplay(s.name)
+                                          .formatBillingDisplay(s.name)
                                           .toLowerCase()
                                           .contains(q.toLowerCase()) ||
                                       MarathiSearchHelper.matches(
@@ -1365,7 +1367,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             setState(() {
                               _selectedShop = shop;
                               _shopSearchCtrl.text =
-                                  provider.formatOutletDisplay(shop.name);
+                                  provider.formatBillingDisplay(shop.name);
                             });
                           },
                           onCleared: () {
@@ -1388,7 +1390,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          provider.formatOutletDisplay(s.name),
+                                          provider.formatBillingDisplay(s.name),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -1397,7 +1399,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                           ),
                                         ),
                                         Text(
-                                          '${s.routeName}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
+                                          '${provider.formatBillingDisplay(s.routeName)}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
                                           style: const TextStyle(
                                             fontSize: 10.5,
                                             color: Color(0xFF64748B),
@@ -1461,7 +1463,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                       InputDecorator(
                         decoration: _fieldDecoration('Party A/c Name'),
                         child: Text(
-                          '${provider.formatOutletDisplay(widget.sourceOrder!.shopName)} (${widget.sourceOrder!.routeName})',
+                          '${provider.formatBillingDisplay(widget.sourceOrder!.shopName)} (${provider.formatBillingDisplay(widget.sourceOrder!.routeName)})',
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                         ),
                       ),

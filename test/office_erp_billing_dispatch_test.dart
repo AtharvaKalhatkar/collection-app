@@ -828,7 +828,8 @@ void main() {
       expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
       await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
       await tester.pumpAndSettle();
-      expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
+      expect(find.text('Tushar Provision Stores'), findsOneWidget);
+      expect(find.textContaining('Route: Chakan'), findsOneWidget);
       expect(find.textContaining('Bill #MS-2611-001'), findsOneWidget);
     });
 
@@ -5853,6 +5854,190 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.textContaining('AltS Dry Balm'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'MarathiSearchHelper produces clean proper English names and Billing Login renders all routes, outlets, ledgers, Day Book & exports in English regardless of EN/MR toggle',
+      (tester) async {
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('संभाजी किराणा आणि प्रोव्हिजन्स'),
+          equals('Sambhaji Kirana & Provisions'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('प्रांजल सुपरमार्केट'),
+          equals('Pranjal Supermarket'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('साईकृपा स्टोअर्स'),
+          equals('Saikrupa Stores'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('रामकिराणा जनरल स्टोअर्स'),
+          equals('Ram Kirana General Stores'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('आदित्य हॅप्पी कॉर्नर'),
+          equals('Aditya Happy Corner'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('चऱ्होली आंबेठाण राजगुरुनगर मेदनकरवाडी म्हाळुंगे'),
+          equals('Charholi Ambethan Rajgurunagar Medankarwadi Mhalunge'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('शिवशंभो मेडिकल अँड बेकरी'),
+          equals('Shivshambho Medical & Bakery'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('दुर्गा माता सुविधा केंद्र'),
+          equals('Durga Mata Suvidha Kendra'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('राधा कृष्ण डेअरी'),
+          equals('Radha Krishna Dairy'),
+        );
+
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_mr_amb', name: 'आंबेठाण');
+        final shop = ShopModel(
+          id: 's_mr_sambhaji',
+          name: 'संभाजी किराणा आणि प्रोव्हिजन्स',
+          address: 'चऱ्होली रोड',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_prefer_english_outlets_v1': false,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        // Keep mobile EN/MR toggle OFF -> Billing Login MUST still display everything in proper English
+        expect(provider.preferEnglishOutlets, isFalse);
+
+        final ord = SalesOrderModel(
+          id: 'ord_en_chk_1',
+          orderNumber: 'ORD-EN-1',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'राहुल',
+          orderDate: DateTime(2026, 12, 7),
+          items: const [],
+          totalAmount: 1000,
+          totalQuantity: 10,
+        );
+        await provider.addSalesOrder(ord);
+
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pb_mr_sup_1',
+            billNumber: 'PUR-EN-1',
+            firm: OrderCatalogService.purva,
+            supplierName: 'साईकृपा ट्रेडर्स',
+            purchaseDate: DateTime(2026, 12, 7),
+            items: const [],
+            subtotal: 500,
+            totalGst: 90,
+            grandTotal: 590,
+          ),
+        );
+
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_en_chk_1',
+            billNumber: 'INV-EN-1',
+            firm: OrderCatalogService.purva,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime(2026, 12, 7),
+            items: const [],
+            subtotal: 800,
+            totalGst: 144,
+            grandTotal: 944,
+            pendingBillId: 'pb_sb_en_chk_1',
+          ),
+          deductStock: false,
+        );
+
+        // Tally XML export of Sales Bills also converts party & route to English
+        final salesXml = TallyIntegrationService.generateSalesBillsXml(
+          bills: provider.salesBills,
+          companyName: 'Purva Enterprises',
+        );
+        expect(salesXml, contains('Sambhaji Kirana &amp; Provisions'));
+        expect(salesXml, contains('Route: Ambethan'));
+        expect(RegExp(r'[\u0900-\u097F]').hasMatch(salesXml), isFalse);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Order -> Bill renders outlet name, route & staff in English
+        expect(find.textContaining('Sambhaji Kirana & Provisions'), findsWidgets);
+        expect(find.textContaining('Route: Ambethan'), findsWidgets);
+        expect(find.textContaining('संभाजी'), findsNothing);
+        expect(find.textContaining('आंबेठाण'), findsNothing);
+
+        // F8 Manual Sales renders route dropdown & party autocomplete in English
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Sambhaji Kirana & Provisions'), findsWidgets);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+        await tester.pumpAndSettle();
+        expect(find.text('Sambhaji Kirana & Provisions'), findsWidgets);
+
+        // Day Book (F10) renders Sales outlet/route & Purchase supplier in English
+        await tester.ensureVisible(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Sambhaji Kirana & Provisions'), findsWidgets);
+        expect(find.textContaining('Ambethan'), findsWidgets);
+        expect(find.textContaining('Saikrupa Traders'), findsWidgets);
+        expect(find.textContaining('साईकृपा'), findsNothing);
+
+        // Stock & Catalog -> Ledgers & Groups renders Debtor & Route in English
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('stock_view_ledgers_chip')));
+        await tester.pumpAndSettle();
+        expect(find.text('Sambhaji Kirana & Provisions'), findsWidgets);
+        expect(find.textContaining('Route: Ambethan'), findsWidgets);
+        expect(find.textContaining('संभाजी'), findsNothing);
+        expect(find.textContaining('आंबेठाण'), findsNothing);
       },
     );
   });

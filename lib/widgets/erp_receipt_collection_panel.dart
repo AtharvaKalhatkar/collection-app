@@ -56,11 +56,12 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
       if (_routeFilter != 'ALL' && b.routeId != _routeFilter) return false;
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
-        final shopEn = provider.formatOutletDisplay(b.shopName).toLowerCase();
+        final shopEn = provider.formatBillingDisplay(b.shopName).toLowerCase();
         if (!MarathiSearchHelper.matches(b.shopName, q) &&
             !shopEn.contains(q) &&
             !b.billNumber.toLowerCase().contains(q) &&
-            !b.routeName.toLowerCase().contains(q)) {
+            !b.routeName.toLowerCase().contains(q) &&
+            !MarathiSearchHelper.matches(b.routeName, q)) {
           return false;
         }
       }
@@ -98,7 +99,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
       }
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
-        final shopEn = provider.formatOutletDisplay(c.shopName).toLowerCase();
+        final shopEn = provider.formatBillingDisplay(c.shopName).toLowerCase();
         if (!MarathiSearchHelper.matches(c.shopName, q) &&
             !shopEn.contains(q) &&
             !c.billNumber.toLowerCase().contains(q)) {
@@ -206,7 +207,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                             (r) => DropdownMenuItem(
                               value: r.id,
                               child: Text(
-                                r.name,
+                                provider.formatBillingDisplay(r.name),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -430,7 +431,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                     itemBuilder: (ctx, i) {
                       final b = pendingQueue[i];
                       final isSel = selectedBill?.id == b.id;
-                      final shopEn = provider.formatOutletDisplay(b.shopName);
+                      final shopEn = provider.formatBillingDisplay(b.shopName);
                       return InkWell(
                         key: ValueKey('erp_receipt_bill_${b.id}'),
                         onTap: () =>
@@ -465,7 +466,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      'Bill #${b.billNumber} • ${DateFormat("dd MMM yyyy").format(b.invoiceDate)} • ${b.businessName} • ${b.routeName}',
+                                      'Bill #${b.billNumber} • ${DateFormat("dd MMM yyyy").format(b.invoiceDate)} • ${b.businessName} • ${provider.formatBillingDisplay(b.routeName)}',
                                       style: const TextStyle(
                                         fontSize: 11,
                                         color: Color(0xFF64748B),
@@ -578,7 +579,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                   child: Text(
                     selectedBill == null
                         ? 'Select a Pending Bill to Receive Payment'
-                        : '${provider.formatOutletDisplay(selectedBill.shopName)} • #${selectedBill.billNumber} (Due ${CurrencyFormatter.format(selectedBill.balanceDue)})',
+                        : '${provider.formatBillingDisplay(selectedBill.shopName)} • #${selectedBill.billNumber} (Due ${CurrencyFormatter.format(selectedBill.balanceDue)})',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -686,7 +687,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${provider.formatOutletDisplay(c.shopName)} • #${c.billNumber}',
+                                  '${provider.formatBillingDisplay(c.shopName)} • #${c.billNumber}',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
                                     fontSize: 12,
@@ -757,7 +758,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                               PaymentReceiptDialog.show(
                                 context,
                                 customerName:
-                                    provider.formatOutletDisplay(c.shopName),
+                                    provider.formatBillingDisplay(c.shopName),
                                 customerMobile: shop?.mobileNumber ?? '',
                                 firmName: c.businessName,
                                 billNo: c.billNumber,

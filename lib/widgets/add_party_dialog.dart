@@ -506,7 +506,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           options: [
             for (final r in routes)
               TallySelectionOption(
-                label: r.name,
+                label: provider.formatBillingDisplay(r.name),
                 value: r.id,
               ),
           ],
@@ -798,7 +798,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     } else if (_selectedRouteId != null) {
       final hit =
           provider.allRoutes.where((r) => r.id == _selectedRouteId).toList();
-      if (hit.isNotEmpty) routeDisplay = hit.first.name;
+      if (hit.isNotEmpty) {
+        routeDisplay = provider.formatBillingDisplay(hit.first.name);
+      }
     }
 
     return Column(

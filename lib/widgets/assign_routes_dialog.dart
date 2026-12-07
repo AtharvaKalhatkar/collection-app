@@ -381,7 +381,7 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                             activeColor: AppTheme.manasPrimary,
                             contentPadding: EdgeInsets.zero,
                             title: Text(
-                              route.name,
+                              provider.formatBillingDisplay(route.name),
                               style: TextStyle(
                                 fontWeight: isChecked ? FontWeight.w700 : FontWeight.w600,
                                 fontSize: 13,

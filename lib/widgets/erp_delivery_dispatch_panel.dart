@@ -241,7 +241,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           ...provider.allRoutes.map((r) => DropdownMenuItem(
                                 value: r.id,
                                 child: Text(
-                                  r.name,
+                                  provider.formatBillingDisplay(r.name),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               )),
@@ -526,13 +526,13 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      provider.formatOutletDisplay(bill.shopName),
+                                      provider.formatBillingDisplay(bill.shopName),
                                       style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 13.5),
                                     ),
                                     Text(
-                                      'Bill #${bill.billNumber} • ${DateFormat('dd MMM yyyy').format(bill.invoiceDate)} • ${bill.businessName} • Route: ${bill.routeName}',
+                                      'Bill #${bill.billNumber} • ${DateFormat('dd MMM yyyy').format(bill.invoiceDate)} • ${bill.businessName} • Route: ${provider.formatBillingDisplay(bill.routeName)}',
                                       style: const TextStyle(
                                           fontSize: 11.5,
                                           color: Color(0xFF64748B)),
@@ -1032,7 +1032,7 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                   bill,
                                                 );
                                         final shopDisplay = bill != null
-                                            ? provider.formatOutletDisplay(
+                                            ? provider.formatBillingDisplay(
                                                 bill.shopName,
                                               )
                                             : d.pendingBillId;

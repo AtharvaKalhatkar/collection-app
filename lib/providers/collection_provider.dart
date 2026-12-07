@@ -313,6 +313,11 @@ class CollectionProvider extends ChangeNotifier {
   String formatOutletDisplay(String text) =>
       MarathiSearchHelper.formatDisplay(text, englishMode: _preferEnglishOutlets);
 
+  /// Billing Login & Tally ERP screens always show clean proper English for all
+  /// routes, outlet names, addresses, and party/supplier ledgers.
+  String formatBillingDisplay(String text) =>
+      MarathiSearchHelper.toEnglishDisplay(text).trim();
+
   void setCurrentUser(UserModel? user) {
     _currentUser = user;
     _filteredCollectionsCache = null;

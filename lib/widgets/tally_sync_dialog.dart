@@ -11,6 +11,7 @@ import '../models/route_model.dart';
 import '../services/tally_integration_service.dart';
 import '../screens/admin_products_screen.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/marathi_search_helper.dart';
 import '../utils/quick_alert.dart';
 
 class TallySyncDialog extends StatefulWidget {
@@ -369,12 +370,12 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
                       return ListTile(
                         dense: true,
                         title: Text(
-                          b.shopName,
+                          MarathiSearchHelper.toEnglishDisplay(b.shopName),
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '#${b.billNumber} • ${DateFormat('dd-MMM-yyyy').format(b.invoiceDate)} • Route: ${b.routeName}',
+                          '#${b.billNumber} • ${DateFormat('dd-MMM-yyyy').format(b.invoiceDate)} • Route: ${MarathiSearchHelper.toEnglishDisplay(b.routeName)}',
                           style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                         ),
                         trailing: Text(

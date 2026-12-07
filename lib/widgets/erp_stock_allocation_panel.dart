@@ -6,6 +6,7 @@ import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 
 /// Laptop Stock Shortage & Multi-Shop Allocation Dialog:
@@ -534,11 +535,11 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          line.order.shopName,
+                          MarathiSearchHelper.toEnglishDisplay(line.order.shopName),
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                         ),
                         Text(
-                          'Ord #${line.order.orderNumber} • Req: ${line.orderedUnits}',
+                          'Ord #${line.order.orderNumber} • ${MarathiSearchHelper.toEnglishDisplay(line.order.routeName)} • Req: ${line.orderedUnits}',
                           style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
                         ),
                       ],

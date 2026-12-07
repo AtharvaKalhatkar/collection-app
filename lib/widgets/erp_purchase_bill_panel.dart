@@ -247,14 +247,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           options: [
             for (final p in knownSuppliers)
               TallySelectionOption(
-                label: p.name,
+                label: context.read<CollectionProvider>().formatBillingDisplay(p.name),
+                value: p.name,
                 subtitle: p.gstin.isNotEmpty ? p.gstin : p.firm,
               ),
           ],
           onSelected: (name) {
             final hit = knownSuppliers.where((p) => p.name == name).firstOrNull;
             setState(() {
-              _supplierController.text = name;
+              _supplierController.text =
+                  context.read<CollectionProvider>().formatBillingDisplay(name);
               if (hit != null && hit.gstin.isNotEmpty) {
                 _gstinController.text = hit.gstin;
               }
@@ -426,7 +428,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _editingBill = pb;
       _firm = pb.firm;
       _billNoController.text = pb.billNumber;
-      _supplierController.text = pb.supplierName;
+      _supplierController.text =
+          context.read<CollectionProvider>().formatBillingDisplay(pb.supplierName);
       _gstinController.text = pb.supplierGst;
       _notesController.text = pb.notes ?? '';
       _purchaseDate = pb.purchaseDate;
@@ -2147,7 +2150,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                       }),
                                     ),
                                     title: Text(
-                                      'Voucher #${b.billNumber} • ${b.supplierName}',
+                                      'Voucher #${b.billNumber} • ${context.read<CollectionProvider>().formatBillingDisplay(b.supplierName)}',
                                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                                     ),
                                     subtitle: Text(
@@ -2274,6 +2277,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       final q = _registerSearch.toLowerCase().trim();
       return b.billNumber.toLowerCase().contains(q) ||
           b.supplierName.toLowerCase().contains(q) ||
+          provider.formatBillingDisplay(b.supplierName).toLowerCase().contains(q) ||
           b.firm.toLowerCase().contains(q);
     }).toList();
 
@@ -2548,7 +2552,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${pb.supplierName} • #${pb.billNumber}',
+                                    '${provider.formatBillingDisplay(pb.supplierName)} • #${pb.billNumber}',
                                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                                   ),
                                   const SizedBox(height: 3),

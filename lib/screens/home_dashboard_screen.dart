@@ -159,7 +159,7 @@ class HomeDashboardScreen extends StatelessWidget {
                               subtitle: Padding(
                                 padding: const EdgeInsets.only(top: 2.0),
                                 child: Text(
-                                  'Bill No: ${item.billNumber}${item.bankName != null && item.bankName!.trim().isNotEmpty ? " • ${item.bankName!.trim()}" : ""} • ${item.routeName} • $timeStr',
+                                  'Bill No: ${item.billNumber}${item.bankName != null && item.bankName!.trim().isNotEmpty ? " • ${item.bankName!.trim()}" : ""} • ${provider.formatOutletDisplay(item.routeName)} • $timeStr',
                                   style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
                                 ),
                               ),

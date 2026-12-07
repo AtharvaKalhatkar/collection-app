@@ -11,6 +11,7 @@ import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_party_dialog.dart';
 import '../widgets/add_product_dialog.dart';
@@ -1038,13 +1039,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${provider.formatOutletDisplay(ord.shopName)} • #${ord.orderNumber}',
+                                  '${provider.formatBillingDisplay(ord.shopName)} • #${ord.orderNumber}',
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 13.5),
                                 ),
                                 Text(
-                                  '${ord.firm} • Route: ${ord.routeName} • By ${ord.salesmanName} • ${DateFormat('dd MMM').format(ord.orderDate)}',
+                                  '${ord.firm} • Route: ${provider.formatBillingDisplay(ord.routeName)} • By ${provider.formatBillingDisplay(ord.salesmanName)} • ${DateFormat('dd MMM').format(ord.orderDate)}',
                                   style: const TextStyle(
                                       fontSize: 11.5,
                                       color: Color(0xFF64748B)),
@@ -1143,8 +1144,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       final q = _salesRegSearch.toLowerCase().trim();
       return sb.billNumber.toLowerCase().contains(q) ||
           sb.shopName.toLowerCase().contains(q) ||
-          provider.formatOutletDisplay(sb.shopName).toLowerCase().contains(q) ||
-          sb.routeName.toLowerCase().contains(q);
+          provider.formatBillingDisplay(sb.shopName).toLowerCase().contains(q) ||
+          MarathiSearchHelper.matches(sb.shopName, q) ||
+          sb.routeName.toLowerCase().contains(q) ||
+          provider.formatBillingDisplay(sb.routeName).toLowerCase().contains(q) ||
+          MarathiSearchHelper.matches(sb.routeName, q);
     }).toList();
 
     final filteredTotalUnits = bills.fold<int>(0, (s, b) => s + b.totalUnits);
@@ -1419,7 +1423,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${provider.formatOutletDisplay(sb.shopName)} • #${sb.billNumber}',
+                                  '${provider.formatBillingDisplay(sb.shopName)} • #${sb.billNumber}',
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w800, fontSize: 13.5),
                                 ),
@@ -1434,7 +1438,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             ],
                           ),
                           subtitle: Text(
-                            '${sb.firm} • ${DateFormat('dd MMM yyyy').format(sb.billDate)} • Route: ${sb.routeName} • ${sb.items.length} items (${sb.totalUnits} UT)${disp != null ? " • Driver: ${disp.driverName}" : " • Ready for Dispatch"}',
+                            '${sb.firm} • ${DateFormat('dd MMM yyyy').format(sb.billDate)} • Route: ${provider.formatBillingDisplay(sb.routeName)} • ${sb.items.length} items (${sb.totalUnits} UT)${disp != null ? " • Driver: ${provider.formatBillingDisplay(disp.driverName)}" : " • Ready for Dispatch"}',
                             style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                           ),
                           trailing: Wrap(
@@ -1503,7 +1507,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                     builder: (dlgCtx) => AlertDialog(
                                       title: const Text('Delete Sales Bill?'),
                                       content: Text(
-                                        'Delete Sales Bill #${sb.billNumber} (${provider.formatOutletDisplay(sb.shopName)}), restore ${sb.totalUnits} UT back to stock, and remove linked Dispatch / Pending entries?',
+                                        'Delete Sales Bill #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)}), restore ${sb.totalUnits} UT back to stock, and remove linked Dispatch / Pending entries?',
                                       ),
                                       actions: [
                                         TextButton(

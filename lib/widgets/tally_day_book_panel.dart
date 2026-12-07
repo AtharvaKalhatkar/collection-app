@@ -136,10 +136,10 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
           vchKeyLabel: 'F8',
           vchTypeName: 'Sales',
           voucherNo: sb.billNumber,
-          partyName: provider.formatOutletDisplay(sb.shopName),
+          partyName: provider.formatBillingDisplay(sb.shopName),
           firm: sb.firm,
           particulars:
-              '${sb.routeName} • ${sb.items.length} items (${sb.totalUnits} UT)',
+              '${provider.formatBillingDisplay(sb.routeName)} • ${sb.items.length} items (${sb.totalUnits} UT)',
           debit: sb.grandTotal,
           credit: 0.0,
           salesBill: sb,
@@ -155,7 +155,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
           vchKeyLabel: 'F9',
           vchTypeName: 'Purchase',
           voucherNo: pb.billNumber,
-          partyName: pb.supplierName,
+          partyName: provider.formatBillingDisplay(pb.supplierName),
           firm: pb.firm,
           particulars:
               '${pb.items.length} items (${pb.totalUnits} UT) • Stock Posted',
@@ -759,7 +759,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                       builder: (dCtx) => AlertDialog(
                                         title: const Text('Delete Sales Bill?'),
                                         content: Text(
-                                          'Delete Sales Bill #${sb.billNumber} (${provider.formatOutletDisplay(sb.shopName)}) and restore ${sb.totalUnits} UT back to stock?',
+                                          'Delete Sales Bill #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)}) and restore ${sb.totalUnits} UT back to stock?',
                                         ),
                                         actions: [
                                           TextButton(
@@ -847,7 +847,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                       builder: (dCtx) => AlertDialog(
                                         title: const Text('Delete Purchase Bill?'),
                                         content: Text(
-                                          'Delete Purchase #${pb.billNumber} (${pb.supplierName}) and reverse ${pb.totalUnits} UT from stock?',
+                                          'Delete Purchase #${pb.billNumber} (${provider.formatBillingDisplay(pb.supplierName)}) and reverse ${pb.totalUnits} UT from stock?',
                                         ),
                                         actions: [
                                           TextButton(

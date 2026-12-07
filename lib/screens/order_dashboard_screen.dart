@@ -777,7 +777,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         return DropdownMenuItem(
                           value: r.id,
                           child: Text(
-                            r.name.toUpperCase(),
+                            provider.formatOutletDisplay(r.name).toUpperCase(),
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 13.5,
@@ -1885,7 +1885,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Staff: ${order.salesmanName} (${order.routeName})',
+                      'Staff: ${order.salesmanName} (${provider.formatOutletDisplay(order.routeName)})',
                       style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                     ),
                     const SizedBox(height: 8),
@@ -2174,7 +2174,7 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
-                                        shop.routeName.toUpperCase(),
+                                        provider.formatOutletDisplay(shop.routeName).toUpperCase(),
                                         style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
                                       ),
                                     ),

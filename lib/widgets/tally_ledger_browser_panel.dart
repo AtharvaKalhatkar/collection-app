@@ -76,14 +76,14 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
       }
       final parts = <String>[];
       if (l.routeName != null && l.routeName!.isNotEmpty) {
-        parts.add('Route: ${l.routeName}');
+        parts.add('Route: ${provider.formatBillingDisplay(l.routeName!)}');
       }
       if (l.state.isNotEmpty) parts.add(l.state);
       if (l.panNo.isNotEmpty) parts.add('PAN: ${l.panNo}');
       entries.add(
         _ResolvedLedgerEntry(
-          title: l.name,
-          alias: l.alias,
+          title: provider.formatBillingDisplay(l.name),
+          alias: provider.formatBillingDisplay(l.alias),
           firm: l.firm,
           groupName: l.groupName,
           parentGroup: TallyLedgerGroups.parentOf(l.groupName),
@@ -101,14 +101,14 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
       if (linkedShopIds.contains(shop.id)) continue;
       entries.add(
         _ResolvedLedgerEntry(
-          title: shop.name,
+          title: provider.formatBillingDisplay(shop.name),
           alias: '',
           firm: 'Purva Enterprises / Shared Outlets',
           groupName: TallyLedgerGroups.sundryDebtors,
           parentGroup: TallyLedgerGroups.parentOf(
             TallyLedgerGroups.sundryDebtors,
           ),
-          subtitle: 'Route: ${shop.routeName}',
+          subtitle: 'Route: ${provider.formatBillingDisplay(shop.routeName)}',
           gstin: '',
           mobile: shop.mobileNumber,
           openingBalance: 0,
@@ -122,14 +122,14 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
       if (linkedSupplierIds.contains(p.id)) continue;
       entries.add(
         _ResolvedLedgerEntry(
-          title: p.name,
+          title: provider.formatBillingDisplay(p.name),
           alias: '',
           firm: p.firm,
           groupName: TallyLedgerGroups.sundryCreditors,
           parentGroup: TallyLedgerGroups.parentOf(
             TallyLedgerGroups.sundryCreditors,
           ),
-          subtitle: p.address,
+          subtitle: provider.formatBillingDisplay(p.address),
           gstin: p.gstin,
           mobile: p.mobileNumber,
           openingBalance: 0,

@@ -404,7 +404,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                           ...routes.map(
                             (r) => DropdownMenuItem<String?>(
                               value: r.id,
-                              child: Text(r.name, style: const TextStyle(fontSize: 12)),
+                              child: Text(provider.formatOutletDisplay(r.name), style: const TextStyle(fontSize: 12)),
                             ),
                           ),
                         ],
@@ -721,7 +721,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                   const SizedBox(width: 4),
                                   Expanded(
                                     child: Text(
-                                      bill.routeName,
+                                      provider.formatOutletDisplay(bill.routeName),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),

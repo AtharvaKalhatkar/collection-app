@@ -695,10 +695,10 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                             MaterialPageRoute(
                                               builder: (_) => FullScreenImageViewer(
                                                 imagesBase64: billPhotos.isNotEmpty ? billPhotos : [firstPhoto],
-                                                title: 'Bill No: ${item.billNumber} - ${item.shopName}',
+                                                title: 'Bill No: ${item.billNumber} - ${provider.formatOutletDisplay(item.shopName)}',
                                                 subtitle: hasMultiple
                                                     ? '${billPhotos.length} Photos Attached • ${item.businessName}'
-                                                    : '${item.businessName} • ${item.routeName}',
+                                                    : '${item.businessName} • ${provider.formatOutletDisplay(item.routeName)}',
                                               ),
                                             ),
                                           );
@@ -826,7 +826,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                         ),
                                         const SizedBox(width: 8),
                                         Text(
-                                          '${item.routeName} • $timeStr',
+                                          '${provider.formatOutletDisplay(item.routeName)} • $timeStr',
                                           style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade400),
                                         ),
                                         if (isBillPending) ...[
@@ -1012,7 +1012,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                       child: Icon(Icons.alt_route, size: 15, color: isSelected ? Colors.white : Colors.blueGrey),
                                     ),
                                     title: Text(
-                                      r.name,
+                                      provider.formatOutletDisplay(r.name),
                                       style: TextStyle(
                                         fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
                                         fontSize: 13,
