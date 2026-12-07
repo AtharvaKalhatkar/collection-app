@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../models/collection_model.dart';
 import '../models/erp_billing_models.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
@@ -11,7 +11,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import 'erp_sales_invoice_editor_dialog.dart';
 
-enum DayBookVoucherType { all, sales, purchase, receipt }
+enum DayBookVoucherType { all, sales, purchase }
 
 class _DayBookEntry {
   final DateTime date;
@@ -26,7 +26,6 @@ class _DayBookEntry {
   final double credit;
   final SalesBillModel? salesBill;
   final PurchaseBillModel? purchaseBill;
-  final CollectionModel? receipt;
 
   const _DayBookEntry({
     required this.date,
@@ -41,12 +40,11 @@ class _DayBookEntry {
     required this.credit,
     this.salesBill,
     this.purchaseBill,
-    this.receipt,
   });
 }
 
-/// Tally Prime Style Day Book (`F10`) aggregating Sales (F8), Purchase (F9),
-/// and Field Receipts (F6) in chronological voucher register order.
+/// Tally Prime Style Day Book (`F10`) showing ONLY Sales (F8) and Purchase (F9) bills
+/// (payment collections remain in F6 Receipt Collection) with keyboard navigation.
 class TallyDayBookPanel extends StatefulWidget {
   final ValueNotifier<DateTime?>? dateFilterNotifier;
   final VoidCallback? onSwitchToSales;
@@ -67,10 +65,12 @@ class TallyDayBookPanel extends StatefulWidget {
 
 class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
   final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _listFocusNode = FocusNode();
   String _search = '';
   DayBookVoucherType _typeFilter = DayBookVoucherType.all;
   String _firmFilter = 'ALL';
   DateTime? _localDateFilter; // null = All Dates
+  int _selectedIdx = 0;
 
   DateTime? get _effectiveDate =>
       widget.dateFilterNotifier != null
@@ -108,6 +108,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
   void dispose() {
     widget.dateFilterNotifier?.removeListener(_onExternalDateChanged);
     _searchCtrl.dispose();
+    _listFocusNode.dispose();
     super.dispose();
   }
 
@@ -157,25 +158,6 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
           debit: 0.0,
           credit: pb.grandTotal,
           purchaseBill: pb,
-        ),
-      );
-    }
-
-    for (final col in provider.collections) {
-      entries.add(
-        _DayBookEntry(
-          date: col.collectedAt,
-          type: DayBookVoucherType.receipt,
-          vchKeyLabel: 'F6',
-          vchTypeName: 'Receipt',
-          voucherNo: col.billNumber,
-          partyName: provider.formatOutletDisplay(col.shopName),
-          firm: col.businessName,
-          particulars:
-              '${col.paymentMode.displayName} • By ${col.salesmanName}',
-          debit: 0.0,
-          credit: col.collectedAmount,
-          receipt: col,
         ),
       );
     }
@@ -252,7 +234,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      'All Vouchers (Sales • Purchase • Receipts)',
+                      'All Bills (Sales F8 • Purchase F9)',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
@@ -374,10 +356,9 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                   Wrap(
                     spacing: 5,
                     children: [
-                      (DayBookVoucherType.all, 'All Vch'),
+                      (DayBookVoucherType.all, 'All Bills'),
                       (DayBookVoucherType.sales, 'Sales (F8)'),
                       (DayBookVoucherType.purchase, 'Purchase (F9)'),
-                      (DayBookVoucherType.receipt, 'Receipt (F6)'),
                     ]
                         .map(
                           (item) => ChoiceChip(
@@ -455,7 +436,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                 alignment: WrapAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Showing ${filtered.length} Voucher(s)',
+                    'Showing ${filtered.length} Bill(s) • ↑↓ Select • Enter Alter • Ctrl+P Preview',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
@@ -474,7 +455,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                         ),
                       ),
                       Text(
-                        'Total Purchase / Receipt (Cr): ${CurrencyFormatter.format(totalCredit)}',
+                        'Total Purchase (Cr): ${CurrencyFormatter.format(totalCredit)}',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
@@ -505,8 +486,8 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                             const SizedBox(height: 8),
                             Text(
                               allDates
-                                  ? 'No vouchers recorded in Day Book yet.'
-                                  : 'No vouchers found for ${TallyIntegrationService.formatDisplayDate(pickerDate)}.',
+                                  ? 'No bills recorded in Day Book yet.'
+                                  : 'No bills found for ${TallyIntegrationService.formatDisplayDate(pickerDate)}.',
                               style: const TextStyle(
                                 fontSize: 13,
                                 color: Color(0xFF64748B),
@@ -517,27 +498,100 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                         ),
                       ),
                     )
-                  : ListView.separated(
+                  : Focus(
+                      focusNode: _listFocusNode,
+                      onKeyEvent: (_, event) {
+                        if (event is! KeyDownEvent &&
+                            event is! KeyRepeatEvent) {
+                          return KeyEventResult.ignored;
+                        }
+                        if (filtered.isEmpty) return KeyEventResult.ignored;
+                        final k = event.logicalKey;
+                        if (k == LogicalKeyboardKey.arrowDown) {
+                          setState(() {
+                            _selectedIdx =
+                                (_selectedIdx + 1) % filtered.length;
+                          });
+                          return KeyEventResult.handled;
+                        }
+                        if (k == LogicalKeyboardKey.arrowUp) {
+                          setState(() {
+                            _selectedIdx =
+                                (_selectedIdx - 1 + filtered.length) %
+                                    filtered.length;
+                          });
+                          return KeyEventResult.handled;
+                        }
+                        final picked = filtered[
+                            _selectedIdx.clamp(0, filtered.length - 1)];
+                        if (k == LogicalKeyboardKey.enter ||
+                            k == LogicalKeyboardKey.numpadEnter) {
+                          if (picked.salesBill != null) {
+                            ErpSalesInvoiceEditorDialog.show(
+                              context,
+                              existingBill: picked.salesBill!,
+                            );
+                          } else if (picked.purchaseBill != null &&
+                              widget.onEditPurchaseBill != null) {
+                            widget.onEditPurchaseBill!(picked.purchaseBill!);
+                          }
+                          return KeyEventResult.handled;
+                        }
+                        if (k == LogicalKeyboardKey.keyP &&
+                            HardwareKeyboard.instance.isControlPressed) {
+                          if (picked.salesBill != null) {
+                            SalesInvoicePdfService
+                                .showSalesInvoicePreviewDialog(
+                              context,
+                              picked.salesBill!,
+                            );
+                          } else if (picked.purchaseBill != null) {
+                            SalesInvoicePdfService
+                                .showPurchaseVoucherPreviewDialog(
+                              context,
+                              picked.purchaseBill!,
+                            );
+                          }
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: ListView.separated(
                       padding: const EdgeInsets.all(10),
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 6),
                       itemBuilder: (context, idx) {
                         final e = filtered[idx];
+                        final isKeyboardSelected =
+                            _listFocusNode.hasFocus &&
+                            idx == _selectedIdx.clamp(0, filtered.length - 1);
                         final badgeColor = switch (e.type) {
                           DayBookVoucherType.sales => const Color(0xFF0F766E),
                           DayBookVoucherType.purchase => const Color(0xFF1D4ED8),
-                          DayBookVoucherType.receipt => const Color(0xFF15803D),
                           DayBookVoucherType.all => const Color(0xFF334155),
                         };
-                        return Container(
+                        return InkWell(
+                          onTap: () {
+                            setState(() => _selectedIdx = idx);
+                            _listFocusNode.requestFocus();
+                          },
+                          borderRadius: BorderRadius.circular(9),
+                          child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 8,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
+                            color: isKeyboardSelected
+                                ? const Color(0xFFFEF3C7)
+                                : const Color(0xFFF8FAFC),
                             borderRadius: BorderRadius.circular(9),
-                            border: Border.all(color: AppTheme.border),
+                            border: Border.all(
+                              color: isKeyboardSelected
+                                  ? const Color(0xFFD97706)
+                                  : AppTheme.border,
+                              width: isKeyboardSelected ? 1.5 : 1.0,
+                            ),
                           ),
                           child: Row(
                             children: [
@@ -818,8 +872,10 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                               ],
                             ],
                           ),
+                        ),
                         );
                       },
+                    ),
                     ),
             ),
           ],

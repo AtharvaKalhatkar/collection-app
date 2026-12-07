@@ -284,6 +284,16 @@ class CatalogProduct {
   final String margin;
   final List<ProductPackVariant> variants;
   final List<ProductBatch> batches;
+  final String alternateUnit;
+  final bool gstApplicable;
+  final String hsnSource;
+  final String hsnDescription;
+  final String gstRateSource;
+  final String taxabilityType;
+  final String typeOfSupply;
+  final String reportingUom;
+  final String rateOfDuty;
+  final bool maintainInBatches;
 
   const CatalogProduct({
     required this.id,
@@ -310,6 +320,16 @@ class CatalogProduct {
     this.margin = '',
     this.variants = const [],
     this.batches = const [],
+    this.alternateUnit = 'CV',
+    this.gstApplicable = true,
+    this.hsnSource = 'Specify Details Here',
+    this.hsnDescription = '',
+    this.gstRateSource = 'Specify Details Here',
+    this.taxabilityType = 'Taxable',
+    this.typeOfSupply = 'Goods',
+    this.reportingUom = '',
+    this.rateOfDuty = '',
+    this.maintainInBatches = false,
   });
 
   bool get hasVariants => variants.isNotEmpty;
@@ -428,6 +448,16 @@ class CatalogProduct {
     String? margin,
     List<ProductPackVariant>? variants,
     List<ProductBatch>? batches,
+    String? alternateUnit,
+    bool? gstApplicable,
+    String? hsnSource,
+    String? hsnDescription,
+    String? gstRateSource,
+    String? taxabilityType,
+    String? typeOfSupply,
+    String? reportingUom,
+    String? rateOfDuty,
+    bool? maintainInBatches,
   }) =>
       CatalogProduct(
         id: id ?? this.id,
@@ -454,6 +484,16 @@ class CatalogProduct {
         margin: margin ?? this.margin,
         variants: variants ?? this.variants,
         batches: batches ?? this.batches,
+        alternateUnit: alternateUnit ?? this.alternateUnit,
+        gstApplicable: gstApplicable ?? this.gstApplicable,
+        hsnSource: hsnSource ?? this.hsnSource,
+        hsnDescription: hsnDescription ?? this.hsnDescription,
+        gstRateSource: gstRateSource ?? this.gstRateSource,
+        taxabilityType: taxabilityType ?? this.taxabilityType,
+        typeOfSupply: typeOfSupply ?? this.typeOfSupply,
+        reportingUom: reportingUom ?? this.reportingUom,
+        rateOfDuty: rateOfDuty ?? this.rateOfDuty,
+        maintainInBatches: maintainInBatches ?? this.maintainInBatches,
       );
 
   Map<String, dynamic> toJson() => {
@@ -483,6 +523,16 @@ class CatalogProduct {
       'variants': variants.map((v) => v.toJson()).toList(),
     if (batches.isNotEmpty)
       'batches': batches.map((b) => b.toJson()).toList(),
+    if (alternateUnit != 'CV') 'alternateUnit': alternateUnit,
+    if (!gstApplicable) 'gstApplicable': gstApplicable,
+    if (hsnSource != 'Specify Details Here') 'hsnSource': hsnSource,
+    if (hsnDescription.isNotEmpty) 'hsnDescription': hsnDescription,
+    if (gstRateSource != 'Specify Details Here') 'gstRateSource': gstRateSource,
+    if (taxabilityType != 'Taxable') 'taxabilityType': taxabilityType,
+    if (typeOfSupply != 'Goods') 'typeOfSupply': typeOfSupply,
+    if (reportingUom.isNotEmpty) 'reportingUom': reportingUom,
+    if (rateOfDuty.isNotEmpty) 'rateOfDuty': rateOfDuty,
+    if (maintainInBatches) 'maintainInBatches': maintainInBatches,
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -516,6 +566,16 @@ class CatalogProduct {
         .whereType<Map>()
         .map((b) => ProductBatch.fromJson(Map<String, dynamic>.from(b)))
         .toList(),
+    alternateUnit: json['alternateUnit'] as String? ?? 'CV',
+    gstApplicable: json['gstApplicable'] as bool? ?? true,
+    hsnSource: json['hsnSource'] as String? ?? 'Specify Details Here',
+    hsnDescription: json['hsnDescription'] as String? ?? '',
+    gstRateSource: json['gstRateSource'] as String? ?? 'Specify Details Here',
+    taxabilityType: json['taxabilityType'] as String? ?? 'Taxable',
+    typeOfSupply: json['typeOfSupply'] as String? ?? 'Goods',
+    reportingUom: json['reportingUom'] as String? ?? '',
+    rateOfDuty: json['rateOfDuty'] as String? ?? '',
+    maintainInBatches: json['maintainInBatches'] as bool? ?? false,
   );
 }
 

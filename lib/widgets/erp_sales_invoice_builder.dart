@@ -27,6 +27,7 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
   final Map<String, int>? initialAllocatedUnits;
   final ValueChanged<SalesBillModel>? onBillSaved;
   final VoidCallback? onClose;
+  final ValueNotifier<int>? focusTriggerNotifier;
 
   const ErpSalesInvoiceBuilder({
     super.key,
@@ -35,6 +36,7 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
     this.initialAllocatedUnits,
     this.onBillSaved,
     this.onClose,
+    this.focusTriggerNotifier,
   });
 
   @override
@@ -43,6 +45,7 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
 
 class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   final TextEditingController _billNoCtrl = TextEditingController();
+  final TextEditingController _billDateCtrl = TextEditingController();
   final TextEditingController _notesCtrl = TextEditingController();
   final TextEditingController _shopSearchCtrl = TextEditingController();
   final FocusNode _firmFocus = FocusNode();
@@ -107,11 +110,24 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         _shopSearchCtrl.text = provider.formatOutletDisplay(_selectedShop!.name);
       }
     }
+    _billDateCtrl.text = TallyIntegrationService.formatDisplayDate(_billDate);
+    widget.focusTriggerNotifier?.addListener(_onFocusTriggered);
+  }
+
+  void _onFocusTriggered() {
+    if (!mounted) return;
+    if (widget.sourceOrder == null) {
+      _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
+    } else {
+      _focusAndSelect(_itemSearchFocus);
+    }
   }
 
   @override
   void dispose() {
+    widget.focusTriggerNotifier?.removeListener(_onFocusTriggered);
     _billNoCtrl.dispose();
+    _billDateCtrl.dispose();
     _notesCtrl.dispose();
     _shopSearchCtrl.dispose();
     _firmFocus.dispose();
@@ -551,6 +567,42 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
         const SingleActivator(LogicalKeyboardKey.f12): () {
           setState(() => _showDesktopCatalog = !_showDesktopCatalog);
         },
+        const SingleActivator(LogicalKeyboardKey.f2): () {
+          _focusAndSelect(_billDateFocus, _billDateCtrl);
+        },
+        const SingleActivator(LogicalKeyboardKey.f4): () {
+          _focusAndSelect(_billNoFocus, _billNoCtrl);
+        },
+        if (widget.sourceOrder == null)
+          const SingleActivator(LogicalKeyboardKey.f11): () {
+            setState(() {
+              _firm = _firm == OrderCatalogService.purva
+                  ? OrderCatalogService.manas
+                  : OrderCatalogService.purva;
+              if (!_billNoManuallyEdited) {
+                _billNoCtrl.text =
+                    provider.generateNextSalesInvoiceNumber(_firm);
+              }
+            });
+          },
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
+          if (!_saving) {
+            if (_rows.isEmpty) {
+              _saveBill();
+            } else {
+              _promptAcceptVoucher();
+            }
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyA, alt: true): () {
+          if (!_saving) {
+            if (_rows.isEmpty) {
+              _saveBill();
+            } else {
+              _promptAcceptVoucher();
+            }
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () {
           if (!_saving) _previewCurrentBill();
         },
@@ -776,6 +828,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     ),
                   ),
                 ),
+                const Tooltip(
+                  message:
+                      'Keyboard: Enter=Next • F2=Date • F4=Bill No • F11=Firm • ↑↓=List • Empty Enter/Ctrl+S/Alt+A=Accept • Ctrl+P=Preview',
+                  child: Icon(
+                    Icons.keyboard_outlined,
+                    size: 16,
+                    color: Color(0xFF99F6E4),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Text(
                   TallyIntegrationService.formatDisplayDate(_billDate),
                   style: const TextStyle(
@@ -874,40 +936,27 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                         controller: _billNoCtrl,
                         focusNode: _billNoFocus,
                         textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _focusAndSelect(_billDateFocus),
+                        onSubmitted: (_) =>
+                            _focusAndSelect(_billDateFocus, _billDateCtrl),
                         onChanged: (_) => _billNoManuallyEdited = true,
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Voucher / Bill No'),
                       ),
                     ),
                     SizedBox(
-                      width: 126,
-                      child: TallyHeaderEnterScope(
-                        nextFocus: _ledgerFocus,
-                        child: InkWell(
-                          focusNode: _billDateFocus,
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _billDate,
-                              firstDate: DateTime(2023),
-                              lastDate: DateTime(2030),
-                            );
-                            if (picked != null) {
-                              setState(() => _billDate = picked);
-                            }
-                          },
-                          child: InputDecorator(
-                            decoration: _fieldDecoration('Bill Date'),
-                            child: Text(
-                              TallyIntegrationService.formatDisplayDate(_billDate),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
+                      width: 132,
+                      child: TallyKeyboardDateField(
+                        fieldKey: const ValueKey('sales_invoice_date_field'),
+                        controller: _billDateCtrl,
+                        focusNode: _billDateFocus,
+                        labelText: 'Bill Date',
+                        hintText: 'DD-MM-YYYY',
+                        allowEmpty: false,
+                        pickerInitialDate: _billDate,
+                        onDateChanged: (d) {
+                          if (d != null) setState(() => _billDate = d);
+                        },
+                        onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
                       ),
                     ),
                     SizedBox(
@@ -945,6 +994,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                 }
                               }
                             });
+                            _focusAndSelect(
+                              widget.sourceOrder == null
+                                  ? _routeFocus
+                                  : _itemSearchFocus,
+                            );
                           },
                         ),
                       ),
@@ -1027,7 +1081,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                 ),
                               ),
                             ],
-                            onChanged: (val) {
+                              onChanged: (val) {
                               setState(() {
                                 _selectedRouteId = val;
                                 final matching = provider.allShops.where(
@@ -1039,6 +1093,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                                       .formatOutletDisplay(_selectedShop!.name);
                                 }
                               });
+                              _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
                             },
                           ),
                         ),

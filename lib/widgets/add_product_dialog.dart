@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
@@ -14,7 +14,13 @@ import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import 'clean_ui.dart';
 import 'product_batch_dialog.dart';
+import 'tally_creation_chrome.dart';
 
+/// Tally Prime Silver `Stock Item Creation` / `Stock Item Alteration (Secondary)` screen.
+///
+/// Mirrors Tally's 2-column Stock Item layout (Name / alias, Under Group, Category / Subcategory,
+/// Units & Alternate units conversion `where : 1 CV = N PCS`, Additional Details `Maintain in batches`,
+/// Right Statutory Details with HSN/SAC & GST Rate Details, and Bottom Opening Balance Strip).
 class AddProductDialog extends StatefulWidget {
   final String? initialFirm;
   final String? initialCompany;
@@ -45,21 +51,34 @@ class _AddProductDialogState extends State<AddProductDialog> {
   String? _selectedCategory;
   String? _selectedSubcategory;
   String _selectedUnit = 'Pcs';
+  String _alternateUnit = 'CV';
 
+  final _productNameController = TextEditingController();
+  final _aliasController = TextEditingController();
   final _newCompanyController = TextEditingController();
   final _newCategoryController = TextEditingController();
   final _newSubcategoryController = TextEditingController();
-  final _productNameController = TextEditingController();
   final _unitsPerCaseController = TextEditingController(text: '24');
   final _photoUrlController = TextEditingController();
   final _schemeController = TextEditingController();
   final _marginController = TextEditingController();
   final _stockController = TextEditingController(text: '0');
   final _purchaseRateController = TextEditingController();
+  final _openingValueController = TextEditingController();
   final _saleRateController = TextEditingController();
   final _mrpController = TextEditingController();
   final _hsnController = TextEditingController();
+  final _hsnDescController = TextEditingController();
+  final _reportingUomController = TextEditingController(text: 'PCS');
+  final _rateOfDutyController = TextEditingController();
+
   double _gstPercent = 0.0;
+  bool _gstApplicable = true;
+  String _hsnSource = 'Specify Details Here';
+  String _gstRateSource = 'Specify Details Here';
+  String _taxabilityType = 'Taxable';
+  String _typeOfSupply = 'Goods';
+  bool _maintainInBatches = false;
 
   bool _isNewCompany = false;
   bool _isNewCategory = false;
@@ -75,8 +94,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
   List<ProductBatch> _batches = const [];
   late final String _draftId = 'cust-${DateTime.now().millisecondsSinceEpoch}';
 
+  String _activeSelector = 'company';
+
   bool get _isEditing => widget.existingProduct != null;
   bool get _showSchemeAndStock => _isEditing || widget.enableSchemeAndStock;
+  bool get _isWideViewport =>
+      MediaQuery.of(context).size.width >=
+      TallyPrimeCreationShell.wideBreakpoint + 24;
 
   @override
   void initState() {
@@ -85,10 +109,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
     if (existing != null) {
       _firm = existing.firm;
       _productNameController.text = existing.name;
+      _aliasController.text = existing.code ?? '';
       _unitsPerCaseController.text = '${existing.unitsPerCase}';
-      _selectedUnit = OrderCatalogService.availableUnits.contains(existing.defaultUnit)
-          ? existing.defaultUnit
-          : 'Pcs';
+      _selectedUnit =
+          OrderCatalogService.availableUnits.contains(existing.defaultUnit)
+              ? existing.defaultUnit
+              : 'Pcs';
+      _alternateUnit = existing.alternateUnit.isNotEmpty
+          ? existing.alternateUnit
+          : 'CV';
       _photoBase64 = existing.photoBase64;
       if (existing.photoUrl != null && existing.photoUrl!.isNotEmpty) {
         _photoUrlController.text = existing.photoUrl!;
@@ -97,7 +126,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
       }
       _schemeController.text = existing.scheme;
       _marginController.text = existing.margin;
-      _stockController.text = existing.stock > 0 ? existing.formattedStock : '0';
+      _stockController.text =
+          existing.stock > 0 ? existing.formattedStock : '0';
       if (existing.purchaseRate > 0) {
         _purchaseRateController.text = existing.purchaseRate.toStringAsFixed(2);
       }
@@ -108,8 +138,21 @@ class _AddProductDialogState extends State<AddProductDialog> {
         _mrpController.text = existing.mrp.toStringAsFixed(2);
       }
       _hsnController.text = existing.hsnCode;
+      _hsnDescController.text = existing.hsnDescription;
       _gstPercent = existing.gstPercent;
+      _gstApplicable = existing.gstApplicable;
+      _hsnSource = existing.hsnSource;
+      _gstRateSource = existing.gstRateSource;
+      _taxabilityType = existing.taxabilityType;
+      _typeOfSupply = existing.typeOfSupply;
+      _reportingUomController.text = existing.reportingUom.isNotEmpty
+          ? existing.reportingUom
+          : _selectedUnit.toUpperCase();
+      _rateOfDutyController.text = existing.rateOfDuty;
       _batches = List<ProductBatch>.from(existing.batches);
+      _maintainInBatches =
+          existing.maintainInBatches || existing.batches.isNotEmpty;
+      _syncOpeningValue();
       _initFromExisting(existing);
     } else {
       _firm = widget.initialFirm ?? OrderCatalogService.purva;
@@ -119,9 +162,16 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   void _initFromExisting(CatalogProduct existing) {
     final companies = OrderCatalogService.getCompanies(_firm);
-    final compMatch = companies.where((c) => c.toLowerCase() == existing.company.trim().toLowerCase()).firstOrNull;
+    final compMatch = companies
+        .where(
+          (c) => c.toLowerCase() == existing.company.trim().toLowerCase(),
+        )
+        .firstOrNull;
     if (compMatch != null) {
       _selectedCompany = compMatch;
+      _isNewCompany = false;
+    } else if (existing.company.trim().toLowerCase() == 'primary') {
+      _selectedCompany = null;
       _isNewCompany = false;
     } else {
       _isNewCompany = true;
@@ -131,7 +181,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
     final categories = (!_isNewCompany && _selectedCompany != null)
         ? OrderCatalogService.getCategories(_firm, _selectedCompany!)
         : OrderCatalogService.getCategories(_firm);
-    final catMatch = categories.where((c) => c.toLowerCase() == existing.category.trim().toLowerCase()).firstOrNull;
+    final catMatch = categories
+        .where(
+          (c) => c.toLowerCase() == existing.category.trim().toLowerCase(),
+        )
+        .firstOrNull;
     if (catMatch != null) {
       _selectedCategory = catMatch;
       _isNewCategory = false;
@@ -145,7 +199,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _isNewCompany ? null : _selectedCompany,
       _isNewCategory ? null : _selectedCategory,
     );
-    final subMatch = subs.where((s) => s.toLowerCase() == existing.subcategory.trim().toLowerCase()).firstOrNull;
+    final subMatch = subs
+        .where(
+          (s) => s.toLowerCase() == existing.subcategory.trim().toLowerCase(),
+        )
+        .firstOrNull;
     if (subMatch != null) {
       _selectedSubcategory = subMatch;
       _isNewSubcategory = false;
@@ -157,24 +215,30 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   void _initCompanyAndCategory() {
     final companies = OrderCatalogService.getCompanies(_firm);
-    if (widget.initialCompany != null && companies.contains(widget.initialCompany)) {
+    if (widget.initialCompany != null &&
+        companies.contains(widget.initialCompany)) {
       _selectedCompany = widget.initialCompany;
     } else if (companies.isNotEmpty) {
       _selectedCompany = companies.first;
     } else {
       _selectedCompany = null;
     }
-
+    _isNewCompany = false;
+    _newCompanyController.clear();
     _updateCategories();
   }
 
   void _updateCategories() {
     if (_selectedCompany != null && !_isNewCompany) {
-      final categories = OrderCatalogService.getCategories(_firm, _selectedCompany!);
-      if (widget.initialCategory != null && categories.contains(widget.initialCategory)) {
+      final categories =
+          OrderCatalogService.getCategories(_firm, _selectedCompany!);
+      if (widget.initialCategory != null &&
+          categories.contains(widget.initialCategory)) {
         _selectedCategory = widget.initialCategory;
+        _isNewCategory = false;
       } else if (categories.isNotEmpty) {
         _selectedCategory = categories.first;
+        _isNewCategory = false;
       } else {
         _selectedCategory = null;
         _isNewCategory = true;
@@ -189,49 +253,92 @@ class _AddProductDialogState extends State<AddProductDialog> {
   void _updateSubcategories() {
     final comp = _isNewCompany ? null : _selectedCompany;
     final cat = _isNewCategory ? null : _selectedCategory;
-    final subcategories = OrderCatalogService.getSubcategories(_firm, comp, cat);
-    if (widget.initialSubcategory != null && subcategories.contains(widget.initialSubcategory)) {
+    final subcategories =
+        OrderCatalogService.getSubcategories(_firm, comp, cat);
+    if (widget.initialSubcategory != null &&
+        subcategories.contains(widget.initialSubcategory)) {
       _selectedSubcategory = widget.initialSubcategory;
+      _isNewSubcategory = false;
     } else if (subcategories.isNotEmpty) {
       _selectedSubcategory = subcategories.first;
+      _isNewSubcategory = false;
     } else {
       _selectedSubcategory = null;
+      _isNewSubcategory = true;
     }
   }
 
   @override
   void dispose() {
     _aiDebounceTimer?.cancel();
+    _productNameController.dispose();
+    _aliasController.dispose();
     _newCompanyController.dispose();
     _newCategoryController.dispose();
     _newSubcategoryController.dispose();
-    _productNameController.dispose();
     _unitsPerCaseController.dispose();
     _photoUrlController.dispose();
     _schemeController.dispose();
     _marginController.dispose();
     _stockController.dispose();
     _purchaseRateController.dispose();
+    _openingValueController.dispose();
     _saleRateController.dispose();
     _mrpController.dispose();
     _hsnController.dispose();
+    _hsnDescController.dispose();
+    _reportingUomController.dispose();
+    _rateOfDutyController.dispose();
     super.dispose();
   }
 
-  String _currentCompanyName() => _isNewCompany
-      ? _newCompanyController.text.trim()
-      : (_selectedCompany ?? _newCompanyController.text.trim());
+  String _currentCompanyName() {
+    if (_isNewCompany) return _newCompanyController.text.trim();
+    return _selectedCompany ?? 'Primary';
+  }
 
-  String _currentCategoryName() => _isNewCategory
-      ? _newCategoryController.text.trim()
-      : (_selectedCategory ?? _newCategoryController.text.trim());
+  String _currentCategoryName() {
+    if (_isNewCategory) return _newCategoryController.text.trim();
+    return _selectedCategory ?? '';
+  }
+
+  void _syncOpeningValue() {
+    final qty = double.tryParse(_stockController.text.trim()) ?? 0.0;
+    final rate = double.tryParse(_purchaseRateController.text.trim()) ?? 0.0;
+    if (qty > 0 && rate > 0) {
+      _openingValueController.text = (qty * rate).toStringAsFixed(2);
+    } else if (qty <= 0 || rate <= 0) {
+      if (_openingValueController.text.isNotEmpty) {
+        _openingValueController.clear();
+      }
+    }
+  }
+
+  void _onOpeningValueEdited(String raw) {
+    final qty = double.tryParse(_stockController.text.trim()) ?? 0.0;
+    final val = double.tryParse(raw.trim()) ?? 0.0;
+    if (qty > 0 && val >= 0) {
+      _purchaseRateController.text = (val / qty).toStringAsFixed(2);
+    }
+  }
+
+  void _toggleFirm() {
+    setState(() {
+      _firm = _firm == OrderCatalogService.purva
+          ? OrderCatalogService.manas
+          : OrderCatalogService.purva;
+      _initCompanyAndCategory();
+    });
+    _refreshAutoImage(force: false);
+  }
 
   void _refreshAutoImage({bool force = false}) {
     if (_manualPhotoOverride && !force) return;
     _aiDebounceTimer?.cancel();
     final name = _productNameController.text.trim();
     if (name.isEmpty) {
-      if (_photoBase64 == null && _photoUrlController.text.startsWith('auto:')) {
+      if (_photoBase64 == null &&
+          _photoUrlController.text.startsWith('auto:')) {
         _photoUrlController.clear();
       }
       _aiImageStatusNote = null;
@@ -247,7 +354,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _generateAiCutout(fallbackUrl: suggested, preferExternalPhoto: true);
       return;
     }
-    // Preserve saved product image while editing existing SKU unless user taps Auto Generate.
+    // Preserve saved product image while editing existing SKU unless user taps AI Cutout.
     if (_isEditing &&
         ((_photoBase64 != null && _photoBase64!.isNotEmpty) ||
             _photoUrlController.text.trim().isNotEmpty)) {
@@ -311,7 +418,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
       setState(() {
         _generatingAiImage = false;
         _aiMissingKey = res.missingApiKey;
-        if (_photoBase64 == null && _photoUrlController.text.trim().isEmpty) {
+        if (_photoBase64 == null &&
+            _photoUrlController.text.trim().isEmpty) {
           _photoUrlController.text = fb;
         }
         _aiImageStatusNote = res.missingApiKey
@@ -394,6 +502,241 @@ class _AddProductDialogState extends State<AddProductDialog> {
     }
   }
 
+  TallySelectionListSpec _buildSelectionSpec() {
+    switch (_activeSelector) {
+      case 'category':
+        final cats = (!_isNewCompany && _selectedCompany != null)
+            ? OrderCatalogService.getCategories(_firm, _selectedCompany!)
+            : OrderCatalogService.getCategories(_firm);
+        return TallySelectionListSpec(
+          title: 'List of Categories',
+          selectedValue: _isNewCategory ? '__new__' : (_selectedCategory ?? ''),
+          createLabel: 'Create',
+          filterHint: 'Filter category...',
+          onCreateNew: () => setState(() {
+            _isNewCategory = true;
+            _selectedCategory = null;
+          }),
+          options: [
+            for (final c in cats) TallySelectionOption(label: c),
+          ],
+          onSelected: (val) => setState(() {
+            _isNewCategory = false;
+            _selectedCategory = val;
+            _newCategoryController.clear();
+            _updateSubcategories();
+          }),
+        );
+      case 'subcategory':
+        final subs = OrderCatalogService.getSubcategories(
+          _firm,
+          _isNewCompany ? null : _selectedCompany,
+          _isNewCategory ? null : _selectedCategory,
+        );
+        return TallySelectionListSpec(
+          title: 'List of Subcategories',
+          selectedValue:
+              _isNewSubcategory ? '__new__' : (_selectedSubcategory ?? ''),
+          createLabel: 'Create',
+          filterHint: 'Filter...',
+          onCreateNew: () => setState(() {
+            _isNewSubcategory = true;
+            _selectedSubcategory = null;
+          }),
+          options: [
+            for (final s in subs) TallySelectionOption(label: s),
+          ],
+          onSelected: (val) => setState(() {
+            _isNewSubcategory = false;
+            _selectedSubcategory = val;
+            _newSubcategoryController.clear();
+          }),
+        );
+      case 'unit':
+        return TallySelectionListSpec(
+          title: 'Units',
+          selectedValue: _selectedUnit,
+          options: [
+            for (final u in OrderCatalogService.availableUnits)
+              TallySelectionOption(label: u.toUpperCase(), value: u),
+          ],
+          onSelected: (val) => setState(() {
+            _selectedUnit = val;
+            if (_reportingUomController.text.trim().isEmpty ||
+                _reportingUomController.text.trim().toUpperCase() == 'PCS' ||
+                _reportingUomController.text.trim().toUpperCase() == 'BOX' ||
+                _reportingUomController.text.trim().toUpperCase() == 'OUTER' ||
+                _reportingUomController.text.trim().toUpperCase() == 'NODES') {
+              _reportingUomController.text = val.toUpperCase();
+            }
+          }),
+        );
+      case 'altUnit':
+        const altUnits = ['CV', 'Box', 'Outer', 'Not Applicable'];
+        return TallySelectionListSpec(
+          title: 'Alternate Units',
+          selectedValue: _alternateUnit,
+          options: [
+            for (final a in altUnits) TallySelectionOption(label: a),
+          ],
+          onSelected: (val) => setState(() => _alternateUnit = val),
+        );
+      case 'gstAvail':
+        return TallySelectionListSpec(
+          title: 'GST Applicability',
+          selectedValue: _gstApplicable ? 'Applicable' : 'Not Applicable',
+          options: const [
+            TallySelectionOption(label: 'Applicable', isPrimaryMarker: true),
+            TallySelectionOption(label: 'Not Applicable'),
+          ],
+          onSelected: (val) => setState(() {
+            _gstApplicable = val == 'Applicable';
+            if (!_gstApplicable) _gstPercent = 0.0;
+          }),
+        );
+      case 'hsnSource':
+        return TallySelectionListSpec(
+          title: 'HSN/SAC Details',
+          selectedValue: _hsnSource,
+          options: const [
+            TallySelectionOption(label: 'As per Company/Stock Group'),
+            TallySelectionOption(label: 'Specify Details Here'),
+            TallySelectionOption(label: 'Use GST Classification'),
+          ],
+          onSelected: (val) => setState(() => _hsnSource = val),
+        );
+      case 'gstSource':
+        return TallySelectionListSpec(
+          title: 'GST Rate Details',
+          selectedValue: _gstRateSource,
+          options: const [
+            TallySelectionOption(label: 'As per Company/Stock Group'),
+            TallySelectionOption(label: 'Specify Details Here'),
+            TallySelectionOption(label: 'Use GST Slab'),
+          ],
+          onSelected: (val) => setState(() => _gstRateSource = val),
+        );
+      case 'taxability':
+        return TallySelectionListSpec(
+          title: 'Taxability Type',
+          selectedValue: _taxabilityType,
+          options: const [
+            TallySelectionOption(label: 'Taxable'),
+            TallySelectionOption(label: 'Exempt'),
+            TallySelectionOption(label: 'Nil Rated'),
+            TallySelectionOption(label: 'Non-GST'),
+          ],
+          onSelected: (val) => setState(() {
+            _taxabilityType = val;
+            if (val != 'Taxable') _gstPercent = 0.0;
+          }),
+        );
+      case 'gstRate':
+        return TallySelectionListSpec(
+          title: 'GST Slabs',
+          selectedValue: _gstPercent == _gstPercent.roundToDouble()
+              ? '${_gstPercent.toInt()}'
+              : _gstPercent.toString(),
+          options: const [
+            TallySelectionOption(label: '0 %', value: '0'),
+            TallySelectionOption(label: '5 %', value: '5'),
+            TallySelectionOption(label: '12 %', value: '12'),
+            TallySelectionOption(label: '18 %', value: '18'),
+            TallySelectionOption(label: '28 %', value: '28'),
+          ],
+          onSelected: (val) => setState(() {
+            _gstPercent = double.tryParse(val) ?? 0.0;
+          }),
+        );
+      case 'supplyType':
+        return TallySelectionListSpec(
+          title: 'Type of Supply',
+          selectedValue: _typeOfSupply,
+          options: const [
+            TallySelectionOption(label: 'Goods'),
+            TallySelectionOption(label: 'Services'),
+          ],
+          onSelected: (val) => setState(() => _typeOfSupply = val),
+        );
+      case 'company':
+      default:
+        final companies = OrderCatalogService.getCompanies(_firm);
+        return TallySelectionListSpec(
+          title: 'List of Groups',
+          selectedValue: _isNewCompany
+              ? '__new__'
+              : (_selectedCompany ?? '__primary__'),
+          createLabel: 'Create',
+          filterHint: 'Filter company...',
+          onCreateNew: () => setState(() {
+            _isNewCompany = true;
+            _selectedCompany = null;
+            _updateCategories();
+          }),
+          options: [
+            const TallySelectionOption(
+              label: 'Primary',
+              value: '__primary__',
+              isPrimaryMarker: true,
+            ),
+            for (final c in companies) TallySelectionOption(label: c),
+          ],
+          onSelected: (val) {
+            setState(() {
+              _isNewCompany = false;
+              _newCompanyController.clear();
+              _selectedCompany = val == '__primary__' ? null : val;
+              _updateCategories();
+            });
+            _refreshAutoImage(force: false);
+          },
+        );
+    }
+  }
+
+  Future<void> _activateSelector(String selectorKey) async {
+    setState(() => _activeSelector = selectorKey);
+    if (!_isWideViewport) {
+      final spec = _buildSelectionSpec();
+      final chosen = await showTallyMobileSelectionModal(context, spec);
+      if (chosen != null && mounted) {
+        spec.onSelected(chosen);
+      }
+    }
+  }
+
+  Future<void> _deleteProduct() async {
+    final existing = widget.existingProduct;
+    if (existing == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Stock Item?'),
+        content: Text('Remove "${existing.name}" from $_firm catalog?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('No'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Yes, Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _isSaving = true);
+    try {
+      final provider = Provider.of<CollectionProvider>(context, listen: false);
+      await provider.deleteCustomProduct(existing.id);
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
   Future<void> _onSave() async {
     if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
@@ -401,13 +744,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
     setState(() => _isSaving = true);
     var popped = false;
     try {
-      final company = _isNewCompany
+      final companyRaw = _isNewCompany
           ? _newCompanyController.text.trim()
-          : (_selectedCompany ?? _newCompanyController.text.trim());
+          : (_selectedCompany ?? 'Primary');
+      final company = companyRaw.isNotEmpty ? companyRaw : 'Primary';
 
-      final category = _isNewCategory
+      final catRaw = _isNewCategory
           ? _newCategoryController.text.trim()
           : (_selectedCategory ?? _newCategoryController.text.trim());
+      final category = catRaw.isNotEmpty ? catRaw : 'General';
 
       final rawSub = _isNewSubcategory
           ? _newSubcategoryController.text.trim()
@@ -417,9 +762,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
       final name = _productNameController.text.trim();
       final parsedUpc = int.tryParse(_unitsPerCaseController.text.trim()) ?? 24;
       final unitsPerCase = parsedUpc > 0 ? parsedUpc : 24;
-      final photoUrl = _photoUrlController.text.trim().isNotEmpty ? _photoUrlController.text.trim() : null;
+      final photoUrl = _photoUrlController.text.trim().isNotEmpty
+          ? _photoUrlController.text.trim()
+          : null;
       final existing = widget.existingProduct;
-      final parsedStock = double.tryParse(_stockController.text.trim()) ?? (existing?.stock ?? 0.0);
+      final parsedStock =
+          double.tryParse(_stockController.text.trim()) ?? (existing?.stock ?? 0.0);
       final stock = parsedStock < 0 ? 0.0 : parsedStock;
       final scheme = _showSchemeAndStock
           ? _schemeController.text.trim()
@@ -439,8 +787,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
           ? (double.tryParse(_mrpController.text.trim()) ??
               (existing?.mrp ?? 0.0))
           : (existing?.mrp ?? 0.0);
-      final resolvedGst =
-          _showSchemeAndStock ? _gstPercent : (existing?.gstPercent ?? 0.0);
+      final resolvedGst = _showSchemeAndStock
+          ? (_gstApplicable ? _gstPercent : 0.0)
+          : (existing?.gstPercent ?? 0.0);
+      final aliasText = _aliasController.text.trim();
 
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
@@ -458,17 +808,28 @@ class _AddProductDialogState extends State<AddProductDialog> {
             ? _hsnController.text.trim()
             : (existing?.hsnCode ?? ''),
         defaultUnit: _selectedUnit,
-        code: existing?.code,
+        code: aliasText.isNotEmpty ? aliasText : existing?.code,
         unitsPerCase: unitsPerCase,
         weightKg: existing?.weightKg ?? 0.0,
         photoUrl: photoUrl,
         photoBase64: _photoBase64,
-        availability: stock > 0 ? 'In Stock' : (existing?.availability ?? 'In Stock'),
+        availability:
+            stock > 0 ? 'In Stock' : (existing?.availability ?? 'In Stock'),
         stock: _showSchemeAndStock ? stock : (existing?.stock ?? 0.0),
         scheme: scheme,
         margin: margin,
         variants: existing?.variants ?? const [],
         batches: _batches,
+        alternateUnit: _alternateUnit,
+        gstApplicable: _gstApplicable,
+        hsnSource: _hsnSource,
+        hsnDescription: _hsnDescController.text.trim(),
+        gstRateSource: _gstRateSource,
+        taxabilityType: _taxabilityType,
+        typeOfSupply: _typeOfSupply,
+        reportingUom: _reportingUomController.text.trim(),
+        rateOfDuty: _rateOfDutyController.text.trim(),
+        maintainInBatches: _maintainInBatches,
       );
 
       final provider = Provider.of<CollectionProvider>(context, listen: false);
@@ -481,13 +842,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     _isEditing
-                        ? 'Product "$name" updated!'
-                        : 'Product "$name" added to catalog!',
+                        ? 'Stock Item "$name" altered!'
+                        : 'Stock Item "$name" created!',
                   ),
                 ),
               ],
@@ -504,872 +869,854 @@ class _AddProductDialogState extends State<AddProductDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final existingCompanies = OrderCatalogService.getCompanies(_firm);
-    final existingCategories = (_selectedCompany != null && !_isNewCompany)
-        ? OrderCatalogService.getCategories(_firm, _selectedCompany!)
-        : <String>[];
-    final existingSubcategories = OrderCatalogService.getSubcategories(
-      _firm,
-      _isNewCompany ? null : _selectedCompany,
-      _isNewCategory ? null : _selectedCategory,
+  Widget _buildTopHeaderFields() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TallyFieldRow(
+          label: 'Name',
+          labelWidth: 86,
+          valueWidget: TallyInlineTextField(
+            fieldKey: const ValueKey('add_prod_name_field'),
+            controller: _productNameController,
+            autofocus: !_isEditing,
+            hintText: 'e.g. REFRESHING BABY SOAP 125G Rs.100 CL60',
+            textCapitalization: TextCapitalization.characters,
+            onChanged: (_) => _refreshAutoImage(force: false),
+            validator: (v) {
+              if (v == null || v.trim().isEmpty) {
+                return 'Stock Item Name is required';
+              }
+              return null;
+            },
+          ),
+        ),
+        TallyFieldRow(
+          label: '(alias)',
+          labelWidth: 86,
+          italicSubLabel: true,
+          valueWidget: TallyInlineTextField(
+            fieldKey: const ValueKey('add_prod_alias_field'),
+            controller: _aliasController,
+            hintText: 'Optional SKU code / barcode',
+          ),
+        ),
+      ],
     );
+  }
 
+  Widget _buildPhotoSection() {
     final Uint8List? previewBytes = _photoBase64 != null
         ? ImageCompressHelper.safeBase64Decode(_photoBase64)
         : null;
+    final hasPhoto =
+        _photoBase64 != null || _photoUrlController.text.trim().isNotEmpty;
 
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 720),
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Title Bar
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.1),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.add_shopping_cart_rounded, color: AppTheme.primary, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _isEditing ? 'Edit Product / SKU' : 'Add New Product / SKU',
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, color: AppTheme.textSecondary),
-                      onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                    ),
-                  ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const TallySectionTitle('Product Photo & AI Cutout'),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _MiniTallyChip(
+              chipKey: const ValueKey('add_prod_auto_image_btn'),
+              icon: Icons.auto_awesome_rounded,
+              label: _generatingAiImage ? 'Generating...' : 'AI Cutout (No BG)',
+              onTap: _generatingAiImage
+                  ? null
+                  : () => _refreshAutoImage(force: true),
+            ),
+            _MiniTallyChip(
+              icon: Icons.photo_library_outlined,
+              label: 'Gallery',
+              onTap: () => _pickFromDevice(ImageSource.gallery),
+            ),
+            _MiniTallyChip(
+              icon: Icons.link_rounded,
+              label: 'URL',
+              onTap: () => setState(() => _showUrlField = !_showUrlField),
+            ),
+            _MiniTallyChip(
+              chipKey: const ValueKey('add_prod_set_gemini_key_btn'),
+              icon: Icons.vpn_key_outlined,
+              label: 'AI Key',
+              highlight: _aiMissingKey,
+              onTap: _showQuickGeminiKeyDialog,
+            ),
+            if (!_generatingAiImage && previewBytes != null)
+              _MiniTallyChip(
+                chipKey: const ValueKey('add_prod_strip_bg_btn'),
+                icon: Icons.layers_clear_outlined,
+                label: 'Remove BG',
+                onTap: () {
+                  final cutout =
+                      ImageCompressHelper.removeBackgroundToTransparentPng(
+                    previewBytes,
+                  );
+                  setState(() {
+                    _photoBase64 =
+                        ImageCompressHelper.compressProductPhotoBase64(cutout);
+                    _aiImageStatusNote =
+                        'Background removed into transparent PNG.';
+                  });
+                },
+              ),
+          ],
+        ),
+        if (_showUrlField) ...[
+          const SizedBox(height: 5),
+          TallyFieldRow(
+            label: 'Photo URL',
+            labelWidth: 94,
+            valueWidget: TallyInlineTextField(
+              controller: _photoUrlController,
+              hintText: 'https://...',
+              onChanged: (_) => setState(() {
+                _manualPhotoOverride = true;
+                _photoBase64 = null;
+              }),
+            ),
+          ),
+        ],
+        if (hasPhoto || _generatingAiImage) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: TallyPalette.borderSlate),
                 ),
-                const SizedBox(height: 12),
-                const Divider(height: 1),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(top: 14, bottom: 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-
-                  // 1. Select Firm
-                  const Text('1. Distributing Firm', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: () {
-                            setState(() {
-                              _firm = OrderCatalogService.purva;
-                              _isNewCompany = false;
-                              _isNewCategory = false;
-                              _isNewSubcategory = false;
-                              _initCompanyAndCategory();
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _firm == OrderCatalogService.purva ? AppTheme.purvaPrimary : Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: _firm == OrderCatalogService.purva ? AppTheme.purvaPrimary : AppTheme.border,
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'PURVA ENTERPRISES',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                  color: _firm == OrderCatalogService.purva ? Colors.white : AppTheme.purvaText,
-                                ),
-                              ),
-                            ),
-                          ),
+                child: _generatingAiImage
+                    ? const Center(
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
                         ),
+                      )
+                    : CatalogProductImage(
+                        photoBase64: _photoBase64,
+                        photoUrl: _photoUrlController.text.trim(),
+                        fit: BoxFit.contain,
+                        iconSize: 24,
+                        cacheWidth: 180,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: InkWell(
-                          onTap: () {
-                            setState(() {
-                              _firm = OrderCatalogService.manas;
-                              _isNewCompany = false;
-                              _isNewCategory = false;
-                              _isNewSubcategory = false;
-                              _initCompanyAndCategory();
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: _firm == OrderCatalogService.manas ? AppTheme.manasPrimary : Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: _firm == OrderCatalogService.manas ? AppTheme.manasPrimary : AppTheme.border,
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'MANAS SALES',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                  color: _firm == OrderCatalogService.manas ? Colors.white : AppTheme.manasText,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _aiImageStatusNote ??
+                          (_photoBase64 != null
+                              ? 'Photo attached (PNG/Compressed)'
+                              : 'Auto Catalog Photo'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: TallyPalette.textMuted,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 2. Company Selection
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          '2. Company / Brand',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () {
-                          setState(() {
-                            _isNewCompany = !_isNewCompany;
-                            if (_isNewCompany) {
-                              _isNewCategory = true;
-                            } else {
-                              _isNewCategory = false;
-                              _updateCategories();
-                            }
-                          });
-                        },
-                        child: Text(
-                          _isNewCompany ? 'Choose Existing' : '+ New Company',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  if (_isNewCompany)
-                    TextFormField(
-                      controller: _newCompanyController,
-                      decoration: InputDecoration(
-                        hintText: 'Enter new Company name (e.g. Parle, Nestle)',
-                        prefixIcon: const Icon(Icons.business_rounded, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      validator: (val) {
-                        if (_isNewCompany && (val == null || val.trim().isEmpty)) {
-                          return 'Please enter company name';
-                        }
-                        return null;
-                      },
-                    )
-                  else
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('add_prod_company_${_firm}_${existingCompanies.contains(_selectedCompany) ? _selectedCompany : "none"}'),
-                      initialValue: existingCompanies.contains(_selectedCompany) ? _selectedCompany : null,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.business_rounded, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      items: existingCompanies.map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))).toList(),
-                      onChanged: (val) {
-                        setState(() {
-                          _selectedCompany = val;
-                          _isNewCategory = false;
-                          _isNewSubcategory = false;
-                          _updateCategories();
-                        });
-                      },
-                      validator: (val) {
-                        if (!_isNewCompany && (val == null || val.isEmpty)) {
-                          return 'Please select a company';
-                        }
-                        return null;
-                      },
                     ),
-                  const SizedBox(height: 14),
-
-                  // 3. Category Selection
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          '3. Category',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () {
-                          setState(() {
-                            _isNewCategory = !_isNewCategory;
-                            _updateSubcategories();
-                          });
-                        },
-                        child: Text(
-                          _isNewCategory ? 'Choose Existing' : '+ New Category',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  if (_isNewCategory || existingCategories.isEmpty)
-                    TextFormField(
-                      controller: _newCategoryController,
-                      decoration: InputDecoration(
-                        hintText: 'Enter new Category (e.g. Soap, Detergent, Ghee)',
-                        prefixIcon: const Icon(Icons.category_rounded, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      validator: (val) {
-                        if ((_isNewCategory || existingCategories.isEmpty) && (val == null || val.trim().isEmpty)) {
-                          return 'Please enter category name';
-                        }
-                        return null;
-                      },
-                    )
-                  else
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('add_prod_category_${_firm}_${_selectedCompany}_${existingCategories.contains(_selectedCategory) ? _selectedCategory : "none"}'),
-                      initialValue: existingCategories.contains(_selectedCategory) ? _selectedCategory : null,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.category_rounded, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      items: existingCategories.map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))).toList(),
-                      onChanged: (val) => setState(() {
-                        _selectedCategory = val;
-                        _isNewSubcategory = false;
-                        _updateSubcategories();
+                    const SizedBox(height: 2),
+                    InkWell(
+                      onTap: () => setState(() {
+                        _manualPhotoOverride = true;
+                        _photoBase64 = null;
+                        _photoUrlController.clear();
+                        _aiImageStatusNote = null;
                       }),
-                      validator: (val) {
-                        if (!_isNewCategory && (val == null || val.isEmpty)) {
-                          return 'Please select a category';
-                        }
-                        return null;
-                      },
-                    ),
-                  const SizedBox(height: 14),
-
-                  // 4. Subcategory Selection (+ New Subcategory toggle)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          '4. Subcategory',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
+                      child: Text(
+                        'Clear Photo',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.red.shade700,
+                          decoration: TextDecoration.underline,
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () {
-                          setState(() => _isNewSubcategory = !_isNewSubcategory);
-                        },
-                        child: Text(
-                          _isNewSubcategory ? 'Choose Existing' : '+ New Subcategory',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  if (_isNewSubcategory || existingSubcategories.isEmpty)
-                    TextFormField(
-                      controller: _newSubcategoryController,
-                      decoration: InputDecoration(
-                        hintText: 'e.g. NSB, NSP, or General',
-                        prefixIcon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    )
-                  else
-                    DropdownButtonFormField<String>(
-                      key: ValueKey('add_prod_sub_${_firm}_${_selectedCompany}_${_selectedCategory}_${existingSubcategories.contains(_selectedSubcategory) ? _selectedSubcategory : "none"}'),
-                      initialValue: existingSubcategories.contains(_selectedSubcategory) ? _selectedSubcategory : null,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      items: existingSubcategories.map((s) => DropdownMenuItem(value: s, child: Text(s, overflow: TextOverflow.ellipsis))).toList(),
-                      onChanged: (val) => setState(() => _selectedSubcategory = val),
-                    ),
-                  const SizedBox(height: 14),
-
-                  // 5. Product Name (include MRP/pack size directly in name if desired)
-                  const Text('5. Product Name', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
-                  const SizedBox(height: 6),
-                  TextFormField(
-                    key: const ValueKey('add_prod_name_field'),
-                    controller: _productNameController,
-                    onChanged: (_) => setState(() => _refreshAutoImage()),
-                    decoration: InputDecoration(
-                      hintText: 'e.g. Santoor White 100g (MRP 40)',
-                      prefixIcon: const Icon(Icons.shopping_bag_outlined, size: 20),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    ),
-                    validator: (val) {
-                      if (val == null || val.trim().isEmpty) {
-                        return 'Please enter product name';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 6. Packaging Unit & Units Per Case (CS)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('6. Packaging Unit', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String>(
-                              key: ValueKey('add_prod_unit_$_selectedUnit'),
-                              initialValue: _selectedUnit,
-                              decoration: InputDecoration(
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                              ),
-                              items: OrderCatalogService.availableUnits
-                                  .map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontWeight: FontWeight.w600))))
-                                  .toList(),
-                              onChanged: (val) {
-                                if (val != null) setState(() => _selectedUnit = val);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Units Per Case (CS)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary)),
-                            const SizedBox(height: 6),
-                            TextFormField(
-                              controller: _unitsPerCaseController,
-                              keyboardType: TextInputType.number,
-                              decoration: InputDecoration(
-                                hintText: '24',
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // 7. Auto-Generated Product Image (Type product name -> auto image; Gallery / URL optional; No Camera)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          '7. Product Image (Auto-Generated)',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () => setState(() => _showUrlField = !_showUrlField),
-                        child: Text(
-                          _showUrlField ? 'Hide URL' : 'Use Image URL',
-                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          key: const ValueKey('add_prod_auto_image_btn'),
-                          onPressed: (_productNameController.text.trim().isEmpty || _generatingAiImage)
-                              ? null
-                              : () {
-                                  _manualPhotoOverride = false;
-                                  _refreshAutoImage(force: true);
-                                },
-                          icon: _generatingAiImage
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.auto_awesome_rounded, size: 17),
-                          label: Text(
-                            _generatingAiImage ? 'Generating...' : 'Auto Generate',
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _pickFromDevice(ImageSource.gallery),
-                          icon: const Icon(Icons.photo_library_outlined, size: 17),
-                          label: const Text('Gallery', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_showUrlField) ...[
-                    const SizedBox(height: 8),
-                    TextFormField(
-                      controller: _photoUrlController,
-                      decoration: InputDecoration(
-                        hintText: 'https://... image link or direct photo URL',
-                        prefixIcon: const Icon(Icons.link_rounded, size: 18),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                      onChanged: (_) => setState(() => _manualPhotoOverride = true),
-                    ),
-                  ],
-                  if (_aiImageStatusNote != null) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(
-                          _aiMissingKey ? Icons.key_outlined : Icons.auto_awesome,
-                          size: 13.5,
-                          color: _aiMissingKey
-                              ? const Color(0xFFD97706)
-                              : const Color(0xFF0F766E),
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            _aiImageStatusNote!,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: _aiMissingKey
-                                  ? const Color(0xFF92400E)
-                                  : const Color(0xFF0F766E),
-                            ),
-                          ),
-                        ),
-                        if (_aiMissingKey)
-                          TextButton(
-                            key: const ValueKey('add_prod_set_gemini_key_btn'),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                            ),
-                            onPressed: _showQuickGeminiKeyDialog,
-                            child: const Text(
-                              'Set Gemini Key',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                  if (previewBytes != null || _photoUrlController.text.trim().isNotEmpty || _generatingAiImage) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      height: 104,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Stack(
-                        children: [
-                          if (previewBytes != null)
-                            Positioned.fill(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(7),
-                                child: CustomPaint(
-                                  painter: _TransparencyCheckerPainter(),
-                                ),
-                              ),
-                            ),
-                          Center(
-                            child: _generatingAiImage
-                                ? const Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      SizedBox(
-                                        width: 24,
-                                        height: 24,
-                                        child: CircularProgressIndicator(strokeWidth: 2.5),
-                                      ),
-                                      SizedBox(height: 6),
-                                      Text(
-                                        'Generating AI Cutout (No BG)...',
-                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                      ),
-                                    ],
-                                  )
-                                : ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: SizedBox(
-                                      width: 96,
-                                      height: 96,
-                                      child: CatalogProductImage(
-                                        photoBase64: _photoBase64,
-                                        photoUrl: _photoUrlController.text.trim(),
-                                        fit: BoxFit.contain,
-                                        iconSize: 32,
-                                        cacheWidth: 260,
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                          if (!_generatingAiImage)
-                            Positioned(
-                              top: 4,
-                              left: 6,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF0F766E).withValues(alpha: 0.92),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  _photoBase64 != null && _photoBase64!.isNotEmpty
-                                      ? (_manualPhotoOverride ? 'Gallery / No-BG Cutout' : 'AI Cutout (No BG)')
-                                      : (_photoUrlController.text.startsWith('asset:')
-                                          ? 'Matched Catalog'
-                                          : (_photoUrlController.text.startsWith('auto:')
-                                              ? 'Auto-Generated'
-                                              : 'Custom Photo')),
-                                  style: const TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ),
-                          if (!_generatingAiImage && previewBytes != null)
-                            Positioned(
-                              bottom: 4,
-                              left: 6,
-                              child: InkWell(
-                                key: const ValueKey('add_prod_strip_bg_btn'),
-                                onTap: () {
-                                  final cutout = ImageCompressHelper.removeBackgroundToTransparentPng(previewBytes);
-                                  setState(() {
-                                    _photoBase64 = ImageCompressHelper.compressProductPhotoBase64(cutout);
-                                    _aiImageStatusNote = 'Background removed cleanly into transparent PNG!';
-                                  });
-                                },
-                                borderRadius: BorderRadius.circular(5),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.7),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: const Text(
-                                    'Remove BG',
-                                    style: TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: InkWell(
-                              onTap: () {
-                                setState(() {
-                                  _manualPhotoOverride = true;
-                                  _photoBase64 = null;
-                                  _photoUrlController.clear();
-                                });
-                              },
-                              borderRadius: BorderRadius.circular(12),
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: const BoxDecoration(
-                                  color: Colors.black54,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.close, size: 14, color: Colors.white),
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
                     ),
                   ],
-                  if (_showSchemeAndStock) ...[
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            '8. Rates, GST %, Scheme & Stock (ERP)',
-                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppTheme.textSecondary),
-                          ),
-                        ),
-                        if (_isEditing)
-                          OutlinedButton.icon(
-                            key: const ValueKey('add_prod_manage_batches_btn'),
-                            onPressed: () async {
-                              final updated = await ProductBatchManagerDialog.show(
-                                context,
-                                product: widget.existingProduct!.copyWith(
-                                  batches: _batches,
-                                ),
-                              );
-                              if (updated != null && mounted) {
-                                setState(() {
-                                  _batches = List<ProductBatch>.from(updated.batches);
-                                  _stockController.text = updated.formattedStock;
-                                  if (updated.purchaseRate > 0) {
-                                    _purchaseRateController.text =
-                                        updated.purchaseRate.toStringAsFixed(2);
-                                  }
-                                  if (updated.rate > 0) {
-                                    _saleRateController.text =
-                                        updated.rate.toStringAsFixed(2);
-                                  }
-                                });
-                              }
-                            },
-                            icon: const Icon(Icons.layers_outlined, size: 14),
-                            label: Text(
-                              'Batches (${_batches.length})',
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            key: const ValueKey('add_prod_pur_rate'),
-                            controller: _purchaseRateController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: InputDecoration(
-                              labelText: 'Purchase Rate ₹',
-                              isDense: true,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextFormField(
-                            key: const ValueKey('add_prod_sale_rate'),
-                            controller: _saleRateController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: InputDecoration(
-                              labelText: 'Sale Rate ₹',
-                              isDense: true,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            key: const ValueKey('add_prod_mrp'),
-                            controller: _mrpController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: InputDecoration(
-                              labelText: 'MRP ₹',
-                              isDense: true,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<double>(
-                            key: ValueKey('add_prod_gst_$_gstPercent'),
-                            initialValue: [0.0, 5.0, 12.0, 18.0, 28.0].contains(_gstPercent)
-                                ? _gstPercent
-                                : 0.0,
-                            isDense: true,
-                            decoration: InputDecoration(
-                              labelText: 'GST %',
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                            ),
-                            items: const [0.0, 5.0, 12.0, 18.0, 28.0]
-                                .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%')))
-                                .toList(),
-                            onChanged: (g) => setState(() => _gstPercent = g ?? 0.0),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    TextFormField(
-                      controller: _hsnController,
-                      decoration: InputDecoration(
-                        labelText: 'HSN / SAC Code (Optional)',
-                        hintText: 'e.g. 18063200 / 33059011',
-                        prefixIcon: const Icon(Icons.qr_code_2_outlined, size: 18),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _schemeController,
-                      decoration: InputDecoration(
-                        labelText: 'Active Scheme / Offer',
-                        hintText: 'e.g. 10+1 Free, 2% Cash Disc, Rs.5 Off',
-                        prefixIcon: const Icon(Icons.local_offer_outlined, size: 18),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _marginController,
-                      decoration: InputDecoration(
-                        labelText: 'Margin',
-                        hintText: 'e.g. 12%, 15%, ₹20/CS',
-                        prefixIcon: const Icon(Icons.percent_rounded, size: 18),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: _stockController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: 'Stock Quantity ($_selectedUnit)',
-                        hintText: '0 (or import via Tally Stock)',
-                        prefixIcon: const Icon(Icons.inventory_2_outlined, size: 18),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      ),
-                    ),
-                  ],
-                      ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLeftColumn() {
+    final compLabel = _isNewCompany
+        ? '+ New Company'
+        : (_selectedCompany ?? 'Primary');
+    final catLabel = _isNewCategory
+        ? '+ New Category'
+        : (_selectedCategory ?? 'General');
+    final subLabel = _isNewSubcategory
+        ? '+ New Subcategory'
+        : (_selectedSubcategory ?? 'General');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TallyFieldRow(
+          label: 'Under',
+          labelWidth: 120,
+          valueWidget: TallySelectorBox(
+            boxKey: const ValueKey('add_prod_company_selector'),
+            value: compLabel,
+            showPrimaryDiamond: !_isNewCompany && _selectedCompany == null,
+            isFocused: _activeSelector == 'company',
+            onTap: () => _activateSelector('company'),
+          ),
+        ),
+        if (_isNewCompany)
+          TallyFieldRow(
+            label: 'New Company',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: TallyInlineTextField(
+              fieldKey: const ValueKey('add_prod_new_company_field'),
+              controller: _newCompanyController,
+              hintText: 'Enter Company / Group name',
+              validator: (v) {
+                if (_isNewCompany && (v == null || v.trim().isEmpty)) {
+                  return 'Company name required';
+                }
+                return null;
+              },
+            ),
+          ),
+        TallyFieldRow(
+          label: 'Category',
+          labelWidth: 120,
+          valueWidget: TallySelectorBox(
+            boxKey: const ValueKey('add_prod_category_selector'),
+            value: catLabel,
+            isFocused: _activeSelector == 'category',
+            onTap: () => _activateSelector('category'),
+          ),
+        ),
+        if (_isNewCategory)
+          TallyFieldRow(
+            label: 'New Category',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: TallyInlineTextField(
+              controller: _newCategoryController,
+              hintText: 'Enter Category',
+            ),
+          ),
+        TallyFieldRow(
+          label: 'Subcategory',
+          labelWidth: 120,
+          valueWidget: TallySelectorBox(
+            boxKey: const ValueKey('add_prod_subcategory_selector'),
+            value: subLabel,
+            isFocused: _activeSelector == 'subcategory',
+            onTap: () => _activateSelector('subcategory'),
+          ),
+        ),
+        if (_isNewSubcategory)
+          TallyFieldRow(
+            label: 'New Subcategory',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: TallyInlineTextField(
+              controller: _newSubcategoryController,
+              hintText: 'Enter Subcategory',
+            ),
+          ),
+        TallyFieldRow(
+          label: 'Units',
+          labelWidth: 120,
+          valueWidget: TallySelectorBox(
+            boxKey: const ValueKey('add_prod_unit_selector'),
+            value: _selectedUnit.toUpperCase(),
+            isFocused: _activeSelector == 'unit',
+            onTap: () => _activateSelector('unit'),
+          ),
+        ),
+        TallyFieldRow(
+          label: 'Alternate units',
+          labelWidth: 120,
+          valueWidget: TallySelectorBox(
+            boxKey: const ValueKey('add_prod_alt_unit_selector'),
+            value: _alternateUnit,
+            isFocused: _activeSelector == 'altUnit',
+            onTap: () => _activateSelector('altUnit'),
+          ),
+        ),
+        if (_alternateUnit != 'Not Applicable')
+          TallyFieldRow(
+            label: 'where',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    '1 $_alternateUnit =',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.textDark,
                     ),
                   ),
                 ),
-                const Divider(height: 1),
-                const SizedBox(height: 14),
-
-                // Action Buttons
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                        child: const Text('Cancel'),
-                      ),
+                const SizedBox(width: 4),
+                SizedBox(
+                  width: 48,
+                  child: TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_upc_field'),
+                    controller: _unitsPerCaseController,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    _selectedUnit.toUpperCase(),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.textDark,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton.icon(
-                        onPressed: _isSaving ? null : _onSave,
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
-                        label: Text(
-                          _isSaving
-                              ? 'Saving...'
-                              : (_isEditing ? 'Update Product' : 'Save Product'),
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          disabledBackgroundColor: AppTheme.primary.withValues(alpha: 0.7),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
+          ),
+        const TallySectionTitle('Additional Details'),
+        TallyFieldRow(
+          label: 'Maintain in batches',
+          labelWidth: 120,
+          valueWidget: Row(
+            children: [
+              Expanded(
+                child: TallySelectorBox(
+                  boxKey: const ValueKey('add_prod_batches_toggle'),
+                  value: _maintainInBatches ? 'Yes' : 'No',
+                  isFocused: false,
+                  onTap: () =>
+                      setState(() => _maintainInBatches = !_maintainInBatches),
+                ),
+              ),
+              if (_isEditing || (_showSchemeAndStock && _maintainInBatches))
+                Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: InkWell(
+                    key: const ValueKey('add_prod_manage_batches_btn'),
+                    onTap: () async {
+                      final base = widget.existingProduct ??
+                          CatalogProduct(
+                            id: _draftId,
+                            name: _productNameController.text.trim(),
+                            category: _currentCategoryName(),
+                            company: _currentCompanyName(),
+                            firm: _firm,
+                            packing: _selectedUnit,
+                            rate: double.tryParse(
+                                  _saleRateController.text.trim(),
+                                ) ??
+                                0.0,
+                            batches: _batches,
+                          );
+                      final updated = await ProductBatchManagerDialog.show(
+                        context,
+                        product: base.copyWith(batches: _batches),
+                      );
+                      if (updated != null && mounted) {
+                        setState(() {
+                          _batches = List<ProductBatch>.from(updated.batches);
+                          _stockController.text = updated.formattedStock;
+                          if (updated.purchaseRate > 0) {
+                            _purchaseRateController.text =
+                                updated.purchaseRate.toStringAsFixed(2);
+                          }
+                          if (updated.rate > 0) {
+                            _saleRateController.text =
+                                updated.rate.toStringAsFixed(2);
+                          }
+                          _syncOpeningValue();
+                        });
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TallyPalette.fKeyPanelBg,
+                        border: Border.all(color: const Color(0xFF93C5FD)),
+                      ),
+                      child: Text(
+                        'Batches (${_batches.length})',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: TallyPalette.navyHeader,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (_showSchemeAndStock) ...[
+          TallyFieldRow(
+            label: 'MRP (₹)',
+            labelWidth: 120,
+            valueWidget: TallyInlineTextField(
+              fieldKey: const ValueKey('add_prod_mrp'),
+              controller: _mrpController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              hintText: '0.00',
+            ),
+          ),
+          TallyFieldRow(
+            label: 'Sale Rate (₹)',
+            labelWidth: 120,
+            valueWidget: TallyInlineTextField(
+              fieldKey: const ValueKey('add_prod_sale_rate'),
+              controller: _saleRateController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              hintText: '0.00',
+            ),
+          ),
+          TallyFieldRow(
+            label: 'Scheme / Margin',
+            labelWidth: 120,
+            valueWidget: Row(
+              children: [
+                Expanded(
+                  child: TallyInlineTextField(
+                    controller: _schemeController,
+                    hintText: 'Scheme (e.g. 5%)',
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: TallyInlineTextField(
+                    controller: _marginController,
+                    hintText: 'Margin %',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        _buildPhotoSection(),
+      ],
+    );
+  }
+
+  Widget _buildRightColumn() {
+    if (!_showSchemeAndStock) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const TallySectionTitle(
+            'Item Catalog Info',
+            padding: EdgeInsets.only(bottom: 4),
+          ),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: TallyPalette.fKeyPanelBg,
+              border: Border.all(color: TallyPalette.borderSlate),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Catalog Quick-Entry Mode',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: TallyPalette.navyHeader,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Active Firm: $_firm\n'
+                  'Statutory GST, HSN/SAC, Purchase Rate, Sale Rate, and Opening Stock '
+                  'can be configured from Office ERP Billing / Stock Item Alteration.',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: TallyPalette.textMuted,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    final gstLabel = _gstPercent == _gstPercent.roundToDouble()
+        ? '${_gstPercent.toInt()} %'
+        : '${_gstPercent.toStringAsFixed(1)} %';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const TallySectionTitle(
+          'Statutory Details',
+          padding: EdgeInsets.only(bottom: 4),
+        ),
+        TallyFieldRow(
+          label: 'GST applicability',
+          labelWidth: 138,
+          valueWidget: TallySelectorBox(
+            value: _gstApplicable ? 'Applicable' : 'Not Applicable',
+            showPrimaryDiamond: _gstApplicable,
+            isFocused: _activeSelector == 'gstAvail',
+            onTap: () => _activateSelector('gstAvail'),
+          ),
+        ),
+        if (_gstApplicable) ...[
+          const TallySectionTitle('HSN/SAC & Related Details'),
+          TallyFieldRow(
+            label: 'HSN/SAC Details',
+            labelWidth: 138,
+            valueWidget: TallySelectorBox(
+              value: _hsnSource,
+              isFocused: _activeSelector == 'hsnSource',
+              onTap: () => _activateSelector('hsnSource'),
+            ),
+          ),
+          TallyFieldRow(
+            label: 'HSN/SAC',
+            labelWidth: 138,
+            valueWidget: TallyInlineTextField(
+              fieldKey: const ValueKey('add_prod_hsn_field'),
+              controller: _hsnController,
+              keyboardType: TextInputType.number,
+              hintText: 'e.g. 34011110',
+            ),
+          ),
+          TallyFieldRow(
+            label: 'Description',
+            labelWidth: 138,
+            valueWidget: TallyInlineTextField(
+              controller: _hsnDescController,
+              hintText: 'Optional HSN description',
+            ),
+          ),
+          const TallySectionTitle('GST Rate & Related Details'),
+          TallyFieldRow(
+            label: 'GST Rate Details',
+            labelWidth: 138,
+            valueWidget: TallySelectorBox(
+              value: _gstRateSource,
+              isFocused: _activeSelector == 'gstSource',
+              onTap: () => _activateSelector('gstSource'),
+            ),
+          ),
+          TallyFieldRow(
+            label: 'Taxability Type',
+            labelWidth: 138,
+            valueWidget: TallySelectorBox(
+              value: _taxabilityType,
+              isFocused: _activeSelector == 'taxability',
+              onTap: () => _activateSelector('taxability'),
+            ),
+          ),
+          TallyFieldRow(
+            label: 'GST Rate',
+            labelWidth: 138,
+            valueWidget: TallySelectorBox(
+              boxKey: const ValueKey('add_prod_gst_selector'),
+              value: gstLabel,
+              isFocused: _activeSelector == 'gstRate',
+              onTap: () => _activateSelector('gstRate'),
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        TallyFieldRow(
+          label: 'Type of Supply',
+          labelWidth: 138,
+          valueWidget: TallySelectorBox(
+            value: _typeOfSupply,
+            isFocused: _activeSelector == 'supplyType',
+            onTap: () => _activateSelector('supplyType'),
+          ),
+        ),
+        TallyFieldRow(
+          label: 'Reporting UOM (UQC)',
+          labelWidth: 138,
+          valueWidget: TallyInlineTextField(
+            controller: _reportingUomController,
+            textCapitalization: TextCapitalization.characters,
+            hintText: 'PCS',
+          ),
+        ),
+        TallyFieldRow(
+          label: 'Rate of Duty (eg 5)',
+          labelWidth: 138,
+          valueWidget: TallyInlineTextField(
+            controller: _rateOfDutyController,
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOpeningBalanceStrip() {
+    final qty = double.tryParse(_stockController.text.trim()) ?? 0.0;
+    final upc = int.tryParse(_unitsPerCaseController.text.trim()) ?? 24;
+    String altText = '';
+    if (_alternateUnit != 'Not Applicable' && upc > 0 && qty > 0) {
+      final alt = qty / upc;
+      final formatted = (alt - alt.roundToDouble()).abs() < 0.005
+          ? '${alt.round()}'
+          : alt.toStringAsFixed(2);
+      altText = '($formatted $_alternateUnit)';
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 460;
+        final unitTag = _selectedUnit.toUpperCase();
+        final fieldsRow = Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text(
+                    'Quantity',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_stock_field'),
+                    controller: _stockController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    suffixText: unitTag,
+                    onChanged: (_) => setState(_syncOpeningValue),
+                  ),
+                  if (altText.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        altText,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: TallyPalette.navyHeader,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text(
+                    'Rate per',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_pur_rate'),
+                    controller: _purchaseRateController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    suffixText: unitTag,
+                    hintText: '0.00',
+                    onChanged: (_) => setState(_syncOpeningValue),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Text(
+                    'Value',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: TallyPalette.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_opening_val'),
+                    controller: _openingValueController,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    hintText: '0.00',
+                    onChanged: (v) => setState(() => _onOpeningValueEdited(v)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: TallyPalette.borderSlate),
+          ),
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        'Opening Balance',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: TallyPalette.textDark,
+                        ),
+                      ),
+                    ),
+                    fieldsRow,
+                  ],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Expanded(
+                      flex: 3,
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 18),
+                        child: Text(
+                          'Opening Balance',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: TallyPalette.textDark,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(flex: 9, child: fieldsRow),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectionSpec = _buildSelectionSpec();
+    final sideActions = <TallyFKeyAction>[
+      TallyFKeyAction(
+        keyCode: 'F3',
+        label: 'Company',
+        onPressed: _toggleFirm,
+      ),
+      TallyFKeyAction(
+        keyCode: 'F4',
+        label: 'Groups',
+        highlighted: _activeSelector == 'company',
+        onPressed: () => _activateSelector('company'),
+      ),
+      TallyFKeyAction(
+        keyCode: 'F5',
+        label: 'Categories',
+        highlighted: _activeSelector == 'category',
+        onPressed: () => _activateSelector('category'),
+      ),
+      TallyFKeyAction(
+        keyCode: 'F6',
+        label: 'Units',
+        highlighted: _activeSelector == 'unit',
+        onPressed: () => _activateSelector('unit'),
+      ),
+      if (_showSchemeAndStock)
+        TallyFKeyAction(
+          keyCode: 'B',
+          label: 'GST Slab',
+          highlighted: _activeSelector == 'gstRate',
+          onPressed: () => _activateSelector('gstRate'),
+        ),
+      TallyFKeyAction(
+        keyCode: 'I',
+        label: 'AI Photo',
+        onPressed: _generatingAiImage
+            ? null
+            : () => _refreshAutoImage(force: true),
+      ),
+    ];
+
+    return Dialog(
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 720),
+        child: Form(
+          key: _formKey,
+          child: TallyPrimeCreationShell(
+            title: _isEditing
+                ? 'Stock Item Alteration (Secondary)'
+                : 'Stock Item Creation',
+            firmLabel: '${_firm.toUpperCase()}  - (from 1-Apr-25)',
+            firmToggleKey: const ValueKey('add_prod_firm_toggle'),
+            onToggleFirm: _toggleFirm,
+            onQuit: () => Navigator.of(context).pop(),
+            onAccept: _onSave,
+            onDelete: _isEditing ? _deleteProduct : null,
+            acceptButtonKey: const ValueKey('add_prod_save_btn'),
+            acceptLabel: 'A: Accept',
+            isSaving: _isSaving,
+            selectionPanel: selectionSpec,
+            sideActions: sideActions,
+            topHeaderFields: _buildTopHeaderFields(),
+            leftColumn: _buildLeftColumn(),
+            rightColumn: _buildRightColumn(),
+            bottomStrip:
+                _showSchemeAndStock ? _buildOpeningBalanceStrip() : null,
           ),
         ),
       ),
@@ -1377,23 +1724,52 @@ class _AddProductDialogState extends State<AddProductDialog> {
   }
 }
 
-class _TransparencyCheckerPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    const double cell = 10;
-    final light = Paint()..color = const Color(0xFFFFFFFF);
-    final dark = Paint()..color = const Color(0xFFF1F5F9);
-    for (double y = 0; y < size.height; y += cell) {
-      for (double x = 0; x < size.width; x += cell) {
-        final odd = ((x ~/ cell) + (y ~/ cell)).isOdd;
-        canvas.drawRect(
-          Rect.fromLTWH(x, y, cell, cell),
-          odd ? dark : light,
-        );
-      }
-    }
-  }
+class _MiniTallyChip extends StatelessWidget {
+  final Key? chipKey;
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool highlight;
+
+  const _MiniTallyChip({
+    this.chipKey,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.highlight = false,
+  });
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget build(BuildContext context) {
+    return InkWell(
+      key: chipKey,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: highlight ? TallyPalette.focusGoldSoft : TallyPalette.fKeyPanelBg,
+          border: Border.all(
+            color: highlight
+                ? const Color(0xFFD97706)
+                : const Color(0xFF93C5FD),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12, color: TallyPalette.navyHeader),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: TallyPalette.navyHeader,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -1876,6 +1876,30 @@ using (bucket_id = 'product-images');
         parties.map((p) => jsonEncode(p.toJson())).toList(),
       );
 
+  Future<CloudFetchResult<TallyLedgerModel>> fetchTallyLedgersWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_tally_ledgers');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final items = <TallyLedgerModel>[];
+    for (final raw in res.items) {
+      try {
+        final l = TallyLedgerModel.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        if (l.name.trim().isNotEmpty) items.add(l);
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: items);
+  }
+
+  Future<bool> saveTallyLedgers(List<TallyLedgerModel> ledgers) =>
+      saveStringListConfig(
+        'cfg_tally_ledgers',
+        'Tally Accounting Ledgers',
+        ledgers.map((l) => jsonEncode(l.toJson())).toList(),
+      );
+
   // --- Laptop Office ERP: Purchase Bills (pbill_), Sales Bills (sbill_), Delivery Dispatches (disp_) ---
   Future<CloudFetchResult<T>> _fetchAppUsersJsonEntities<T>({
     required String prefix,

@@ -686,28 +686,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // No Trade Rate, MRP, or Weight fields
-      expect(find.textContaining('Trade Rate'), findsNothing);
+      // No MRP, Sale Rate, Opening Balance, or Weight fields in catalog quick-entry mode
       expect(find.textContaining('MRP (₹)'), findsNothing);
+      expect(find.textContaining('Sale Rate (₹)'), findsNothing);
+      expect(find.textContaining('Opening Balance'), findsNothing);
       expect(find.textContaining('Weight (Kg/Case)'), findsNothing);
 
-      // Selectors & Photo buttons exist (No Camera option; Auto Generate + Gallery)
-      expect(find.text('4. Subcategory'), findsOneWidget);
-      expect(find.text('+ New Subcategory'), findsOneWidget);
-      expect(find.text('6. Packaging Unit'), findsOneWidget);
-      expect(find.text('Units Per Case (CS)'), findsOneWidget);
+      // Tally Stock Item selectors & Photo buttons exist (No Camera; AI Cutout + Gallery)
+      expect(find.text('Stock Item Creation'), findsOneWidget);
+      expect(find.text('Under'), findsOneWidget);
+      expect(find.text('Category'), findsOneWidget);
+      expect(find.text('Subcategory'), findsOneWidget);
+      expect(find.text('Units'), findsOneWidget);
+      expect(find.text('Alternate units'), findsOneWidget);
       expect(find.text('Camera'), findsNothing);
-      expect(find.text('Auto Generate'), findsOneWidget);
+      expect(find.text('AI Cutout (No BG)'), findsOneWidget);
       expect(find.text('Gallery'), findsOneWidget);
 
       // Enter non-catalog product name -> auto-generates graphic & saves cleanly without MRP/Rate
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'e.g. Santoor White 100g (MRP 40)'),
+        find.byKey(const ValueKey('add_prod_name_field')),
         'Local Biscuit MRP 10',
       );
       await tester.pumpAndSettle();
-      expect(find.text('Auto-Generated'), findsOneWidget);
-      await tester.tap(find.text('Save Product'));
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
       await tester.pumpAndSettle();
 
       final saved = collection.customProducts.where((p) => p.name == 'Local Biscuit MRP 10').toList();
@@ -855,12 +857,15 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'e.g. Santoor White 100g (MRP 40)'),
+        find.byKey(const ValueKey('add_prod_name_field')),
         'Santoor Soap 100g',
       );
-      // Rapid multi-tap Save Product before frame settles
-      await tester.tap(find.text('Save Product'));
-      await tester.tap(find.text('Save Product'), warnIfMissed: false);
+      // Rapid multi-tap Accept before frame settles
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+      await tester.tap(
+        find.byKey(const ValueKey('add_prod_save_btn')),
+        warnIfMissed: false,
+      );
       await tester.pumpAndSettle();
 
       final firstMatches =
@@ -1057,17 +1062,17 @@ void main() {
       expect(collection.customProducts.first.scheme, '10+1 Free');
       expect(find.text('Scheme: 10+1 Free'), findsOneWidget);
 
-      // Edit product via Edit button
+      // Edit product via Edit button -> opens Tally Stock Item Alteration
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
-      expect(find.text('Edit Product / SKU'), findsOneWidget);
+      expect(find.text('Stock Item Alteration (Secondary)'), findsOneWidget);
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'e.g. Santoor White 100g (MRP 40)'),
+        find.byKey(const ValueKey('add_prod_name_field')),
         'Santoor White 100g Updated',
       );
-      await tester.ensureVisible(find.text('Update Product'));
+      await tester.ensureVisible(find.byKey(const ValueKey('add_prod_save_btn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Update Product'));
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
       await tester.pumpAndSettle();
       expect(collection.customProducts.first.name, 'Santoor White 100g Updated');
       expect(find.text('Santoor White 100g Updated'), findsOneWidget);

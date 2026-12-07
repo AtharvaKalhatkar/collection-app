@@ -30,6 +30,7 @@ import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/ai_product_image_service.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
+import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
 import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/utils/marathi_search_helper.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
@@ -40,8 +41,10 @@ import 'package:daily_collection_app/utils/firm_details.dart';
 import 'package:daily_collection_app/utils/timeline_segment_builder.dart';
 import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
+import 'package:daily_collection_app/widgets/erp_purchase_ai_scan_panel.dart';
 import 'package:daily_collection_app/widgets/erp_sales_invoice_builder.dart';
 import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
+import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
 import 'package:image/image.dart' as img;
 
 void main() {
@@ -1438,17 +1441,20 @@ void main() {
       expect(find.text('432'), findsOneWidget);
       expect(find.textContaining('INR '), findsWidgets);
 
-      // Open Tally Day Book (F10)
+      // Open Tally Day Book (F10) — Bills only (no F6 Receipt payment collections)
       await tester.ensureVisible(find.text('Day Book (F10)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Day Book (F10)'));
       await tester.pumpAndSettle();
       expect(find.text('F10 : DAY BOOK'), findsOneWidget);
+      expect(find.text('All Bills (Sales F8 • Purchase F9)'), findsOneWidget);
       expect(find.textContaining('Total Sales (Dr): ₹1,062'), findsOneWidget);
-      expect(find.textContaining('Total Purchase / Receipt (Cr): ₹4,984'), findsOneWidget);
+      expect(find.textContaining('Total Purchase (Cr): ₹4,484'), findsOneWidget);
       expect(find.text('F8 Sales'), findsOneWidget);
       expect(find.text('F9 Purchase'), findsOneWidget);
-      expect(find.text('F6 Receipt'), findsOneWidget);
+      expect(find.text('F6 Receipt'), findsNothing);
+      expect(find.text('Receipt (F6)'), findsNothing);
+      expect(find.textContaining('PE-OLD-1'), findsNothing);
 
       // Open Stock Summary tab
       await tester.ensureVisible(find.text('Stock & Catalog'));
@@ -1630,12 +1636,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. From Gateway Bar: tap Add Party -> create Purchase Supplier master
+      // 1. From Gateway Bar: tap Add Party -> create Sundry Creditors Supplier master in Tally format
       expect(find.byKey(const ValueKey('erp_add_party_btn')), findsOneWidget);
       expect(find.byKey(const ValueKey('erp_add_item_btn')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('erp_add_party_btn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Purchase Party'));
+      await tester.tap(find.text('Sundry Creditors').last);
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('add_party_name_field')),
@@ -1685,7 +1691,7 @@ void main() {
         find.byKey(const ValueKey('add_prod_sale_rate')),
         '55',
       );
-      await tester.tap(find.text('Save Product'));
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
       await tester.pumpAndSettle();
 
       expect(
@@ -3212,6 +3218,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey('sales_row_batch_0')), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('sales_row_batch_0')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('sales_row_batch_0')));
         await tester.pumpAndSettle();
         await tester.tap(find.textContaining('B-P8.50-S9.30-01').last);
@@ -3281,7 +3291,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('AI Cutout (No BG)'), findsOneWidget);
-        await tester.tap(find.text('Save Product'));
+        await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
         await tester.pumpAndSettle();
 
         final aiSaved = OrderCatalogService.allProducts
@@ -3849,6 +3859,640 @@ void main() {
         expect(pdfText, contains('24 PCS'));
         expect(pdfText, contains('(1 cv)'));
         expect(pdfText, contains('500.00'));
+      },
+    );
+
+    test(
+      'TallyDateParser parses standard Indian/Tally keyboard date formats & rejects invalid calendar dates',
+      () {
+        expect(
+          TallyDateParser.parse('06-12-2026'),
+          DateTime(2026, 12, 6),
+        );
+        expect(
+          TallyDateParser.parse('6/12/26'),
+          DateTime(2026, 12, 6),
+        );
+        expect(
+          TallyDateParser.parse('06122026'),
+          DateTime(2026, 12, 6),
+        );
+        expect(
+          TallyDateParser.parse('061226'),
+          DateTime(2026, 12, 6),
+        );
+        expect(
+          TallyDateParser.parse('06-Dec-2026'),
+          DateTime(2026, 12, 6),
+        );
+        expect(TallyDateParser.parse('31-02-2026'), isNull);
+        expect(TallyDateParser.parse(''), isNull);
+      },
+    );
+
+    testWidgets(
+      'Tally Prime Ledger Creation & Alteration: GSTIN Fetch, 34 Accounting Groups, Tally Ledgers Browser & Persistence',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open Tally Ledger Creation via Gateway Alt+P button
+        await tester.tap(find.byKey(const ValueKey('erp_add_party_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Ledger Creation (Secondary)'), findsOneWidget);
+        expect(find.text('List of Groups'), findsOneWidget);
+        expect(find.text('Mailing Details'), findsOneWidget);
+        expect(find.text('Banking Details'), findsOneWidget);
+        expect(find.text('Tax Registration Details'), findsOneWidget);
+
+        // Pick Sundry Creditors from List of Groups
+        await tester.tap(find.text('Sundry Creditors').last);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_name_field')),
+          'Shree Sai Enterprises',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_gstin_field')),
+          '27BDSPJ7659L1Z3',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_fetch_gstin_btn')));
+        await tester.pumpAndSettle();
+
+        // L: Fetch populates PAN & State automatically from GSTIN
+        expect(find.textContaining('BDSPJ7659L'), findsWidgets);
+        expect(find.text('Maharashtra'), findsWidgets);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_opening_bal_field')),
+          '15000',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+        await tester.pumpAndSettle();
+
+        final savedCreditor = provider.tallyLedgers
+            .where((l) => l.name == 'Shree Sai Enterprises')
+            .firstOrNull;
+        expect(savedCreditor, isNotNull);
+        expect(savedCreditor!.groupName, TallyLedgerGroups.sundryCreditors);
+        expect(savedCreditor.panNo, 'BDSPJ7659L');
+        expect(savedCreditor.openingBalance, 15000.0);
+        expect(savedCreditor.openingBalanceDrCr, 'Cr');
+        expect(
+          provider.purchaseParties.any((p) => p.name == 'Shree Sai Enterprises'),
+          isTrue,
+        );
+
+        // 2. Open Stock & Catalog -> Tally Ledgers & Groups -> Create Capital Account Ledger & Alter it
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('stock_view_ledgers_chip')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('ledger_browser_create_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Capital Account').last);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_name_field')),
+          'Purva Capital A/c',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Purva Capital A/c'), findsOneWidget);
+
+        // Alter Purva Capital A/c
+        await tester.tap(find.text('Purva Capital A/c'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ledger Alteration'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_alias_field')),
+          'CAP-01',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+        await tester.pumpAndSettle();
+
+        final reloadedLedgers = await StorageService().loadTallyLedgers();
+        expect(
+          reloadedLedgers.any(
+            (l) =>
+                l.name == 'Purva Capital A/c' &&
+                l.alias == 'CAP-01' &&
+                l.groupName == 'Capital Account',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Tally Prime Stock Item Creation: 1 CV = 60 PCS, HSN/SAC, 18% GST, Opening Balance auto-Value & Firm switch',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: AddProductDialog(enableSchemeAndStock: true)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Stock Item Creation'), findsOneWidget);
+        expect(find.text('Statutory Details'), findsOneWidget);
+        expect(find.text('HSN/SAC & Related Details'), findsOneWidget);
+        expect(find.text('GST Rate & Related Details'), findsOneWidget);
+        expect(find.text('Opening Balance'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_name_field')),
+          'REFRESHING BABY SOAP 125G Rs.100 CL60',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_alias_field')),
+          'CL60',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_upc_field')),
+          '60',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_hsn_field')),
+          '34011110',
+        );
+        // Select 18 % GST slab from contextual GST panel
+        await tester.tap(find.byKey(const ValueKey('add_prod_gst_selector')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('18 %').last);
+        await tester.pumpAndSettle();
+
+        // Enter Opening Balance 120 PCS -> displays (2 CV) and auto-computes Value = 6645.60
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_stock_field')),
+          '120',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_pur_rate')),
+          '55.38',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('(2 CV)'), findsOneWidget);
+        final valField = tester.widget<TextFormField>(
+          find.byKey(const ValueKey('add_prod_opening_val')),
+        );
+        expect(valField.controller!.text, '6645.60');
+
+        // Toggle Firm to MANAS SALES & Save via A: Accept
+        await tester.tap(find.byKey(const ValueKey('add_prod_firm_toggle')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('MANAS SALES'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+        await tester.pumpAndSettle();
+
+        final saved = provider.customProducts
+            .where((p) => p.name == 'REFRESHING BABY SOAP 125G Rs.100 CL60')
+            .firstOrNull;
+        expect(saved, isNotNull);
+        expect(saved!.firm, OrderCatalogService.manas);
+        expect(saved.code, 'CL60');
+        expect(saved.unitsPerCase, 60);
+        expect(saved.alternateUnit, 'CV');
+        expect(saved.hsnCode, '34011110');
+        expect(saved.gstPercent, 18.0);
+        expect(saved.stock, 120.0);
+        expect(saved.purchaseRate, 55.38);
+      },
+    );
+
+    testWidgets(
+      'Purchase Invoice Date starts blank, blocks save until entered manually, parses typed keyboard date, and Day Book hides Payment Receipts',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_wada', name: 'Wada Road');
+        final shop = ShopModel(
+          id: 's_smart',
+          name: 'S Mart',
+          address: 'Wada Road',
+          mobileNumber: '9800011223',
+          routeId: route.id,
+          routeName: route.name,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        // Seed 1 Sales Bill + 1 F6 Receipt collection
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_daybook_only',
+            billNumber: 'MS-BILL-001',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime(2026, 12, 2),
+            items: [
+              ErpBillLineItem(
+                productId: 'p1',
+                productName: 'Dabur Honey',
+                company: 'Dabur',
+                category: 'Food',
+                unit: 'Pcs',
+                unitsPerCase: 24,
+                cases: 1,
+                units: 0,
+                rate: 100.0,
+              ),
+            ],
+            subtotal: 2400,
+            totalGst: 0,
+            grandTotal: 2400,
+            pendingBillId: 'pb_daybook_1',
+          ),
+        );
+        await provider.addCollection(
+          CollectionModel(
+            id: 'col_hidden_from_daybook',
+            businessName: OrderCatalogService.manas,
+            shopId: shop.id,
+            shopName: shop.name,
+            routeId: route.id,
+            routeName: route.name,
+            billNumber: 'RCPT-HIDE-999',
+            billAmount: 2400,
+            collectedAmount: 1500,
+            paymentMode: PaymentMode.upi,
+            salesmanName: 'Akash',
+            collectedAt: DateTime(2026, 12, 6),
+          ),
+        );
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Switch to F9 Purchase: Invoice Date MUST start completely empty
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+
+        final dateField = tester.widget<TextField>(
+          find.byKey(const ValueKey('purchase_invoice_date_field')),
+        );
+        expect(dateField.controller!.text, isEmpty);
+        expect(find.text('Enter Invoice Date'), findsOneWidget);
+
+        // Add item via F9 keyboard autocomplete
+        await tester.enterText(
+          find.byKey(const ValueKey('tally_purchase_item_search')),
+          'Dabur Amla Hair Oil 30ML',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
+        await tester.pumpAndSettle();
+
+        // Saving without entering Invoice Date must be blocked (no default today date used!)
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('save_purchase_bill_button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('save_purchase_bill_button')));
+        await tester.pumpAndSettle();
+        expect(provider.purchaseBills, isEmpty);
+
+        // Type Purchase Invoice Date manually via keyboard & submit Enter -> formats cleanly
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('purchase_invoice_date_field')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('purchase_invoice_date_field')),
+          '06-12-2026',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(dateField.controller!.text, '06-Dec-2026');
+
+        // Press Empty Enter on item search -> Accept Purchase Voucher? -> Yes, Save (Enter)
+        await tester.tap(find.byKey(const ValueKey('tally_purchase_item_search')));
+        await tester.pumpAndSettle();
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Purchase Voucher?'), findsOneWidget);
+        await tester.tap(find.text('Yes, Save (Enter)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Print Purchase Voucher?'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await tester.pumpAndSettle();
+
+        expect(provider.purchaseBills.length, 1);
+        expect(
+          provider.purchaseBills.first.purchaseDate,
+          DateTime(2026, 12, 6),
+        );
+        // After save, Invoice Date resets back to empty for the next bill
+        expect(dateField.controller!.text, isEmpty);
+
+        // 2. Switch to Day Book (F10): ONLY Bills (Sales + Purchase) shown, NO RCPT-HIDE-999 collection!
+        await tester.ensureVisible(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        expect(find.text('All Bills (Sales F8 • Purchase F9)'), findsOneWidget);
+        expect(find.text('F8 Sales'), findsOneWidget);
+        expect(find.text('F9 Purchase'), findsOneWidget);
+        expect(find.text('F6 Receipt'), findsNothing);
+        expect(find.textContaining('RCPT-HIDE-999'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Purchase Bill offers Manual, Import Excel & AI Bill Scan: auto-matches clear SKUs, flags confusing items for user action, then processes bill',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        OrderCatalogService.setCustomProducts([
+          const CatalogProduct(
+            id: 'ai_clear_nip',
+            name: 'Nip Dishwash Bar 100x4',
+            category: 'HC',
+            company: 'Fena',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 26.67,
+            purchaseRate: 24.0,
+            mrp: 30.0,
+            gstPercent: 18.0,
+            hsnCode: '34025000',
+            stock: 10.0,
+          ),
+          const CatalogProduct(
+            id: 'ai_ambig_1',
+            name: 'Santoor Soap Classic',
+            category: 'PC',
+            company: 'Wipro',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 32.0,
+            purchaseRate: 28.0,
+            mrp: 36.0,
+            gstPercent: 18.0,
+            stock: 5.0,
+          ),
+          const CatalogProduct(
+            id: 'ai_ambig_2',
+            name: 'Santoor Soap Sandal',
+            category: 'PC',
+            company: 'Wipro',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 34.0,
+            purchaseRate: 30.0,
+            mrp: 38.0,
+            gstPercent: 18.0,
+            stock: 5.0,
+          ),
+        ]);
+
+        // Deterministic unit test on catalog matching clarity
+        final matchedCheck = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'Nip Dishwash Bar 100x4',
+          hsnCode: '34025000',
+          mrp: 30.0,
+        );
+        expect(matchedCheck.status, AiPurchaseMatchStatus.matched);
+        expect(matchedCheck.bestMatch?.product.id, 'ai_clear_nip');
+
+        final confusingCheck = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'Santoor Soap Special Offer',
+        );
+        expect(confusingCheck.status, AiPurchaseMatchStatus.confusing);
+        expect(confusingCheck.candidates.length, greaterThanOrEqualTo(2));
+
+        ErpPurchaseAiScanPanel.testFilePickerOverride = () async => (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              fileName: 'supplier_invoice_dec6.pdf',
+              mimeType: 'application/pdf',
+            );
+        PurchaseBillAiService.testExtractor = ({
+          required Uint8List bytes,
+          required String fileName,
+          required String mimeType,
+          String? preferredFirm,
+        }) async {
+          return PurchaseBillAiService.parseAndMatchStructuredJson(
+            preferredFirm: preferredFirm,
+            rawJsonText: jsonEncode({
+              'bill_number': 'SUP-AI-2026',
+              'bill_date': '2026-12-06',
+              'supplier_name': 'Fena Distributors',
+              'supplier_gstin': '27AAAAA1234A1Z5',
+              'firm_hint': 'Purva Enterprises',
+              'grand_total': 1612.80,
+              'items': [
+                {
+                  'raw_name': 'Nip Dishwash Bar 100x4',
+                  'hsn_code': '34025000',
+                  'cases': 1,
+                  'loose_units': 0,
+                  'total_units': 24,
+                  'purchase_rate': 24.0,
+                  'rate_is_per_case': false,
+                  'mrp': 30.0,
+                  'gst_percent': 18.0,
+                  'line_total': 679.68,
+                },
+                {
+                  'raw_name': 'Santoor Soap Special Offer',
+                  'hsn_code': '3401',
+                  'cases': 1,
+                  'loose_units': 0,
+                  'total_units': 24,
+                  'purchase_rate': 28.0,
+                  'rate_is_per_case': false,
+                  'mrp': 36.0,
+                  'gst_percent': 18.0,
+                  'line_total': 792.96,
+                },
+              ],
+            }),
+          );
+        };
+        addTearDown(() {
+          ErpPurchaseAiScanPanel.testFilePickerOverride = null;
+          PurchaseBillAiService.testExtractor = null;
+        });
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+
+        // All 3 Purchase Entry options exist side-by-side
+        expect(find.text('Manual Entry'), findsOneWidget);
+        expect(find.text('Import Excel'), findsOneWidget);
+        expect(find.text('AI Bill Scan'), findsOneWidget);
+
+        await tester.tap(find.text('AI Bill Scan'));
+        await tester.pumpAndSettle();
+
+        // Upload bill (PDF / Photo) -> triggers AI extraction & split
+        await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
+        await tester.pumpAndSettle();
+
+        // 1 clear item matched automatically, 1 confusing item left for user action
+        expect(find.text('Matched: 1'), findsOneWidget);
+        expect(find.text('Confusing / Action Needed: 1'), findsOneWidget);
+        expect(find.text('Nip Dishwash Bar 100x4'), findsOneWidget);
+        expect(find.text('Santoor Soap Special Offer'), findsOneWidget);
+
+        // Premature Process click while confusing item remains must block save
+        await tester.tap(find.byKey(const ValueKey('ai_purchase_save_btn')));
+        await tester.pumpAndSettle();
+        expect(provider.purchaseBills, isEmpty);
+        ScaffoldMessenger.of(
+          tester.element(find.byKey(const ValueKey('ai_purchase_save_btn'))),
+        ).clearSnackBars();
+        await tester.pumpAndSettle();
+
+        // User picks candidate chip to resolve confusing SKU
+        final candChip = find.textContaining('Use: Santoor Soap Classic');
+        await tester.ensureVisible(candChip);
+        await tester.pumpAndSettle();
+        await tester.tap(candChip);
+        await tester.pumpAndSettle();
+        expect(find.text('All Items Verified'), findsOneWidget);
+        expect(find.text('Verify & Process Bill'), findsOneWidget);
+
+        // Check & process bill -> saves PurchaseBillModel + updates stock
+        await tester.tap(find.byKey(const ValueKey('ai_purchase_save_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm & Save AI Purchase Bill?'), findsOneWidget);
+        await tester.tap(find.text('Yes, Post Stock & Save'));
+        await tester.pumpAndSettle();
+        expect(find.text('Print Purchase Voucher?'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await tester.pumpAndSettle();
+
+        expect(provider.purchaseBills.length, 1);
+        final saved = provider.purchaseBills.first;
+        expect(saved.billNumber, 'SUP-AI-2026');
+        expect(saved.purchaseDate, DateTime(2026, 12, 6));
+        expect(saved.items.length, 2);
+        expect(OrderCatalogService.getLiveStock('ai_clear_nip'), 34.0);
+        expect(OrderCatalogService.getLiveStock('ai_ambig_1'), 29.0);
       },
     );
   });

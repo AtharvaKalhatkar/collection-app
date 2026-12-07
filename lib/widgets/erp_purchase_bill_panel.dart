@@ -17,16 +17,19 @@ import '../utils/theme.dart';
 import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
 import 'erp_catalog_browser_pane.dart';
+import 'erp_purchase_ai_scan_panel.dart';
 import 'tally_voucher_widgets.dart';
 
-enum _PurchaseMode { manual, importExcel, register }
+enum _PurchaseMode { manual, importExcel, aiScan, register }
 
 class ErpPurchaseBillPanel extends StatefulWidget {
   final ValueNotifier<PurchaseBillModel?>? editBillNotifier;
+  final ValueNotifier<int>? focusTriggerNotifier;
 
   const ErpPurchaseBillPanel({
     super.key,
     this.editBillNotifier,
+    this.focusTriggerNotifier,
   });
 
   @override
@@ -41,6 +44,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   final FocusNode _firmFocus = FocusNode();
   final TextEditingController _billNoController = TextEditingController();
   final FocusNode _billNoFocus = FocusNode();
+  final TextEditingController _dateController = TextEditingController();
   final FocusNode _dateFocus = FocusNode();
   final FocusNode _ledgerFocus = FocusNode();
   final TextEditingController _supplierController = TextEditingController();
@@ -49,7 +53,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   final FocusNode _gstinFocus = FocusNode();
   final FocusNode _itemSearchFocus = FocusNode();
   final TextEditingController _notesController = TextEditingController();
-  DateTime _purchaseDate = DateTime.now();
+  DateTime? _purchaseDate; // Blank by default — operator enters Purchase Invoice Date manually
   final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
   bool _mobileShowCatalog = true;
@@ -80,6 +84,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     _billNoController.text =
         'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
     widget.editBillNotifier?.addListener(_onExternalEditRequested);
+    widget.focusTriggerNotifier?.addListener(_onFocusTriggered);
     final initialPending = widget.editBillNotifier?.value;
     if (initialPending != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -87,6 +92,24 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         _loadPurchaseForEdit(initialPending);
         widget.editBillNotifier?.value = null;
       });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _mode == _PurchaseMode.manual) {
+          _onFocusTriggered();
+        }
+      });
+    }
+  }
+
+  void _onFocusTriggered() {
+    if (!mounted) return;
+    if (_mode != _PurchaseMode.manual) {
+      setState(() => _mode = _PurchaseMode.manual);
+    }
+    if (_purchaseDate == null) {
+      _focusAndSelect(_dateFocus, _dateController);
+    } else {
+      _focusAndSelect(_itemSearchFocus);
     }
   }
 
@@ -101,9 +124,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   @override
   void dispose() {
     widget.editBillNotifier?.removeListener(_onExternalEditRequested);
+    widget.focusTriggerNotifier?.removeListener(_onFocusTriggered);
     _firmFocus.dispose();
     _billNoController.dispose();
     _billNoFocus.dispose();
+    _dateController.dispose();
     _dateFocus.dispose();
     _ledgerFocus.dispose();
     _supplierController.dispose();
@@ -214,6 +239,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       _gstinController.text = pb.supplierGst;
       _notesController.text = pb.notes ?? '';
       _purchaseDate = pb.purchaseDate;
+      _dateController.text = TallyIntegrationService.formatDisplayDate(pb.purchaseDate);
       _mode = _PurchaseMode.manual;
       _mobileShowCatalog = false;
     });
@@ -230,8 +256,19 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     _supplierController.clear();
     _gstinController.clear();
     _notesController.clear();
-    _purchaseDate = DateTime.now();
+    _purchaseDate = null;
+    _dateController.clear();
     setState(() {});
+  }
+
+  DateTime? _resolveEnteredPurchaseDate() {
+    final raw = _dateController.text.trim();
+    if (raw.isEmpty) return null;
+    final parsed = TallyDateParser.parse(raw);
+    if (parsed != null) {
+      _purchaseDate = parsed;
+    }
+    return _purchaseDate;
   }
 
   double get _draftSubtotal =>
@@ -240,6 +277,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   double get _draftGrandTotal => _draftSubtotal + _draftGst;
 
   PurchaseBillModel? _buildPurchasePreviewDraft(AuthProvider auth) {
+    final resolvedDate = _resolveEnteredPurchaseDate();
+    if (resolvedDate == null) return null;
     final validItems =
         _lines.map((l) => l.toLineItem()).where((i) => i.totalUnits > 0).toList();
     if (validItems.isEmpty) return null;
@@ -253,7 +292,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           ? 'Supplier Purchase'
           : _supplierController.text.trim(),
       supplierGst: _gstinController.text.trim(),
-      purchaseDate: _purchaseDate,
+      purchaseDate: resolvedDate,
       items: validItems,
       subtotal: double.parse(_draftSubtotal.toStringAsFixed(2)),
       totalGst: double.parse(_draftGst.toStringAsFixed(2)),
@@ -267,6 +306,15 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   }
 
   Future<void> _previewCurrentPurchaseBill() async {
+    if (_resolveEnteredPurchaseDate() == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter Purchase Invoice Date first (e.g. 06-12-2026).'),
+        ),
+      );
+      _focusAndSelect(_dateFocus, _dateController);
+      return;
+    }
     final auth = context.read<AuthProvider>();
     final draft = _buildPurchasePreviewDraft(auth);
     if (draft == null) {
@@ -280,6 +328,15 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
 
   Future<void> _promptAcceptPurchaseVoucher() async {
     if (_saving || _lines.isEmpty) return;
+    if (_resolveEnteredPurchaseDate() == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter Purchase Invoice Date before saving (e.g. 06-12-2026).'),
+        ),
+      );
+      _focusAndSelect(_dateFocus, _dateController);
+      return;
+    }
     final roundedGrand = _draftGrandTotal.roundToDouble();
     final action = await showDialog<String>(
       context: context,
@@ -316,6 +373,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   }
 
   Future<void> _saveManualPurchaseBill() async {
+    final resolvedDate = _resolveEnteredPurchaseDate();
+    if (resolvedDate == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter Purchase Invoice Date first (e.g. 06-12-2026).'),
+        ),
+      );
+      _focusAndSelect(_dateFocus, _dateController);
+      return;
+    }
     if (_lines.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -361,7 +428,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           firm: _firm,
           supplierName: supplier,
           supplierGst: _gstinController.text.trim(),
-          purchaseDate: _purchaseDate,
+          purchaseDate: resolvedDate,
           items: validItems,
           subtotal: double.parse(_draftSubtotal.toStringAsFixed(2)),
           totalGst: double.parse(_draftGst.toStringAsFixed(2)),
@@ -389,7 +456,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       _supplierController.clear();
       _gstinController.clear();
       _notesController.clear();
-      _purchaseDate = DateTime.now();
+      _purchaseDate = null;
+      _dateController.clear();
 
       if (mounted) {
         setState(() => _saving = false);
@@ -403,6 +471,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           if (shouldPrint && mounted) {
             await SalesInvoicePdfService.printPurchaseVoucher(context, saved);
           }
+          if (mounted) _focusAndSelect(_dateFocus, _dateController);
         }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -526,7 +595,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
 
-    return Padding(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () {
+          setState(() => _mode = _PurchaseMode.manual);
+          _onFocusTriggered();
+        },
+        const SingleActivator(LogicalKeyboardKey.digit2, alt: true): () =>
+            setState(() => _mode = _PurchaseMode.importExcel),
+        const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () =>
+            setState(() => _mode = _PurchaseMode.aiScan),
+        const SingleActivator(LogicalKeyboardKey.digit4, alt: true): () =>
+            setState(() => _mode = _PurchaseMode.register),
+      },
+      child: Padding(
       padding: const EdgeInsets.all(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -584,6 +666,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       icon: Icon(Icons.upload_file_rounded, size: 17),
                       label: Text('Import Excel'),
                     ),
+                    const ButtonSegment(
+                      value: _PurchaseMode.aiScan,
+                      icon: Icon(Icons.auto_awesome_rounded, size: 17),
+                      label: Text('AI Bill Scan'),
+                    ),
                     ButtonSegment(
                       value: _PurchaseMode.register,
                       icon: const Icon(Icons.receipt_long_rounded, size: 17),
@@ -603,10 +690,77 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
             child: switch (_mode) {
               _PurchaseMode.manual => _buildManualPurchaseWorkspace(context),
               _PurchaseMode.importExcel => _buildImportExcelWorkspace(context),
+              _PurchaseMode.aiScan => ErpPurchaseAiScanPanel(
+                  defaultFirm: _firm,
+                  onSavedToRegister: () =>
+                      setState(() => _mode = _PurchaseMode.register),
+                  onLoadIntoManual: ({
+                    required String firm,
+                    required String billNumber,
+                    DateTime? invoiceDate,
+                    required String supplierName,
+                    required String supplierGstin,
+                    required String purchaseLedger,
+                    required List<ErpBillLineItem> items,
+                    required Map<String, double> saleRateOverrides,
+                    required Map<String, double> mrpOverrides,
+                  }) {
+                    for (final l in _lines) {
+                      l.dispose();
+                    }
+                    _lines.clear();
+                    for (final it in items) {
+                      final pricing = OrderCatalogService.getLivePricing(
+                        it.productId,
+                        variantLabel: it.variantLabel,
+                      );
+                      _lines.add(
+                        _PurchaseDraftRow(
+                          productId: it.productId,
+                          productName: it.productName,
+                          variantLabel: it.variantLabel,
+                          company: it.company,
+                          category: it.category,
+                          subcategory: it.subcategory,
+                          packing: it.packing,
+                          unit: it.unit,
+                          unitsPerCase: it.unitsPerCase,
+                          cases: it.cases,
+                          units: it.units,
+                          mrp: mrpOverrides[it.itemKey] ?? it.mrp,
+                          purchaseRate: it.rate,
+                          saleRate:
+                              saleRateOverrides[it.itemKey] ?? pricing.rate,
+                          gstPercent: it.gstPercent,
+                        ),
+                      );
+                    }
+                    setState(() {
+                      _editingBill = null;
+                      _firm = firm;
+                      if (billNumber.isNotEmpty) {
+                        _billNoController.text = billNumber;
+                      }
+                      _purchaseDate = invoiceDate;
+                      _dateController.text = invoiceDate != null
+                          ? TallyIntegrationService.formatDisplayDate(
+                              invoiceDate,
+                            )
+                          : '';
+                      _supplierController.text = supplierName;
+                      _gstinController.text = supplierGstin;
+                      _purchaseLedger = purchaseLedger;
+                      _mode = _PurchaseMode.manual;
+                      _mobileShowCatalog = false;
+                    });
+                    _focusAndSelect(_itemSearchFocus);
+                  },
+                ),
               _PurchaseMode.register => _buildPurchaseRegister(context, provider),
             },
           ),
         ],
+      ),
       ),
     );
   }
@@ -616,6 +770,37 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.f12): () {
           setState(() => _showDesktopCatalog = !_showDesktopCatalog);
+        },
+        const SingleActivator(LogicalKeyboardKey.f11): () {
+          setState(() {
+            _firm = _firm == OrderCatalogService.purva
+                ? OrderCatalogService.manas
+                : OrderCatalogService.purva;
+          });
+        },
+        const SingleActivator(LogicalKeyboardKey.f2): () {
+          _focusAndSelect(_dateFocus, _dateController);
+        },
+        const SingleActivator(LogicalKeyboardKey.f4): () {
+          _focusAndSelect(_billNoFocus, _billNoController);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
+          if (!_saving) {
+            if (_lines.isEmpty) {
+              _saveManualPurchaseBill();
+            } else {
+              _promptAcceptPurchaseVoucher();
+            }
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyA, alt: true): () {
+          if (!_saving) {
+            if (_lines.isEmpty) {
+              _saveManualPurchaseBill();
+            } else {
+              _promptAcceptPurchaseVoucher();
+            }
+          }
         },
         const SingleActivator(LogicalKeyboardKey.keyP, control: true): () {
           if (!_saving) _previewCurrentPurchaseBill();
@@ -794,8 +979,21 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
+                const Tooltip(
+                  message:
+                      'Keyboard: Enter=Next • F2=Date • F4=Inv No • F11=Firm • ↑↓=List • Empty Enter/Ctrl+S/Alt+A=Accept • Ctrl+P=Preview',
+                  child: Icon(
+                    Icons.keyboard_outlined,
+                    size: 16,
+                    color: Color(0xFFBAE6FD),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Text(
-                  TallyIntegrationService.formatDisplayDate(_purchaseDate),
+                  _purchaseDate != null
+                      ? TallyIntegrationService.formatDisplayDate(_purchaseDate!)
+                      : 'Enter Invoice Date',
                   style: const TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -878,9 +1076,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               ),
                             ),
                           ],
-                          onChanged: (v) => setState(
-                            () => _firm = v ?? OrderCatalogService.purva,
-                          ),
+                          onChanged: (v) {
+                            setState(
+                              () => _firm = v ?? OrderCatalogService.purva,
+                            );
+                            _focusAndSelect(_billNoFocus, _billNoController);
+                          },
                         ),
                       ),
                     ),
@@ -890,41 +1091,25 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         controller: _billNoController,
                         focusNode: _billNoFocus,
                         textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _focusAndSelect(_dateFocus),
+                        onSubmitted: (_) =>
+                            _focusAndSelect(_dateFocus, _dateController),
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Purchase Invoice No'),
                       ),
                     ),
                     SizedBox(
-                      width: 124,
-                      child: TallyHeaderEnterScope(
-                        nextFocus: _ledgerFocus,
-                        child: InkWell(
-                          focusNode: _dateFocus,
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _purchaseDate,
-                              firstDate: DateTime(2023),
-                              lastDate: DateTime(2030),
-                            );
-                            if (picked != null) {
-                              setState(() => _purchaseDate = picked);
-                            }
-                          },
-                          child: InputDecorator(
-                            decoration: _fieldDecoration('Invoice Date'),
-                            child: Text(
-                              TallyIntegrationService.formatDisplayDate(
-                                _purchaseDate,
-                              ),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
+                      width: 148,
+                      child: TallyKeyboardDateField(
+                        fieldKey: const ValueKey('purchase_invoice_date_field'),
+                        controller: _dateController,
+                        focusNode: _dateFocus,
+                        labelText: 'Invoice Date *',
+                        hintText: 'DD-MM-YYYY',
+                        allowEmpty: false,
+                        pickerInitialDate: _purchaseDate ?? DateTime.now(),
+                        onDateChanged: (d) =>
+                            setState(() => _purchaseDate = d),
+                        onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
                       ),
                     ),
                     SizedBox(
@@ -960,6 +1145,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                 }
                               }
                             });
+                            _focusAndSelect(
+                              _supplierFocus,
+                              _supplierController,
+                            );
                           },
                         ),
                       ),

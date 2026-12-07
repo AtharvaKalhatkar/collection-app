@@ -687,3 +687,387 @@ class PurchasePartyModel {
             DateTime.now(),
       );
 }
+
+/// Standard Tally Prime accounting group catalog & parent classifications.
+class TallyLedgerGroups {
+  TallyLedgerGroups._();
+
+  static const String sundryDebtors = 'Sundry Debtors';
+  static const String sundryCreditors = 'Sundry Creditors';
+
+  static const List<String> standardGroups = [
+    'Bank Accounts',
+    'Bank OCC A/c',
+    'Bank OD A/c',
+    'Branch / Divisions',
+    'Capital Account',
+    'Cash-in-Hand',
+    'Current Assets',
+    'Current Liabilities',
+    'Deposits (Asset)',
+    'Direct Expenses',
+    'Direct Incomes',
+    'Duties & Taxes',
+    'Expenses (Direct)',
+    'Expenses (Indirect)',
+    'Fixed Assets',
+    'Income (Direct)',
+    'Income (Indirect)',
+    'Indirect Expenses',
+    'Indirect Incomes',
+    'Investments',
+    'Loans & Advances (Asset)',
+    'Loans (Liability)',
+    'Misc. Expenses (ASSET)',
+    'Provisions',
+    'Purchase Accounts',
+    'Reserves & Surplus',
+    'Retained Earnings',
+    'Sales Accounts',
+    'Secured Loans',
+    'Stock-in-Hand',
+    'Sundry Creditors',
+    'Sundry Debtors',
+    'Suspense A/c',
+    'Unsecured Loans',
+  ];
+
+  static const List<String> gstRegistrationTypes = [
+    'Unknown',
+    'Composition',
+    'Regular',
+    'Unregistered/Consumer',
+  ];
+
+  static const Map<String, String> _parentByGroup = {
+    'Bank Accounts': 'Current Assets',
+    'Bank OCC A/c': 'Loans (Liability)',
+    'Bank OD A/c': 'Loans (Liability)',
+    'Branch / Divisions': 'Primary',
+    'Capital Account': 'Primary',
+    'Cash-in-Hand': 'Current Assets',
+    'Current Assets': 'Primary',
+    'Current Liabilities': 'Primary',
+    'Deposits (Asset)': 'Current Assets',
+    'Direct Expenses': 'Primary',
+    'Direct Incomes': 'Primary',
+    'Duties & Taxes': 'Current Liabilities',
+    'Expenses (Direct)': 'Primary',
+    'Expenses (Indirect)': 'Primary',
+    'Fixed Assets': 'Primary',
+    'Income (Direct)': 'Primary',
+    'Income (Indirect)': 'Primary',
+    'Indirect Expenses': 'Primary',
+    'Indirect Incomes': 'Primary',
+    'Investments': 'Primary',
+    'Loans & Advances (Asset)': 'Current Assets',
+    'Loans (Liability)': 'Primary',
+    'Misc. Expenses (ASSET)': 'Primary',
+    'Provisions': 'Current Liabilities',
+    'Purchase Accounts': 'Primary',
+    'Reserves & Surplus': 'Capital Account',
+    'Retained Earnings': 'Capital Account',
+    'Sales Accounts': 'Primary',
+    'Secured Loans': 'Loans (Liability)',
+    'Stock-in-Hand': 'Current Assets',
+    'Sundry Creditors': 'Current Liabilities',
+    'Sundry Debtors': 'Current Assets',
+    'Suspense A/c': 'Primary',
+    'Unsecured Loans': 'Loans (Liability)',
+  };
+
+  static String parentOf(String group) => _parentByGroup[group] ?? 'Primary';
+
+  static bool isPartyGroup(String group) =>
+      group == sundryDebtors || group == sundryCreditors;
+
+  static String defaultDrCr(String group) {
+    const creditGroups = {
+      'Sundry Creditors',
+      'Current Liabilities',
+      'Duties & Taxes',
+      'Provisions',
+      'Loans (Liability)',
+      'Secured Loans',
+      'Unsecured Loans',
+      'Bank OCC A/c',
+      'Bank OD A/c',
+      'Capital Account',
+      'Reserves & Surplus',
+      'Retained Earnings',
+      'Sales Accounts',
+      'Direct Incomes',
+      'Indirect Incomes',
+      'Income (Direct)',
+      'Income (Indirect)',
+    };
+    return creditGroups.contains(group) ? 'Cr' : 'Dr';
+  }
+}
+
+/// GSTIN state-code & PAN extractor powering Tally's "L: Fetch Details Using GSTIN/UIN".
+class TallyGstUtils {
+  TallyGstUtils._();
+
+  static const Map<String, String> stateByCode = {
+    '01': 'Jammu & Kashmir',
+    '02': 'Himachal Pradesh',
+    '03': 'Punjab',
+    '04': 'Chandigarh',
+    '05': 'Uttarakhand',
+    '06': 'Haryana',
+    '07': 'Delhi',
+    '08': 'Rajasthan',
+    '09': 'Uttar Pradesh',
+    '10': 'Bihar',
+    '11': 'Sikkim',
+    '12': 'Arunachal Pradesh',
+    '13': 'Nagaland',
+    '14': 'Manipur',
+    '15': 'Mizoram',
+    '16': 'Tripura',
+    '17': 'Meghalaya',
+    '18': 'Assam',
+    '19': 'West Bengal',
+    '20': 'Jharkhand',
+    '21': 'Odisha',
+    '22': 'Chhattisgarh',
+    '23': 'Madhya Pradesh',
+    '24': 'Gujarat',
+    '26': 'Dadra & Nagar Haveli and Daman & Diu',
+    '27': 'Maharashtra',
+    '29': 'Karnataka',
+    '30': 'Goa',
+    '31': 'Lakshadweep',
+    '32': 'Kerala',
+    '33': 'Tamil Nadu',
+    '34': 'Puducherry',
+    '35': 'Andaman & Nicobar Islands',
+    '36': 'Telangana',
+    '37': 'Andhra Pradesh',
+    '38': 'Ladakh',
+  };
+
+  static List<String> get states => stateByCode.values.toList()..sort();
+
+  static ({bool valid, String? state, String? pan}) parseGstin(String raw) {
+    final g = raw.trim().toUpperCase();
+    if (g.length < 2) return (valid: false, state: null, pan: null);
+    final code = g.substring(0, 2);
+    final state = stateByCode[code];
+    final pan = g.length >= 12 ? g.substring(2, 12) : null;
+    final valid = RegExp(
+      r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$',
+    ).hasMatch(g);
+    return (valid: valid, state: state, pan: pan);
+  }
+}
+
+/// Full Tally Prime Accounting Ledger master (supporting Debtors, Creditors, and all Tally Groups).
+class TallyLedgerModel {
+  final String id;
+  final String name;
+  final String alias;
+  final String firm;
+  final String groupName;
+  final String mailingName;
+  final String address;
+  final String state;
+  final String country;
+  final String pincode;
+  final String mobileNumber;
+  final String panNo;
+  final String gstRegistrationType;
+  final String gstin;
+  final bool maintainBillByBill;
+  final String defaultCreditPeriod;
+  final bool checkCreditDays;
+  final bool provideBankDetails;
+  final String bankName;
+  final String bankAccountNo;
+  final String bankIfsc;
+  final bool setAlterAdditionalGst;
+  final double openingBalance;
+  final String openingBalanceDrCr;
+  final String? linkedShopId;
+  final String? linkedPurchasePartyId;
+  final String? routeId;
+  final String? routeName;
+  final DateTime createdAt;
+
+  TallyLedgerModel({
+    required this.id,
+    required this.name,
+    this.alias = '',
+    this.firm = 'Purva Enterprises',
+    this.groupName = TallyLedgerGroups.sundryDebtors,
+    String? mailingName,
+    this.address = '',
+    this.state = 'Maharashtra',
+    this.country = 'India',
+    this.pincode = '',
+    this.mobileNumber = '',
+    this.panNo = '',
+    this.gstRegistrationType = 'Regular',
+    this.gstin = '',
+    this.maintainBillByBill = true,
+    this.defaultCreditPeriod = '',
+    this.checkCreditDays = false,
+    this.provideBankDetails = false,
+    this.bankName = '',
+    this.bankAccountNo = '',
+    this.bankIfsc = '',
+    this.setAlterAdditionalGst = false,
+    this.openingBalance = 0.0,
+    String? openingBalanceDrCr,
+    this.linkedShopId,
+    this.linkedPurchasePartyId,
+    this.routeId,
+    this.routeName,
+    DateTime? createdAt,
+  })  : mailingName = mailingName ?? name,
+        openingBalanceDrCr =
+            openingBalanceDrCr ?? TallyLedgerGroups.defaultDrCr(groupName),
+        createdAt = createdAt ?? DateTime.now();
+
+  TallyLedgerModel copyWith({
+    String? id,
+    String? name,
+    String? alias,
+    String? firm,
+    String? groupName,
+    String? mailingName,
+    String? address,
+    String? state,
+    String? country,
+    String? pincode,
+    String? mobileNumber,
+    String? panNo,
+    String? gstRegistrationType,
+    String? gstin,
+    bool? maintainBillByBill,
+    String? defaultCreditPeriod,
+    bool? checkCreditDays,
+    bool? provideBankDetails,
+    String? bankName,
+    String? bankAccountNo,
+    String? bankIfsc,
+    bool? setAlterAdditionalGst,
+    double? openingBalance,
+    String? openingBalanceDrCr,
+    String? linkedShopId,
+    String? linkedPurchasePartyId,
+    String? routeId,
+    String? routeName,
+    DateTime? createdAt,
+  }) =>
+      TallyLedgerModel(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        alias: alias ?? this.alias,
+        firm: firm ?? this.firm,
+        groupName: groupName ?? this.groupName,
+        mailingName: mailingName ?? this.mailingName,
+        address: address ?? this.address,
+        state: state ?? this.state,
+        country: country ?? this.country,
+        pincode: pincode ?? this.pincode,
+        mobileNumber: mobileNumber ?? this.mobileNumber,
+        panNo: panNo ?? this.panNo,
+        gstRegistrationType: gstRegistrationType ?? this.gstRegistrationType,
+        gstin: gstin ?? this.gstin,
+        maintainBillByBill: maintainBillByBill ?? this.maintainBillByBill,
+        defaultCreditPeriod: defaultCreditPeriod ?? this.defaultCreditPeriod,
+        checkCreditDays: checkCreditDays ?? this.checkCreditDays,
+        provideBankDetails: provideBankDetails ?? this.provideBankDetails,
+        bankName: bankName ?? this.bankName,
+        bankAccountNo: bankAccountNo ?? this.bankAccountNo,
+        bankIfsc: bankIfsc ?? this.bankIfsc,
+        setAlterAdditionalGst:
+            setAlterAdditionalGst ?? this.setAlterAdditionalGst,
+        openingBalance: openingBalance ?? this.openingBalance,
+        openingBalanceDrCr: openingBalanceDrCr ?? this.openingBalanceDrCr,
+        linkedShopId: linkedShopId ?? this.linkedShopId,
+        linkedPurchasePartyId:
+            linkedPurchasePartyId ?? this.linkedPurchasePartyId,
+        routeId: routeId ?? this.routeId,
+        routeName: routeName ?? this.routeName,
+        createdAt: createdAt ?? this.createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        if (alias.isNotEmpty) 'alias': alias,
+        'firm': firm,
+        'groupName': groupName,
+        if (mailingName.isNotEmpty && mailingName != name)
+          'mailingName': mailingName,
+        if (address.isNotEmpty) 'address': address,
+        if (state != 'Maharashtra') 'state': state,
+        if (country != 'India') 'country': country,
+        if (pincode.isNotEmpty) 'pincode': pincode,
+        if (mobileNumber.isNotEmpty) 'mobileNumber': mobileNumber,
+        if (panNo.isNotEmpty) 'panNo': panNo,
+        'gstRegistrationType': gstRegistrationType,
+        if (gstin.isNotEmpty) 'gstin': gstin,
+        'maintainBillByBill': maintainBillByBill,
+        if (defaultCreditPeriod.isNotEmpty)
+          'defaultCreditPeriod': defaultCreditPeriod,
+        if (checkCreditDays) 'checkCreditDays': checkCreditDays,
+        if (provideBankDetails) 'provideBankDetails': provideBankDetails,
+        if (bankName.isNotEmpty) 'bankName': bankName,
+        if (bankAccountNo.isNotEmpty) 'bankAccountNo': bankAccountNo,
+        if (bankIfsc.isNotEmpty) 'bankIfsc': bankIfsc,
+        if (setAlterAdditionalGst)
+          'setAlterAdditionalGst': setAlterAdditionalGst,
+        if (openingBalance != 0) 'openingBalance': openingBalance,
+        'openingBalanceDrCr': openingBalanceDrCr,
+        if (linkedShopId != null) 'linkedShopId': linkedShopId,
+        if (linkedPurchasePartyId != null)
+          'linkedPurchasePartyId': linkedPurchasePartyId,
+        if (routeId != null) 'routeId': routeId,
+        if (routeName != null) 'routeName': routeName,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory TallyLedgerModel.fromJson(Map<String, dynamic> json) {
+    final name = json['name'] as String? ?? '';
+    final group =
+        json['groupName'] as String? ?? TallyLedgerGroups.sundryDebtors;
+    return TallyLedgerModel(
+      id: json['id'] as String? ?? '',
+      name: name,
+      alias: json['alias'] as String? ?? '',
+      firm: json['firm'] as String? ?? 'Purva Enterprises',
+      groupName: group,
+      mailingName: json['mailingName'] as String? ?? name,
+      address: json['address'] as String? ?? '',
+      state: json['state'] as String? ?? 'Maharashtra',
+      country: json['country'] as String? ?? 'India',
+      pincode: json['pincode'] as String? ?? '',
+      mobileNumber: json['mobileNumber'] as String? ?? '',
+      panNo: json['panNo'] as String? ?? '',
+      gstRegistrationType:
+          json['gstRegistrationType'] as String? ?? 'Regular',
+      gstin: json['gstin'] as String? ?? '',
+      maintainBillByBill: json['maintainBillByBill'] as bool? ?? true,
+      defaultCreditPeriod: json['defaultCreditPeriod'] as String? ?? '',
+      checkCreditDays: json['checkCreditDays'] as bool? ?? false,
+      provideBankDetails: json['provideBankDetails'] as bool? ?? false,
+      bankName: json['bankName'] as String? ?? '',
+      bankAccountNo: json['bankAccountNo'] as String? ?? '',
+      bankIfsc: json['bankIfsc'] as String? ?? '',
+      setAlterAdditionalGst: json['setAlterAdditionalGst'] as bool? ?? false,
+      openingBalance: (json['openingBalance'] as num?)?.toDouble() ?? 0.0,
+      openingBalanceDrCr: json['openingBalanceDrCr'] as String? ??
+          TallyLedgerGroups.defaultDrCr(group),
+      linkedShopId: json['linkedShopId'] as String?,
+      linkedPurchasePartyId: json['linkedPurchasePartyId'] as String?,
+      routeId: json['routeId'] as String?,
+      routeName: json['routeName'] as String?,
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.now(),
+    );
+  }
+}

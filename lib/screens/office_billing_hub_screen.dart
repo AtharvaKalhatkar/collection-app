@@ -26,10 +26,12 @@ import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/erp_stock_allocation_panel.dart';
 import '../widgets/product_batch_dialog.dart';
 import '../widgets/tally_day_book_panel.dart';
+import '../widgets/tally_ledger_browser_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../widgets/tally_voucher_widgets.dart';
 
 enum _SalesSubMode { orderToBill, manualBill, register }
+enum _StockMasterView { summary, hierarchy, ledgers }
 
 /// Billing-centric Laptop ERP workspace for Office Staff & Super Admin:
 /// 1. Sales Billing (F8): Order -> Bill | Manual Bill | Sales Register
@@ -78,6 +80,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       ValueNotifier<DateTime?>(null);
   final ValueNotifier<PurchaseBillModel?> _purchaseEditNotifier =
       ValueNotifier<PurchaseBillModel?>(null);
+  final ValueNotifier<int> _salesFocusNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> _purchaseFocusNotifier = ValueNotifier<int>(0);
 
   // Stock master state
   final TextEditingController _stockSearchCtrl = TextEditingController();
@@ -86,7 +90,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   String _stockCompanyFilter = 'All Companies';
   String _stockCategoryFilter = 'All Category';
   String _stockSubcategoryFilter = 'All Subcategory';
-  bool _stockShowHierarchy = false;
+  _StockMasterView _stockMasterView = _StockMasterView.summary;
 
   @override
   void initState() {
@@ -133,9 +137,27 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _tabController.dispose();
     _dayBookDateNotifier.dispose();
     _purchaseEditNotifier.dispose();
+    _salesFocusNotifier.dispose();
+    _purchaseFocusNotifier.dispose();
     _salesRegSearchCtrl.dispose();
     _stockSearchCtrl.dispose();
     super.dispose();
+  }
+
+  void _openManualSalesKeyboard() {
+    _tabController.animateTo(0);
+    setState(() => _salesMode = _SalesSubMode.manualBill);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _salesFocusNotifier.value++;
+    });
+  }
+
+  void _openPurchaseKeyboard() {
+    _tabController.animateTo(1);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _purchaseFocusNotifier.value++;
+    });
   }
 
   bool _isSameDay(DateTime a, DateTime b) =>
@@ -188,14 +210,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f8): () {
-          _tabController.animateTo(0);
-          setState(() => _salesMode = _SalesSubMode.manualBill);
-        },
-        const SingleActivator(LogicalKeyboardKey.f9): () {
-          _tabController.animateTo(1);
-          setState(() {});
-        },
+        const SingleActivator(LogicalKeyboardKey.f8): _openManualSalesKeyboard,
+        const SingleActivator(LogicalKeyboardKey.f9): _openPurchaseKeyboard,
         const SingleActivator(LogicalKeyboardKey.f4): () {
           _tabController.animateTo(2);
           setState(() {});
@@ -448,17 +464,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   keyLabel: 'F8',
                   actionLabel: 'Sales',
                   isActive: _tabController.index == 0,
-                  onTap: () {
-                    _tabController.animateTo(0);
-                    setState(() => _salesMode = _SalesSubMode.manualBill);
-                  },
+                  onTap: _openManualSalesKeyboard,
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'F9',
                   actionLabel: 'Purchase',
                   isActive: _tabController.index == 1,
                   activeColor: const Color(0xFF1D4ED8),
-                  onTap: () => _tabController.animateTo(1),
+                  onTap: _openPurchaseKeyboard,
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'F4',
@@ -508,7 +521,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 TallyKeyHintPill(
                   key: const ValueKey('erp_add_party_btn'),
                   keyLabel: 'Alt+P',
-                  actionLabel: '+ Add Party',
+                  actionLabel: '+ Party / Ledger',
                   isActive: true,
                   activeColor: const Color(0xFF0F766E),
                   onTap: () => AddPartyDialog.show(
@@ -542,7 +555,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               controller: _tabController,
               children: [
                 _buildSalesBillingWorkspace(provider, bookedCount),
-                ErpPurchaseBillPanel(editBillNotifier: _purchaseEditNotifier),
+                ErpPurchaseBillPanel(
+                  editBillNotifier: _purchaseEditNotifier,
+                  focusTriggerNotifier: _purchaseFocusNotifier,
+                ),
                 const ErpDeliveryDispatchPanel(),
                 ErpDeliveryProcessPanel(
                   onSwitchToAssign: () => _tabController.animateTo(2),
@@ -574,7 +590,16 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     CollectionProvider provider,
     int bookedCount,
   ) {
-    return Padding(
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () =>
+            setState(() => _salesMode = _SalesSubMode.orderToBill),
+        const SingleActivator(LogicalKeyboardKey.digit2, alt: true):
+            _openManualSalesKeyboard,
+        const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () =>
+            setState(() => _salesMode = _SalesSubMode.register),
+      },
+      child: Padding(
       padding: const EdgeInsets.all(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -647,11 +672,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           Expanded(
             child: switch (_salesMode) {
               _SalesSubMode.orderToBill => _buildOrdersToBillingTab(provider),
-              _SalesSubMode.manualBill => const ErpSalesInvoiceBuilder(),
+              _SalesSubMode.manualBill => ErpSalesInvoiceBuilder(
+                  focusTriggerNotifier: _salesFocusNotifier,
+                ),
               _SalesSubMode.register => _buildSalesRegisterTab(provider),
             },
           ),
         ],
+      ),
       ),
     );
   }
@@ -1731,7 +1759,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
               ChoiceChip(
                 key: const ValueKey('stock_view_summary_chip'),
@@ -1740,10 +1770,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   'Stock Summary',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
-                selected: !_stockShowHierarchy,
-                onSelected: (_) => setState(() => _stockShowHierarchy = false),
+                selected: _stockMasterView == _StockMasterView.summary,
+                onSelected: (_) =>
+                    setState(() => _stockMasterView = _StockMasterView.summary),
               ),
-              const SizedBox(width: 8),
               ChoiceChip(
                 key: const ValueKey('stock_view_hierarchy_chip'),
                 avatar: const Icon(Icons.account_tree_outlined, size: 15),
@@ -1751,14 +1781,29 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   'Companies & Categories',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
-                selected: _stockShowHierarchy,
-                onSelected: (_) => setState(() => _stockShowHierarchy = true),
+                selected: _stockMasterView == _StockMasterView.hierarchy,
+                onSelected: (_) => setState(
+                  () => _stockMasterView = _StockMasterView.hierarchy,
+                ),
+              ),
+              ChoiceChip(
+                key: const ValueKey('stock_view_ledgers_chip'),
+                avatar: const Icon(Icons.menu_book_outlined, size: 15),
+                label: const Text(
+                  'Tally Ledgers & Groups',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                selected: _stockMasterView == _StockMasterView.ledgers,
+                onSelected: (_) =>
+                    setState(() => _stockMasterView = _StockMasterView.ledgers),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          if (_stockShowHierarchy)
+          if (_stockMasterView == _StockMasterView.hierarchy)
             const Expanded(child: ErpCatalogHierarchyPanel())
+          else if (_stockMasterView == _StockMasterView.ledgers)
+            const Expanded(child: TallyLedgerBrowserPanel())
           else ...[
           Container(
             padding: const EdgeInsets.all(12),

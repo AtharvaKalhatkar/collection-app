@@ -155,30 +155,41 @@ void main() {
       // Initial state is Purva Enterprises, default company Wipro
       expect(find.text('Wipro'), findsWidgets);
 
-      // Tap MANAS SALES button
-      await tester.tap(find.text('MANAS SALES'));
+      // Tap firm header toggle -> switches to MANAS SALES
+      await tester.tap(find.byKey(const ValueKey('add_prod_firm_toggle')));
       await tester.pumpAndSettle();
 
       // Now company should be Cadbury (default first company of Manas)
       expect(find.text('Cadbury'), findsWidgets);
-      expect(find.byKey(const ValueKey('add_prod_company_Manas Sales_Cadbury')), findsOneWidget);
+      expect(find.textContaining('MANAS SALES'), findsOneWidget);
 
-      // Tap PURVA ENTERPRISES button
-      await tester.tap(find.text('PURVA ENTERPRISES'));
+      // Tap firm header toggle -> back to PURVA ENTERPRISES
+      await tester.tap(find.byKey(const ValueKey('add_prod_firm_toggle')));
       await tester.pumpAndSettle();
 
       // Back to Purva, company is Wipro
       expect(find.text('Wipro'), findsWidgets);
-      expect(find.byKey(const ValueKey('add_prod_company_Purva Enterprises_Wipro')), findsOneWidget);
+      expect(find.textContaining('PURVA ENTERPRISES'), findsOneWidget);
 
-      // Toggle + New Company and back to Choose Existing
-      await tester.tap(find.text('+ New Company'));
+      // Open Under selector modal & tap Create for + New Company inline field
+      await tester.tap(find.byKey(const ValueKey('add_prod_company_selector')));
       await tester.pumpAndSettle();
-      expect(find.byType(TextFormField), findsWidgets);
+      await tester.tap(find.text('Create'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('add_prod_new_company_field')),
+        findsOneWidget,
+      );
 
-      await tester.tap(find.text('Choose Existing').first);
+      // Re-select Wipro from Under selector -> closes new company field
+      await tester.tap(find.byKey(const ValueKey('add_prod_company_selector')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('add_prod_company_Purva Enterprises_Wipro')), findsOneWidget);
+      await tester.tap(find.text('Wipro').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('add_prod_new_company_field')),
+        findsNothing,
+      );
     });
   });
 

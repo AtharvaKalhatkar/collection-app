@@ -35,6 +35,7 @@ class StorageService {
   static const String _keyVehicles = 'app_managed_vehicles_v1';
   static const String _keyEmployees = 'app_managed_employees_v1';
   static const String _keyPurchaseParties = 'app_purchase_parties_v1';
+  static const String _keyTallyLedgers = 'app_tally_ledgers_v1';
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
 
   Future<bool> isFirstLaunch() async {
@@ -471,6 +472,36 @@ class StorageService {
       );
     } catch (e) {
       debugPrint('LocalStorage purchase parties save notice: $e');
+    }
+  }
+
+  // --- Full Tally Prime Accounting Ledgers Master ---
+  Future<List<TallyLedgerModel>> loadTallyLedgers() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawList = prefs.getStringList(_keyTallyLedgers) ?? [];
+    return rawList
+        .map((s) {
+          try {
+            return TallyLedgerModel.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            );
+          } catch (_) {
+            return null;
+          }
+        })
+        .whereType<TallyLedgerModel>()
+        .toList();
+  }
+
+  Future<void> saveTallyLedgers(List<TallyLedgerModel> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.setStringList(
+        _keyTallyLedgers,
+        list.map((l) => jsonEncode(l.toJson())).toList(),
+      );
+    } catch (e) {
+      debugPrint('LocalStorage tally ledgers save notice: $e');
     }
   }
 

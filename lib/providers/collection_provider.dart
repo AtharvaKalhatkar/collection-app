@@ -65,6 +65,7 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDirtyVehiclesFlag = 'dirty_vehicles_flag_v1';
   static const String _keyDirtyEmployeesFlag = 'dirty_employees_flag_v1';
   static const String _keyDirtyPurchasePartiesFlag = 'dirty_purchase_parties_flag_v1';
+  static const String _keyDirtyTallyLedgersFlag = 'dirty_tally_ledgers_flag_v1';
   static const String _keyHiddenProducts = 'hidden_product_ids_v1';
   static const String _keyDirtyHiddenProductsFlag = 'dirty_hidden_products_flag_v1';
   static const String _keyExtraCompanies = 'extra_catalog_companies_v1';
@@ -101,6 +102,7 @@ class CollectionProvider extends ChangeNotifier {
   bool _dirtyVehiclesFlag = false;
   bool _dirtyEmployeesFlag = false;
   bool _dirtyPurchasePartiesFlag = false;
+  bool _dirtyTallyLedgersFlag = false;
   bool _dirtyHiddenProductsFlag = false;
   Set<String> _hiddenProductIds = {};
   Set<String> _extraCompanies = {};
@@ -143,6 +145,8 @@ class CollectionProvider extends ChangeNotifier {
     _dirtyEmployeesFlag = await _storage.loadBoolFlag(_keyDirtyEmployeesFlag);
     _dirtyPurchasePartiesFlag =
         await _storage.loadBoolFlag(_keyDirtyPurchasePartiesFlag);
+    _dirtyTallyLedgersFlag =
+        await _storage.loadBoolFlag(_keyDirtyTallyLedgersFlag);
     _dirtyHiddenProductsFlag =
         await _storage.loadBoolFlag(_keyDirtyHiddenProductsFlag);
     _hiddenProductIds = await _storage.loadIdSet(_keyHiddenProducts);
@@ -272,6 +276,7 @@ class CollectionProvider extends ChangeNotifier {
   List<String> _vehicles = [];
   List<String> _employees = [];
   List<PurchasePartyModel> _purchaseParties = [];
+  List<TallyLedgerModel> _tallyLedgers = [];
   Set<String> _locallyDeletedBillIds = {};
   Set<String> _locallyDeletedCollectionIds = {};
   Set<String> _locallyDeletedShopIds = {};
@@ -432,6 +437,21 @@ class CollectionProvider extends ChangeNotifier {
   List<String> get employees => List.unmodifiable(_employees);
   List<PurchasePartyModel> get purchaseParties =>
       List.unmodifiable(_purchaseParties);
+  List<TallyLedgerModel> get tallyLedgers => List.unmodifiable(_tallyLedgers);
+
+  TallyLedgerModel? tallyLedgerForShop(String shopId) {
+    for (final l in _tallyLedgers) {
+      if (l.linkedShopId == shopId) return l;
+    }
+    return null;
+  }
+
+  TallyLedgerModel? tallyLedgerForPurchaseParty(String partyId) {
+    for (final l in _tallyLedgers) {
+      if (l.linkedPurchasePartyId == partyId) return l;
+    }
+    return null;
+  }
 
   /// Merges saved Purchase Parties (Creditors) with distinct suppliers from historical
   /// purchase vouchers so F9 Purchase always shows every known supplier.
@@ -546,6 +566,7 @@ class CollectionProvider extends ChangeNotifier {
       _vehicles = await _storage.loadVehicles();
       _employees = await _storage.loadEmployees();
       _purchaseParties = await _storage.loadPurchaseParties();
+      _tallyLedgers = await _storage.loadTallyLedgers();
       _locallyDeletedBillIds = await _storage.loadDeletedBillIds();
       _locallyDeletedCollectionIds = await _storage.loadDeletedCollectionIds();
       _locallyDeletedShopIds = await _storage.loadDeletedShopIds();
@@ -1915,6 +1936,25 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      if (_dirtyTallyLedgersFlag) {
+        if (await _supabase.saveTallyLedgers(_tallyLedgers)) {
+          _dirtyTallyLedgersFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, false);
+        }
+      } else {
+        final tlRes = await _supabase.fetchTallyLedgersWithStatus();
+        if (tlRes.success) {
+          final nextList = List<TallyLedgerModel>.from(tlRes.items)
+            ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+          if (jsonEncode(nextList.map((e) => e.toJson()).toList()) !=
+              jsonEncode(_tallyLedgers.map((e) => e.toJson()).toList())) {
+            _tallyLedgers = nextList;
+            await _storage.saveTallyLedgers(_tallyLedgers);
+            hasDataChanged = true;
+          }
+        }
+      }
+
       // 10. Ensure Realtime subscriptions are active
       _setupRealtimeListeners();
 
@@ -2668,6 +2708,35 @@ class CollectionProvider extends ChangeNotifier {
       await _clearDirty(_dirtyShopIds, _keyDirtyShops, addedIds);
     }
     return toAdd.length;
+  }
+
+  Future<ShopModel?> updateShopDetails(
+    String shopId, {
+    required String name,
+    required String routeId,
+    required String routeName,
+    String mobileNumber = '',
+    String address = '',
+    String? ownerName,
+  }) async {
+    final idx = _shops.indexWhere((s) => s.id == shopId);
+    if (idx == -1) return null;
+    final updated = _shops[idx].copyWith(
+      name: name.trim(),
+      routeId: routeId,
+      routeName: routeName,
+      mobileNumber: mobileNumber.trim(),
+      address: address.trim(),
+      ownerName: ownerName?.trim(),
+    );
+    _shops[idx] = updated;
+    await _storage.saveShops(_shops);
+    await _markDirty(_dirtyShopIds, _keyDirtyShops, [shopId]);
+    notifyListeners();
+    if (await _supabase.saveShop(updated)) {
+      await _clearDirty(_dirtyShopIds, _keyDirtyShops, [shopId]);
+    }
+    return updated;
   }
 
   Future<ShopModel?> updateShopLocation(
@@ -3966,6 +4035,7 @@ _Daily Collection Pro Cash Verification_
 
   /// Adds or updates a Purchase Supplier / Creditor party and syncs across devices.
   Future<PurchasePartyModel> addPurchaseParty({
+    String? existingId,
     required String name,
     String firm = 'Purva Enterprises',
     String gstin = '',
@@ -3974,9 +4044,14 @@ _Daily Collection Pro Cash Verification_
   }) async {
     final cleanName = name.trim();
     final norm = cleanName.toLowerCase();
-    final existingIdx = _purchaseParties.indexWhere(
-      (p) => p.name.trim().toLowerCase() == norm,
-    );
+    var existingIdx = existingId != null
+        ? _purchaseParties.indexWhere((p) => p.id == existingId)
+        : -1;
+    if (existingIdx == -1) {
+      existingIdx = _purchaseParties.indexWhere(
+        (p) => p.name.trim().toLowerCase() == norm,
+      );
+    }
     final party = PurchasePartyModel(
       id: existingIdx != -1 ? _purchaseParties[existingIdx].id : 'pp_${_uuid.v4()}',
       name: cleanName,
@@ -4020,6 +4095,62 @@ _Daily Collection Pro Cash Verification_
     if (await _supabase.savePurchaseParties(_purchaseParties)) {
       _dirtyPurchasePartiesFlag = false;
       await _storage.saveBoolFlag(_keyDirtyPurchasePartiesFlag, false);
+    }
+  }
+
+  /// Adds or updates a full Tally Accounting Ledger master (all 34 Tally groups) and syncs across devices.
+  Future<TallyLedgerModel> addTallyLedger(TallyLedgerModel draft) async {
+    final cleanName = draft.name.trim();
+    final norm = cleanName.toLowerCase();
+    final existingIdx = _tallyLedgers.indexWhere(
+      (l) =>
+          l.id == draft.id ||
+          (l.name.trim().toLowerCase() == norm &&
+              l.firm.trim().toLowerCase() == draft.firm.trim().toLowerCase()),
+    );
+    final saved = draft.copyWith(
+      id: existingIdx != -1
+          ? _tallyLedgers[existingIdx].id
+          : (draft.id.isNotEmpty ? draft.id : 'tled_${_uuid.v4()}'),
+      name: cleanName,
+      gstin: draft.gstin.trim().toUpperCase(),
+      panNo: draft.panNo.trim().toUpperCase(),
+      createdAt: existingIdx != -1
+          ? _tallyLedgers[existingIdx].createdAt
+          : draft.createdAt,
+    );
+    if (existingIdx != -1) {
+      _tallyLedgers[existingIdx] = saved;
+    } else {
+      _tallyLedgers.insert(0, saved);
+    }
+    _tallyLedgers.sort(
+      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
+    _dirtyTallyLedgersFlag = true;
+    await _storage.saveTallyLedgers(_tallyLedgers);
+    await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, true);
+    notifyListeners();
+
+    if (await _supabase.saveTallyLedgers(_tallyLedgers)) {
+      _dirtyTallyLedgersFlag = false;
+      await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, false);
+    }
+    return saved;
+  }
+
+  Future<void> deleteTallyLedger(String ledgerId) async {
+    final existed = _tallyLedgers.any((l) => l.id == ledgerId);
+    if (!existed) return;
+    _tallyLedgers.removeWhere((l) => l.id == ledgerId);
+    _dirtyTallyLedgersFlag = true;
+    await _storage.saveTallyLedgers(_tallyLedgers);
+    await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, true);
+    notifyListeners();
+
+    if (await _supabase.saveTallyLedgers(_tallyLedgers)) {
+      _dirtyTallyLedgersFlag = false;
+      await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, false);
     }
   }
 

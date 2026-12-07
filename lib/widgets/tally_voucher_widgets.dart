@@ -868,6 +868,281 @@ class TallyHeaderEnterScope extends StatelessWidget {
   }
 }
 
+/// Parses keyboard-entered dates across standard Indian / Tally formats:
+/// `06-12-2026`, `6/12/26`, `06.12.2026`, `06-Dec-2026`, `06122026`, `061226`, `06-12`, or `today`.
+class TallyDateParser {
+  TallyDateParser._();
+
+  static const List<String> _months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  static String formatDisplay(DateTime date) {
+    final dd = date.day.toString().padLeft(2, '0');
+    final mmm = _months[(date.month - 1).clamp(0, 11)];
+    return '$dd-$mmm-${date.year}';
+  }
+
+  static DateTime? _strictDate(int year, int month, int day) {
+    if (year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1) {
+      return null;
+    }
+    final dt = DateTime(year, month, day);
+    if (dt.year != year || dt.month != month || dt.day != day) return null;
+    return dt;
+  }
+
+  static int _expandYear(int rawYear) =>
+      rawYear < 100 ? (2000 + rawYear) : rawYear;
+
+  static int? _monthFromToken(String tok) {
+    final numVal = int.tryParse(tok);
+    if (numVal != null) return (numVal >= 1 && numVal <= 12) ? numVal : null;
+    final lower = tok.toLowerCase();
+    for (int i = 0; i < _months.length; i++) {
+      if (_months[i].toLowerCase() == lower ||
+          (lower.length >= 3 &&
+              _months[i].toLowerCase().startsWith(lower.substring(0, 3)))) {
+        return i + 1;
+      }
+    }
+    return null;
+  }
+
+  static DateTime? parse(String raw, {DateTime? referenceNow}) {
+    final s = raw.trim();
+    if (s.isEmpty) return null;
+    final now = referenceNow ?? DateTime.now();
+    final lower = s.toLowerCase();
+    if (lower == 't' || lower == 'today') {
+      return DateTime(now.year, now.month, now.day);
+    }
+
+    // Pure digits: ddmmyyyy (8), ddmmyy (6), or ddmm (4)
+    if (RegExp(r'^\d+$').hasMatch(s)) {
+      if (s.length == 8) {
+        final d = int.parse(s.substring(0, 2));
+        final m = int.parse(s.substring(2, 4));
+        final y = int.parse(s.substring(4, 8));
+        return _strictDate(y, m, d);
+      }
+      if (s.length == 6) {
+        final d = int.parse(s.substring(0, 2));
+        final m = int.parse(s.substring(2, 4));
+        final y = _expandYear(int.parse(s.substring(4, 6)));
+        return _strictDate(y, m, d);
+      }
+      if (s.length == 4) {
+        final d = int.parse(s.substring(0, 2));
+        final m = int.parse(s.substring(2, 4));
+        return _strictDate(now.year, m, d);
+      }
+      return null;
+    }
+
+    // Separated: dd-mm-yyyy / dd/mm/yy / dd-MMM-yyyy / d mmm
+    final parts = s
+        .split(RegExp(r'[\s\-/\.]+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.length == 2 || parts.length == 3) {
+      final d = int.tryParse(parts[0]);
+      final m = _monthFromToken(parts[1]);
+      final y = parts.length == 3
+          ? _expandYear(int.tryParse(parts[2]) ?? -1)
+          : now.year;
+      if (d == null || m == null) return null;
+      return _strictDate(y, m, d);
+    }
+    return null;
+  }
+}
+
+/// Tally keyboard-first Date input field: supports typing `06-12-2026`,
+/// `061226`, `6-Dec`, etc. with `Enter` to commit & jump to next field plus
+/// an optional calendar button for pointer users.
+class TallyKeyboardDateField extends StatefulWidget {
+  final Key? fieldKey;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String labelText;
+  final String hintText;
+  final bool allowEmpty;
+  final DateTime? pickerInitialDate;
+  final ValueChanged<DateTime?> onDateChanged;
+  final VoidCallback? onSubmittedFocus;
+
+  const TallyKeyboardDateField({
+    super.key,
+    this.fieldKey,
+    required this.controller,
+    required this.focusNode,
+    required this.labelText,
+    this.hintText = 'DD-MM-YYYY',
+    this.allowEmpty = true,
+    this.pickerInitialDate,
+    required this.onDateChanged,
+    this.onSubmittedFocus,
+  });
+
+  @override
+  State<TallyKeyboardDateField> createState() =>
+      _TallyKeyboardDateFieldState();
+}
+
+class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
+  final FocusNode _calendarSkipFocus = FocusNode(skipTraversal: true);
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyKeyboardDateField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      widget.focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    _calendarSkipFocus.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    if (widget.focusNode.hasFocus) {
+      if (widget.controller.text.isNotEmpty) {
+        widget.controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.controller.text.length,
+        );
+      }
+      return;
+    }
+    // On blur, normalize formatted text if valid
+    final raw = widget.controller.text.trim();
+    if (raw.isEmpty) {
+      if (_errorText != null) setState(() => _errorText = null);
+      return;
+    }
+    final parsed = TallyDateParser.parse(raw);
+    if (parsed != null) {
+      final formatted = TallyDateParser.formatDisplay(parsed);
+      if (widget.controller.text != formatted) {
+        widget.controller.text = formatted;
+      }
+      widget.onDateChanged(parsed);
+      if (_errorText != null) setState(() => _errorText = null);
+    }
+  }
+
+  void _handleSubmit() {
+    final raw = widget.controller.text.trim();
+    if (raw.isEmpty) {
+      if (!widget.allowEmpty) {
+        setState(() => _errorText = 'Enter Date');
+        widget.focusNode.requestFocus();
+        return;
+      }
+      setState(() => _errorText = null);
+      widget.onDateChanged(null);
+      widget.onSubmittedFocus?.call();
+      return;
+    }
+    final parsed = TallyDateParser.parse(raw);
+    if (parsed == null) {
+      setState(() => _errorText = 'Invalid Date');
+      widget.focusNode.requestFocus();
+      return;
+    }
+    widget.controller.text = TallyDateParser.formatDisplay(parsed);
+    setState(() => _errorText = null);
+    widget.onDateChanged(parsed);
+    widget.onSubmittedFocus?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      key: widget.fieldKey,
+      controller: widget.controller,
+      focusNode: widget.focusNode,
+      keyboardType: TextInputType.datetime,
+      textInputAction: TextInputAction.next,
+      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+      onChanged: (raw) {
+        final t = raw.trim();
+        if (t.isEmpty) {
+          if (_errorText != null) setState(() => _errorText = null);
+          widget.onDateChanged(null);
+          return;
+        }
+        final parsed = TallyDateParser.parse(t);
+        if (parsed != null) {
+          if (_errorText != null) setState(() => _errorText = null);
+          widget.onDateChanged(parsed);
+        }
+      },
+      onSubmitted: (_) => _handleSubmit(),
+      decoration: InputDecoration(
+        labelText: widget.labelText,
+        hintText: widget.hintText,
+        errorText: _errorText,
+        labelStyle: const TextStyle(fontSize: 11),
+        hintStyle: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+        isDense: true,
+        contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+        suffixIcon: IconButton(
+          focusNode: _calendarSkipFocus,
+          iconSize: 15,
+          padding: EdgeInsets.zero,
+          tooltip: 'Pick from Calendar',
+          icon: const Icon(Icons.calendar_today_outlined, color: Color(0xFF475569)),
+          onPressed: () async {
+            final init = TallyDateParser.parse(widget.controller.text) ??
+                widget.pickerInitialDate ??
+                DateTime.now();
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: init,
+              firstDate: DateTime(2020),
+              lastDate: DateTime(2035),
+            );
+            if (picked != null && mounted) {
+              widget.controller.text = TallyDateParser.formatDisplay(picked);
+              setState(() => _errorText = null);
+              widget.onDateChanged(picked);
+              widget.onSubmittedFocus?.call();
+            }
+          },
+        ),
+      ),
+    );
+  }
+}
+
 /// Tally-style Party / Store selector whose dropdown list opens automatically on
 /// focus, supports arrow-key navigation & typing filter, and advances focus to
 /// the next box on Enter.
