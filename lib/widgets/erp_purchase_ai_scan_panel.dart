@@ -42,6 +42,7 @@ class _AiReviewRow {
   final TextEditingController csCtrl;
   final TextEditingController utCtrl;
   final TextEditingController pRateCtrl;
+  final TextEditingController discCtrl;
   final TextEditingController mrpCtrl;
   final TextEditingController saleRateCtrl;
   double gstPercent;
@@ -56,6 +57,7 @@ class _AiReviewRow {
     required int cases,
     required int units,
     required double purchaseRate,
+    double discountPercent = 0.0,
     required double mrp,
     required double saleRate,
     required this.gstPercent,
@@ -63,6 +65,13 @@ class _AiReviewRow {
         utCtrl = TextEditingController(text: '$units'),
         pRateCtrl = TextEditingController(
           text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : '',
+        ),
+        discCtrl = TextEditingController(
+          text: discountPercent > 0
+              ? (discountPercent == discountPercent.roundToDouble()
+                  ? discountPercent.toStringAsFixed(0)
+                  : discountPercent.toStringAsFixed(2))
+              : '0',
         ),
         mrpCtrl = TextEditingController(
           text: mrp > 0 ? mrp.toStringAsFixed(2) : '',
@@ -75,6 +84,7 @@ class _AiReviewRow {
     csCtrl.dispose();
     utCtrl.dispose();
     pRateCtrl.dispose();
+    discCtrl.dispose();
     mrpCtrl.dispose();
     saleRateCtrl.dispose();
   }
@@ -89,8 +99,14 @@ class _AiReviewRow {
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get looseUnits => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * unitsPerCase) + looseUnits;
-  double get purchaseRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
-  double get taxableAmount => totalUnits * purchaseRate;
+  double get grossRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
+  double get discountPercent =>
+      (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
+  double get purchaseRate =>
+      discountPercent > 0 ? grossRate * (1.0 - (discountPercent / 100.0)) : grossRate;
+  double get grossAmount => totalUnits * grossRate;
+  double get discountAmount => grossAmount * (discountPercent / 100.0);
+  double get taxableAmount => grossAmount - discountAmount;
   double get gstAmount => taxableAmount * (gstPercent / 100.0);
   double get lineTotal => taxableAmount + gstAmount;
 
@@ -153,7 +169,8 @@ class _AiReviewRow {
       cases: cases,
       units: looseUnits,
       mrp: double.tryParse(mrpCtrl.text.trim()) ?? effective.mrp,
-      rate: purchaseRate,
+      rate: grossRate,
+      discountPercent: discountPercent,
       gstPercent: gstPercent,
     );
   }
@@ -402,7 +419,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
           resolvedVariant: matchedVar,
           cases: item.cases,
           units: item.looseUnits,
-          purchaseRate: item.purchaseRate,
+          purchaseRate: item.grossUnitRate > 0
+              ? item.grossUnitRate
+              : item.purchaseRate,
+          discountPercent: item.discountPercent,
           mrp: item.mrp > 0 ? item.mrp : (effective?.mrp ?? 0.0),
           saleRate: item.suggestedSaleRate > 0
               ? item.suggestedSaleRate
@@ -1322,6 +1342,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                                       DataColumn(label: Text('UT')),
                                       DataColumn(label: Text('Tot UT')),
                                       DataColumn(label: Text('Pur Rate ₹')),
+                                      DataColumn(label: Text('Disc %')),
                                       DataColumn(label: Text('MRP ₹')),
                                       DataColumn(label: Text('Sale Rate ₹')),
                                       DataColumn(label: Text('GST%')),
@@ -1414,6 +1435,13 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                                             _compactNumInput(
                                               row.pRateCtrl,
                                               64,
+                                              decimal: true,
+                                            ),
+                                          ),
+                                          DataCell(
+                                            _compactNumInput(
+                                              row.discCtrl,
+                                              52,
                                               decimal: true,
                                             ),
                                           ),

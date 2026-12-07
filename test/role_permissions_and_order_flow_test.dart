@@ -692,7 +692,7 @@ void main() {
       expect(find.textContaining('Opening Balance'), findsNothing);
       expect(find.textContaining('Weight (Kg/Case)'), findsNothing);
 
-      // Tally Stock Item selectors & Photo buttons exist (No Camera; AI Cutout + Gallery)
+      // Stock Item selectors & manual Photo buttons exist (Gallery + URL, no Camera or AI Cutout)
       expect(find.text('Stock Item Creation'), findsOneWidget);
       expect(find.text('Under'), findsOneWidget);
       expect(find.text('Category'), findsOneWidget);
@@ -700,8 +700,10 @@ void main() {
       expect(find.text('Units'), findsOneWidget);
       expect(find.text('Alternate units'), findsOneWidget);
       expect(find.text('Camera'), findsNothing);
-      expect(find.text('AI Cutout (No BG)'), findsOneWidget);
+      expect(find.text('AI Cutout (No BG)'), findsNothing);
+      expect(find.text('AI Key'), findsNothing);
       expect(find.text('Gallery'), findsOneWidget);
+      expect(find.text('URL'), findsOneWidget);
 
       // Enter non-catalog product name -> auto-generates graphic & saves cleanly without MRP/Rate
       await tester.enterText(

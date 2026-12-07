@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -7,8 +5,6 @@ import 'package:provider/provider.dart';
 
 import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
-import '../services/ai_product_image_service.dart';
-import '../services/bill_ocr_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
@@ -86,11 +82,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
   bool _showUrlField = false;
   bool _manualPhotoOverride = false;
   bool _isSaving = false;
-  bool _generatingAiImage = false;
-  bool _aiMissingKey = false;
-  String? _aiImageStatusNote;
   String? _photoBase64;
-  Timer? _aiDebounceTimer;
   List<ProductBatch> _batches = const [];
   late final String _draftId = 'cust-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -302,7 +294,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   @override
   void dispose() {
-    _aiDebounceTimer?.cancel();
     _productNameController.dispose();
     _aliasController.dispose();
     _newCompanyController.dispose();
@@ -465,20 +456,22 @@ class _AddProductDialogState extends State<AddProductDialog> {
           : OrderCatalogService.purva;
       _initCompanyAndCategory();
     });
-    _refreshAutoImage(force: false);
+    _refreshAutoImage();
   }
 
   void _refreshAutoImage({bool force = false}) {
     if (_manualPhotoOverride && !force) return;
-    _aiDebounceTimer?.cancel();
     final name = _productNameController.text.trim();
     if (name.isEmpty) {
       if (_photoBase64 == null &&
           _photoUrlController.text.startsWith('auto:')) {
         _photoUrlController.clear();
       }
-      _aiImageStatusNote = null;
-      _aiMissingKey = false;
+      return;
+    }
+    if (_isEditing &&
+        ((_photoBase64 != null && _photoBase64!.isNotEmpty) ||
+            _photoUrlController.text.trim().isNotEmpty)) {
       return;
     }
     final suggested = OrderCatalogService.suggestAutoPhotoUrl(
@@ -486,126 +479,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
       company: _currentCompanyName(),
       category: _currentCategoryName(),
     );
-    if (force) {
-      _generateAiCutout(fallbackUrl: suggested, preferExternalPhoto: true);
-      return;
-    }
-    // Preserve saved product image while editing existing SKU unless user taps AI Cutout.
-    if (_isEditing &&
-        ((_photoBase64 != null && _photoBase64!.isNotEmpty) ||
-            _photoUrlController.text.trim().isNotEmpty)) {
-      return;
-    }
     _photoBase64 = null;
     _photoUrlController.text = suggested;
-    if (!suggested.startsWith('asset:') && !_isEditing) {
-      _aiDebounceTimer = Timer(const Duration(milliseconds: 900), () async {
-        if (!mounted || _manualPhotoOverride) return;
-        final hasAiReady = AiProductImageService.testGenerator != null ||
-            ((await BillOcrService.getApiKey())?.trim().isNotEmpty ?? false);
-        if (hasAiReady && mounted && !_manualPhotoOverride) {
-          await _generateAiCutout(
-            fallbackUrl: suggested,
-            preferExternalPhoto: false,
-          );
-        }
-      });
-    }
-  }
-
-  Future<void> _generateAiCutout({
-    String? fallbackUrl,
-    bool preferExternalPhoto = false,
-  }) async {
-    final name = _productNameController.text.trim();
-    if (name.isEmpty || _generatingAiImage) return;
-    final comp = _currentCompanyName();
-    final cat = _currentCategoryName();
-    setState(() {
-      _generatingAiImage = true;
-      _aiMissingKey = false;
-      _aiImageStatusNote = null;
-    });
-
-    final res = await AiProductImageService.generateTransparentCutout(
-      productName: name,
-      company: comp,
-      category: cat,
-      preferExternalPhoto: preferExternalPhoto,
-    );
-    if (!mounted) return;
-
-    if (res.success && res.base64Png != null && res.base64Png!.isNotEmpty) {
-      setState(() {
-        _generatingAiImage = false;
-        _aiMissingKey = res.missingApiKey;
-        _photoBase64 = res.base64Png;
-        _photoUrlController.clear();
-        _aiImageStatusNote =
-            res.statusNote ?? 'AI studio cutout generated (no background).';
-      });
-    } else {
-      final fb = fallbackUrl ??
-          OrderCatalogService.suggestAutoPhotoUrl(
-            name,
-            company: comp,
-            category: cat,
-          );
-      setState(() {
-        _generatingAiImage = false;
-        _aiMissingKey = res.missingApiKey;
-        if (_photoBase64 == null &&
-            _photoUrlController.text.trim().isEmpty) {
-          _photoUrlController.text = fb;
-        }
-        _aiImageStatusNote = res.missingApiKey
-            ? 'Set Gemini API Key for live AI cutout (no bg).'
-            : (res.errorMessage ?? 'AI image failed; fallback badge shown.');
-      });
-    }
-  }
-
-  Future<void> _showQuickGeminiKeyDialog() async {
-    final existingKey = await BillOcrService.getApiKey() ?? '';
-    final ctrl = TextEditingController(text: existingKey);
-    if (!mounted) return;
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        title: const Text('Gemini AI Key (Product Images & OCR)'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            labelText: 'Gemini API Key',
-            hintText: 'AIzaSy...',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              final cloud = await BillOcrService.syncFromCloud();
-              if (cloud != null && cloud.isNotEmpty) ctrl.text = cloud;
-            },
-            child: const Text('Pull Cloud Key'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              await BillOcrService.saveApiKey(ctrl.text.trim());
-              if (dlgCtx.mounted) Navigator.pop(dlgCtx, true);
-            },
-            child: const Text('Save Key'),
-          ),
-        ],
-      ),
-    );
-    if (saved == true && mounted) {
-      await _generateAiCutout();
-    }
   }
 
   Future<void> _pickFromDevice(ImageSource source) async {
@@ -1055,9 +930,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
   }
 
   Widget _buildPhotoSection() {
-    final Uint8List? previewBytes = _photoBase64 != null
-        ? ImageCompressHelper.safeBase64Decode(_photoBase64)
-        : null;
     final hasPhoto =
         _photoBase64 != null || _photoUrlController.text.trim().isNotEmpty;
 
@@ -1065,7 +937,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const TallySectionTitle('Product Photo & AI Cutout'),
+        const TallySectionTitle('Product Photo'),
         ExcludeFocus(
           child: Wrap(
             spacing: 6,
@@ -1073,49 +945,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _MiniTallyChip(
-                chipKey: const ValueKey('add_prod_auto_image_btn'),
-                icon: Icons.auto_awesome_rounded,
-                label:
-                    _generatingAiImage ? 'Generating...' : 'AI Cutout (No BG)',
-                onTap: _generatingAiImage
-                    ? null
-                    : () => _refreshAutoImage(force: true),
-              ),
-              _MiniTallyChip(
+                chipKey: const ValueKey('add_prod_gallery_btn'),
                 icon: Icons.photo_library_outlined,
                 label: 'Gallery',
                 onTap: () => _pickFromDevice(ImageSource.gallery),
               ),
               _MiniTallyChip(
+                chipKey: const ValueKey('add_prod_url_btn'),
                 icon: Icons.link_rounded,
                 label: 'URL',
                 onTap: () => setState(() => _showUrlField = !_showUrlField),
               ),
-              _MiniTallyChip(
-                chipKey: const ValueKey('add_prod_set_gemini_key_btn'),
-                icon: Icons.vpn_key_outlined,
-                label: 'AI Key',
-                highlight: _aiMissingKey,
-                onTap: _showQuickGeminiKeyDialog,
-              ),
-              if (!_generatingAiImage && previewBytes != null)
-                _MiniTallyChip(
-                  chipKey: const ValueKey('add_prod_strip_bg_btn'),
-                  icon: Icons.layers_clear_outlined,
-                  label: 'Remove BG',
-                  onTap: () {
-                    final cutout =
-                        ImageCompressHelper.removeBackgroundToTransparentPng(
-                      previewBytes,
-                    );
-                    setState(() {
-                      _photoBase64 =
-                          ImageCompressHelper.compressProductPhotoBase64(cutout);
-                      _aiImageStatusNote =
-                          'Background removed into transparent PNG.';
-                    });
-                  },
-                ),
             ],
           ),
         ),
@@ -1137,7 +977,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             ),
           ),
         ],
-        if (hasPhoto || _generatingAiImage) ...[
+        if (hasPhoto) ...[
           const SizedBox(height: 6),
           Row(
             children: [
@@ -1148,21 +988,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   color: Colors.white,
                   border: Border.all(color: TallyPalette.borderSlate),
                 ),
-                child: _generatingAiImage
-                    ? const Center(
-                        child: SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : CatalogProductImage(
-                        photoBase64: _photoBase64,
-                        photoUrl: _photoUrlController.text.trim(),
-                        fit: BoxFit.contain,
-                        iconSize: 24,
-                        cacheWidth: 180,
-                      ),
+                child: CatalogProductImage(
+                  photoBase64: _photoBase64,
+                  photoUrl: _photoUrlController.text.trim(),
+                  fit: BoxFit.contain,
+                  iconSize: 24,
+                  cacheWidth: 180,
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -1171,10 +1003,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      _aiImageStatusNote ??
-                          (_photoBase64 != null
-                              ? 'Photo attached (PNG/Compressed)'
-                              : 'Auto Catalog Photo'),
+                      _photoBase64 != null
+                          ? 'Photo attached (Compressed)'
+                          : 'Auto Catalog Photo',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1189,7 +1020,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
                           _manualPhotoOverride = true;
                           _photoBase64 = null;
                           _photoUrlController.clear();
-                          _aiImageStatusNote = null;
                         }),
                         child: Text(
                           'Clear Photo',
@@ -1996,13 +1826,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
           onPressed: () =>
               _activateSelector('gstRate', focusNode: _gstRateFocus),
         ),
-      TallyFKeyAction(
-        keyCode: 'I',
-        label: 'AI Photo',
-        onPressed: _generatingAiImage
-            ? null
-            : () => _refreshAutoImage(force: true),
-      ),
     ];
 
     return Dialog(
@@ -2045,14 +1868,12 @@ class _MiniTallyChip extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
-  final bool highlight;
 
   const _MiniTallyChip({
     this.chipKey,
     required this.icon,
     required this.label,
     required this.onTap,
-    this.highlight = false,
   });
 
   @override
@@ -2063,12 +1884,8 @@ class _MiniTallyChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         decoration: BoxDecoration(
-          color: highlight ? TallyPalette.focusGoldSoft : TallyPalette.fKeyPanelBg,
-          border: Border.all(
-            color: highlight
-                ? const Color(0xFFD97706)
-                : const Color(0xFF93C5FD),
-          ),
+          color: TallyPalette.fKeyPanelBg,
+          border: Border.all(color: const Color(0xFF93C5FD)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

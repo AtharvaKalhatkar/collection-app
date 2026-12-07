@@ -160,41 +160,72 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.inventory_2_outlined, size: 16, color: AppTheme.primary),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Product Catalog (${products.length})',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                          color: AppTheme.textPrimary,
+                LayoutBuilder(
+                  builder: (context, hdrBox) {
+                    final tightHeader = hdrBox.maxWidth < 270;
+                    return Row(
+                      children: [
+                        const Icon(
+                          Icons.inventory_2_outlined,
+                          size: 15,
+                          color: AppTheme.primary,
                         ),
-                      ),
-                    ),
-                    if (_hasActiveFilters)
-                      TextButton.icon(
-                        onPressed: _resetFilters,
-                        icon: const Icon(Icons.clear_all_rounded, size: 14),
-                        label: const Text('Reset', style: TextStyle(fontSize: 11.5)),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            'Product Catalog (${products.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: tightHeader ? 11.5 : 12.5,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
                         ),
-                      ),
-                    if (widget.onAddNewProduct != null)
-                      OutlinedButton.icon(
-                        onPressed: widget.onAddNewProduct,
-                        icon: const Icon(Icons.add_box_outlined, size: 14),
-                        label: const Text('New SKU', style: TextStyle(fontSize: 11.5)),
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        ),
-                      ),
-                  ],
+                        if (_hasActiveFilters)
+                          TextButton.icon(
+                            onPressed: _resetFilters,
+                            icon: const Icon(Icons.clear_all_rounded, size: 13),
+                            label: Text(
+                              'Reset',
+                              style: TextStyle(
+                                fontSize: tightHeader ? 10.5 : 11.5,
+                              ),
+                            ),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 3,
+                              ),
+                            ),
+                          ),
+                        if (widget.onAddNewProduct != null)
+                          OutlinedButton.icon(
+                            onPressed: widget.onAddNewProduct,
+                            icon: const Icon(Icons.add_box_outlined, size: 13),
+                            label: Text(
+                              tightHeader ? 'SKU' : 'New SKU',
+                              style: TextStyle(
+                                fontSize: tightHeader ? 10.5 : 11.5,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
                 const SizedBox(height: 8),
                 TextField(

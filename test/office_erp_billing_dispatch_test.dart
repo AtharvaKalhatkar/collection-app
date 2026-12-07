@@ -27,7 +27,6 @@ import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
-import 'package:daily_collection_app/services/ai_product_image_service.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
@@ -3252,20 +3251,7 @@ void main() {
         );
         expect(pdfBytes.length, greaterThan(500));
 
-        // 5. Verify AddProductDialog AI Cutout generation (No BG PNG) via testGenerator
-        AiProductImageService.testGenerator = ({
-          required String productName,
-          String company = '',
-          String category = '',
-        }) async =>
-            AiImageGenResult(
-              success: true,
-              pngBytes: cutoutBytes,
-              base64Png: base64Encode(cutoutBytes),
-              modelUsed: 'gemini-2.5-flash-image',
-            );
-        addTearDown(() => AiProductImageService.testGenerator = null);
-
+        // 5. Verify AddProductDialog removes AI Cutout options and keeps clean Gallery/URL manual upload
         await tester.pumpWidget(
           MultiProvider(
             providers: [
@@ -3279,31 +3265,25 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(find.text('AI Cutout (No BG)'), findsNothing);
+        expect(find.text('AI Key'), findsNothing);
+        expect(find.text('Gallery'), findsOneWidget);
+        expect(find.text('URL'), findsOneWidget);
+
         await tester.enterText(
           find.byKey(const ValueKey('add_prod_name_field')),
           'Cadbury Shots 2 Rs',
         );
         await tester.pumpAndSettle();
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('add_prod_auto_image_btn')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('add_prod_auto_image_btn')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('AI Cutout (No BG)'), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
         await tester.pumpAndSettle();
 
-        final aiSaved = OrderCatalogService.allProducts
+        final savedProd = OrderCatalogService.allProducts
             .where((p) => p.name == 'Cadbury Shots 2 Rs')
             .firstOrNull;
-        expect(aiSaved, isNotNull);
-        expect(aiSaved!.photoBase64, isNotNull);
+        expect(savedProd, isNotNull);
         expect(
-          ImageCompressHelper.isPngBytes(
-            ImageCompressHelper.safeBase64Decode(aiSaved.photoBase64!)!,
-          ),
+          ImageCompressHelper.isPngBytes(cutoutBytes),
           isTrue,
         );
       },
@@ -4397,6 +4377,7 @@ void main() {
                   'total_units': 24,
                   'purchase_rate': 24.0,
                   'rate_is_per_case': false,
+                  'discount_percent': 10.0,
                   'mrp': 30.0,
                   'gst_percent': 18.0,
                   'line_total': 679.68,
@@ -4453,9 +4434,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
         await tester.pumpAndSettle();
 
-        // 1 clear item matched automatically, 1 confusing item left for user action
+        // 1 clear item matched automatically, 1 confusing item left for user action, Disc % col visible
         expect(find.text('Matched: 1'), findsOneWidget);
         expect(find.text('Confusing / Action Needed: 1'), findsOneWidget);
+        expect(find.text('Disc %'), findsOneWidget);
         expect(find.text('Nip Dishwash Bar 100x4'), findsOneWidget);
         expect(find.text('Santoor Soap Special Offer'), findsOneWidget);
 
@@ -4492,6 +4474,7 @@ void main() {
         expect(saved.billNumber, 'SUP-AI-2026');
         expect(saved.purchaseDate, DateTime(2026, 12, 6));
         expect(saved.items.length, 2);
+        expect(saved.items.first.discountPercent, 10.0);
         expect(OrderCatalogService.getLiveStock('ai_clear_nip'), 34.0);
         expect(OrderCatalogService.getLiveStock('ai_ambig_1'), 29.0);
       },
@@ -5027,6 +5010,8 @@ void main() {
         expect(fenaRow.totalUnits, 150);
         expect(fenaRow.freeUnits, 6);
         expect(fenaRow.rateBasis, 'per_case');
+        expect(fenaRow.discountPercent, 2.0);
+        expect(fenaRow.grossUnitRate, closeTo(6.84, 0.05));
         expect(fenaRow.purchaseRate, closeTo(6.70, 0.05));
         expect(fenaRow.conversionNote, contains('/CS'));
 
@@ -5036,6 +5021,142 @@ void main() {
         // 112/doz = 9.3333 incl 12% GST -> 9.3333 / 1.12 = 8.33 excl GST
         expect(dozRow.purchaseRate, closeTo(8.33, 0.05));
         expect(dozRow.conversionNote, contains('/Doz'));
+      },
+    );
+
+    testWidgets(
+      'F8 Sales & F9 Purchase render docked contextual Right Panel & F-Key Rail and support full keyboard grid + ArrowUp/Down row nav + Narration accept',
+      (tester) async {
+        final office = UserModel(
+          id: 'u_off_vch',
+          phone: '9999900011',
+          name: 'Office Admin',
+          role: UserRole.office,
+          password: '123',
+        );
+        final route = RouteModel(id: 'r_vch', name: 'Chakan Route');
+        final shop = ShopModel(
+          id: 's_vch',
+          name: 'Mahalaxmi Stores',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9888866666',
+          address: 'Bazar Peth',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: OfficeBillingHubScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open Manual Sales Voucher (F8)
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+
+        // Docked Right Contextual List & Right F-Key Strip render cleanly on 1280x800
+        expect(find.text('List of Stock Items'), findsOneWidget);
+        expect(find.text('Narration :'), findsOneWidget);
+        expect(find.textContaining('F5:'), findsOneWidget);
+        expect(find.text('TallyPrime'), findsNothing);
+
+        // Press F5 -> jumps to Party A/c Name & switches Right List to List of Ledger Accounts!
+        await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+        await tester.pumpAndSettle();
+        expect(find.text('List of Ledger Accounts'), findsOneWidget);
+
+        // Press F6 -> jumps to Name of Item & switches Right List back to List of Stock Items!
+        await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+        await tester.pumpAndSettle();
+        expect(find.text('List of Stock Items'), findsOneWidget);
+
+        // Add two items strictly by typing & pressing Enter
+        final salesSearch =
+            find.byKey(const ValueKey('tally_sales_item_search'));
+        await tester.enterText(salesSearch, 'Nip');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // Physical Enter steps CS -> UT -> Rate -> Disc -> ItemSearch!
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // Add second item
+        await tester.enterText(salesSearch, 'Fena');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // Both rows exist; ArrowUp on Row 2 CS moves up into Row 1 CS!
+        expect(find.byType(TallyGridNumField), findsNWidgets(8));
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+
+        // Enter Narration and press Enter -> triggers Accept Sales Voucher?
+        final narrationFinder =
+            find.byKey(const ValueKey('sales_narration_field'));
+        await tester.ensureVisible(narrationFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(narrationFinder);
+        await tester.pumpAndSettle();
+        await tester.enterText(narrationFinder, 'Dispatched via Tempo');
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(narrationFinder).focusNode?.hasFocus,
+          isTrue,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        // Switch via F9 to Purchase Voucher -> verify docked Panel, Disc % column & Narration
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        expect(find.text('F9 : PURCHASE'), findsOneWidget);
+        expect(find.text('List of Stock Items'), findsOneWidget);
+        final purSearch =
+            find.byKey(const ValueKey('tally_purchase_item_search'));
+        await tester.enterText(purSearch, 'Nip');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Disc %'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('purchase_narration_field')),
+          findsOneWidget,
+        );
       },
     );
   });

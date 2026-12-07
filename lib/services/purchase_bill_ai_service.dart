@@ -54,11 +54,11 @@ enum AiCompanyBillFormat {
         'Funfoods invoices show Tray/Case & Units, Rate/Pc or Rate/Case, Net Taxable value, GST 12%/18%/5%.',
   ),
   dabur(
-    label: 'Dabur India (Manas)',
+    label: 'Dabur India / Distributor Box+Disc% (Manas)',
     companyKey: 'Dabur',
     firmHint: OrderCatalogService.manas,
     rules:
-        'Dabur invoices often bill in PCS/NOS or CS + Free bonus units, Batch/MRP/Rate, Tiered Sch/Trade Disc, HSN + CGST+SGST. Short names: DBR CHWNPRSH = Dabur Chyawanprash, AMLA = Dabur Amla, RED = Dabur Red.',
+        'Dabur distributor bills (e.g. Tally Box+Disc% invoices) often show hyphenated "<Cases>-<Pcs> Box" qty (e.g. 3-18 Box = 3 Cases + 18 Pcs, 0-104 Box = 0 CS + 104 Pcs) and stacked Actual vs Billed qty (1-0 Box above 2-0 Box = 1 paid Box + 1 Free Box = 2 Boxes total). Extract the "Disc.%" column into discount_percent and read EACH row\'s exact GST Rate% (5% vs 18%) from its row column / bottom HSN summary.',
   ),
   gowardhan(
     label: 'Gowardhan / Parag Milk (Manas)',
@@ -135,6 +135,7 @@ class AiExtractedPurchaseItem {
   final int freeUnits;
   final int totalUnits;
   final double purchaseRate;
+  final double grossUnitRate;
   final String rateBasis;
   final double discountPercent;
   final double taxableAmount;
@@ -156,6 +157,7 @@ class AiExtractedPurchaseItem {
     this.freeUnits = 0,
     this.totalUnits = 0,
     this.purchaseRate = 0.0,
+    this.grossUnitRate = 0.0,
     this.rateBasis = 'per_unit',
     this.discountPercent = 0.0,
     this.taxableAmount = 0.0,
@@ -306,10 +308,10 @@ SELECTED FORMAT PROFILE: ${formatProfile.label}
 FORMAT RULES: ${formatProfile.rules}$customHintBlock
 
 OUR ERP REQUIREMENTS (CRITICAL):
-1. "purchase_rate" MUST be Base Rate BEFORE GST (excluding GST). Also report whether printed rate was per_case, per_dozen, or per_unit in "rate_basis", AND set "rate_includes_gst": true ONLY if the bill rate is MRP/tax-inclusive.
-2. Always report row discounts ("discount_percent", "discount_amount") AND net row "taxable_amount" (before GST, after scheme/trade/CD discount) if printed.
-3. Combine CGST% + SGST% into "gst_percent" (e.g. CGST 9% + SGST 9% => gst_percent: 18, never 9!). If row GST% is blank, check the HSN/Tax Summary table at the bottom of the bill.
-4. Capture "free_units" (Free / Sch / Bonus qty) separately AND include both paid and free physical units in "total_units". If a FREE / 0.00 rate row appears for a scheme, set rate=0 and mark it cleanly.
+1. "purchase_rate" MUST be Base Rate BEFORE GST (excluding GST, BEFORE row discount). Also report whether printed rate was per_case, per_dozen, or per_unit in "rate_basis", AND set "rate_includes_gst": true ONLY if the bill rate is MRP/tax-inclusive.
+2. Always report the exact "Disc.%" column into "discount_percent" (e.g. 18.20), "discount_amount" if printed, AND net row "taxable_amount" (Amount column BEFORE GST, after discount).
+3. Read EACH row's exact GST Rate% (e.g. 5% vs 18% — never guess 18% when row says 5%!). Combine CGST% + SGST% into "gst_percent" (e.g. CGST 9% + SGST 9% => gst_percent: 18, never 9!). If row GST% is blank, check the HSN/Tax Summary table at the bottom of the bill.
+4. Parse hyphenated "<Cases>-<Pcs>" qty carefully ("3-18 Box" means cases: 3, loose_units: 18, NOT 318; "0-104 Box" means cases: 0, loose_units: 104). When two quantities are stacked per row for Billed vs Actual (e.g. "1-0 Box" billed and "2-0 Box" actual below it), capture the extra units in "free_units" and total actual physical pieces in "total_units". If a FREE / 0.00 rate row appears for a scheme, set rate=0 and mark it cleanly.
 5. Map abbreviated company descriptions using our SKU Catalog Reference below and put the matching catalog name in "catalog_match_hint".
 
 CATALOG REFERENCE (Name | Company | Pack/CS | MRP | HSN | GST%):
@@ -617,6 +619,11 @@ Include every product line from the bill table (skip column headers, subtotals, 
         unitRate = double.parse(unitRate.toStringAsFixed(2));
       }
 
+      // Compute pre-discount unit rate (Excl. GST per 1 UT) so editable Pur Rate ₹ + Disc % match the printed bill without double-discounting
+      final double grossUnitRate = (discPct > 0 && discPct < 100 && unitRate > 0)
+          ? double.parse((unitRate / (1.0 - (discPct / 100.0))).toStringAsFixed(2))
+          : unitRate;
+
       // Build readable conversion transparency badge for user verification
       final billParts = <String>[];
       if (cases > 0 || billedUnitType == 'cs') {
@@ -633,7 +640,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
             : (detectedRateBasis == 'per_dozen' ? '/Doz' : '/UT');
         billParts.add('@ ₹${rawRate.toStringAsFixed(2)}$basisTag');
       }
-      if (discPct > 0) billParts.add('-${discPct.toStringAsFixed(discPct == discPct.roundToDouble() ? 0 : 1)}%');
+      if (discPct > 0) billParts.add('-${discPct.toStringAsFixed(discPct == discPct.roundToDouble() ? 0 : 2)}%');
       if (rateIncludesGst) billParts.add('Incl.GST');
       final conversionNote =
           'Bill: ${billParts.join(' ')} → ERP: $cases CS + $loose UT @ ₹${unitRate.toStringAsFixed(2)}/UT (GST ${gst.toInt()}%)';
@@ -648,6 +655,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
           freeUnits: freeUnits,
           totalUnits: totalUnits,
           purchaseRate: unitRate,
+          grossUnitRate: grossUnitRate,
           rateBasis: detectedRateBasis,
           discountPercent: discPct,
           taxableAmount: taxableAmt > 0

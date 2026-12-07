@@ -5021,11 +5021,20 @@ _Daily Collection Pro Cash Verification_
       final prev = adjustments[key];
       final prevDelta = prev?.deltaUnits ?? 0.0;
       // Preserve real billing rate over Rs 0.05-0.20 promo/scheme lines in Excel imports
+      final double effectiveItemRate =
+          (it.discountPercent > 0 && it.discountPercent < 100 && it.rate > 0)
+              ? double.parse(
+                  (it.rate * (1.0 - (it.discountPercent / 100.0)))
+                      .toStringAsFixed(2),
+                )
+              : it.rate;
       final existingRate = prev?.pRate;
-      final double? chosenPurchaseRate = it.rate > 0
-          ? (existingRate != null && existingRate > it.rate && it.rate < 1.0
+      final double? chosenPurchaseRate = effectiveItemRate > 0
+          ? (existingRate != null &&
+                  existingRate > effectiveItemRate &&
+                  effectiveItemRate < 1.0
               ? existingRate
-              : it.rate)
+              : effectiveItemRate)
           : existingRate;
       adjustments[key] = (
         productId: it.productId,

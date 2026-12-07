@@ -206,6 +206,8 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
   final VoidCallback? onAddNewItem;
   final Key? addNewItemKey;
   final VoidCallback? onEmptyEnter;
+  final VoidCallback? onFocusGained;
+  final VoidCallback? onPreviousFocus;
   final String accentLabel;
 
   const TallyStockItemAutocompleteBar({
@@ -220,6 +222,8 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
     this.onAddNewItem,
     this.addNewItemKey,
     this.onEmptyEnter,
+    this.onFocusGained,
+    this.onPreviousFocus,
     this.accentLabel = 'Name of Item (Type & Enter)',
   });
 
@@ -233,9 +237,37 @@ class _TallyStockItemAutocompleteBarState
   final TextEditingController _controller = TextEditingController();
   FocusNode? _ownedFocusNode;
   bool _handledSubmitSelection = false;
+  bool _hasFocus = false;
 
   FocusNode get _effectiveFocus =>
       widget.focusNode ?? (_ownedFocusNode ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _hasFocus = _effectiveFocus.hasFocus;
+    _effectiveFocus.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyStockItemAutocompleteBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownedFocusNode)?.removeListener(_onFocusChanged);
+      _hasFocus = _effectiveFocus.hasFocus;
+      _effectiveFocus.addListener(_onFocusChanged);
+    }
+  }
+
+  void _onFocusChanged() {
+    final next = _effectiveFocus.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+    if (next) {
+      widget.onFocusGained?.call();
+    }
+  }
 
   Iterable<TallyStockItemOption> _matchingOptions(String rawText) {
     final q = rawText.trim().toLowerCase();
@@ -259,6 +291,7 @@ class _TallyStockItemAutocompleteBarState
 
   @override
   void dispose() {
+    _effectiveFocus.removeListener(_onFocusChanged);
     _controller.dispose();
     _ownedFocusNode?.dispose();
     super.dispose();
@@ -270,42 +303,62 @@ class _TallyStockItemAutocompleteBarState
         ? const Color(0xFF0F766E)
         : const Color(0xFF1D4ED8);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFEFCE8),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFFDE047)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: accent,
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.keyboard_return, size: 13, color: Colors.white),
-                const SizedBox(width: 4),
-                Text(
-                  widget.isSales ? 'F8 Item Entry' : 'F9 Item Entry',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                ),
-              ],
+    return LayoutBuilder(
+      builder: (context, barBox) {
+        final compactBar = barBox.maxWidth < 680;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            color:
+                _hasFocus ? const Color(0xFFFEF3C7) : const Color(0xFFFEFCE8),
+            borderRadius: BorderRadius.circular(2),
+            border: Border.all(
+              color: _hasFocus
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFFFDE047),
+              width: _hasFocus ? 1.4 : 1.0,
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) =>
-                  RawAutocomplete<TallyStockItemOption>(
+          child: Row(
+            children: [
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compactBar ? 5 : 7,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: accent,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.keyboard_return,
+                      size: 13,
+                      color: Colors.white,
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      compactBar
+                          ? (widget.isSales ? 'F8' : 'F9')
+                          : (widget.isSales
+                              ? 'F8 Item Entry'
+                              : 'F9 Item Entry'),
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: compactBar ? 6 : 8),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) =>
+                      RawAutocomplete<TallyStockItemOption>(
                 textEditingController: _controller,
                 focusNode: _effectiveFocus,
                 displayStringForOption: (opt) => opt.displayName,
@@ -321,70 +374,109 @@ class _TallyStockItemAutocompleteBarState
                   focusNode,
                   onFieldSubmitted,
                 ) {
-                  return TextField(
-                    key: ValueKey(
-                      widget.isSales
-                          ? 'tally_sales_item_search'
-                          : 'tally_purchase_item_search',
-                    ),
-                    controller: textController,
-                    focusNode: focusNode,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) {
-                      if (textController.text.trim().isEmpty) {
-                        widget.onEmptyEnter?.call();
-                        return;
+                  void submitCurrent() {
+                    if (textController.text.trim().isEmpty) {
+                      widget.onEmptyEnter?.call();
+                      return;
+                    }
+                    _handledSubmitSelection = false;
+                    onFieldSubmitted();
+                    if (!_handledSubmitSelection &&
+                        textController.text.trim().isNotEmpty) {
+                      final matches =
+                          _matchingOptions(textController.text).toList();
+                      if (matches.isNotEmpty) {
+                        _commitSelection(matches.first);
                       }
-                      _handledSubmitSelection = false;
-                      onFieldSubmitted();
-                      if (!_handledSubmitSelection &&
-                          textController.text.trim().isNotEmpty) {
-                        final matches =
-                            _matchingOptions(textController.text).toList();
-                        if (matches.isNotEmpty) {
-                          _commitSelection(matches.first);
-                        }
+                    }
+                  }
+
+                  return Focus(
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) {
+                      if (event is! KeyDownEvent) return KeyEventResult.ignored;
+                      final k = event.logicalKey;
+                      if (k == LogicalKeyboardKey.enter ||
+                          k == LogicalKeyboardKey.numpadEnter) {
+                        submitCurrent();
+                        return KeyEventResult.handled;
                       }
+                      if (k == LogicalKeyboardKey.arrowUp &&
+                          textController.text.trim().isEmpty &&
+                          widget.onPreviousFocus != null) {
+                        widget.onPreviousFocus!.call();
+                        return KeyEventResult.handled;
+                      }
+                      return KeyEventResult.ignored;
                     },
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F172A),
-                    ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      filled: true,
-                      fillColor: Colors.white,
-                      hintText: '${widget.accentLabel} — search SKU, pack, brand...',
-                      hintStyle: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF64748B),
+                    child: TextField(
+                      key: ValueKey(
+                        widget.isSales
+                            ? 'tally_sales_item_search'
+                            : 'tally_purchase_item_search',
                       ),
-                      prefixIcon: const Icon(
-                        Icons.inventory_2_outlined,
-                        size: 16,
-                        color: Color(0xFF475569),
+                      controller: textController,
+                      focusNode: focusNode,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => submitCurrent(),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
                       ),
-                      suffixIcon: textController.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, size: 15),
-                              onPressed: () {
-                                textController.clear();
-                                setState(() {});
-                              },
-                            )
-                          : null,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        filled: true,
+                        fillColor: _hasFocus
+                            ? const Color(0xFFF6CF7D)
+                            : Colors.white,
+                        hintText:
+                            '${widget.accentLabel} — empty Enter accepts bill...',
+                        hintStyle: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF64748B),
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.inventory_2_outlined,
+                          size: 16,
+                          color: Color(0xFF475569),
+                        ),
+                        suffixIcon: textController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 15),
+                                onPressed: () {
+                                  textController.clear();
+                                  setState(() {});
+                                },
+                              )
+                            : null,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 7,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(2),
+                          borderSide: BorderSide(
+                            color: _hasFocus
+                                ? const Color(0xFFB45309)
+                                : const Color(0xFFCBD5E1),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(2),
+                          borderSide: BorderSide(
+                            color: _hasFocus
+                                ? const Color(0xFFB45309)
+                                : const Color(0xFFCBD5E1),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(2),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFB45309),
+                            width: 1.4,
+                          ),
+                        ),
                       ),
                     ),
                   );
@@ -392,162 +484,191 @@ class _TallyStockItemAutocompleteBarState
                 optionsViewBuilder: (context, onSelected, options) {
                   final list = options.toList();
                   if (list.isEmpty) return const SizedBox.shrink();
-                  final boxWidth = constraints.maxWidth.clamp(280.0, 620.0);
+                  final boxWidth = constraints.maxWidth.clamp(220.0, 620.0);
                   return Align(
                     alignment: Alignment.topLeft,
                     child: Material(
                       elevation: 6,
                       borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: boxWidth,
-                        constraints: const BoxConstraints(maxHeight: 260),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFF94A3B8)),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              color: const Color(0xFF0F172A),
-                              child: Row(
-                                children: [
-                                  const Expanded(
-                                    flex: 4,
-                                    child: Text(
-                                      'List of Stock Items',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFFFACC15),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(
-                                    width: 78,
-                                    child: Text(
-                                      'Closing Stk',
-                                      textAlign: TextAlign.right,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white70,
-                                      ),
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    width: 74,
-                                    child: Text(
-                                      widget.isSales ? 'Sale Rate' : 'Pur Rate',
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white70,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                      child: LayoutBuilder(
+                        builder: (context, optBox) {
+                          final availW = optBox.maxWidth.isFinite
+                              ? optBox.maxWidth
+                              : boxWidth;
+                          final showExtraCols = availW >= 240;
+                          return Container(
+                            width: availW < boxWidth ? availW : boxWidth,
+                            constraints: const BoxConstraints(maxHeight: 260),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(8),
+                              border:
+                                  Border.all(color: const Color(0xFF94A3B8)),
                             ),
-                            Flexible(
-                              child: ListView.separated(
-                                padding: EdgeInsets.zero,
-                                shrinkWrap: true,
-                                itemCount: list.length,
-                                separatorBuilder: (_, _) => const Divider(
-                                  height: 1,
-                                  color: Color(0xFFE2E8F0),
-                                ),
-                                itemBuilder: (context, idx) {
-                                  final opt = list[idx];
-                                  final isHighlighted =
-                                      AutocompleteHighlightedOption.of(context) == idx;
-                                  final stk = opt.liveStock;
-                                  final rate = widget.isSales
-                                      ? opt.saleRate
-                                      : opt.purchaseRate;
-                                  return InkWell(
-                                    onTap: () => onSelected(opt),
-                                    child: Container(
-                                      color: isHighlighted
-                                          ? const Color(0xFFDBEAFE)
-                                          : null,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 7,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  color: const Color(0xFF0F172A),
+                                  child: Row(
+                                    children: [
+                                      const Expanded(
+                                        flex: 4,
+                                        child: Text(
+                                          'Matching Stock Items',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFFFACC15),
+                                          ),
+                                        ),
                                       ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            flex: 4,
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  opt.displayName,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: Color(0xFF0F172A),
+                                      if (showExtraCols) ...[
+                                        const SizedBox(
+                                          width: 78,
+                                          child: Text(
+                                            'Closing Stk',
+                                            textAlign: TextAlign.right,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.white70,
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 74,
+                                          child: Text(
+                                            widget.isSales
+                                                ? 'Sale Rate'
+                                                : 'Pur Rate',
+                                            textAlign: TextAlign.right,
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.white70,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                Flexible(
+                                  child: ListView.separated(
+                                    padding: EdgeInsets.zero,
+                                    shrinkWrap: true,
+                                    itemCount: list.length,
+                                    separatorBuilder: (_, _) => const Divider(
+                                      height: 1,
+                                      color: Color(0xFFE2E8F0),
+                                    ),
+                                    itemBuilder: (context, idx) {
+                                      final opt = list[idx];
+                                      final isHighlighted =
+                                          AutocompleteHighlightedOption.of(
+                                                  context) ==
+                                              idx;
+                                      final stk = opt.liveStock;
+                                      final rate = widget.isSales
+                                          ? opt.saleRate
+                                          : opt.purchaseRate;
+                                      return InkWell(
+                                        onTap: () => onSelected(opt),
+                                        child: Container(
+                                          color: isHighlighted
+                                              ? const Color(0xFFF6CF7D)
+                                              : null,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 7,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                flex: 4,
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      opt.displayName,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color:
+                                                            Color(0xFF0F172A),
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      '${opt.product.company} • ${opt.product.category} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 10.5,
+                                                        color:
+                                                            Color(0xFF64748B),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (showExtraCols) ...[
+                                                SizedBox(
+                                                  width: 78,
+                                                  child: Text(
+                                                    '${stk.toInt()} ${opt.unit}',
+                                                    textAlign: TextAlign.right,
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: stk > 0
+                                                          ? const Color(
+                                                              0xFF15803D)
+                                                          : const Color(
+                                                              0xFFDC2626),
+                                                    ),
                                                   ),
                                                 ),
-                                                Text(
-                                                  '${opt.product.company} • ${opt.product.category} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 10.5,
-                                                    color: Color(0xFF64748B),
+                                                SizedBox(
+                                                  width: 74,
+                                                  child: Text(
+                                                    '₹${rate.toStringAsFixed(2)}',
+                                                    textAlign: TextAlign.right,
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: Color(0xFF0F172A),
+                                                    ),
                                                   ),
                                                 ),
                                               ],
-                                            ),
+                                            ],
                                           ),
-                                          SizedBox(
-                                            width: 78,
-                                            child: Text(
-                                              '${stk.toInt()} ${opt.unit}',
-                                              textAlign: TextAlign.right,
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: stk > 0
-                                                    ? const Color(0xFF15803D)
-                                                    : const Color(0xFFDC2626),
-                                              ),
-                                            ),
-                                          ),
-                                          SizedBox(
-                                            width: 74,
-                                            child: Text(
-                                              '₹${rate.toStringAsFixed(2)}',
-                                              textAlign: TextAlign.right,
-                                              style: const TextStyle(
-                                                fontSize: 11.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF0F172A),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     ),
                   );
@@ -556,22 +677,25 @@ class _TallyStockItemAutocompleteBarState
             ),
           ),
           if (widget.onAddNewItem != null) ...[
-            const SizedBox(width: 8),
+            SizedBox(width: compactBar ? 5 : 8),
             Tooltip(
               message: 'Add Dedicated New Item / SKU to Catalog',
               child: FilledButton.tonalIcon(
                 key: widget.addNewItemKey,
                 onPressed: widget.onAddNewItem,
                 icon: const Icon(Icons.add_box_outlined, size: 15),
-                label: const Text(
-                  '+ Add Item',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                label: Text(
+                  compactBar ? '+ Item' : '+ Add Item',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
                 style: FilledButton.styleFrom(
                   backgroundColor: accent.withValues(alpha: 0.12),
                   foregroundColor: accent,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compactBar ? 7 : 10,
                     vertical: 7,
                   ),
                   visualDensity: VisualDensity.compact,
@@ -580,7 +704,7 @@ class _TallyStockItemAutocompleteBarState
             ),
           ],
           if (widget.onToggleCatalogPane != null) ...[
-            const SizedBox(width: 8),
+            SizedBox(width: compactBar ? 5 : 8),
             Tooltip(
               message: 'Show/Hide Left Catalog Browser',
               child: OutlinedButton.icon(
@@ -592,7 +716,11 @@ class _TallyStockItemAutocompleteBarState
                   size: 16,
                 ),
                 label: Text(
-                  widget.showCatalogPane ? 'Hide Catalog' : 'F12 Catalog',
+                  compactBar
+                      ? 'F12'
+                      : (widget.showCatalogPane
+                          ? 'Hide Catalog'
+                          : 'F12 Catalog'),
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -601,8 +729,8 @@ class _TallyStockItemAutocompleteBarState
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF0F172A),
                   side: const BorderSide(color: Color(0xFF94A3B8)),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compactBar ? 7 : 10,
                     vertical: 7,
                   ),
                   visualDensity: VisualDensity.compact,
@@ -612,6 +740,8 @@ class _TallyStockItemAutocompleteBarState
           ],
         ],
       ),
+    );
+      },
     );
   }
 }
@@ -848,6 +978,8 @@ class TallyKeyboardDropdown<T> extends StatefulWidget {
   final ValueChanged<T>? onChanged;
   final VoidCallback? onAdvanceFocus;
   final VoidCallback? onPreviousFocus;
+  final VoidCallback? onFocusGained;
+  final bool compactAccountingStyle;
   final bool enabled;
 
   const TallyKeyboardDropdown({
@@ -861,6 +993,8 @@ class TallyKeyboardDropdown<T> extends StatefulWidget {
     this.onChanged,
     this.onAdvanceFocus,
     this.onPreviousFocus,
+    this.onFocusGained,
+    this.compactAccountingStyle = false,
     this.enabled = true,
   });
 
@@ -899,6 +1033,9 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
     final next = widget.focusNode.hasFocus;
     if (next != _hasFocus && mounted) {
       setState(() => _hasFocus = next);
+    }
+    if (next) {
+      widget.onFocusGained?.call();
     }
   }
 
@@ -986,7 +1123,11 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
   @override
   Widget build(BuildContext context) {
     final activeBorderColor =
-        _hasFocus ? const Color(0xFFD97706) : const Color(0xFFCBD5E1);
+        _hasFocus ? const Color(0xFFB45309) : const Color(0xFFCBD5E1);
+    final radius = widget.compactAccountingStyle ? 2.0 : 8.0;
+    final focusBg = widget.compactAccountingStyle
+        ? const Color(0xFFF6CF7D)
+        : const Color(0xFFFEF3C7);
     return Focus(
       focusNode: widget.focusNode,
       onKeyEvent: (_, event) {
@@ -1025,7 +1166,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
       child: InkWell(
         key: widget.fieldKey,
         canRequestFocus: false,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(radius),
         onTap: () {
           widget.focusNode.requestFocus();
           _openMenu();
@@ -1043,25 +1184,25 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
             isDense: true,
             filled: true,
             fillColor: widget.enabled
-                ? (_hasFocus ? const Color(0xFFFEF3C7) : Colors.white)
+                ? (_hasFocus ? focusBg : Colors.white)
                 : const Color(0xFFF1F5F9),
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(radius),
               borderSide: BorderSide(color: activeBorderColor),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(radius),
               borderSide: BorderSide(
                 color: activeBorderColor,
                 width: _hasFocus ? 1.8 : 1.0,
               ),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(radius),
               borderSide: const BorderSide(
-                color: Color(0xFFD97706),
+                color: Color(0xFFB45309),
                 width: 1.8,
               ),
             ),
@@ -1101,7 +1242,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
 /// `GSTIN`, etc.) where physical `Enter`, `NumpadEnter`, or `ArrowDown` moves to
 /// [onAdvanceFocus] synchronously across Web/Desktop/Mobile keyboards, and
 /// `ArrowUp` returns to [onPreviousFocus].
-class TallyHeaderTextField extends StatelessWidget {
+class TallyHeaderTextField extends StatefulWidget {
   final Key? fieldKey;
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -1110,6 +1251,8 @@ class TallyHeaderTextField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback? onAdvanceFocus;
   final VoidCallback? onPreviousFocus;
+  final VoidCallback? onFocusGained;
+  final bool sharpAccountingStyle;
 
   const TallyHeaderTextField({
     super.key,
@@ -1121,10 +1264,70 @@ class TallyHeaderTextField extends StatelessWidget {
     this.onChanged,
     this.onAdvanceFocus,
     this.onPreviousFocus,
+    this.onFocusGained,
+    this.sharpAccountingStyle = false,
   });
 
   @override
+  State<TallyHeaderTextField> createState() => _TallyHeaderTextFieldState();
+}
+
+class _TallyHeaderTextFieldState extends State<TallyHeaderTextField> {
+  bool _hasFocus = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasFocus = widget.focusNode.hasFocus;
+    widget.focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyHeaderTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      _hasFocus = widget.focusNode.hasFocus;
+      widget.focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    final next = widget.focusNode.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+    if (next) widget.onFocusGained?.call();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final effectiveDecoration = widget.sharpAccountingStyle
+        ? widget.decoration.copyWith(
+            fillColor:
+                _hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
+            border: const OutlineInputBorder(borderRadius: BorderRadius.zero),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.zero,
+              borderSide: BorderSide(
+                color: _hasFocus
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFFCBD5E1),
+              ),
+            ),
+            focusedBorder: const OutlineInputBorder(
+              borderRadius: BorderRadius.zero,
+              borderSide: BorderSide(color: Color(0xFFB45309), width: 1.5),
+            ),
+          )
+        : widget.decoration;
+
     return Focus(
       skipTraversal: true,
       onKeyEvent: (_, event) {
@@ -1135,29 +1338,30 @@ class TallyHeaderTextField extends StatelessWidget {
         if ((k == LogicalKeyboardKey.enter ||
                 k == LogicalKeyboardKey.numpadEnter) &&
             event is KeyDownEvent &&
-            onAdvanceFocus != null) {
-          onAdvanceFocus!();
+            widget.onAdvanceFocus != null) {
+          widget.onAdvanceFocus!();
           return KeyEventResult.handled;
         }
-        if (k == LogicalKeyboardKey.arrowDown && onAdvanceFocus != null) {
-          onAdvanceFocus!();
+        if (k == LogicalKeyboardKey.arrowDown && widget.onAdvanceFocus != null) {
+          widget.onAdvanceFocus!();
           return KeyEventResult.handled;
         }
-        if (k == LogicalKeyboardKey.arrowUp && onPreviousFocus != null) {
-          onPreviousFocus!();
+        if (k == LogicalKeyboardKey.arrowUp && widget.onPreviousFocus != null) {
+          widget.onPreviousFocus!();
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
       },
       child: TextField(
-        key: fieldKey,
-        controller: controller,
-        focusNode: focusNode,
+        key: widget.fieldKey,
+        controller: widget.controller,
+        focusNode: widget.focusNode,
         textInputAction: TextInputAction.next,
-        onSubmitted: (_) => onAdvanceFocus?.call(),
-        onChanged: onChanged,
-        style: style ?? const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-        decoration: decoration,
+        onSubmitted: (_) => widget.onAdvanceFocus?.call(),
+        onChanged: widget.onChanged,
+        style: widget.style ??
+            const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        decoration: effectiveDecoration,
       ),
     );
   }
@@ -1224,6 +1428,19 @@ class TallyDateParser {
     final mmm = _months[(date.month - 1).clamp(0, 11)];
     return '$dd-$mmm-${date.year}';
   }
+
+  static const List<String> _weekdays = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+
+  static String weekdayName(DateTime date) =>
+      _weekdays[(date.weekday - 1).clamp(0, 6)];
 
   static DateTime? _strictDate(int year, int month, int day) {
     if (year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1) {
@@ -1314,6 +1531,8 @@ class TallyKeyboardDateField extends StatefulWidget {
   final ValueChanged<DateTime?> onDateChanged;
   final VoidCallback? onSubmittedFocus;
   final VoidCallback? onPreviousFocus;
+  final VoidCallback? onFocusGained;
+  final bool sharpAccountingStyle;
 
   const TallyKeyboardDateField({
     super.key,
@@ -1327,6 +1546,8 @@ class TallyKeyboardDateField extends StatefulWidget {
     required this.onDateChanged,
     this.onSubmittedFocus,
     this.onPreviousFocus,
+    this.onFocusGained,
+    this.sharpAccountingStyle = false,
   });
 
   @override
@@ -1337,10 +1558,12 @@ class TallyKeyboardDateField extends StatefulWidget {
 class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
   final FocusNode _calendarSkipFocus = FocusNode(skipTraversal: true);
   String? _errorText;
+  bool _hasFocus = false;
 
   @override
   void initState() {
     super.initState();
+    _hasFocus = widget.focusNode.hasFocus;
     widget.focusNode.addListener(_onFocusChange);
   }
 
@@ -1361,7 +1584,12 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
   }
 
   void _onFocusChange() {
-    if (widget.focusNode.hasFocus) {
+    final next = widget.focusNode.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+    if (next) {
+      widget.onFocusGained?.call();
       if (widget.controller.text.isNotEmpty) {
         widget.controller.selection = TextSelection(
           baseOffset: 0,
@@ -1468,8 +1696,28 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
         isDense: true,
         contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
         filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        fillColor: widget.sharpAccountingStyle && _hasFocus
+            ? const Color(0xFFF6CF7D)
+            : Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(
+            widget.sharpAccountingStyle ? 2.0 : 8.0,
+          ),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(
+            widget.sharpAccountingStyle ? 2.0 : 8.0,
+          ),
+          borderSide: BorderSide(
+            color: _hasFocus ? const Color(0xFFB45309) : const Color(0xFFCBD5E1),
+          ),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(
+            widget.sharpAccountingStyle ? 2.0 : 8.0,
+          ),
+          borderSide: const BorderSide(color: Color(0xFFB45309), width: 1.5),
+        ),
         suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
         suffixIcon: IconButton(
           focusNode: _calendarSkipFocus,
@@ -1515,10 +1763,13 @@ class TallyAutoDropdownAutocomplete<T extends Object> extends StatefulWidget {
   itemBuilder;
   final ValueChanged<T> onSelected;
   final VoidCallback? onAdvanceFocus;
+  final VoidCallback? onPreviousFocus;
+  final VoidCallback? onFocusGained;
   final VoidCallback? onCleared;
   final Key? fieldKey;
   final double dropdownWidth;
   final double dropdownMaxHeight;
+  final bool sharpAccountingStyle;
 
   const TallyAutoDropdownAutocomplete({
     super.key,
@@ -1531,10 +1782,13 @@ class TallyAutoDropdownAutocomplete<T extends Object> extends StatefulWidget {
     required this.itemBuilder,
     required this.onSelected,
     this.onAdvanceFocus,
+    this.onPreviousFocus,
+    this.onFocusGained,
     this.onCleared,
     this.fieldKey,
     this.dropdownWidth = 340,
     this.dropdownMaxHeight = 250,
+    this.sharpAccountingStyle = false,
   });
 
   @override
@@ -1549,10 +1803,12 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
   int _highlightedIndex = 0;
   bool _showAllUntilEdited = false;
   bool _ignoreNextBlurHide = false;
+  bool _hasFocus = false;
 
   @override
   void initState() {
     super.initState();
+    _hasFocus = widget.focusNode.hasFocus;
     widget.focusNode.addListener(_onFocusChanged);
     widget.controller.addListener(_onTextChanged);
   }
@@ -1587,7 +1843,12 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
   }
 
   void _onFocusChanged() {
-    if (widget.focusNode.hasFocus) {
+    final next = widget.focusNode.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+    if (next) {
+      widget.onFocusGained?.call();
       _showAllUntilEdited = true;
       final current = widget.controller.text.trim();
       final opts = widget.optionsBuilder('');
@@ -1677,6 +1938,12 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
       }
       return KeyEventResult.ignored;
     }
+    if (key == LogicalKeyboardKey.arrowLeft &&
+        !_overlayCtrl.isShowing &&
+        widget.onPreviousFocus != null) {
+      widget.onPreviousFocus!.call();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
       if (event is KeyRepeatEvent) return KeyEventResult.handled;
@@ -1740,7 +2007,7 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
                               onTap: () => _pickOption(opt),
                               child: Container(
                                 color: highlighted
-                                    ? const Color(0xFFE0E7FF)
+                                    ? const Color(0xFFF6CF7D)
                                     : Colors.white,
                                 child: widget.itemBuilder(
                                   ctx,
@@ -1801,8 +2068,33 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
                       },
                     )
                   : const Icon(Icons.arrow_drop_down, size: 18),
+              filled: true,
+              fillColor: widget.sharpAccountingStyle && _hasFocus
+                  ? const Color(0xFFF6CF7D)
+                  : Colors.white,
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(
+                  widget.sharpAccountingStyle ? 2.0 : 8.0,
+                ),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(
+                  widget.sharpAccountingStyle ? 2.0 : 8.0,
+                ),
+                borderSide: BorderSide(
+                  color: _hasFocus
+                      ? const Color(0xFFB45309)
+                      : const Color(0xFFCBD5E1),
+                ),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(
+                  widget.sharpAccountingStyle ? 2.0 : 8.0,
+                ),
+                borderSide: const BorderSide(
+                  color: Color(0xFFB45309),
+                  width: 1.5,
+                ),
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 10,
@@ -2100,6 +2392,393 @@ class TallyRegisterBatchBar extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Keyboard-driven numeric cell input for Accounting Voucher rows (`CS`, `UT`,
+/// `Rate`, `Disc%`, `MRP`, `Sale Rate`):
+/// - Highlights gold (`#F6CF7D`) on focus & auto-selects existing text.
+/// - `Enter` / `NumpadEnter` moves to [onAdvance].
+/// - `ArrowLeft` / `ArrowRight` navigate horizontally when at text boundaries
+///   or fully selected; `ArrowUp` / `ArrowDown` navigate vertically across rows!
+/// - `Alt+D` triggers [onDeleteRow].
+class TallyGridNumField extends StatefulWidget {
+  final Key? fieldKey;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final double width;
+  final bool decimal;
+  final bool warnZero;
+  final TextInputAction nextAction;
+  final VoidCallback? onChanged;
+  final VoidCallback? onAdvance;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
+  final VoidCallback? onDeleteRow;
+  final VoidCallback? onFocusGained;
+
+  const TallyGridNumField({
+    super.key,
+    this.fieldKey,
+    required this.controller,
+    required this.focusNode,
+    required this.width,
+    this.decimal = false,
+    this.warnZero = false,
+    this.nextAction = TextInputAction.next,
+    this.onChanged,
+    this.onAdvance,
+    this.onPrevious,
+    this.onMoveUp,
+    this.onMoveDown,
+    this.onDeleteRow,
+    this.onFocusGained,
+  });
+
+  @override
+  State<TallyGridNumField> createState() => _TallyGridNumFieldState();
+}
+
+class _TallyGridNumFieldState extends State<TallyGridNumField> {
+  bool _hasFocus = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasFocus = widget.focusNode.hasFocus;
+    widget.focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyGridNumField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      _hasFocus = widget.focusNode.hasFocus;
+      widget.focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    final next = widget.focusNode.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+    if (next) {
+      widget.onFocusGained?.call();
+      if (widget.controller.text.isNotEmpty) {
+        widget.controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.controller.text.length,
+        );
+      }
+    }
+  }
+
+  bool get _isAllSelectedOrEmpty {
+    final len = widget.controller.text.length;
+    if (len == 0) return true;
+    final sel = widget.controller.selection;
+    return sel.isValid && sel.start == 0 && sel.end == len;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.width,
+      height: 31,
+      child: Focus(
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+            return KeyEventResult.ignored;
+          }
+          final k = event.logicalKey;
+          if ((k == LogicalKeyboardKey.enter ||
+                  k == LogicalKeyboardKey.numpadEnter) &&
+              event is KeyDownEvent &&
+              widget.onAdvance != null) {
+            widget.onAdvance!();
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.arrowUp && widget.onMoveUp != null) {
+            widget.onMoveUp!();
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.arrowDown && widget.onMoveDown != null) {
+            widget.onMoveDown!();
+            return KeyEventResult.handled;
+          }
+          if (k == LogicalKeyboardKey.arrowRight && widget.onAdvance != null) {
+            final sel = widget.controller.selection;
+            final atEnd =
+                sel.isValid && sel.baseOffset == widget.controller.text.length;
+            if (_isAllSelectedOrEmpty || atEnd) {
+              widget.onAdvance!();
+              return KeyEventResult.handled;
+            }
+          }
+          if (k == LogicalKeyboardKey.arrowLeft && widget.onPrevious != null) {
+            final sel = widget.controller.selection;
+            final atStart = sel.isValid && sel.baseOffset == 0 && sel.isCollapsed;
+            if (_isAllSelectedOrEmpty || atStart) {
+              widget.onPrevious!();
+              return KeyEventResult.handled;
+            }
+          }
+          if (k == LogicalKeyboardKey.keyD &&
+              HardwareKeyboard.instance.isAltPressed &&
+              widget.onDeleteRow != null) {
+            widget.onDeleteRow!();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TextField(
+          key: widget.fieldKey,
+          controller: widget.controller,
+          focusNode: widget.focusNode,
+          textInputAction: widget.nextAction,
+          keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
+          onChanged: (_) => widget.onChanged?.call(),
+          onSubmitted: (_) => widget.onAdvance?.call(),
+          textAlign: TextAlign.right,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w800,
+            color: widget.warnZero ? const Color(0xFFB45309) : Colors.black,
+          ),
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: _hasFocus
+                ? const Color(0xFFF6CF7D)
+                : (widget.warnZero ? const Color(0xFFFFFBEB) : Colors.white),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(2),
+              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(2),
+              borderSide: BorderSide(
+                color: _hasFocus
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFFCBD5E1),
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(2),
+              borderSide: const BorderSide(
+                color: Color(0xFFB45309),
+                width: 1.4,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keyboard-focusable GST% / selector cell inside Voucher line item grids:
+/// `ArrowUp`/`ArrowDown` cycles values directly, `Space` opens dropdown menu,
+/// `Enter`/`ArrowRight` advances, `ArrowLeft` goes back.
+class TallyGridDropdownField<T> extends StatefulWidget {
+  final Key? fieldKey;
+  final FocusNode focusNode;
+  final T value;
+  final List<T> items;
+  final String Function(T item) itemLabel;
+  final ValueChanged<T> onChanged;
+  final VoidCallback? onAdvance;
+  final VoidCallback? onPrevious;
+  final double width;
+
+  const TallyGridDropdownField({
+    super.key,
+    this.fieldKey,
+    required this.focusNode,
+    required this.value,
+    required this.items,
+    required this.itemLabel,
+    required this.onChanged,
+    this.onAdvance,
+    this.onPrevious,
+    this.width = 56,
+  });
+
+  @override
+  State<TallyGridDropdownField<T>> createState() =>
+      _TallyGridDropdownFieldState<T>();
+}
+
+class _TallyGridDropdownFieldState<T>
+    extends State<TallyGridDropdownField<T>> {
+  bool _hasFocus = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasFocus = widget.focusNode.hasFocus;
+    widget.focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyGridDropdownField<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      _hasFocus = widget.focusNode.hasFocus;
+      widget.focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    final next = widget.focusNode.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+  }
+
+  void _step(int delta) {
+    if (widget.items.isEmpty) return;
+    var idx = widget.items.indexOf(widget.value);
+    if (idx < 0) idx = 0;
+    final nextIdx = (idx + delta).clamp(0, widget.items.length - 1);
+    if (nextIdx != idx) {
+      widget.onChanged(widget.items[nextIdx]);
+    }
+  }
+
+  Future<void> _openMenu() async {
+    if (widget.items.isEmpty) return;
+    final box = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final pos = RelativeRect.fromRect(
+      Rect.fromPoints(
+        box.localToGlobal(Offset(0, box.size.height), ancestor: overlay),
+        box.localToGlobal(
+          Offset(box.size.width, box.size.height),
+          ancestor: overlay,
+        ),
+      ),
+      Offset.zero & overlay.size,
+    );
+    final idx = await showMenu<int>(
+      context: context,
+      position: pos,
+      items: [
+        for (int i = 0; i < widget.items.length; i++)
+          PopupMenuItem<int>(
+            value: i,
+            height: 30,
+            child: Text(
+              widget.itemLabel(widget.items[i]),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: widget.items[i] == widget.value
+                    ? FontWeight.w800
+                    : FontWeight.w500,
+              ),
+            ),
+          ),
+      ],
+    );
+    if (!mounted || idx == null) return;
+    widget.onChanged(widget.items[idx]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: widget.focusNode,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final k = event.logicalKey;
+        if (k == LogicalKeyboardKey.arrowDown) {
+          _step(1);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp) {
+          _step(-1);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.space) {
+          _openMenu();
+          return KeyEventResult.handled;
+        }
+        if ((k == LogicalKeyboardKey.enter ||
+                k == LogicalKeyboardKey.numpadEnter ||
+                k == LogicalKeyboardKey.arrowRight) &&
+            widget.onAdvance != null) {
+          widget.onAdvance!();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowLeft && widget.onPrevious != null) {
+          widget.onPrevious!();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: InkWell(
+        key: widget.fieldKey,
+        canRequestFocus: false,
+        onTap: () {
+          widget.focusNode.requestFocus();
+          _openMenu();
+        },
+        child: Container(
+          width: widget.width,
+          height: 31,
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          decoration: BoxDecoration(
+            color: _hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
+            borderRadius: BorderRadius.circular(2),
+            border: Border.all(
+              color:
+                  _hasFocus ? const Color(0xFFB45309) : const Color(0xFFCBD5E1),
+              width: _hasFocus ? 1.4 : 1.0,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Text(
+                  widget.itemLabel(widget.value),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.black,
+                  ),
+                ),
+              ),
+              const Icon(Icons.arrow_drop_down, size: 15),
+            ],
+          ),
+        ),
       ),
     );
   }

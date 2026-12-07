@@ -127,54 +127,6 @@ class TallyPrimeCreationShell extends StatefulWidget {
 }
 
 class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
-  final TextEditingController _listFilterCtrl = TextEditingController();
-  final FocusNode _listFilterSkipFocus = FocusNode(skipTraversal: true);
-  final ScrollController _listScrollCtrl = ScrollController();
-  String _listQuery = '';
-
-  @override
-  void didUpdateWidget(covariant TallyPrimeCreationShell oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectionPanel?.title != widget.selectionPanel?.title) {
-      _listQuery = '';
-      _listFilterCtrl.clear();
-    }
-    if (oldWidget.selectionPanel?.selectedValue !=
-            widget.selectionPanel?.selectedValue &&
-        widget.selectionPanel != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_listScrollCtrl.hasClients) return;
-        final spec = widget.selectionPanel!;
-        final idx = spec.options.indexWhere(
-          (o) =>
-              o.effectiveValue.trim().toLowerCase() ==
-                  spec.selectedValue.trim().toLowerCase() ||
-              o.label.trim().toLowerCase() ==
-                  spec.selectedValue.trim().toLowerCase(),
-        );
-        if (idx >= 0) {
-          final target = (idx * 20.0 - 80.0).clamp(
-            0.0,
-            _listScrollCtrl.position.maxScrollExtent,
-          );
-          _listScrollCtrl.animateTo(
-            target,
-            duration: const Duration(milliseconds: 90),
-            curve: Curves.easeOut,
-          );
-        }
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _listFilterCtrl.dispose();
-    _listFilterSkipFocus.dispose();
-    _listScrollCtrl.dispose();
-    super.dispose();
-  }
-
   Widget _buildTopMenuBar(bool isWide) {
     final topMenus = isWide
         ? const ['K: Company', 'Y: Data', 'Z: Exchange']
@@ -344,208 +296,6 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildRightSelectionPanel(TallySelectionListSpec spec) {
-    final q = _listQuery.trim().toLowerCase();
-    final filtered = q.isEmpty
-        ? spec.options
-        : spec.options
-            .where(
-              (o) =>
-                  o.label.toLowerCase().contains(q) ||
-                  (o.subtitle?.toLowerCase().contains(q) ?? false),
-            )
-            .toList();
-
-    return Container(
-      width: 224,
-      decoration: const BoxDecoration(
-        color: TallyPalette.listPanelBg,
-        border: Border(
-          left: BorderSide(color: Color(0xFF94A3B8), width: 1),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: TallyPalette.listPanelHeader,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    spec.title,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                if (spec.onCreateNew != null)
-                  InkWell(
-                    onTap: spec.onCreateNew,
-                    child: Text(
-                      spec.createLabel,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                        decoration: TextDecoration.underline,
-                        decorationColor: Colors.white,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (spec.options.length > 6)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
-              child: SizedBox(
-                height: 26,
-                child: TextField(
-                  controller: _listFilterCtrl,
-                  focusNode: _listFilterSkipFocus,
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                  decoration: InputDecoration(
-                    hintText: spec.filterHint ?? 'Filter...',
-                    hintStyle: const TextStyle(fontSize: 10.5),
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(3),
-                      borderSide: const BorderSide(color: Color(0xFF94A3B8)),
-                    ),
-                  ),
-                  onChanged: (v) => setState(() => _listQuery = v),
-                ),
-              ),
-            ),
-          Expanded(
-            child: ExcludeFocus(
-              child: ListView.builder(
-                controller: _listScrollCtrl,
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                itemCount: filtered.length,
-              itemBuilder: (ctx, idx) {
-                final opt = filtered[idx];
-                final isSel =
-                    opt.effectiveValue.trim().toLowerCase() ==
-                        spec.selectedValue.trim().toLowerCase() ||
-                    opt.label.trim().toLowerCase() ==
-                        spec.selectedValue.trim().toLowerCase();
-                return InkWell(
-                  onTap: () => spec.onSelected(opt.effectiveValue),
-                  child: Container(
-                    color: isSel ? TallyPalette.focusGold : Colors.transparent,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.4),
-                    child: Row(
-                      children: [
-                        if (opt.isPrimaryMarker)
-                          const Text(
-                            '◆ ',
-                            style: TextStyle(fontSize: 9, color: TallyPalette.navyHeader),
-                          ),
-                        Expanded(
-                          child: Text(
-                            opt.label,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              height: 1.1,
-                              fontWeight: isSel ? FontWeight.w800 : FontWeight.w500,
-                              color: TallyPalette.textDark,
-                            ),
-                          ),
-                        ),
-                        if (opt.subtitle != null && opt.subtitle!.isNotEmpty)
-                          Text(
-                            opt.subtitle!,
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: TallyPalette.textMuted,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFKeyRail() {
-    return ExcludeFocus(
-      child: Container(
-      width: 112,
-      decoration: const BoxDecoration(
-        color: TallyPalette.fKeyPanelBg,
-        border: Border(
-          left: BorderSide(color: Color(0xFF94A3B8), width: 1),
-        ),
-      ),
-      child: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
-        children: [
-          for (final a in widget.sideActions)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: InkWell(
-                key: a.buttonKey,
-                onTap: a.enabled ? a.onPressed : null,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: a.highlighted ? TallyPalette.focusGold : Colors.white,
-                    borderRadius: BorderRadius.circular(2),
-                    border: Border.all(
-                      color: a.enabled
-                          ? const Color(0xFF93C5FD)
-                          : const Color(0xFFE2E8F0),
-                    ),
-                  ),
-                  child: RichText(
-                    text: TextSpan(
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: a.enabled
-                            ? TallyPalette.textDark
-                            : const Color(0xFF94A3B8),
-                      ),
-                      children: [
-                        TextSpan(
-                          text: '${a.keyCode}: ',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            color: a.enabled
-                                ? TallyPalette.navyHeader
-                                : const Color(0xFF94A3B8),
-                          ),
-                        ),
-                        TextSpan(
-                          text: a.label,
-                          style: const TextStyle(fontWeight: FontWeight.w500),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
       ),
     );
   }
@@ -780,11 +530,11 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
                     Expanded(child: formContent),
                     if (isWide)
                       if (widget.selectionPanel != null)
-                        _buildRightSelectionPanel(widget.selectionPanel!)
+                        TallySelectionSidePane(spec: widget.selectionPanel!)
                       else if (widget.wideRightFallback != null)
                         widget.wideRightFallback!,
                     if (isWide && widget.sideActions.isNotEmpty)
-                      _buildFKeyRail(),
+                      TallyFKeyRailPane(sideActions: widget.sideActions),
                   ],
                 ),
               ),
@@ -792,6 +542,307 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+/// Docked right-side contextual selection list panel (`List of Accounts`,
+/// `List of Stock Items`, `List of Groups`, etc.) shared across Creation and
+/// Voucher screens.
+class TallySelectionSidePane extends StatefulWidget {
+  final TallySelectionListSpec spec;
+  final double width;
+
+  const TallySelectionSidePane({
+    super.key,
+    required this.spec,
+    this.width = 224,
+  });
+
+  @override
+  State<TallySelectionSidePane> createState() => _TallySelectionSidePaneState();
+}
+
+class _TallySelectionSidePaneState extends State<TallySelectionSidePane> {
+  final TextEditingController _listFilterCtrl = TextEditingController();
+  final FocusNode _listFilterSkipFocus = FocusNode(skipTraversal: true);
+  final ScrollController _listScrollCtrl = ScrollController();
+  String _listQuery = '';
+
+  @override
+  void didUpdateWidget(covariant TallySelectionSidePane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.spec.title != widget.spec.title) {
+      _listQuery = '';
+      _listFilterCtrl.clear();
+    }
+    if (oldWidget.spec.selectedValue != widget.spec.selectedValue ||
+        oldWidget.spec.title != widget.spec.title) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_listScrollCtrl.hasClients) return;
+        final spec = widget.spec;
+        final idx = spec.options.indexWhere(
+          (o) =>
+              o.effectiveValue.trim().toLowerCase() ==
+                  spec.selectedValue.trim().toLowerCase() ||
+              o.label.trim().toLowerCase() ==
+                  spec.selectedValue.trim().toLowerCase(),
+        );
+        if (idx >= 0) {
+          final target = (idx * 22.0 - 80.0).clamp(
+            0.0,
+            _listScrollCtrl.position.maxScrollExtent,
+          );
+          _listScrollCtrl.animateTo(
+            target,
+            duration: const Duration(milliseconds: 90),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _listFilterCtrl.dispose();
+    _listFilterSkipFocus.dispose();
+    _listScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = widget.spec;
+    final q = _listQuery.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? spec.options
+        : spec.options
+            .where(
+              (o) =>
+                  o.label.toLowerCase().contains(q) ||
+                  (o.subtitle?.toLowerCase().contains(q) ?? false),
+            )
+            .toList();
+
+    return Container(
+      width: widget.width,
+      decoration: const BoxDecoration(
+        color: TallyPalette.listPanelBg,
+        border: Border(
+          left: BorderSide(color: Color(0xFF94A3B8), width: 1),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: TallyPalette.listPanelHeader,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    spec.title,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                if (spec.onCreateNew != null)
+                  InkWell(
+                    onTap: spec.onCreateNew,
+                    child: Text(
+                      spec.createLabel,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        decoration: TextDecoration.underline,
+                        decorationColor: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (spec.options.length > 6)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
+              child: SizedBox(
+                height: 26,
+                child: TextField(
+                  controller: _listFilterCtrl,
+                  focusNode: _listFilterSkipFocus,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: spec.filterHint ?? 'Filter...',
+                    hintStyle: const TextStyle(fontSize: 10.5),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(3),
+                      borderSide: const BorderSide(color: Color(0xFF94A3B8)),
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _listQuery = v),
+                ),
+              ),
+            ),
+          Expanded(
+            child: ExcludeFocus(
+              child: ListView.builder(
+                controller: _listScrollCtrl,
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                itemCount: filtered.length,
+                itemBuilder: (ctx, idx) {
+                  final opt = filtered[idx];
+                  final isSel = spec.selectedValue.trim().isNotEmpty &&
+                      (opt.effectiveValue.trim().toLowerCase() ==
+                              spec.selectedValue.trim().toLowerCase() ||
+                          opt.label.trim().toLowerCase() ==
+                              spec.selectedValue.trim().toLowerCase());
+                  return InkWell(
+                    onTap: () => spec.onSelected(opt.effectiveValue),
+                    child: Container(
+                      color: isSel ? TallyPalette.focusGold : Colors.transparent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2.2,
+                      ),
+                      child: Row(
+                        children: [
+                          if (opt.isPrimaryMarker)
+                            const Text(
+                              '◆ ',
+                              style: TextStyle(
+                                fontSize: 9,
+                                color: TallyPalette.navyHeader,
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              opt.label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                height: 1.15,
+                                fontWeight:
+                                    isSel ? FontWeight.w800 : FontWeight.w500,
+                                color: TallyPalette.textDark,
+                              ),
+                            ),
+                          ),
+                          if (opt.subtitle != null && opt.subtitle!.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4),
+                              child: Text(
+                                opt.subtitle!,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: TallyPalette.textMuted,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Vertical Function-Key action bar (`F2`, `F3`, `F8`, `F9`, `F12`, `Alt+P`, etc.)
+/// docked on the right side of desktop Voucher & Creation workspaces.
+class TallyFKeyRailPane extends StatelessWidget {
+  final List<TallyFKeyAction> sideActions;
+  final double width;
+
+  const TallyFKeyRailPane({
+    super.key,
+    required this.sideActions,
+    this.width = 112,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeFocus(
+      child: Container(
+        width: width,
+        decoration: const BoxDecoration(
+          color: TallyPalette.fKeyPanelBg,
+          border: Border(
+            left: BorderSide(color: Color(0xFF94A3B8), width: 1),
+          ),
+        ),
+        child: ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+          children: [
+            for (final a in sideActions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: InkWell(
+                  key: a.buttonKey,
+                  onTap: a.enabled ? a.onPressed : null,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                    decoration: BoxDecoration(
+                      color:
+                          a.highlighted ? TallyPalette.focusGold : Colors.white,
+                      borderRadius: BorderRadius.circular(2),
+                      border: Border.all(
+                        color: a.enabled
+                            ? const Color(0xFF93C5FD)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Text.rich(
+                      TextSpan(
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: a.enabled
+                              ? TallyPalette.textDark
+                              : const Color(0xFF94A3B8),
+                        ),
+                        children: [
+                          TextSpan(
+                            text: '${a.keyCode}: ',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: a.enabled
+                                  ? TallyPalette.navyHeader
+                                  : const Color(0xFF94A3B8),
+                            ),
+                          ),
+                          TextSpan(
+                            text: a.label,
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

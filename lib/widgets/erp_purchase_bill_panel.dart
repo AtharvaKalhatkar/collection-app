@@ -18,6 +18,7 @@ import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
 import 'erp_catalog_browser_pane.dart';
 import 'erp_purchase_ai_scan_panel.dart';
+import 'tally_creation_chrome.dart';
 import 'tally_voucher_widgets.dart';
 
 enum _PurchaseMode { manual, importExcel, aiScan, register }
@@ -52,12 +53,14 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   final TextEditingController _gstinController = TextEditingController();
   final FocusNode _gstinFocus = FocusNode();
   final FocusNode _itemSearchFocus = FocusNode();
+  final FocusNode _notesFocus = FocusNode();
   final TextEditingController _notesController = TextEditingController();
   DateTime? _purchaseDate; // Blank by default — operator enters Purchase Invoice Date manually
   final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
   bool _mobileShowCatalog = true;
   bool _showDesktopCatalog = true;
+  String _sideContext = 'items';
   String _purchaseLedger = TallyLedgerCatalog.autoLedger;
   PurchaseBillModel? _editingBill;
   final Set<String> _selectedPurchaseRegIds = {};
@@ -136,6 +139,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     _gstinController.dispose();
     _gstinFocus.dispose();
     _itemSearchFocus.dispose();
+    _notesFocus.dispose();
     _notesController.dispose();
     _registerSearchCtrl.dispose();
     for (final l in _lines) {
@@ -143,6 +147,204 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
     }
     super.dispose();
   }
+
+  void _setSideContext(String ctx) {
+    if (_sideContext != ctx && mounted) {
+      setState(() => _sideContext = ctx);
+    }
+  }
+
+  Future<void> _openCreateSupplierDialog() async {
+    final res = await AddPartyDialog.show(
+      context,
+      initialType: PartyCreationType.purchaseSupplier,
+      initialFirm: _firm,
+      allowTypeSwitch: false,
+    );
+    if (res?.supplier != null && mounted) {
+      setState(() {
+        _supplierController.text = res!.supplier!.name;
+        if (res.supplier!.gstin.isNotEmpty) {
+          _gstinController.text = res.supplier!.gstin;
+        }
+      });
+      _focusAndSelect(_itemSearchFocus);
+    }
+  }
+
+  Future<void> _openCreateStockDialog() async {
+    final created = await showDialog<CatalogProduct>(
+      context: context,
+      builder: (_) => AddProductDialog(
+        initialFirm: _firm,
+        enableSchemeAndStock: true,
+      ),
+    );
+    if (created != null && mounted) {
+      _addCatalogItemToPurchase(created, null);
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  TallySelectionListSpec _buildPurchaseSelectionSpec(
+    List<PurchasePartyModel> knownSuppliers,
+  ) {
+    switch (_sideContext) {
+      case 'firm':
+        return TallySelectionListSpec(
+          title: 'List of Companies',
+          selectedValue: _firm,
+          options: const [
+            TallySelectionOption(label: 'Purva Enterprises'),
+            TallySelectionOption(label: 'Manas Sales'),
+          ],
+          onSelected: (val) {
+            setState(() => _firm = val);
+            _focusAndSelect(_billNoFocus, _billNoController);
+          },
+        );
+      case 'ledger':
+        return TallySelectionListSpec(
+          title: 'List of Tax Ledgers',
+          selectedValue: _purchaseLedger,
+          options: [
+            for (final l in TallyLedgerCatalog.purchaseLedgers)
+              TallySelectionOption(label: l),
+          ],
+          onSelected: (val) {
+            setState(() {
+              _purchaseLedger = val;
+              final fixedGst = TallyLedgerCatalog.fixedGstForLedger(val);
+              if (fixedGst != null) {
+                for (final l in _lines) {
+                  l.gstPercent = fixedGst;
+                }
+              }
+            });
+            _focusAndSelect(_supplierFocus, _supplierController);
+          },
+        );
+      case 'party':
+        return TallySelectionListSpec(
+          title: 'List of Ledger Accounts',
+          selectedValue: _supplierController.text.trim(),
+          createLabel: 'Create',
+          filterHint: 'Filter supplier...',
+          onCreateNew: _openCreateSupplierDialog,
+          options: [
+            for (final p in knownSuppliers)
+              TallySelectionOption(
+                label: p.name,
+                subtitle: p.gstin.isNotEmpty ? p.gstin : p.firm,
+              ),
+          ],
+          onSelected: (name) {
+            final hit = knownSuppliers.where((p) => p.name == name).firstOrNull;
+            setState(() {
+              _supplierController.text = name;
+              if (hit != null && hit.gstin.isNotEmpty) {
+                _gstinController.text = hit.gstin;
+              }
+            });
+            _focusAndSelect(_gstinFocus, _gstinController);
+          },
+        );
+      case 'items':
+      default:
+        final stockOpts = TallyStockItemOption.buildOptions(
+          preferredFirm: _firm,
+        ).take(80).toList();
+        return TallySelectionListSpec(
+          title: 'List of Stock Items',
+          selectedValue: _lines.isNotEmpty ? _lines.last.productName : '',
+          createLabel: 'Create',
+          filterHint: 'Filter stock item...',
+          onCreateNew: _openCreateStockDialog,
+          options: [
+            for (final opt in stockOpts)
+              TallySelectionOption(
+                label: opt.displayName,
+                value: '${opt.product.id}::${opt.variant?.label ?? ""}',
+                subtitle: '${opt.liveStock.toInt()} ${opt.unit}',
+              ),
+          ],
+          onSelected: (key) {
+            final hit = stockOpts
+                .where(
+                  (o) => '${o.product.id}::${o.variant?.label ?? ""}' == key,
+                )
+                .firstOrNull;
+            if (hit != null) {
+              _addCatalogItemToPurchase(hit.product, hit.variant);
+            }
+          },
+        );
+    }
+  }
+
+  List<TallyFKeyAction> _buildPurchaseFKeyActions(bool isWide) => [
+        TallyFKeyAction(
+          keyCode: 'F2',
+          label: 'Date',
+          highlighted: _sideContext == 'date',
+          onPressed: () => _focusAndSelect(_dateFocus, _dateController),
+        ),
+        TallyFKeyAction(
+          keyCode: 'F3',
+          label: 'Company',
+          highlighted: _sideContext == 'firm',
+          onPressed: () {
+            setState(() {
+              _firm = _firm == OrderCatalogService.purva
+                  ? OrderCatalogService.manas
+                  : OrderCatalogService.purva;
+            });
+          },
+        ),
+        TallyFKeyAction(
+          keyCode: 'F4',
+          label: 'Inv No',
+          onPressed: () => _focusAndSelect(_billNoFocus, _billNoController),
+        ),
+        TallyFKeyAction(
+          keyCode: 'F5',
+          label: 'Supplier',
+          highlighted: _sideContext == 'party',
+          onPressed: () =>
+              _focusAndSelect(_supplierFocus, _supplierController),
+        ),
+        TallyFKeyAction(
+          keyCode: 'F6',
+          label: 'Add Item',
+          highlighted: _sideContext == 'items',
+          onPressed: () => _focusAndSelect(_itemSearchFocus),
+        ),
+        TallyFKeyAction(
+          keyCode: 'F12',
+          label: _showDesktopCatalog ? 'Hide Cat.' : 'Catalog',
+          enabled: isWide,
+          onPressed: isWide
+              ? () => setState(() => _showDesktopCatalog = !_showDesktopCatalog)
+              : null,
+        ),
+        TallyFKeyAction(
+          keyCode: 'Alt+P',
+          label: 'New Party',
+          onPressed: _openCreateSupplierDialog,
+        ),
+        TallyFKeyAction(
+          keyCode: 'Alt+I',
+          label: 'New Item',
+          onPressed: _openCreateStockDialog,
+        ),
+        TallyFKeyAction(
+          keyCode: 'Ctrl+P',
+          label: 'Preview',
+          enabled: _lines.isNotEmpty,
+          onPressed: _previewCurrentPurchaseBill,
+        ),
+      ];
 
   void _focusAndSelect(FocusNode target, [TextEditingController? ctrl]) {
     target.requestFocus();
@@ -228,6 +430,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
           units: it.units,
           mrp: it.mrp > 0 ? it.mrp : pricing.mrp,
           purchaseRate: it.rate,
+          discountPercent: it.discountPercent,
           saleRate: pricing.rate,
           gstPercent: it.gstPercent,
           batchId: it.batchId,
@@ -733,6 +936,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                           units: it.units,
                           mrp: mrpOverrides[it.itemKey] ?? it.mrp,
                           purchaseRate: it.rate,
+                          discountPercent: it.discountPercent,
                           saleRate:
                               saleRateOverrides[it.itemKey] ?? pricing.rate,
                           gstPercent: it.gstPercent,
@@ -782,11 +986,24 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 : OrderCatalogService.purva;
           });
         },
+        const SingleActivator(LogicalKeyboardKey.f3): () {
+          setState(() {
+            _firm = _firm == OrderCatalogService.purva
+                ? OrderCatalogService.manas
+                : OrderCatalogService.purva;
+          });
+        },
         const SingleActivator(LogicalKeyboardKey.f2): () {
           _focusAndSelect(_dateFocus, _dateController);
         },
         const SingleActivator(LogicalKeyboardKey.f4): () {
           _focusAndSelect(_billNoFocus, _billNoController);
+        },
+        const SingleActivator(LogicalKeyboardKey.f5): () {
+          _focusAndSelect(_supplierFocus, _supplierController);
+        },
+        const SingleActivator(LogicalKeyboardKey.f6): () {
+          _focusAndSelect(_itemSearchFocus);
         },
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
           if (!_saving) {
@@ -828,32 +1045,38 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 900;
+          final showDockedTallyPanels = constraints.maxWidth >= 1020;
+          final knownSuppliers =
+              context.watch<CollectionProvider>().allKnownPurchaseParties;
           if (isWide) {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (_showDesktopCatalog) ...[
                   SizedBox(
-                    width: (constraints.maxWidth * 0.36).clamp(310.0, 420.0),
+                    width: showDockedTallyPanels
+                        ? (constraints.maxWidth * 0.20).clamp(210.0, 255.0)
+                        : (constraints.maxWidth * 0.36).clamp(310.0, 420.0),
                     child: ErpCatalogBrowserPane(
                       defaultFirm: _firm,
                       isSalesMode: false,
-                      onAddNewProduct: () async {
-                        await showDialog<void>(
-                          context: context,
-                          builder: (_) => AddProductDialog(
-                            initialFirm: _firm,
-                            enableSchemeAndStock: true,
-                          ),
-                        );
-                        if (mounted) setState(() {});
-                      },
+                      onAddNewProduct: _openCreateStockDialog,
                       onAddItem: _addCatalogItemToPurchase,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                 ],
                 Expanded(child: _buildManualInvoiceSheet(context, isWide: true)),
+                if (showDockedTallyPanels) ...[
+                  TallySelectionSidePane(
+                    width: 192,
+                    spec: _buildPurchaseSelectionSpec(knownSuppliers),
+                  ),
+                  TallyFKeyRailPane(
+                    width: 96,
+                    sideActions: _buildPurchaseFKeyActions(isWide),
+                  ),
+                ],
               ],
             );
           }
@@ -927,9 +1150,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         context.watch<CollectionProvider>().allKnownPurchaseParties;
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFCBD5E1)),
+        color: TallyPalette.paperBg,
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: const Color(0xFF94A3B8)),
       ),
       child: LayoutBuilder(
         builder: (context, sheetConstraints) {
@@ -944,20 +1167,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 isCompactHeight ? MainAxisSize.min : MainAxisSize.max,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-          // Authentic Tally F9: PURCHASE Voucher Header Ribbon
+          // Accounting F9: PURCHASE Voucher Header Ribbon
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: const BoxDecoration(
-              color: Color(0xFF1E3A8A),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              color: Color(0xFF1D4B8F),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
             ),
             child: Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFACC15),
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                   child: Text(
                     _editingBill != null ? 'F9 : PURCHASE EDIT' : 'F9 : PURCHASE',
@@ -968,7 +1191,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     _editingBill != null
@@ -978,7 +1201,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
-                      fontSize: 13,
+                      fontSize: 12.5,
                       color: Colors.white,
                     ),
                   ),
@@ -986,7 +1209,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 const SizedBox(width: 8),
                 const Tooltip(
                   message:
-                      'Keyboard: Enter=Next • F2=Date • F4=Inv No • F11=Firm • ↑↓=List • Empty Enter/Ctrl+S/Alt+A=Accept • Ctrl+P=Preview',
+                      'Keyboard: Enter/↑↓/←→ navigate cells • F2=Date • F3/F11=Firm • F4=Inv No • F5=Supplier • F6=Item • Alt+D=Delete Row • Empty Enter/Ctrl+S=Accept',
                   child: Icon(
                     Icons.keyboard_outlined,
                     size: 16,
@@ -996,22 +1219,31 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                 const SizedBox(width: 6),
                 Text(
                   _purchaseDate != null
-                      ? TallyIntegrationService.formatDisplayDate(_purchaseDate!)
+                      ? TallyDateParser.formatDisplay(_purchaseDate!)
                       : 'Enter Invoice Date',
                   style: const TextStyle(
-                    fontSize: 11.5,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFFDBEAFE),
                   ),
                 ),
                 if (_editingBill != null) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   TextButton.icon(
                     onPressed: _cancelPurchaseEdit,
-                    icon: const Icon(Icons.close, size: 14, color: Colors.white),
+                    icon: const Icon(Icons.close, size: 13, color: Colors.white),
                     label: const Text(
                       'Cancel Edit',
-                      style: TextStyle(fontSize: 11, color: Colors.white),
+                      style: TextStyle(fontSize: 10.5, color: Colors.white),
+                    ),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
                     ),
                   ),
                 ],
@@ -1026,12 +1258,21 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     },
                     icon: const Icon(
                       Icons.delete_sweep_outlined,
-                      size: 14,
+                      size: 13,
                       color: Color(0xFFFEE2E2),
                     ),
                     label: const Text(
                       'Clear Lines',
-                      style: TextStyle(fontSize: 11, color: Color(0xFFFEE2E2)),
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFFFEE2E2)),
+                    ),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
                     ),
                   ),
                 ],
@@ -1039,23 +1280,23 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
             ),
           ),
 
-          // Purchase Invoice Header Metadata & Keyboard Item Entry
+          // Purchase Accounting Voucher Header Metadata & Keyboard Item Entry
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: const BoxDecoration(
-              color: Color(0xFFF8FAFC),
-              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+              color: Color(0xFFF1F5F9),
+              border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 6,
+                  runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     SizedBox(
-                      width: 155,
+                      width: 148,
                       child: TallyKeyboardDropdown<String>(
                         fieldKey: ValueKey('pur_firm_$_firm'),
                         focusNode: _firmFocus,
@@ -1063,16 +1304,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         items: const ['Purva Enterprises', 'Manas Sales'],
                         labelText: 'Billing Firm',
                         itemLabel: (v) => v,
+                        compactAccountingStyle: true,
+                        onFocusGained: () => _setSideContext('firm'),
                         onChanged: (v) => setState(() => _firm = v),
                         onAdvanceFocus: () =>
                             _focusAndSelect(_billNoFocus, _billNoController),
                       ),
                     ),
                     SizedBox(
-                      width: 140,
+                      width: 134,
                       child: TallyHeaderTextField(
                         controller: _billNoController,
                         focusNode: _billNoFocus,
+                        sharpAccountingStyle: true,
+                        onFocusGained: () => _setSideContext('items'),
                         decoration: _fieldDecoration('Purchase Invoice No'),
                         onAdvanceFocus: () =>
                             _focusAndSelect(_dateFocus, _dateController),
@@ -1080,7 +1325,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       ),
                     ),
                     SizedBox(
-                      width: 148,
+                      width: 142,
                       child: TallyKeyboardDateField(
                         fieldKey: const ValueKey('purchase_invoice_date_field'),
                         controller: _dateController,
@@ -1088,7 +1333,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         labelText: 'Invoice Date *',
                         hintText: 'DD-MM-YYYY',
                         allowEmpty: false,
+                        sharpAccountingStyle: true,
                         pickerInitialDate: _purchaseDate ?? DateTime.now(),
+                        onFocusGained: () => _setSideContext('date'),
                         onDateChanged: (d) =>
                             setState(() => _purchaseDate = d),
                         onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
@@ -1097,7 +1344,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       ),
                     ),
                     SizedBox(
-                      width: 165,
+                      width: 158,
                       child: TallyKeyboardDropdown<String>(
                         fieldKey: ValueKey('pur_ledger_$_purchaseLedger'),
                         focusNode: _ledgerFocus,
@@ -1105,6 +1352,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         items: TallyLedgerCatalog.purchaseLedgers,
                         labelText: 'Purchase Ledger',
                         itemLabel: (v) => v,
+                        compactAccountingStyle: true,
+                        onFocusGained: () => _setSideContext('ledger'),
                         onChanged: (val) {
                           setState(() {
                             _purchaseLedger = val;
@@ -1126,7 +1375,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       ),
                     ),
                     SizedBox(
-                      width: 225,
+                      width: 215,
                       child: TallyAutoDropdownAutocomplete<PurchasePartyModel>(
                         fieldKey: const ValueKey('purchase_supplier_field'),
                         controller: _supplierController,
@@ -1134,6 +1383,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         labelText: 'Party A/c / Supplier (Enter)',
                         hintText: 'Select supplier & press Enter...',
                         dropdownWidth: 280,
+                        sharpAccountingStyle: true,
+                        onFocusGained: () => _setSideContext('party'),
+                        onPreviousFocus: () => _focusAndSelect(_ledgerFocus),
                         displayStringForOption: (p) => p.name,
                         optionsBuilder: (q) {
                           final query = q.trim().toLowerCase();
@@ -1219,10 +1471,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                       ),
                     ),
                     SizedBox(
-                      width: 145,
+                      width: 142,
                       child: TallyHeaderTextField(
                         controller: _gstinController,
                         focusNode: _gstinFocus,
+                        sharpAccountingStyle: true,
+                        onFocusGained: () => _setSideContext('party'),
                         style: const TextStyle(fontSize: 12),
                         decoration: _fieldDecoration('Supplier GSTIN (Opt.)'),
                         onAdvanceFocus: () => _focusAndSelect(_itemSearchFocus),
@@ -1240,25 +1494,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   preferredFirm: _firm,
                   focusNode: _itemSearchFocus,
                   refocusOnSelect: false,
+                  onFocusGained: () => _setSideContext('items'),
+                  onPreviousFocus: () {
+                    if (_lines.isNotEmpty) {
+                      _focusAndSelect(_lines.last.csFocus, _lines.last.csCtrl);
+                    } else {
+                      _focusAndSelect(_gstinFocus, _gstinController);
+                    }
+                  },
                   onItemSelected: _addCatalogItemToPurchase,
                   onEmptyEnter:
                       _lines.isEmpty ? null : _promptAcceptPurchaseVoucher,
                   showCatalogPane: _showDesktopCatalog,
                   addNewItemKey: const ValueKey('purchase_add_item_btn'),
-                  onAddNewItem: () async {
-                    final created = await showDialog<CatalogProduct>(
-                      context: context,
-                      builder: (_) => AddProductDialog(
-                        initialFirm: _firm,
-                        enableSchemeAndStock: true,
-                      ),
-                    );
-                    if (created != null && mounted) {
-                      _addCatalogItemToPurchase(created, null);
-                    } else if (mounted) {
-                      setState(() {});
-                    }
-                  },
+                  onAddNewItem: _openCreateStockDialog,
                   onToggleCatalogPane: isWide
                       ? () => setState(
                             () => _showDesktopCatalog = !_showDesktopCatalog,
@@ -1303,34 +1552,62 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: DataTable(
-                        headingRowHeight: 36,
-                        dataRowMinHeight: 48,
-                        dataRowMaxHeight: 72,
-                        columnSpacing: 12,
-                        headingRowColor: WidgetStateProperty.all(const Color(0xFFF1F5F9)),
+                        headingRowHeight: 32,
+                        dataRowMinHeight: 42,
+                        dataRowMaxHeight: 66,
+                        columnSpacing: 10,
+                        horizontalMargin: 8,
+                        border: TableBorder.all(
+                          color: const Color(0xFFCBD5E1),
+                          width: 0.7,
+                        ),
+                        headingRowColor: WidgetStateProperty.all(
+                          TallyPalette.listPanelBg,
+                        ),
                         columns: const [
-                          DataColumn(label: Text('#', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Item & Pack', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Live Stk', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Cases', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Loose UT', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Tot UT', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Pur Rate ₹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('MRP ₹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Sale Rate ₹', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('GST%', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Amount', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('', style: TextStyle(fontSize: 11.5))),
+                          DataColumn(label: Text('#', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Name of Item / Particulars', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Live Stk', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Cases', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Loose UT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Tot UT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Pur Rate ₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('per', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Disc %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('MRP ₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Sale Rate ₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('GST%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('Amount ₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                          DataColumn(label: Text('', style: TextStyle(fontSize: 11))),
                         ],
                         rows: List.generate(_lines.length, (idx) {
                           final row = _lines[idx];
+                          final prevRow = idx > 0 ? _lines[idx - 1] : null;
+                          final nextRow =
+                              idx + 1 < _lines.length ? _lines[idx + 1] : null;
+                          void deleteThisRow() {
+                            setState(() {
+                              row.dispose();
+                              _lines.removeAt(idx);
+                            });
+                            if (_lines.isEmpty) {
+                              _focusAndSelect(_itemSearchFocus);
+                            } else {
+                              final nextIdx = idx.clamp(0, _lines.length - 1);
+                              _focusAndSelect(
+                                _lines[nextIdx].csFocus,
+                                _lines[nextIdx].csCtrl,
+                              );
+                            }
+                          }
                           final prod = OrderCatalogService.findProductById(row.productId);
                           final sRateInput =
                               double.tryParse(row.saleRateCtrl.text.trim()) ?? 0.0;
                           final existingMatch = prod?.batches.where((b) {
                             final sameVar = (b.variantLabel ?? '') == (row.variantLabel ?? '');
-                            final sameP = row.purchaseRate <= 0 ||
-                                (b.purchaseRate - row.purchaseRate).abs() <= 0.005;
+                            final netP = row.effectiveNetPurchaseRate;
+                            final sameP = netP <= 0 ||
+                                (b.purchaseRate - netP).abs() <= 0.005;
                             final sameS = sRateInput <= 0 ||
                                 b.saleRate <= 0 ||
                                 (b.saleRate - sRateInput).abs() <= 0.005;
@@ -1340,7 +1617,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               ? 'Batch: ${row.batchNo}'
                               : (existingMatch != null
                                   ? 'Match: ${existingMatch.batchNo}'
-                                  : 'New: ${ProductBatch.generateBatchNo(purchaseRate: row.purchaseRate, saleRate: sRateInput, existingBatches: prod?.batches ?? const [])}');
+                                  : 'New: ${ProductBatch.generateBatchNo(purchaseRate: row.effectiveNetPurchaseRate, saleRate: sRateInput, existingBatches: prod?.batches ?? const [])}');
                           final curStk = OrderCatalogService.getLiveStock(
                             row.productId,
                             variantLabel: row.variantLabel,
@@ -1402,19 +1679,57 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                 ),
                               ),
                               DataCell(
-                                _gridInput(
-                                  row.csCtrl,
-                                  54,
+                                TallyGridNumField(
+                                  controller: row.csCtrl,
+                                  width: 50,
                                   focusNode: row.csFocus,
-                                  onSubmitted: () => _focusAndSelect(row.utFocus, row.utCtrl),
+                                  onChanged: () => setState(() {}),
+                                  onFocusGained: () => _setSideContext('items'),
+                                  onAdvance: () =>
+                                      _focusAndSelect(row.utFocus, row.utCtrl),
+                                  onPrevious: () =>
+                                      _focusAndSelect(_itemSearchFocus),
+                                  onMoveUp: prevRow != null
+                                      ? () => _focusAndSelect(
+                                          prevRow.csFocus,
+                                          prevRow.csCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onMoveDown: nextRow != null
+                                      ? () => _focusAndSelect(
+                                          nextRow.csFocus,
+                                          nextRow.csCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onDeleteRow: deleteThisRow,
                                 ),
                               ),
                               DataCell(
-                                _gridInput(
-                                  row.utCtrl,
-                                  54,
+                                TallyGridNumField(
+                                  controller: row.utCtrl,
+                                  width: 50,
                                   focusNode: row.utFocus,
-                                  onSubmitted: () => _focusAndSelect(row.pRateFocus, row.pRateCtrl),
+                                  onChanged: () => setState(() {}),
+                                  onFocusGained: () => _setSideContext('items'),
+                                  onAdvance: () => _focusAndSelect(
+                                    row.pRateFocus,
+                                    row.pRateCtrl,
+                                  ),
+                                  onPrevious: () =>
+                                      _focusAndSelect(row.csFocus, row.csCtrl),
+                                  onMoveUp: prevRow != null
+                                      ? () => _focusAndSelect(
+                                          prevRow.utFocus,
+                                          prevRow.utCtrl,
+                                        )
+                                      : null,
+                                  onMoveDown: nextRow != null
+                                      ? () => _focusAndSelect(
+                                          nextRow.utFocus,
+                                          nextRow.utCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onDeleteRow: deleteThisRow,
                                 ),
                               ),
                               DataCell(
@@ -1424,45 +1739,150 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                                 ),
                               ),
                               DataCell(
-                                _gridInput(
-                                  row.pRateCtrl,
-                                  68,
+                                TallyGridNumField(
+                                  controller: row.pRateCtrl,
+                                  width: 64,
                                   decimal: true,
+                                  warnZero: row.purchaseRate <= 0,
                                   focusNode: row.pRateFocus,
-                                  onSubmitted: () => _focusAndSelect(row.mrpFocus, row.mrpCtrl),
+                                  onChanged: () => setState(() {}),
+                                  onFocusGained: () => _setSideContext('items'),
+                                  onAdvance: () => _focusAndSelect(
+                                    row.discFocus,
+                                    row.discCtrl,
+                                  ),
+                                  onPrevious: () =>
+                                      _focusAndSelect(row.utFocus, row.utCtrl),
+                                  onMoveUp: prevRow != null
+                                      ? () => _focusAndSelect(
+                                          prevRow.pRateFocus,
+                                          prevRow.pRateCtrl,
+                                        )
+                                      : null,
+                                  onMoveDown: nextRow != null
+                                      ? () => _focusAndSelect(
+                                          nextRow.pRateFocus,
+                                          nextRow.pRateCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onDeleteRow: deleteThisRow,
                                 ),
                               ),
                               DataCell(
-                                _gridInput(
-                                  row.mrpCtrl,
-                                  62,
+                                Text(
+                                  row.unit.toUpperCase(),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                TallyGridNumField(
+                                  controller: row.discCtrl,
+                                  width: 48,
+                                  decimal: true,
+                                  focusNode: row.discFocus,
+                                  onChanged: () => setState(() {}),
+                                  onFocusGained: () => _setSideContext('items'),
+                                  onAdvance: () =>
+                                      _focusAndSelect(row.mrpFocus, row.mrpCtrl),
+                                  onPrevious: () => _focusAndSelect(
+                                    row.pRateFocus,
+                                    row.pRateCtrl,
+                                  ),
+                                  onMoveUp: prevRow != null
+                                      ? () => _focusAndSelect(
+                                          prevRow.discFocus,
+                                          prevRow.discCtrl,
+                                        )
+                                      : null,
+                                  onMoveDown: nextRow != null
+                                      ? () => _focusAndSelect(
+                                          nextRow.discFocus,
+                                          nextRow.discCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onDeleteRow: deleteThisRow,
+                                ),
+                              ),
+                              DataCell(
+                                TallyGridNumField(
+                                  controller: row.mrpCtrl,
+                                  width: 58,
                                   decimal: true,
                                   focusNode: row.mrpFocus,
-                                  onSubmitted: () => _focusAndSelect(row.saleRateFocus, row.saleRateCtrl),
+                                  onChanged: () => setState(() {}),
+                                  onFocusGained: () => _setSideContext('items'),
+                                  onAdvance: () => _focusAndSelect(
+                                    row.saleRateFocus,
+                                    row.saleRateCtrl,
+                                  ),
+                                  onPrevious: () => _focusAndSelect(
+                                    row.discFocus,
+                                    row.discCtrl,
+                                  ),
+                                  onMoveUp: prevRow != null
+                                      ? () => _focusAndSelect(
+                                          prevRow.mrpFocus,
+                                          prevRow.mrpCtrl,
+                                        )
+                                      : null,
+                                  onMoveDown: nextRow != null
+                                      ? () => _focusAndSelect(
+                                          nextRow.mrpFocus,
+                                          nextRow.mrpCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onDeleteRow: deleteThisRow,
                                 ),
                               ),
                               DataCell(
-                                _gridInput(
-                                  row.saleRateCtrl,
-                                  68,
+                                TallyGridNumField(
+                                  controller: row.saleRateCtrl,
+                                  width: 64,
                                   decimal: true,
                                   focusNode: row.saleRateFocus,
                                   nextAction: TextInputAction.done,
-                                  onSubmitted: () => _focusAndSelect(_itemSearchFocus),
+                                  onChanged: () => setState(() {}),
+                                  onFocusGained: () => _setSideContext('items'),
+                                  onAdvance: () =>
+                                      _focusAndSelect(_itemSearchFocus),
+                                  onPrevious: () =>
+                                      _focusAndSelect(row.mrpFocus, row.mrpCtrl),
+                                  onMoveUp: prevRow != null
+                                      ? () => _focusAndSelect(
+                                          prevRow.saleRateFocus,
+                                          prevRow.saleRateCtrl,
+                                        )
+                                      : null,
+                                  onMoveDown: nextRow != null
+                                      ? () => _focusAndSelect(
+                                          nextRow.saleRateFocus,
+                                          nextRow.saleRateCtrl,
+                                        )
+                                      : () => _focusAndSelect(_itemSearchFocus),
+                                  onDeleteRow: deleteThisRow,
                                 ),
                               ),
                               DataCell(
-                                DropdownButton<double>(
+                                TallyGridDropdownField<double>(
+                                  focusNode: row.gstFocus,
                                   value: [0.0, 5.0, 12.0, 18.0, 28.0].contains(row.gstPercent)
                                       ? row.gstPercent
                                       : 0.0,
-                                  underline: const SizedBox.shrink(),
-                                  isDense: true,
-                                  style: const TextStyle(fontSize: 11.5, color: Colors.black),
-                                  items: const [0.0, 5.0, 12.0, 18.0, 28.0]
-                                      .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%')))
-                                      .toList(),
-                                  onChanged: (g) => setState(() => row.gstPercent = g ?? 0.0),
+                                  items: const [0.0, 5.0, 12.0, 18.0, 28.0],
+                                  itemLabel: (g) => '${g.toInt()}%',
+                                  width: 52,
+                                  onChanged: (g) =>
+                                      setState(() => row.gstPercent = g),
+                                  onPrevious: () => _focusAndSelect(
+                                    row.saleRateFocus,
+                                    row.saleRateCtrl,
+                                  ),
+                                  onAdvance: () =>
+                                      _focusAndSelect(_itemSearchFocus),
                                 ),
                               ),
                               DataCell(
@@ -1474,12 +1894,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                               DataCell(
                                 IconButton(
                                   icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 17),
-                                  onPressed: () {
-                                    setState(() {
-                                      row.dispose();
-                                      _lines.removeAt(idx);
-                                    });
-                                  },
+                                  onPressed: deleteThisRow,
                                 ),
                               ),
                             ],
@@ -1490,7 +1905,52 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   ),
           ),
 
-          // Tally Ledger Summary Footer & INR Words
+          // Narration Strip (Classic Purchase Voucher Bottom Field)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFAFAFC),
+              border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 70,
+                  child: Text(
+                    'Narration :',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: SizedBox(
+                    height: 28,
+                    child: TallyHeaderTextField(
+                      fieldKey: const ValueKey('purchase_narration_field'),
+                      controller: _notesController,
+                      focusNode: _notesFocus,
+                      sharpAccountingStyle: true,
+                      onAdvanceFocus: _promptAcceptPurchaseVoucher,
+                      onPreviousFocus: () => _focusAndSelect(_itemSearchFocus),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: 'Optional purchase voucher narration (Enter = Accept)...',
+                        hintStyle: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                        filled: true,
+                        fillColor: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Voucher Ledger Summary Footer & INR Words
           Builder(
             builder: (context) {
               final subtotal = _draftSubtotal;
@@ -2348,38 +2808,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
         labelText: label,
         labelStyle: const TextStyle(fontSize: 11),
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         filled: true,
         fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-      );
-
-  Widget _gridInput(
-    TextEditingController ctrl,
-    double width, {
-    bool decimal = false,
-    FocusNode? focusNode,
-    TextInputAction nextAction = TextInputAction.next,
-    VoidCallback? onSubmitted,
-  }) =>
-      SizedBox(
-        width: width,
-        height: 34,
-        child: TextField(
-          controller: ctrl,
-          focusNode: focusNode,
-          textInputAction: nextAction,
-          keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => onSubmitted?.call(),
-          textAlign: TextAlign.right,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-          decoration: InputDecoration(
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-          ),
-        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(2)),
       );
 }
 
@@ -2422,13 +2854,16 @@ class _PurchaseDraftRow {
   final TextEditingController csCtrl;
   final TextEditingController utCtrl;
   final TextEditingController pRateCtrl;
+  final TextEditingController discCtrl;
   final TextEditingController mrpCtrl;
   final TextEditingController saleRateCtrl;
   final FocusNode csFocus = FocusNode();
   final FocusNode utFocus = FocusNode();
   final FocusNode pRateFocus = FocusNode();
+  final FocusNode discFocus = FocusNode();
   final FocusNode mrpFocus = FocusNode();
   final FocusNode saleRateFocus = FocusNode();
+  final FocusNode gstFocus = FocusNode();
 
   _PurchaseDraftRow({
     required this.productId,
@@ -2444,6 +2879,7 @@ class _PurchaseDraftRow {
     required int units,
     required double mrp,
     required double purchaseRate,
+    double discountPercent = 0.0,
     required double saleRate,
     required this.gstPercent,
     this.batchId,
@@ -2452,6 +2888,13 @@ class _PurchaseDraftRow {
         utCtrl = TextEditingController(text: '$units'),
         pRateCtrl = TextEditingController(
             text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : '0'),
+        discCtrl = TextEditingController(
+          text: discountPercent > 0
+              ? (discountPercent == discountPercent.roundToDouble()
+                  ? discountPercent.toStringAsFixed(0)
+                  : discountPercent.toStringAsFixed(2))
+              : '0',
+        ),
         mrpCtrl = TextEditingController(text: mrp > 0 ? mrp.toStringAsFixed(2) : '0'),
         saleRateCtrl = TextEditingController(
             text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '0');
@@ -2468,8 +2911,17 @@ class _PurchaseDraftRow {
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * (unitsPerCase > 0 ? unitsPerCase : 1)) + units;
   double get purchaseRate => double.tryParse(pRateCtrl.text.trim()) ?? 0.0;
+  double get discountPercent =>
+      (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
+  double get effectiveNetPurchaseRate => discountPercent > 0
+      ? double.parse(
+          (purchaseRate * (1.0 - (discountPercent / 100.0))).toStringAsFixed(2),
+        )
+      : purchaseRate;
   double get mrp => double.tryParse(mrpCtrl.text.trim()) ?? 0.0;
-  double get taxableAmount => totalUnits * purchaseRate;
+  double get grossAmount => totalUnits * purchaseRate;
+  double get discountAmount => grossAmount * (discountPercent / 100.0);
+  double get taxableAmount => grossAmount - discountAmount;
   double get gstAmount => taxableAmount * (gstPercent / 100.0);
   double get lineTotal => taxableAmount + gstAmount;
 
@@ -2487,6 +2939,7 @@ class _PurchaseDraftRow {
         units: units,
         mrp: mrp,
         rate: purchaseRate,
+        discountPercent: discountPercent,
         gstPercent: gstPercent,
         batchId: batchId,
         batchNo: batchNo,
@@ -2496,12 +2949,15 @@ class _PurchaseDraftRow {
     csCtrl.dispose();
     utCtrl.dispose();
     pRateCtrl.dispose();
+    discCtrl.dispose();
     mrpCtrl.dispose();
     saleRateCtrl.dispose();
     csFocus.dispose();
     utFocus.dispose();
     pRateFocus.dispose();
+    discFocus.dispose();
     mrpFocus.dispose();
     saleRateFocus.dispose();
+    gstFocus.dispose();
   }
 }

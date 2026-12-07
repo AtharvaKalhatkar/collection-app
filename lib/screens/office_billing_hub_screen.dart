@@ -305,10 +305,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               padding: const EdgeInsets.only(right: 6),
               child: FilledButton.icon(
                 key: const ValueKey('erp_quick_manual_sales_btn'),
-                onPressed: () {
-                  _tabController.animateTo(0);
-                  setState(() => _salesMode = _SalesSubMode.manualBill);
-                },
+                onPressed: _openManualSalesKeyboard,
                 icon: const Icon(Icons.add_rounded, size: 16),
                 label: const Text('Manual Sales Bill', style: TextStyle(fontSize: 12)),
                 style: FilledButton.styleFrom(
@@ -320,7 +317,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             Padding(
               padding: const EdgeInsets.only(right: 6),
               child: OutlinedButton.icon(
-                onPressed: () => _tabController.animateTo(1),
+                onPressed: _openPurchaseKeyboard,
                 icon: const Icon(Icons.add_shopping_cart_rounded, size: 15),
                 label: const Text('Purchase / Excel', style: TextStyle(fontSize: 12)),
                 style: OutlinedButton.styleFrom(
