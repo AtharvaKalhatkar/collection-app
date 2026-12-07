@@ -257,11 +257,10 @@ class SalesInvoicePdfService {
   }) {
     final dateStr = DateFormat('dd-MMM-yy').format(bill.billDate);
     final taxableSub = _round2(bill.subtotal);
-    // Symmetric intra-state CGST + SGST calculation matching Tally Prime
-    final double cgstAmt = bill.totalGst > 0
-        ? _round2(bill.totalGst / 2.0)
-        : 0.0;
-    final double sgstAmt = cgstAmt;
+    // Symmetric intra-state CGST + SGST calculation with odd-paise split
+    final double roundedGst = _round2(bill.totalGst);
+    final double cgstAmt = roundedGst > 0 ? _round2(roundedGst / 2.0) : 0.0;
+    final double sgstAmt = roundedGst > 0 ? _round2(roundedGst - cgstAmt) : 0.0;
     final double exactAfterTax = taxableSub + cgstAmt + sgstAmt;
     final double grand = bill.grandTotal;
     final double roundOff = _round2(grand - exactAfterTax);
@@ -761,8 +760,9 @@ class SalesInvoicePdfService {
     final gstText = item.gstPercent % 1 == 0
         ? '${item.gstPercent.toInt()}%'
         : '${item.gstPercent.toStringAsFixed(1)}%';
-    final rowCgst = item.gstAmount > 0 ? _round2(item.gstAmount / 2.0) : 0.0;
-    final rowSgst = rowCgst;
+    final rowGstRounded = _round2(item.gstAmount);
+    final rowCgst = rowGstRounded > 0 ? _round2(rowGstRounded / 2.0) : 0.0;
+    final rowSgst = rowGstRounded > 0 ? _round2(rowGstRounded - rowCgst) : 0.0;
     final rowTotal = _round2(item.taxableAmount + rowCgst + rowSgst);
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -1175,8 +1175,9 @@ class SalesInvoicePdfService {
       fontWeight: pw.FontWeight.bold,
     );
     final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
-    final cgst = bill.totalGst > 0 ? _round2(bill.totalGst / 2.0) : 0.0;
-    final sgst = cgst;
+    final roundedGst = _round2(bill.totalGst);
+    final cgst = roundedGst > 0 ? _round2(roundedGst / 2.0) : 0.0;
+    final sgst = roundedGst > 0 ? _round2(roundedGst - cgst) : 0.0;
     final rupee = fonts.isUnicode ? '₹ ' : 'Rs. ';
 
     final pdf = pw.Document();
@@ -1223,7 +1224,7 @@ class SalesInvoicePdfService {
           ),
           pw.SizedBox(height: 8),
           pw.TableHelper.fromTextArray(
-            headers: const ['#', 'Description of Goods', 'GST%', 'Qty', 'Pur Rate', 'Amount'],
+            headers: const ['#', 'Description of Goods', 'GST%', 'Qty', 'Pur Rate', 'Disc%', 'Amount'],
             headerStyle: boldStyle,
             cellStyle: baseStyle,
             border: pw.TableBorder.all(color: PdfColors.black, width: 0.5),
@@ -1232,9 +1233,14 @@ class SalesInvoicePdfService {
                 [
                   '${i + 1}',
                   _toEnglish(bill.items[i].displayName),
-                  '${bill.items[i].gstPercent.toInt()}%',
+                  bill.items[i].gstPercent % 1 == 0
+                      ? '${bill.items[i].gstPercent.toInt()}%'
+                      : '${bill.items[i].gstPercent.toStringAsFixed(1)}%',
                   '${bill.items[i].totalUnits} ${bill.items[i].unit.toUpperCase()}',
                   bill.items[i].rate.toStringAsFixed(2),
+                  bill.items[i].discountPercent > 0
+                      ? _formatDiscPercent(bill.items[i].discountPercent)
+                      : '',
                   _inAmountFmt.format(bill.items[i].taxableAmount),
                 ],
             ],
@@ -1250,6 +1256,11 @@ class SalesInvoicePdfService {
                   pw.Text('Input CGST: $rupee${_inAmountFmt.format(cgst)}', style: baseStyle),
                   pw.Text('Input SGST: $rupee${_inAmountFmt.format(sgst)}', style: baseStyle),
                 ],
+                if (bill.roundOff.abs() > 0.005)
+                  pw.Text(
+                    'Round Off: $rupee${bill.roundOff < 0 ? "(-)${bill.roundOff.abs().toStringAsFixed(2)}" : bill.roundOff.toStringAsFixed(2)}',
+                    style: baseStyle,
+                  ),
                 pw.Text('Total: $rupee${_inAmountFmt.format(bill.grandTotal)}', style: boldStyle.copyWith(fontSize: 10)),
                 pw.SizedBox(height: 3),
                 pw.Text(CurrencyFormatter.toIndianWords(bill.grandTotal), style: boldStyle),
@@ -1351,8 +1362,9 @@ class SalesInvoicePdfService {
     final pdf = pw.Document();
     for (final bill in bills) {
       final firmInfo = FirmDetailsHelper.getInfo(bill.firm);
-      final cgst = bill.totalGst > 0 ? _round2(bill.totalGst / 2.0) : 0.0;
-      final sgst = cgst;
+      final roundedGst = _round2(bill.totalGst);
+      final cgst = roundedGst > 0 ? _round2(roundedGst / 2.0) : 0.0;
+      final sgst = roundedGst > 0 ? _round2(roundedGst - cgst) : 0.0;
       pdf.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
@@ -1396,7 +1408,7 @@ class SalesInvoicePdfService {
             ),
             pw.SizedBox(height: 8),
             pw.TableHelper.fromTextArray(
-              headers: const ['#', 'Description of Goods', 'GST%', 'Qty', 'Pur Rate', 'Amount'],
+              headers: const ['#', 'Description of Goods', 'GST%', 'Qty', 'Pur Rate', 'Disc%', 'Amount'],
               headerStyle: boldStyle,
               cellStyle: baseStyle,
               border: pw.TableBorder.all(color: PdfColors.black, width: 0.5),
@@ -1405,9 +1417,14 @@ class SalesInvoicePdfService {
                   [
                     '${i + 1}',
                     _toEnglish(bill.items[i].displayName),
-                    '${bill.items[i].gstPercent.toInt()}%',
+                    bill.items[i].gstPercent % 1 == 0
+                        ? '${bill.items[i].gstPercent.toInt()}%'
+                        : '${bill.items[i].gstPercent.toStringAsFixed(1)}%',
                     '${bill.items[i].totalUnits} ${bill.items[i].unit.toUpperCase()}',
                     bill.items[i].rate.toStringAsFixed(2),
+                    bill.items[i].discountPercent > 0
+                        ? _formatDiscPercent(bill.items[i].discountPercent)
+                        : '',
                     _inAmountFmt.format(bill.items[i].taxableAmount),
                   ],
               ],
@@ -1423,6 +1440,11 @@ class SalesInvoicePdfService {
                     pw.Text('Input CGST: $rupee${_inAmountFmt.format(cgst)}', style: baseStyle),
                     pw.Text('Input SGST: $rupee${_inAmountFmt.format(sgst)}', style: baseStyle),
                   ],
+                  if (bill.roundOff.abs() > 0.005)
+                    pw.Text(
+                      'Round Off: $rupee${bill.roundOff < 0 ? "(-)${bill.roundOff.abs().toStringAsFixed(2)}" : bill.roundOff.toStringAsFixed(2)}',
+                      style: baseStyle,
+                    ),
                   pw.Text('Total: $rupee${_inAmountFmt.format(bill.grandTotal)}', style: boldStyle.copyWith(fontSize: 10)),
                   pw.SizedBox(height: 3),
                   pw.Text(CurrencyFormatter.toIndianWords(bill.grandTotal), style: boldStyle),

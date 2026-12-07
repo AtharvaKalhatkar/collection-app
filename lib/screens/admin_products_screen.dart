@@ -78,9 +78,17 @@ class AdminProductsScreen extends StatefulWidget {
     TallyStockImportResult result, {
     required String defaultFirm,
   }) async {
-    final existingByNormName = {
+    final existingByNormName = <String, CatalogProduct>{
+      for (final p in OrderCatalogService.getProducts())
+        p.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
+      for (final p in OrderCatalogService.getProducts())
+        for (final v in p.variants)
+          '${p.name} ${v.label}'.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
       for (final p in provider.customProducts)
         p.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
+      for (final p in provider.customProducts)
+        for (final v in p.variants)
+          '${p.name} ${v.label}'.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
     };
 
     int matchedCount = 0;
@@ -785,6 +793,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     final customProducts = provider.customProducts;
     final includeCatalog = _showBuiltInDabar ||
         _firmFilter == OrderCatalogService.manas ||
+        _companyFilter.toLowerCase() == 'dabur' ||
         _companyFilter.toLowerCase() == 'dabar';
     final allProducts = includeCatalog ? OrderCatalogService.allProducts : customProducts;
     final companies = <String>{
@@ -793,7 +802,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
           .where((p) => _firmFilter == 'All' || p.firm.toLowerCase() == _firmFilter.toLowerCase())
           .map((p) => p.company)
           .where((c) => c.trim().isNotEmpty),
-      if (_firmFilter == OrderCatalogService.manas || _firmFilter == 'All') 'Dabar',
+      if (_firmFilter == OrderCatalogService.manas || _firmFilter == 'All') 'Dabur',
     }.toList();
     if (!companies.contains(_companyFilter)) {
       _companyFilter = 'All Companies';
@@ -938,7 +947,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                   padding: const EdgeInsets.only(right: 6),
                                   child: FilterChip(
                                     label: Text(
-                                      'Dabar (${OrderCatalogService.catalog.length})',
+                                      'Dabur (${OrderCatalogService.catalog.length})',
                                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                                     ),
                                     selected: includeCatalog,
@@ -949,7 +958,9 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                     ),
                                     onSelected: (v) => setState(() {
                                       _showBuiltInDabar = v;
-                                      if (!v && _companyFilter.toLowerCase() == 'dabar') {
+                                      if (!v &&
+                                          (_companyFilter.toLowerCase() == 'dabur' ||
+                                              _companyFilter.toLowerCase() == 'dabar')) {
                                         _companyFilter = 'All Companies';
                                       }
                                     }),

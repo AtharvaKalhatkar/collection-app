@@ -105,11 +105,19 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
     }).toList();
 
     final visibleSelected = filteredBills
-        .where((b) => _selectedBillIds.contains(b.id))
+        .where((b) {
+          final d = dispatchMap[b.id];
+          final locked = d != null && (d.isDelivered || d.isCancelled);
+          return !locked && _selectedBillIds.contains(b.id);
+        })
         .toList();
     final selectedTotal = visibleSelected.fold<double>(0.0, (s, b) => s + b.balanceDue);
+    final selectableBills = filteredBills.where((b) {
+      final d = dispatchMap[b.id];
+      return d == null || (!d.isDelivered && !d.isCancelled);
+    }).toList();
     final allChecked =
-        filteredBills.isNotEmpty && visibleSelected.length == filteredBills.length;
+        selectableBills.isNotEmpty && visibleSelected.length == selectableBills.length;
 
     return Padding(
       padding: const EdgeInsets.all(14),
@@ -499,15 +507,18 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                             children: [
                               Checkbox(
                                 value: isChecked,
-                                onChanged: (v) {
-                                  setState(() {
-                                    if (v == true) {
-                                      _selectedBillIds.add(bill.id);
-                                    } else {
-                                      _selectedBillIds.remove(bill.id);
-                                    }
-                                  });
-                                },
+                                onChanged: (disp != null &&
+                                        (disp.isDelivered || disp.isCancelled))
+                                    ? null
+                                    : (v) {
+                                        setState(() {
+                                          if (v == true) {
+                                            _selectedBillIds.add(bill.id);
+                                          } else {
+                                            _selectedBillIds.remove(bill.id);
+                                          }
+                                        });
+                                      },
                               ),
                               Expanded(
                                 flex: 3,
@@ -576,12 +587,14 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                             fontSize: 11,
                                             fontWeight: FontWeight.w800),
                                       ),
-                                      const SizedBox(width: 4),
-                                      InkWell(
-                                        onTap: () => provider
-                                            .unassignDispatch(bill.id),
-                                        child: const Icon(Icons.close, size: 14),
-                                      ),
+                                      if (!disp.isDelivered && !disp.isCancelled) ...[
+                                        const SizedBox(width: 4),
+                                        InkWell(
+                                          onTap: () => provider
+                                              .unassignDispatch(bill.id),
+                                          child: const Icon(Icons.close, size: 14),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -1106,41 +1119,42 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                   ),
                                                 ),
                                               const SizedBox(width: 6),
-                                              IconButton(
-                                                key: ValueKey(
-                                                  'popup_unassign_dispatch_${d.pendingBillId}',
-                                                ),
-                                                tooltip:
-                                                    'Delete from Driver & return to Assign',
-                                                icon: const Icon(
-                                                  Icons.delete_outline,
-                                                  size: 18,
-                                                  color: Color(0xFFDC2626),
-                                                ),
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                onPressed: () async {
-                                                  await provider
-                                                      .unassignDispatch(
-                                                    d.pendingBillId,
-                                                  );
-                                                  if (context.mounted) {
-                                                    ScaffoldMessenger.of(
-                                                      context,
-                                                    ).showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(
-                                                          'Bill ${bill != null ? "#${bill.billNumber}" : ""} returned to Assign queue',
-                                                        ),
-                                                        backgroundColor:
-                                                            const Color(
-                                                          0xFF0F766E,
-                                                        ),
-                                                      ),
+                                              if (!d.isDelivered && !d.isCancelled)
+                                                IconButton(
+                                                  key: ValueKey(
+                                                    'popup_unassign_dispatch_${d.pendingBillId}',
+                                                  ),
+                                                  tooltip:
+                                                      'Delete from Driver & return to Assign',
+                                                  icon: const Icon(
+                                                    Icons.delete_outline,
+                                                    size: 18,
+                                                    color: Color(0xFFDC2626),
+                                                  ),
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onPressed: () async {
+                                                    await provider
+                                                        .unassignDispatch(
+                                                      d.pendingBillId,
                                                     );
-                                                  }
-                                                },
-                                              ),
+                                                    if (context.mounted) {
+                                                      ScaffoldMessenger.of(
+                                                        context,
+                                                      ).showSnackBar(
+                                                        SnackBar(
+                                                          content: Text(
+                                                            'Bill ${bill != null ? "#${bill.billNumber}" : ""} returned to Assign queue',
+                                                          ),
+                                                          backgroundColor:
+                                                              const Color(
+                                                            0xFF0F766E,
+                                                          ),
+                                                        ),
+                                                      );
+                                                    }
+                                                  },
+                                                ),
                                             ],
                                           ),
                                         );

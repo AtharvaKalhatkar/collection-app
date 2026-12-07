@@ -74,6 +74,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           collectionProvider: provider,
         );
       }
+      // Pull latest cloud stock, orders, and billed deductions when opening Order Dashboard.
+      provider.syncAllWithCloud(notify: false, syncShopsAndRoutes: false);
     });
   }
 

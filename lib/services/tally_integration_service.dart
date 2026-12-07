@@ -297,10 +297,11 @@ class TallyIntegrationService {
             ? '${it.cases} Cs${it.units > 0 ? " ${it.units} Nos" : ""}'
             : '${it.units} Nos';
 
+        final rateUnit = it.cases > 0 ? 'Cs' : xmlEscape(it.unit);
         buffer.writeln('          <ALLINVENTORYENTRIES.LIST>');
         buffer.writeln('            <STOCKITEMNAME>$itemName</STOCKITEMNAME>');
         buffer.writeln('            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>');
-        buffer.writeln('            <RATE>$itemRate/Cs</RATE>');
+        buffer.writeln('            <RATE>$itemRate/$rateUnit</RATE>');
         buffer.writeln('            <AMOUNT>$itemSubtotal</AMOUNT>');
         buffer.writeln('            <ACTUALQTY> $qtyStr</ACTUALQTY>');
         buffer.writeln('            <BILLEDQTY> $qtyStr</BILLEDQTY>');
@@ -569,9 +570,14 @@ class TallyIntegrationService {
     }
     buffer.writeln('          </LEDGERENTRIES.LIST>');
 
-    // 2. GST Duty Ledgers (CGST + SGST)
-    final cgstTotal = totalGst / 2.0;
-    final sgstTotal = totalGst - cgstTotal;
+    // 2. GST Duty Ledgers (CGST + SGST) with exact odd-paise split
+    final double roundedGst = double.parse(totalGst.toStringAsFixed(2));
+    final double cgstTotal = roundedGst > 0
+        ? double.parse((roundedGst / 2.0).toStringAsFixed(2))
+        : 0.0;
+    final double sgstTotal = roundedGst > 0
+        ? double.parse((roundedGst - cgstTotal).toStringAsFixed(2))
+        : 0.0;
     if (cgstTotal.abs() > 0.005) {
       final cgstName = isSales ? 'Output CGST' : 'Input CGST';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
@@ -840,6 +846,28 @@ class TallyIntegrationService {
       rowIndex++;
     }
 
+    void writeRoundOffRow({
+      required DateTime date,
+      required String voucherNo,
+      required String partyName,
+      required double roundOff,
+    }) {
+      if (roundOff.abs() <= 0.005) return;
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex)).value =
+          xl.TextCellValue(formatDisplayDate(date));
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex)).value =
+          xl.TextCellValue(voucherNo);
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value =
+          xl.TextCellValue(partyName);
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value =
+          xl.TextCellValue('Round Off');
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value =
+          xl.TextCellValue('Round Off');
+      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex)).value =
+          xl.DoubleCellValue(double.parse(roundOff.toStringAsFixed(2)));
+      rowIndex++;
+    }
+
     for (final bill in salesBills) {
       for (final item in bill.items) {
         writeLineRow(
@@ -850,6 +878,12 @@ class TallyIntegrationService {
           item: item,
         );
       }
+      writeRoundOffRow(
+        date: bill.billDate,
+        voucherNo: bill.billNumber,
+        partyName: bill.shopName,
+        roundOff: bill.roundOff,
+      );
     }
 
     for (final bill in purchaseBills) {
@@ -862,6 +896,12 @@ class TallyIntegrationService {
           item: item,
         );
       }
+      writeRoundOffRow(
+        date: bill.purchaseDate,
+        voucherNo: bill.billNumber,
+        partyName: bill.supplierName,
+        roundOff: bill.roundOff,
+      );
     }
 
     return excel.save() ?? <int>[];
@@ -1186,9 +1226,7 @@ class TallyIntegrationService {
         if (rawParty.isEmpty || rawParty.toLowerCase().contains('total')) continue;
 
         // Extract amount
-        final rawAmount = colAmount < row.length ? row[colAmount]?.value?.toString().trim() ?? '' : '';
-        final cleanAmtStr = rawAmount.replaceAll(RegExp(r'[^\d.]'), '');
-        final totalAmount = double.tryParse(cleanAmtStr) ?? 0.0;
+        final totalAmount = colAmount < row.length ? _cellDouble(row[colAmount]) : 0.0;
         if (totalAmount <= 0) continue;
 
         // Extract bill number
@@ -1198,27 +1236,9 @@ class TallyIntegrationService {
         }
 
         // Extract Date
-        DateTime invoiceDate = DateTime.now();
-        if (colDate < row.length && row[colDate]?.value != null) {
-          final rawDate = row[colDate]?.value?.toString().trim() ?? '';
-          try {
-            if (rawDate.contains('-')) {
-              final parts = rawDate.split('-');
-              if (parts.length == 3) {
-                if (parts[0].length == 4) {
-                  invoiceDate = DateTime(int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
-                } else {
-                  invoiceDate = DateTime(int.parse(parts[2]), int.parse(parts[1]), int.parse(parts[0]));
-                }
-              }
-            } else if (rawDate.contains('/')) {
-              final parts = rawDate.split('/');
-              if (parts.length == 3) {
-                invoiceDate = DateTime(int.parse(parts[2]), int.parse(parts[1]), int.parse(parts[0]));
-              }
-            }
-          } catch (_) {}
-        }
+        final invoiceDate = colDate < row.length
+            ? _cellDate(row[colDate], DateTime.now())
+            : DateTime.now();
 
         // Determine Route
         RouteModel chosenRoute = defaultRoute;
@@ -1759,9 +1779,14 @@ class TallyIntegrationService {
     if (val == null) return 0.0;
     if (val is xl.DoubleCellValue) return val.value;
     if (val is xl.IntCellValue) return val.value.toDouble();
-    final raw = _cellText(cell).replaceAll(',', '').replaceAll('₹', '').trim();
-    final clean = raw.replaceAll(RegExp(r'[^0-9.\-]'), '');
-    return double.tryParse(clean) ?? 0.0;
+    final raw = _cellText(cell)
+        .replaceAll(RegExp(r'\b(rs|inr)\.?', caseSensitive: false), '')
+        .replaceAll(',', '')
+        .replaceAll('₹', '')
+        .trim();
+    final m = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(raw);
+    if (m == null) return 0.0;
+    return double.tryParse(m.group(0)!) ?? 0.0;
   }
 
   static DateTime _cellDate(xl.Data? cell, DateTime fallback) {
@@ -2041,12 +2066,14 @@ class TallyIntegrationService {
         final amountCell = colAmount != -1 && colAmount < row.length ? _cellDouble(row[colAmount]) : 0.0;
         final totalCell = colTotal != -1 && colTotal < row.length ? _cellDouble(row[colTotal]) : 0.0;
 
-        final effectiveRate = rate > 0
+        final bool rateProvided = rate > 0;
+        final effectiveRate = rateProvided
             ? rate
             : (amountCell > 0 && qty > 0 ? amountCell / qty : 0.0);
+        final appliedDiscPct = rateProvided ? discPct : 0.0;
         final taxable = amountCell > 0
             ? amountCell
-            : (qty * effectiveRate * (1 - discPct.clamp(0.0, 100.0) / 100.0));
+            : (qty * effectiveRate * (1 - appliedDiscPct.clamp(0.0, 100.0) / 100.0));
         final rowGstRs = sgst + cgst;
         final gstPct = _inferPurchaseGstPercent(
           taxable: taxable,
@@ -2105,7 +2132,7 @@ class TallyIntegrationService {
               packing: packing,
               mrp: 0.0,
               rate: 0.0,
-              purchaseRate: effectiveRate >= 1.0 ? effectiveRate : 0.0,
+              purchaseRate: effectiveRate > 0 ? effectiveRate : 0.0,
               gstPercent: gstPct,
               defaultUnit: 'Pcs',
               unitsPerCase: 1,
@@ -2136,7 +2163,7 @@ class TallyIntegrationService {
             units: qty,
             mrp: 0.0,
             rate: effectiveRate,
-            discountPercent: discPct,
+            discountPercent: appliedDiscPct,
             gstPercent: gstPct,
           ),
         );
@@ -2168,9 +2195,10 @@ class TallyIntegrationService {
         final grand = double.parse((voucherGrandTotals[vKey] ?? 0.0).toStringAsFixed(2));
         final roundOff = double.parse((grand - (sub + gst)).toStringAsFixed(2));
         final voucherNo = vKey.split('__').last.toUpperCase();
+        final firmSlug = _slugifySku(defaultFirm);
         bills.add(
           PurchaseBillModel(
-            id: 'imp_pb_$vKey',
+            id: 'imp_pb_${firmSlug}_$vKey',
             billNumber: voucherRawLabels[vKey] ?? voucherNo,
             firm: defaultFirm,
             supplierName: voucherSuppliers[vKey] ?? 'Supplier',

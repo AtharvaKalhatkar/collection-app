@@ -16,7 +16,6 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
-import 'erp_catalog_browser_pane.dart';
 import 'erp_purchase_ai_scan_panel.dart';
 import 'tally_creation_chrome.dart';
 import 'tally_voucher_widgets.dart';
@@ -62,8 +61,6 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   DateTime? _purchaseDate; // Blank by default — operator enters Purchase Invoice Date manually
   final List<_PurchaseDraftRow> _lines = [];
   bool _saving = false;
-  bool _mobileShowCatalog = true;
-  bool _showDesktopCatalog = true;
   String _sideContext = 'items';
   String _purchaseLedger = TallyLedgerCatalog.autoLedger;
   PurchaseBillModel? _editingBill;
@@ -191,7 +188,18 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
   }
 
-  TallySelectionListSpec _buildPurchaseSelectionSpec(
+  Future<void> _openAltSStockListDialog() async {
+    final picked = await TallyStockListDialog.show(
+      context,
+      preferredFirm: _firm,
+      isSales: false,
+    );
+    if (picked != null && mounted) {
+      _addCatalogItemToPurchase(picked.product, picked.variant);
+    }
+  }
+
+  TallySelectionListSpec? _buildPurchaseSelectionSpec(
     List<PurchasePartyModel> knownSuppliers,
   ) {
     switch (_sideContext) {
@@ -256,34 +264,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         );
       case 'items':
       default:
-        final stockOpts = TallyStockItemOption.buildOptions(
-          preferredFirm: _firm,
-        ).take(80).toList();
-        return TallySelectionListSpec(
-          title: 'List of Stock Items',
-          selectedValue: _lines.isNotEmpty ? _lines.last.productName : '',
-          createLabel: 'Create',
-          filterHint: 'Filter stock item...',
-          onCreateNew: _openCreateStockDialog,
-          options: [
-            for (final opt in stockOpts)
-              TallySelectionOption(
-                label: opt.displayName,
-                value: '${opt.product.id}::${opt.variant?.label ?? ""}',
-                subtitle: '${opt.liveStock.toInt()} ${opt.unit}',
-              ),
-          ],
-          onSelected: (key) {
-            final hit = stockOpts
-                .where(
-                  (o) => '${o.product.id}::${o.variant?.label ?? ""}' == key,
-                )
-                .firstOrNull;
-            if (hit != null) {
-              _addCatalogItemToPurchase(hit.product, hit.variant);
-            }
-          },
-        );
+        return null;
     }
   }
 
@@ -325,12 +306,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           onPressed: () => _focusAndSelect(_itemSearchFocus),
         ),
         TallyFKeyAction(
-          keyCode: 'F12',
-          label: _showDesktopCatalog ? 'Hide Cat.' : 'Catalog',
-          enabled: isWide,
-          onPressed: isWide
-              ? () => setState(() => _showDesktopCatalog = !_showDesktopCatalog)
-              : null,
+          keyCode: 'Alt+S',
+          label: 'Stock List',
+          onPressed: _openAltSStockListDialog,
         ),
         TallyFKeyAction(
           keyCode: 'Alt+P',
@@ -368,9 +346,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   }
 
   void _addCatalogItemToPurchase(CatalogProduct p, ProductPackVariant? v) {
+    final resolvedV = v ?? (p.hasVariants ? p.variants.first : null);
     final pricing =
-        OrderCatalogService.getLivePricing(p.id, variantLabel: v?.label);
-    final key = OrderItem.cartKeyFor(p.id, v?.label);
+        OrderCatalogService.getLivePricing(p.id, variantLabel: resolvedV?.label);
+    final key = OrderItem.cartKeyFor(p.id, resolvedV?.label);
     final existingIdx = _lines.indexWhere((l) => l.itemKey == key);
     if (existingIdx != -1) {
       final existing = _lines[existingIdx];
@@ -384,11 +363,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     final newRow = _PurchaseDraftRow(
       productId: p.id,
       productName: p.name,
-      variantLabel: v?.label,
+      variantLabel: resolvedV?.label,
       company: p.company,
       category: p.category,
       subcategory: p.subcategory,
-      packing: v?.label ?? p.packing,
+      packing: resolvedV?.label ?? p.packing,
       unit: pricing.unit,
       unitsPerCase: pricing.unitsPerCase,
       cases: 1,
@@ -404,7 +383,6 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       if (_supplierController.text.trim().isEmpty && p.company.isNotEmpty) {
         _supplierController.text = p.company;
       }
-      _mobileShowCatalog = false;
     });
     _focusAndSelect(newRow.csFocus, newRow.csCtrl);
   }
@@ -418,6 +396,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       final pricing = OrderCatalogService.getLivePricing(
         it.productId,
         variantLabel: it.variantLabel,
+        batchId: it.batchId,
+        batchNo: it.batchNo,
       );
       _lines.add(
         _PurchaseDraftRow(
@@ -452,7 +432,6 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       _purchaseDate = pb.purchaseDate;
       _dateController.text = TallyIntegrationService.formatDisplayDate(pb.purchaseDate);
       _mode = _PurchaseMode.manual;
-      _mobileShowCatalog = false;
     });
   }
 
@@ -632,6 +611,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           : _supplierController.text.trim();
       final wasEditing = _editingBill != null;
 
+      final exactSub = double.parse(_draftSubtotal.toStringAsFixed(2));
+      final exactGst = double.parse(_draftGst.toStringAsFixed(2));
+      final exactGrand = exactSub + exactGst;
+      final roundedGrand = exactGrand.roundToDouble();
+      final roundOff = double.parse((roundedGrand - exactGrand).toStringAsFixed(2));
+
       final saved = await provider.savePurchaseBill(
         PurchaseBillModel(
           id: _editingBill?.id ?? 'pb_${const Uuid().v4()}',
@@ -641,9 +626,10 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           supplierGst: _gstinController.text.trim(),
           purchaseDate: resolvedDate,
           items: validItems,
-          subtotal: double.parse(_draftSubtotal.toStringAsFixed(2)),
-          totalGst: double.parse(_draftGst.toStringAsFixed(2)),
-          grandTotal: double.parse(_draftGrandTotal.toStringAsFixed(2)),
+          subtotal: exactSub,
+          totalGst: exactGst,
+          roundOff: roundOff,
+          grandTotal: roundedGrand,
           notes: _notesController.text.trim().isEmpty
               ? null
               : _notesController.text.trim(),
@@ -966,7 +952,6 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                       _gstinController.text = supplierGstin;
                       _purchaseLedger = purchaseLedger;
                       _mode = _PurchaseMode.manual;
-                      _mobileShowCatalog = false;
                     });
                     _focusAndSelect(_itemSearchFocus);
                   },
@@ -984,9 +969,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   Widget _buildManualPurchaseWorkspace(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f12): () {
-          setState(() => _showDesktopCatalog = !_showDesktopCatalog);
-        },
+        const SingleActivator(LogicalKeyboardKey.keyS, alt: true):
+            _openAltSStockListDialog,
         const SingleActivator(LogicalKeyboardKey.f11): () {
           setState(() {
             _firm = _firm == OrderCatalogService.purva
@@ -1056,30 +1040,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           final showDockedTallyPanels = constraints.maxWidth >= 1020;
           final knownSuppliers =
               context.watch<CollectionProvider>().allKnownPurchaseParties;
+          final sideSpec = showDockedTallyPanels
+              ? _buildPurchaseSelectionSpec(knownSuppliers)
+              : null;
           if (isWide) {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_showDesktopCatalog) ...[
-                  SizedBox(
-                    width: showDockedTallyPanels
-                        ? (constraints.maxWidth * 0.20).clamp(210.0, 255.0)
-                        : (constraints.maxWidth * 0.36).clamp(310.0, 420.0),
-                    child: ErpCatalogBrowserPane(
-                      defaultFirm: _firm,
-                      isSalesMode: false,
-                      onAddNewProduct: _openCreateStockDialog,
-                      onAddItem: _addCatalogItemToPurchase,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
                 Expanded(child: _buildManualInvoiceSheet(context, isWide: true)),
                 if (showDockedTallyPanels) ...[
-                  TallySelectionSidePane(
-                    width: 192,
-                    spec: _buildPurchaseSelectionSpec(knownSuppliers),
-                  ),
+                  if (sideSpec != null)
+                    TallySelectionSidePane(
+                      width: 192,
+                      spec: sideSpec,
+                    ),
                   TallyFKeyRailPane(
                     width: 96,
                     sideActions: _buildPurchaseFKeyActions(isWide),
@@ -1089,65 +1063,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             );
           }
 
-        return Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => setState(() => _mobileShowCatalog = true),
-                    icon: const Icon(Icons.grid_view_rounded, size: 16),
-                    label: const Text('Browse Catalog'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _mobileShowCatalog
-                          ? const Color(0xFFCCFBF1)
-                          : const Color(0xFFF1F5F9),
-                      foregroundColor: _mobileShowCatalog
-                          ? const Color(0xFF0F766E)
-                          : AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => setState(() => _mobileShowCatalog = false),
-                    icon: const Icon(Icons.list_alt_rounded, size: 16),
-                    label: Text('Purchase Bill (${_lines.length})'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: !_mobileShowCatalog
-                          ? const Color(0xFFCCFBF1)
-                          : const Color(0xFFF1F5F9),
-                      foregroundColor: !_mobileShowCatalog
-                          ? const Color(0xFF0F766E)
-                          : AppTheme.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: _mobileShowCatalog
-                  ? ErpCatalogBrowserPane(
-                      defaultFirm: _firm,
-                      isSalesMode: false,
-                      onAddNewProduct: () async {
-                        await showDialog<void>(
-                          context: context,
-                          builder: (_) => AddProductDialog(
-                            initialFirm: _firm,
-                            enableSchemeAndStock: true,
-                          ),
-                        );
-                        if (mounted) setState(() {});
-                      },
-                      onAddItem: _addCatalogItemToPurchase,
-                    )
-                  : _buildManualInvoiceSheet(context, isWide: false),
-            ),
-          ],
-        );
+        return _buildManualInvoiceSheet(context, isWide: false);
         },
       ),
     );
@@ -1513,14 +1429,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                   onItemSelected: _addCatalogItemToPurchase,
                   onEmptyEnter:
                       _lines.isEmpty ? null : _promptAcceptPurchaseVoucher,
-                  showCatalogPane: _showDesktopCatalog,
                   addNewItemKey: const ValueKey('purchase_add_item_btn'),
                   onAddNewItem: _openCreateStockDialog,
-                  onToggleCatalogPane: isWide
-                      ? () => setState(
-                            () => _showDesktopCatalog = !_showDesktopCatalog,
-                          )
-                      : null,
+                  onOpenStockList: _openAltSStockListDialog,
                 ),
               ],
             ),
@@ -1875,22 +1786,35 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                 ),
                               ),
                               DataCell(
-                                TallyGridDropdownField<double>(
-                                  focusNode: row.gstFocus,
-                                  value: [0.0, 5.0, 12.0, 18.0, 28.0].contains(row.gstPercent)
-                                      ? row.gstPercent
-                                      : 0.0,
-                                  items: const [0.0, 5.0, 12.0, 18.0, 28.0],
-                                  itemLabel: (g) => '${g.toInt()}%',
-                                  width: 52,
-                                  onChanged: (g) =>
-                                      setState(() => row.gstPercent = g),
-                                  onPrevious: () => _focusAndSelect(
-                                    row.saleRateFocus,
-                                    row.saleRateCtrl,
-                                  ),
-                                  onAdvance: () =>
-                                      _focusAndSelect(_itemSearchFocus),
+                                Builder(
+                                  builder: (_) {
+                                    final gstItems = (<double>{
+                                      0.0,
+                                      5.0,
+                                      12.0,
+                                      18.0,
+                                      28.0,
+                                      if (row.gstPercent >= 0) row.gstPercent,
+                                    }.toList()
+                                      ..sort());
+                                    return TallyGridDropdownField<double>(
+                                      focusNode: row.gstFocus,
+                                      value: row.gstPercent,
+                                      items: gstItems,
+                                      itemLabel: (g) => g % 1 == 0
+                                          ? '${g.toInt()}%'
+                                          : '${g.toStringAsFixed(1)}%',
+                                      width: 54,
+                                      onChanged: (g) =>
+                                          setState(() => row.gstPercent = g),
+                                      onPrevious: () => _focusAndSelect(
+                                        row.saleRateFocus,
+                                        row.saleRateCtrl,
+                                      ),
+                                      onAdvance: () =>
+                                          _focusAndSelect(_itemSearchFocus),
+                                    );
+                                  },
                                 ),
                               ),
                               DataCell(

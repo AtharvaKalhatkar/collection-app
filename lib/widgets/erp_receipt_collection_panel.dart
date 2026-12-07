@@ -48,8 +48,9 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     final provider = context.watch<CollectionProvider>();
     final auth = context.watch<AuthProvider>();
 
-    // Pending & Partial collection bills across firms/routes
+    // Pending & Partial collection bills across firms/routes (excluding undelivered dispatch queue)
     final pendingQueue = provider.allPendingBills.where((b) {
+      if (provider.isBillAwaitingDelivery(b)) return false;
       if (b.isPaid || b.balanceDue <= 0.50) return false;
       if (_firmFilter != 'ALL' && b.businessName != _firmFilter) return false;
       if (_routeFilter != 'ALL' && b.routeId != _routeFilter) return false;
@@ -83,12 +84,18 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
       _selectedPendingBillId = null;
     }
 
-    // Receipts for selected date / all dates
+    // Receipts for selected date / all dates (respecting firm + route filters)
+    final shopRouteMap = {for (final s in provider.allShops) s.id: s.routeId};
     final receipts = provider.collections.where((c) {
       if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
         return false;
       }
       if (_firmFilter != 'ALL' && c.businessName != _firmFilter) return false;
+      if (_routeFilter != 'ALL') {
+        final effectiveRoute =
+            c.routeId.isNotEmpty ? c.routeId : (shopRouteMap[c.shopId] ?? '');
+        if (effectiveRoute != _routeFilter) return false;
+      }
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
         final shopEn = provider.formatOutletDisplay(c.shopName).toLowerCase();
@@ -706,15 +713,28 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                   color: Color(0xFF15803D),
                                 ),
                               ),
-                              if ((c.balanceRemaining ?? 0.0) > 0.5)
-                                Text(
-                                  'Due: ${CurrencyFormatter.format(c.balanceRemaining ?? 0.0)}',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFFD97706),
-                                  ),
-                                ),
+                              Builder(
+                                builder: (_) {
+                                  final summary = provider.getBillSummary(
+                                    c.shopId,
+                                    c.billNumber,
+                                  );
+                                  final liveBal = summary != null
+                                      ? summary.balanceDue
+                                      : (c.balanceRemaining ?? 0.0);
+                                  if (liveBal <= 0.5) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return Text(
+                                    'Due: ${CurrencyFormatter.format(liveBal)}',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFD97706),
+                                    ),
+                                  );
+                                },
+                              ),
                             ],
                           ),
                           IconButton(
@@ -727,6 +747,13 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                             visualDensity: VisualDensity.compact,
                             onPressed: () {
                               final shop = provider.getShopById(c.shopId);
+                              final summary = provider.getBillSummary(
+                                c.shopId,
+                                c.billNumber,
+                              );
+                              final liveBal = summary != null
+                                  ? summary.balanceDue
+                                  : (c.balanceRemaining ?? 0.0);
                               PaymentReceiptDialog.show(
                                 context,
                                 customerName:
@@ -736,7 +763,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                 billNo: c.billNumber,
                                 billTotal: c.billAmount,
                                 amountCollected: c.collectedAmount,
-                                balanceRemaining: c.balanceRemaining ?? 0.0,
+                                balanceRemaining: liveBal,
                                 paymentMode: c.paymentMode,
                                 salesmanName: c.salesmanName,
                                 collectionDate: c.collectedAt,

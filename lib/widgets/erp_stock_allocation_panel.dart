@@ -329,6 +329,29 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                     onPressed: (_converting || _workingOrders.isEmpty)
                         ? null
                         : () async {
+                            final overSkus = allDemands.where((d) {
+                              final c = d.company.trim().isEmpty
+                                  ? 'Other'
+                                  : d.company.trim();
+                              if (_excludedCompanies.contains(c)) return false;
+                              final allocSum = d.orderLines.fold<int>(
+                                0,
+                                (s, l) =>
+                                    s + (_allocations[d.itemKey]?[l.order.id] ?? 0),
+                              );
+                              return allocSum > d.liveStock + 0.0001;
+                            }).toList();
+                            if (overSkus.isNotEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  backgroundColor: const Color(0xFFDC2626),
+                                  content: Text(
+                                    'Over-allocated: ${overSkus.first.productName} exceeds available live stock (${overSkus.length} SKU(s)). Reduce Give Qty or click Auto Split Pro-Rata.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
                             setState(() => _converting = true);
                             final excludedItemKeys = allDemands
                                 .where(
@@ -458,7 +481,21 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                         variantLabel: sku.variantLabel,
                         newStockUnits: newStk,
                       );
-                      setState(() {});
+                      final updatedSku = _SkuDemand(
+                        itemKey: sku.itemKey,
+                        productId: sku.productId,
+                        productName: sku.productName,
+                        variantLabel: sku.variantLabel,
+                        company: sku.company,
+                        unit: sku.unit,
+                        unitsPerCase: sku.unitsPerCase,
+                        liveStock: OrderCatalogService.getLiveStock(
+                          sku.productId,
+                          variantLabel: sku.variantLabel,
+                          includeOrderReservations: false,
+                        ),
+                      )..orderLines.addAll(sku.orderLines);
+                      _autoDistributeProRata(updatedSku);
                     },
                     child: const Text('Update Stock', style: TextStyle(fontSize: 12)),
                   ),

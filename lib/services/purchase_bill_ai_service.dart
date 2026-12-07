@@ -578,9 +578,11 @@ Include every product line from the bill table (skip column headers, subtotals, 
       int paidUnits;
       if (totalUnits > 0) {
         paidUnits = math.max(1, totalUnits - math.max(0, freeUnits));
-      } else if (billedUnitType == 'doz' && loose > 0) {
-        paidUnits = loose * 12;
+      } else if (billedUnitType == 'doz' && (cases > 0 || loose > 0)) {
+        final dozQty = cases > 0 ? cases : loose;
+        paidUnits = dozQty * 12;
         totalUnits = paidUnits + math.max(0, freeUnits);
+        cases = 0;
         loose = 0;
       } else {
         paidUnits = (cases * refUpc) + loose;
@@ -592,6 +594,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
       }
 
       // Express totalUnits cleanly as cases + looseUnits in our ERP's unitsPerCase
+      final int paidCasesBeforeFree = cases;
       if (freeUnits > 0 ||
           billedUnitType == 'doz' ||
           (cases == 0 && totalUnits >= refUpc && refUpc > 1 && matchRes.bestMatch != null)) {
@@ -608,7 +611,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
           : (rateIsPerDozen ? 'per_dozen' : 'per_unit');
 
       if (taxableAmt > 0 && totalUnits > 0) {
-        unitRate = double.parse((taxableAmt / totalUnits).toStringAsFixed(2));
+        unitRate = taxableAmt / totalUnits;
         if (rateIsPerCase) {
           detectedRateBasis = 'per_case';
         } else if (rateIsPerDozen) {
@@ -619,23 +622,17 @@ Include every product line from the bill table (skip column headers, subtotals, 
         final compareTotal = taxableAmt > 0 ? taxableAmt : lineTotal;
 
         if (rateIsPerCase && refUpc > 1) {
-          final caseCount =
-              (cases > 0) ? cases : math.max(1.0, paidCheckUnits / refUpc);
-          final perCaseDiv =
-              (cases > 0 && paidCheckUnits > cases) ? (paidCheckUnits / cases) : refUpc;
-          if (caseCount > 0) {
-            unitRate = rawRate / perCaseDiv;
-            detectedRateBasis = 'per_case';
-          }
+          unitRate = rawRate / refUpc;
+          detectedRateBasis = 'per_case';
         } else if (rateIsPerDozen || billedUnitType == 'doz') {
           unitRate = rawRate / 12.0;
           detectedRateBasis = 'per_dozen';
-        } else if (cases > 0 &&
-            paidCheckUnits > cases &&
+        } else if (paidCasesBeforeFree > 0 &&
+            paidCheckUnits > paidCasesBeforeFree &&
             compareTotal > 0 &&
-            (rawRate * cases - compareTotal).abs() <= compareTotal * 0.25 &&
+            (rawRate * paidCasesBeforeFree - compareTotal).abs() <= compareTotal * 0.25 &&
             (rawRate * paidCheckUnits - compareTotal).abs() > compareTotal * 0.45) {
-          unitRate = rawRate / (paidCheckUnits / cases);
+          unitRate = rawRate / (paidCheckUnits / paidCasesBeforeFree);
           detectedRateBasis = 'per_case';
         }
 
@@ -660,7 +657,8 @@ Include every product line from the bill table (skip column headers, subtotals, 
       // Compute pre-discount unit rate (Excl. GST per 1 UT) so editable Pur Rate ₹ + Disc % match the printed bill without double-discounting
       final double grossUnitRate = (discPct > 0 && discPct < 100 && unitRate > 0)
           ? double.parse((unitRate / (1.0 - (discPct / 100.0))).toStringAsFixed(2))
-          : unitRate;
+          : double.parse(unitRate.toStringAsFixed(2));
+      unitRate = double.parse(unitRate.toStringAsFixed(2));
 
       // Build readable conversion transparency badge for user verification
       final billParts = <String>[];

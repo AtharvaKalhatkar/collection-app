@@ -96,6 +96,7 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _dirtyCollectionIds = {};
   Set<String> _dirtyOrderIds = {};
   Set<String> _dirtyProductIds = {};
+  final Map<String, int> _productMutationRev = {};
   Set<String> _dirtyHandoverIds = {};
   Set<String> _dirtyVehicleCollectionIds = {};
   Set<String> _dirtyRouteOrderIds = {};
@@ -326,13 +327,16 @@ class CollectionProvider extends ChangeNotifier {
           !user.effectiveAssignedRouteIds.contains(_filterRouteId)) {
         _filterRouteId = null;
       }
-      if (_lastCloudSyncedUserId != user.id &&
-          _supabase.isInitialized &&
-          !_supabase.isTestMode) {
+      if (_lastCloudSyncedUserId != user.id && !_supabase.isTestMode) {
         _lastCloudSyncedUserId = user.id;
-        Future.microtask(
-          () => syncAllWithCloud(notify: true, syncShopsAndRoutes: true),
-        );
+        Future.microtask(() async {
+          if (!_supabase.isInitialized) {
+            await _supabase.init();
+          }
+          if (_supabase.isInitialized) {
+            await syncAllWithCloud(notify: true, syncShopsAndRoutes: true);
+          }
+        });
       }
     }
     notifyListeners();
@@ -1110,8 +1114,9 @@ class CollectionProvider extends ChangeNotifier {
   void _startAutoSyncTimer() {
     _autoSyncTimer?.cancel();
     if (_supabase.isTestMode) return;
-    // 10-minute background fallback poll; lightweight Realtime Postgres Changes handle instant updates
-    _autoSyncTimer = Timer.periodic(const Duration(minutes: 10), (_) {
+    // 30-second background incremental sync ensures Order Login & Billing hubs
+    // converge rapidly even if Realtime Postgres notifications are delayed.
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       syncAllWithCloud(notify: false, syncShopsAndRoutes: false);
     });
   }
@@ -1328,14 +1333,15 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedRouteIds.isNotEmpty) {
         final ids = _locallyDeletedRouteIds.toList();
         if (await _supabase.deleteRoutesBulk(ids)) {
-          _locallyDeletedRouteIds.clear();
+          _locallyDeletedRouteIds.removeAll(ids);
           await _storage.saveDeletedRouteIds(_locallyDeletedRouteIds);
         }
       }
       if (_dirtyRouteIds.isNotEmpty) {
-        final dirty = _routes.where((r) => _dirtyRouteIds.contains(r.id)).toList();
+        final pushedIds = _dirtyRouteIds.toList();
+        final dirty = _routes.where((r) => pushedIds.contains(r.id)).toList();
         if (dirty.isEmpty || await _supabase.saveRoutesBulk(dirty)) {
-          _dirtyRouteIds.clear();
+          _dirtyRouteIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyRoutes, _dirtyRouteIds);
         }
       }
@@ -1394,14 +1400,15 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedShopIds.isNotEmpty) {
         final ids = _locallyDeletedShopIds.toList();
         if (await _supabase.deleteShopsBulk(ids)) {
-          _locallyDeletedShopIds.clear();
+          _locallyDeletedShopIds.removeAll(ids);
           await _storage.saveDeletedShopIds(_locallyDeletedShopIds);
         }
       }
       if (_dirtyShopIds.isNotEmpty) {
-        final dirty = _shops.where((s) => _dirtyShopIds.contains(s.id)).toList();
+        final pushedIds = _dirtyShopIds.toList();
+        final dirty = _shops.where((s) => pushedIds.contains(s.id)).toList();
         if (dirty.isEmpty || await _supabase.saveShopsBulk(dirty)) {
-          _dirtyShopIds.clear();
+          _dirtyShopIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyShops, _dirtyShopIds);
         }
       }
@@ -1439,18 +1446,19 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedCollectionIds.isNotEmpty) {
         final ids = _locallyDeletedCollectionIds.toList();
         if (await _supabase.deleteCollectionsBulk(ids)) {
-          _locallyDeletedCollectionIds.clear();
+          _locallyDeletedCollectionIds.removeAll(ids);
           await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
         }
       }
       if (_dirtyCollectionIds.isNotEmpty) {
+        final pushedIds = _dirtyCollectionIds.toList();
         final dirty =
-            _collections.where((c) => _dirtyCollectionIds.contains(c.id)).toList();
+            _collections.where((c) => pushedIds.contains(c.id)).toList();
         for (int i = 0; i < dirty.length; i++) {
           dirty[i] = await _offloadCollectionPhotoIfNeeded(dirty[i]);
         }
         if (dirty.isEmpty || await _supabase.saveCollectionsBulk(dirty)) {
-          _dirtyCollectionIds.clear();
+          _dirtyCollectionIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
         }
       }
@@ -1480,15 +1488,16 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedBillIds.isNotEmpty) {
         final ids = _locallyDeletedBillIds.toList();
         if (await _supabase.deletePendingBillsBulk(ids)) {
-          _locallyDeletedBillIds.clear();
+          _locallyDeletedBillIds.removeAll(ids);
           await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
         }
       }
       if (_dirtyBillIds.isNotEmpty) {
+        final pushedIds = _dirtyBillIds.toList();
         final dirty =
-            _pendingBills.where((b) => _dirtyBillIds.contains(b.id)).toList();
+            _pendingBills.where((b) => pushedIds.contains(b.id)).toList();
         if (dirty.isEmpty || await _supabase.savePendingBillsBulk(dirty)) {
-          _dirtyBillIds.clear();
+          _dirtyBillIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
         }
       }
@@ -1566,7 +1575,7 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedOrderIds.isNotEmpty) {
         final ids = _locallyDeletedOrderIds.toList();
         if (await _supabase.deleteSalesOrdersBulk(ids)) {
-          _locallyDeletedOrderIds.clear();
+          _locallyDeletedOrderIds.removeAll(ids);
           await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
           tombstonesDirty = true;
         }
@@ -1575,10 +1584,11 @@ class CollectionProvider extends ChangeNotifier {
         await _supabase.saveDeletedOrderTombstones(_cloudDeletedOrderIds.toList());
       }
       if (_dirtyOrderIds.isNotEmpty) {
+        final pushedIds = _dirtyOrderIds.toList();
         final dirty =
-            _salesOrders.where((o) => _dirtyOrderIds.contains(o.id)).toList();
+            _salesOrders.where((o) => pushedIds.contains(o.id)).toList();
         if (dirty.isEmpty || await _supabase.saveSalesOrdersBulk(dirty)) {
-          _dirtyOrderIds.clear();
+          _dirtyOrderIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
         }
       }
@@ -1618,25 +1628,30 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedProductIds.isNotEmpty) {
         final ids = _locallyDeletedProductIds.toList();
         if (await _supabase.deleteCustomProductsBulk(ids)) {
-          _locallyDeletedProductIds.clear();
+          _locallyDeletedProductIds.removeAll(ids);
           await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
         }
       }
       if (_dirtyProductIds.isNotEmpty) {
+        final pushedIds = _dirtyProductIds.toList();
         final dirty =
-            _customProducts.where((p) => _dirtyProductIds.contains(p.id)).toList();
+            _customProducts.where((p) => pushedIds.contains(p.id)).toList();
         if (dirty.isNotEmpty) {
+          final pushedRevs = <String, int>{
+            for (final p in dirty) p.id: _productMutationRev[p.id] ?? 0,
+          };
           final prepared = <CatalogProduct>[];
           bool offloadedAny = false;
           for (final p in dirty) {
             final res = await _offloadProductPhotoToCloud(p);
             if (_productsDiffer(res, p)) {
               final idx = _customProducts.indexWhere((x) => x.id == p.id);
-              if (idx != -1) {
+              if (idx != -1 &&
+                  (_productMutationRev[p.id] ?? 0) == pushedRevs[p.id]) {
                 _customProducts[idx] = res;
+                OrderCatalogService.addCustomProduct(res);
+                offloadedAny = true;
               }
-              OrderCatalogService.addCustomProduct(res);
-              offloadedAny = true;
             }
             prepared.add(res);
           }
@@ -1645,11 +1660,15 @@ class CollectionProvider extends ChangeNotifier {
             hasDataChanged = true;
           }
           if (await _supabase.saveCustomProductsBulk(prepared)) {
-            _dirtyProductIds.clear();
+            for (final entry in pushedRevs.entries) {
+              if ((_productMutationRev[entry.key] ?? 0) == entry.value) {
+                _dirtyProductIds.remove(entry.key);
+              }
+            }
             await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
           }
         } else {
-          _dirtyProductIds.clear();
+          _dirtyProductIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
         }
       }
@@ -1667,6 +1686,7 @@ class CollectionProvider extends ChangeNotifier {
         if (merged != null) {
           _customProducts = merged;
           OrderCatalogService.setCustomProducts(_customProducts);
+          _syncOpenOrderStockReservations();
           await _storage.saveCustomProducts(_customProducts);
           hasDataChanged = true;
         }
@@ -1695,16 +1715,17 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedHandoverIds.isNotEmpty) {
         final ids = _locallyDeletedHandoverIds.toList();
         if (await _supabase.deleteCashHandoversBulk(ids)) {
-          _locallyDeletedHandoverIds.clear();
+          _locallyDeletedHandoverIds.removeAll(ids);
           await _storage.saveIdSet(
               _keyDeletedHandovers, _locallyDeletedHandoverIds);
         }
       }
       if (_dirtyHandoverIds.isNotEmpty) {
+        final pushedIds = _dirtyHandoverIds.toList();
         final dirty =
-            _cashHandovers.where((h) => _dirtyHandoverIds.contains(h.id)).toList();
+            _cashHandovers.where((h) => pushedIds.contains(h.id)).toList();
         if (dirty.isEmpty || await _supabase.saveCashHandoversBulk(dirty)) {
-          _dirtyHandoverIds.clear();
+          _dirtyHandoverIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
         }
       }
@@ -1731,7 +1752,7 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedVehicleCollectionIds.isNotEmpty) {
         final ids = _locallyDeletedVehicleCollectionIds.toList();
         if (await _supabase.deleteVehicleCollectionsBulk(ids)) {
-          _locallyDeletedVehicleCollectionIds.clear();
+          _locallyDeletedVehicleCollectionIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedVehicleCollections,
             _locallyDeletedVehicleCollectionIds,
@@ -1739,11 +1760,12 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
       if (_dirtyVehicleCollectionIds.isNotEmpty) {
+        final pushedIds = _dirtyVehicleCollectionIds.toList();
         final dirty = _vehicleCollections
-            .where((v) => _dirtyVehicleCollectionIds.contains(v.id))
+            .where((v) => pushedIds.contains(v.id))
             .toList();
         if (dirty.isEmpty || await _supabase.saveVehicleCollectionsBulk(dirty)) {
-          _dirtyVehicleCollectionIds.clear();
+          _dirtyVehicleCollectionIds.removeAll(pushedIds);
           await _storage.saveIdSet(
             _keyDirtyVehicleCollections,
             _dirtyVehicleCollectionIds,
@@ -1773,16 +1795,17 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
         final ids = _locallyDeletedPurchaseBillIds.toList();
         if (await _supabase.deletePurchaseBillsBulk(ids)) {
-          _locallyDeletedPurchaseBillIds.clear();
+          _locallyDeletedPurchaseBillIds.removeAll(ids);
           await _storage.saveIdSet(_keyDeletedPurchaseBills, _locallyDeletedPurchaseBillIds);
         }
       }
       if (_dirtyPurchaseBillIds.isNotEmpty) {
+        final pushedIds = _dirtyPurchaseBillIds.toList();
         final dirty = _purchaseBills
-            .where((b) => _dirtyPurchaseBillIds.contains(b.id))
+            .where((b) => pushedIds.contains(b.id))
             .toList();
         if (dirty.isEmpty || await _supabase.savePurchaseBillsBulk(dirty)) {
-          _dirtyPurchaseBillIds.clear();
+          _dirtyPurchaseBillIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
         }
       }
@@ -1808,16 +1831,17 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedSalesBillIds.isNotEmpty) {
         final ids = _locallyDeletedSalesBillIds.toList();
         if (await _supabase.deleteSalesBillsBulk(ids)) {
-          _locallyDeletedSalesBillIds.clear();
+          _locallyDeletedSalesBillIds.removeAll(ids);
           await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
         }
       }
       if (_dirtySalesBillIds.isNotEmpty) {
+        final pushedIds = _dirtySalesBillIds.toList();
         final dirty = _salesBills
-            .where((b) => _dirtySalesBillIds.contains(b.id))
+            .where((b) => pushedIds.contains(b.id))
             .toList();
         if (dirty.isEmpty || await _supabase.saveSalesBillsBulk(dirty)) {
-          _dirtySalesBillIds.clear();
+          _dirtySalesBillIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
         }
       }
@@ -1843,16 +1867,17 @@ class CollectionProvider extends ChangeNotifier {
       if (_locallyDeletedDispatchIds.isNotEmpty) {
         final ids = _locallyDeletedDispatchIds.toList();
         if (await _supabase.deleteDeliveryDispatchesBulk(ids)) {
-          _locallyDeletedDispatchIds.clear();
+          _locallyDeletedDispatchIds.removeAll(ids);
           await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
         }
       }
       if (_dirtyDispatchIds.isNotEmpty) {
+        final pushedIds = _dirtyDispatchIds.toList();
         final dirty = _deliveryDispatches
-            .where((d) => _dirtyDispatchIds.contains(d.pendingBillId))
+            .where((d) => pushedIds.contains(d.pendingBillId))
             .toList();
         if (dirty.isEmpty || await _supabase.saveDeliveryDispatchesBulk(dirty)) {
-          _dirtyDispatchIds.clear();
+          _dirtyDispatchIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
         }
       }
@@ -3050,8 +3075,9 @@ class CollectionProvider extends ChangeNotifier {
         continue;
       }
       final cleanShop = c.shopId.trim().toLowerCase();
-      sumByBill[cleanBill] = (sumByBill[cleanBill] ?? 0.0) + c.collectedAmount;
-      if (cleanShop.isNotEmpty) {
+      if (cleanShop.isEmpty) {
+        sumByBill[cleanBill] = (sumByBill[cleanBill] ?? 0.0) + c.collectedAmount;
+      } else {
         final key = '$cleanBill\u0000$cleanShop';
         sumByBillAndShop[key] = (sumByBillAndShop[key] ?? 0.0) + c.collectedAmount;
       }
@@ -3222,17 +3248,27 @@ class CollectionProvider extends ChangeNotifier {
     final cleanShop = coll.shopId.trim().toLowerCase();
     final remainingSum = _collections.where((c) =>
         c.billNumber.trim().toLowerCase() == cleanBill &&
-        (cleanShop.isEmpty || c.shopId.trim().toLowerCase() == cleanShop)
+        (cleanShop.isEmpty
+            ? c.shopId.trim().isEmpty
+            : c.shopId.trim().toLowerCase() == cleanShop)
     ).fold(0.0, (s, c) => s + c.collectedAmount);
 
     final updatedBills = <PendingBillModel>[];
     for (int i = 0; i < _pendingBills.length; i++) {
       final pb = _pendingBills[i];
       if (pb.billNumber.trim().toLowerCase() == cleanBill &&
-          (cleanShop.isEmpty || pb.shopId.trim().toLowerCase() == cleanShop)) {
-        final newCollected = remainingSum.clamp(0.0, pb.totalAmount);
-        final isPaid = (pb.totalAmount - newCollected) <= 0.50;
-        final newStatus = isPaid ? 'paid' : (newCollected > 0 ? 'partial' : 'pending');
+          (cleanShop.isEmpty
+              ? pb.shopId.trim().isEmpty
+              : pb.shopId.trim().toLowerCase() == cleanShop)) {
+        final newCollected = pb.totalAmount > 0
+            ? remainingSum.clamp(0.0, pb.totalAmount).toDouble()
+            : remainingSum;
+        final isPaid = pb.totalAmount > 0
+            ? (pb.totalAmount - newCollected) <= 0.50
+            : newCollected > 0.001;
+        final newStatus = isPaid
+            ? 'paid'
+            : (newCollected > 0 ? 'partial' : 'pending');
         final updatedPb = pb.copyWith(
           collectedAmount: newCollected,
           status: newStatus,
@@ -3297,6 +3333,11 @@ class CollectionProvider extends ChangeNotifier {
       _dirtyBillIds.remove(id);
       _locallyDeletedBillIds.add(id);
       _pendingBills.removeWhere((b) => b.id == id);
+      if (_deliveryDispatches.any((d) => d.pendingBillId == id)) {
+        _deliveryDispatches.removeWhere((d) => d.pendingBillId == id);
+        _dirtyDispatchIds.remove(id);
+        _locallyDeletedDispatchIds.add(id);
+      }
     }
 
     notifyListeners();
@@ -3308,6 +3349,11 @@ class CollectionProvider extends ChangeNotifier {
       await _storage.savePendingBills(_pendingBills);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      if (pendingBillIdsToDelete.isNotEmpty) {
+        await _storage.saveDeliveryDispatches(_deliveryDispatches);
+        await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+        await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+      }
     } catch (e) {
       debugPrint('Storage deleteBillSummary error: $e');
     }
@@ -3317,10 +3363,19 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedCollectionIds.removeAll(collIdsToDelete);
       await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
     }
-    if (pendingBillIdsToDelete.isNotEmpty &&
-        await _supabase.deletePendingBillsBulk(pendingBillIdsToDelete.toList())) {
-      _locallyDeletedBillIds.removeAll(pendingBillIdsToDelete);
-      await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+    if (pendingBillIdsToDelete.isNotEmpty) {
+      final dispDeleteIds = _locallyDeletedDispatchIds
+          .where((id) => pendingBillIdsToDelete.contains(id))
+          .toList();
+      if (dispDeleteIds.isNotEmpty &&
+          await _supabase.deleteDeliveryDispatchesBulk(dispDeleteIds)) {
+        _locallyDeletedDispatchIds.removeAll(dispDeleteIds);
+        await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+      }
+      if (await _supabase.deletePendingBillsBulk(pendingBillIdsToDelete.toList())) {
+        _locallyDeletedBillIds.removeAll(pendingBillIdsToDelete);
+        await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      }
     }
   }
 
@@ -3349,8 +3404,12 @@ class CollectionProvider extends ChangeNotifier {
 
     final matches = _collections.where((c) {
       if (c.billNumber.trim().toLowerCase() != cleanBill) return false;
-      if (cleanShopId != null && c.shopId.trim().toLowerCase() == cleanShopId) return true;
-      if (cleanShopName != null && c.shopName.trim().toLowerCase() == cleanShopName) return true;
+      if (cleanShopId != null && cleanShopId.isNotEmpty) {
+        return c.shopId.trim().toLowerCase() == cleanShopId;
+      }
+      if (cleanShopName != null && cleanShopName.isNotEmpty) {
+        return c.shopName.trim().toLowerCase() == cleanShopName;
+      }
       return true;
     }).toList()
       ..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
@@ -3692,14 +3751,22 @@ class CollectionProvider extends ChangeNotifier {
       0.0,
       (s, e) => s + e.amount,
     );
-    final newCollectedTotal = pendingBill.collectedAmount + totalCollectedNow;
-    final isFullyPaid = (pendingBill.totalAmount - newCollectedTotal) <= 0.50;
+    final rawCollectedTotal = pendingBill.collectedAmount + totalCollectedNow;
+    final newCollectedTotal = pendingBill.totalAmount > 0
+        ? rawCollectedTotal.clamp(0.0, pendingBill.totalAmount).toDouble()
+        : rawCollectedTotal;
+    final isFullyPaid = pendingBill.totalAmount > 0
+        ? (pendingBill.totalAmount - newCollectedTotal) <= 0.50
+        : newCollectedTotal > 0.001;
     final newStatus = isFullyPaid ? 'paid' : 'partial';
 
     double runningCollected = pendingBill.collectedAmount;
     for (final leg in validSplits) {
       runningCollected += leg.amount;
       final remainingAfterLeg = pendingBill.totalAmount - runningCollected;
+      final legBalance = isFullyPaid
+          ? 0.0
+          : (remainingAfterLeg > 0 ? remainingAfterLeg : 0.0);
       final entry = CollectionModel(
         id: _uuid.v4(),
         businessName: pendingBill.businessName,
@@ -3710,7 +3777,7 @@ class CollectionProvider extends ChangeNotifier {
         billNumber: pendingBill.billNumber,
         billAmount: pendingBill.totalAmount,
         collectedAmount: leg.amount,
-        balanceRemaining: remainingAfterLeg > 0 ? remainingAfterLeg : 0.0,
+        balanceRemaining: legBalance,
         paymentMode: leg.mode,
         chequeNumber: leg.chequeNumber,
         bankName: leg.bankName,
@@ -4406,6 +4473,8 @@ _Daily Collection Pro Cash Verification_
     );
     _customProducts.add(product);
     OrderCatalogService.addCustomProduct(product);
+    final pushRev = (_productMutationRev[product.id] ?? 0) + 1;
+    _productMutationRev[product.id] = pushRev;
 
     _locallyDeletedProductIds.remove(product.id);
     final wasHidden = _hiddenProductIds.remove(product.id);
@@ -4437,17 +4506,19 @@ _Daily Collection Pro Cash Verification_
     final readyProduct = await _offloadProductPhotoToCloud(product);
     if (_productsDiffer(readyProduct, product)) {
       final idx = _customProducts.indexWhere((p) => p.id == readyProduct.id);
-      if (idx != -1) {
+      if (idx != -1 && (_productMutationRev[product.id] ?? 0) == pushRev) {
         _customProducts[idx] = readyProduct;
+        OrderCatalogService.addCustomProduct(readyProduct);
+        await _storage.saveCustomProducts(_customProducts);
+        notifyListeners();
       }
-      OrderCatalogService.addCustomProduct(readyProduct);
-      await _storage.saveCustomProducts(_customProducts);
-      notifyListeners();
     }
 
     if (await _supabase.saveCustomProduct(readyProduct)) {
-      _dirtyProductIds.remove(readyProduct.id);
-      await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      if ((_productMutationRev[product.id] ?? 0) == pushRev) {
+        _dirtyProductIds.remove(readyProduct.id);
+        await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      }
     }
     if (_dirtyHiddenProductsFlag) {
       if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
@@ -4798,29 +4869,30 @@ _Daily Collection Pro Cash Verification_
       final targetFirm = row.firm.trim().isNotEmpty ? row.firm.trim() : defaultFirm;
       final normTargetFirm = _normProductToken(targetFirm);
 
-      // Prefer same-firm match, then fallback to any firm with exact name
-      int idx = _customProducts.indexWhere(
+      CatalogProduct? matchedProd;
+      String? matchedVariantLabel;
+      int customIdx = _customProducts.indexWhere(
         (p) => _normProductToken(p.name) == normName && _normProductToken(p.firm) == normTargetFirm,
       );
-      if (idx == -1) {
-        idx = _customProducts.indexWhere((p) => _normProductToken(p.name) == normName);
+      if (customIdx == -1) {
+        customIdx = _customProducts.indexWhere((p) => _normProductToken(p.name) == normName);
+      }
+      if (customIdx != -1) {
+        matchedProd = _customProducts[customIdx];
+      } else {
+        for (final p in _customProducts) {
+          for (final v in p.variants) {
+            if (_normProductToken('${p.name} ${v.label}') == normName) {
+              matchedProd = p;
+              matchedVariantLabel = v.label;
+              break;
+            }
+          }
+          if (matchedProd != null) break;
+        }
       }
 
-      if (idx != -1) {
-        final existing = _customProducts[idx];
-        final updated = existing.copyWith(
-          stock: row.closingQty,
-          scheme: row.scheme.trim().isNotEmpty ? row.scheme.trim() : existing.scheme,
-          availability: row.closingQty > 0 ? 'In Stock' : existing.availability,
-        );
-        _customProducts[idx] = updated;
-        OrderCatalogService.addCustomProduct(updated);
-        _locallyDeletedProductIds.remove(updated.id);
-        _dirtyProductIds.add(updated.id);
-        touched.add(updated);
-        updatedCount++;
-      } else {
-        // Check built-in catalog (e.g., Dabur) so Tally stock creates an override instead of a duplicate
+      if (matchedProd == null) {
         int builtInIdx = OrderCatalogService.catalog.indexWhere(
           (p) => _normProductToken(p.name) == normName && _normProductToken(p.firm) == normTargetFirm,
         );
@@ -4828,42 +4900,72 @@ _Daily Collection Pro Cash Verification_
           builtInIdx = OrderCatalogService.catalog.indexWhere((p) => _normProductToken(p.name) == normName);
         }
         if (builtInIdx != -1) {
-          final base = OrderCatalogService.catalog[builtInIdx];
-          final updated = base.copyWith(
-            stock: row.closingQty,
-            scheme: row.scheme.trim().isNotEmpty ? row.scheme.trim() : base.scheme,
-            availability: row.closingQty > 0 ? 'In Stock' : base.availability,
-          );
-          _customProducts.add(updated);
-          OrderCatalogService.addCustomProduct(updated);
-          _locallyDeletedProductIds.remove(updated.id);
-          _dirtyProductIds.add(updated.id);
-          touched.add(updated);
-          updatedCount++;
-        } else if (createUnmatched) {
-          final created = CatalogProduct(
-            id: 'cust-tally-$stamp-$i',
-            name: row.name.trim(),
-            category: row.category.trim().isNotEmpty ? row.category.trim() : 'General',
-            subcategory: row.subcategory.trim().isNotEmpty ? row.subcategory.trim() : 'General',
-            company: row.company.trim().isNotEmpty ? row.company.trim() : 'General',
-            firm: targetFirm,
-            packing: row.unit,
-            rate: 0.0,
-            mrp: 0.0,
-            defaultUnit: row.unit,
-            unitsPerCase: row.unitsPerCase,
-            stock: row.closingQty,
-            scheme: row.scheme.trim(),
-            availability: row.closingQty > 0 ? 'In Stock' : 'Out of Stock',
-          );
-          _customProducts.add(created);
-          OrderCatalogService.addCustomProduct(created);
-          _locallyDeletedProductIds.remove(created.id);
-          _dirtyProductIds.add(created.id);
-          touched.add(created);
-          addedCount++;
+          matchedProd = OrderCatalogService.catalog[builtInIdx];
+        } else {
+          for (final p in OrderCatalogService.catalog) {
+            for (final v in p.variants) {
+              if (_normProductToken('${p.name} ${v.label}') == normName) {
+                matchedProd = p;
+                matchedVariantLabel = v.label;
+                break;
+              }
+            }
+            if (matchedProd != null) break;
+          }
         }
+      }
+
+      if (matchedProd != null) {
+        final effectiveVariant = matchedVariantLabel ??
+            (matchedProd.hasVariants ? matchedProd.variants.first.label : null);
+        CatalogProduct updated = OrderCatalogService.applyStockAndRates(
+              productId: matchedProd.id,
+              variantLabel: effectiveVariant,
+              absoluteStockUnits: row.closingQty,
+            ) ??
+            matchedProd.copyWith(
+              stock: row.closingQty,
+              availability: row.closingQty > 0 ? 'In Stock' : 'Out of Stock',
+            );
+        if (row.scheme.trim().isNotEmpty) {
+          updated = updated.copyWith(scheme: row.scheme.trim());
+        }
+        final cIdx = _customProducts.indexWhere((p) => p.id == updated.id);
+        if (cIdx != -1) {
+          _customProducts[cIdx] = updated;
+        } else {
+          _customProducts.add(updated);
+        }
+        OrderCatalogService.addCustomProduct(updated);
+        _locallyDeletedProductIds.remove(updated.id);
+        _dirtyProductIds.add(updated.id);
+        _productMutationRev[updated.id] = (_productMutationRev[updated.id] ?? 0) + 1;
+        touched.add(updated);
+        updatedCount++;
+      } else if (createUnmatched) {
+        final created = CatalogProduct(
+          id: 'cust-tally-$stamp-$i',
+          name: row.name.trim(),
+          category: row.category.trim().isNotEmpty ? row.category.trim() : 'General',
+          subcategory: row.subcategory.trim().isNotEmpty ? row.subcategory.trim() : 'General',
+          company: row.company.trim().isNotEmpty ? row.company.trim() : 'General',
+          firm: targetFirm,
+          packing: row.unit,
+          rate: 0.0,
+          mrp: 0.0,
+          defaultUnit: row.unit,
+          unitsPerCase: row.unitsPerCase,
+          stock: row.closingQty,
+          scheme: row.scheme.trim(),
+          availability: row.closingQty > 0 ? 'In Stock' : 'Out of Stock',
+        );
+        _customProducts.add(created);
+        OrderCatalogService.addCustomProduct(created);
+        _locallyDeletedProductIds.remove(created.id);
+        _dirtyProductIds.add(created.id);
+        _productMutationRev[created.id] = (_productMutationRev[created.id] ?? 0) + 1;
+        touched.add(created);
+        addedCount++;
       }
     }
 
@@ -4873,9 +4975,14 @@ _Daily Collection Pro Cash Verification_
       await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
       notifyListeners();
 
+      final pushedRevs = {
+        for (final p in touched) p.id: _productMutationRev[p.id] ?? 0,
+      };
       if (await _supabase.saveCustomProductsBulk(touched)) {
-        for (final p in touched) {
-          _dirtyProductIds.remove(p.id);
+        for (final entry in pushedRevs.entries) {
+          if ((_productMutationRev[entry.key] ?? 0) == entry.value) {
+            _dirtyProductIds.remove(entry.key);
+          }
         }
         await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
       }
@@ -4956,12 +5063,25 @@ _Daily Collection Pro Cash Verification_
 
   Future<void> _upsertUpdatedProductOverride(CatalogProduct? updated) async {
     if (updated == null) return;
+    final key = OrderCatalogService.skuKey(updated);
+    final duplicateIds = _customProducts
+        .where((p) => p.id != updated.id && OrderCatalogService.skuKey(p) == key)
+        .map((p) => p.id)
+        .toList();
+    if (duplicateIds.isNotEmpty) {
+      _customProducts.removeWhere((p) => duplicateIds.contains(p.id));
+      for (final dupId in duplicateIds) {
+        _dirtyProductIds.remove(dupId);
+        _locallyDeletedProductIds.add(dupId);
+      }
+    }
     final idx = _customProducts.indexWhere((p) => p.id == updated.id);
     if (idx != -1) {
       _customProducts[idx] = updated;
     } else {
       _customProducts.add(updated);
     }
+    _productMutationRev[updated.id] = (_productMutationRev[updated.id] ?? 0) + 1;
     _locallyDeletedProductIds.remove(updated.id);
     _dirtyProductIds.add(updated.id);
   }
@@ -4971,10 +5091,26 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveCustomProducts(_customProducts);
     await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    final deletedPush = touchedIds
+        .where(_locallyDeletedProductIds.contains)
+        .toList();
+    if (deletedPush.isNotEmpty &&
+        await _supabase.deleteCustomProductsBulk(deletedPush)) {
+      _locallyDeletedProductIds.removeAll(deletedPush);
+      await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
+    }
     final batch =
         _customProducts.where((p) => touchedIds.contains(p.id)).toList();
-    if (batch.isNotEmpty && await _supabase.saveCustomProductsBulk(batch)) {
-      _dirtyProductIds.removeAll(touchedIds);
+    if (batch.isEmpty) return;
+    final pushedRevs = <String, int>{
+      for (final p in batch) p.id: _productMutationRev[p.id] ?? 0,
+    };
+    if (await _supabase.saveCustomProductsBulk(batch)) {
+      for (final entry in pushedRevs.entries) {
+        if ((_productMutationRev[entry.key] ?? 0) == entry.value) {
+          _dirtyProductIds.remove(entry.key);
+        }
+      }
       await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
     }
   }
@@ -5016,11 +5152,21 @@ _Daily Collection Pro Cash Verification_
         );
       }
     }
+    final Map<String, double> firstPaidRateByBaseKey = {};
+    String lotKeyFor(ErpBillLineItem it, double effRate) {
+      final baseKey = it.itemKey;
+      final hasBatch = (it.batchNo != null && it.batchNo!.trim().isNotEmpty) ||
+          (it.batchId != null && it.batchId!.trim().isNotEmpty);
+      if (hasBatch || effRate < 1.0) return baseKey;
+      final recorded = firstPaidRateByBaseKey[baseKey];
+      if (recorded == null || (recorded - effRate).abs() <= 0.005) {
+        firstPaidRateByBaseKey.putIfAbsent(baseKey, () => effRate);
+        return baseKey;
+      }
+      return '$baseKey#r=${effRate.toStringAsFixed(2)}';
+    }
+
     for (final it in bill.items) {
-      final key = it.itemKey;
-      final prev = adjustments[key];
-      final prevDelta = prev?.deltaUnits ?? 0.0;
-      // Preserve real billing rate over Rs 0.05-0.20 promo/scheme lines in Excel imports
       final double effectiveItemRate =
           (it.discountPercent > 0 && it.discountPercent < 100 && it.rate > 0)
               ? double.parse(
@@ -5028,6 +5174,10 @@ _Daily Collection Pro Cash Verification_
                       .toStringAsFixed(2),
                 )
               : it.rate;
+      final key = lotKeyFor(it, effectiveItemRate);
+      final prev = adjustments[key];
+      final prevDelta = prev?.deltaUnits ?? 0.0;
+      // Preserve real billing rate over Rs 0.05-0.20 promo/scheme lines in Excel imports
       final existingRate = prev?.pRate;
       final double? chosenPurchaseRate = effectiveItemRate > 0
           ? (existingRate != null &&
@@ -5036,6 +5186,10 @@ _Daily Collection Pro Cash Verification_
               ? existingRate
               : effectiveItemRate)
           : existingRate;
+      final overrideKey = adjustments.containsKey(it.itemKey) &&
+              saleRateOverridesByItemKey?[key] == null
+          ? it.itemKey
+          : key;
       adjustments[key] = (
         productId: it.productId,
         variantLabel: it.variantLabel,
@@ -5043,8 +5197,9 @@ _Daily Collection Pro Cash Verification_
         batchNo: it.batchNo ?? prev?.batchNo,
         deltaUnits: prevDelta + it.totalUnits.toDouble(),
         pRate: chosenPurchaseRate,
-        sRate: saleRateOverridesByItemKey?[key] ?? prev?.sRate,
-        mrp: mrpOverridesByItemKey?[key] ?? (it.mrp > 0 ? it.mrp : prev?.mrp),
+        sRate: saleRateOverridesByItemKey?[overrideKey] ?? prev?.sRate,
+        mrp: mrpOverridesByItemKey?[overrideKey] ??
+            (it.mrp > 0 ? it.mrp : prev?.mrp),
         gst: it.gstPercent,
       );
     }
@@ -5094,7 +5249,20 @@ _Daily Collection Pro Cash Verification_
     );
     final touchedProductIds = invRes.touchedIds;
     final resolvedItems = bill.items.map((it) {
-      final matchedBatch = invRes.resolvedBatches[it.itemKey];
+      final effRate =
+          (it.discountPercent > 0 && it.discountPercent < 100 && it.rate > 0)
+              ? double.parse(
+                  (it.rate * (1.0 - (it.discountPercent / 100.0)))
+                      .toStringAsFixed(2),
+                )
+              : it.rate;
+      final rateLotKey = (it.batchNo == null && effRate >= 1.0)
+          ? '${it.itemKey}#r=${effRate.toStringAsFixed(2)}'
+          : null;
+      final matchedBatch = (rateLotKey != null
+              ? invRes.resolvedBatches[rateLotKey]
+              : null) ??
+          invRes.resolvedBatches[it.itemKey];
       if (matchedBatch == null) return it;
       return it.copyWith(
         batchId: matchedBatch.id,
@@ -5426,12 +5594,23 @@ _Daily Collection Pro Cash Verification_
       status: 'awaiting_delivery',
       createdAt: finalBill.createdAt,
     );
-    await addPendingBill(pendingBill);
+    _locallyDeletedBillIds.remove(pendingBill.id);
+    _pendingBills.removeWhere((b) => b.id == pendingBill.id);
+    _pendingBills.insert(0, pendingBill);
+    _dirtyBillIds.add(pendingBill.id);
+    await _storage.savePendingBills(_pendingBills);
+    await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+    await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
 
     notifyListeners();
+    // Flush inventory & SalesBill BEFORE PendingBill so Realtime listeners on
+    // other devices never observe an orphaned pb_sb_* or stale stock.
     await _flushDirtyCustomProducts(touchedProductIds);
     if (await _supabase.saveSalesBillsBulk([finalBill])) {
       await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [finalBill.id]);
+    }
+    if (await _supabase.savePendingBill(pendingBill)) {
+      await _clearDirty(_dirtyBillIds, _keyDirtyBills, [pendingBill.id]);
     }
     return finalBill;
   }
@@ -5496,27 +5675,53 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
     await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
 
+    final removedDispatchIds = <String>[];
     for (final pbId in matchingPendingIds) {
-      if (getDispatchForBill(pbId) != null) {
-        await unassignDispatch(pbId);
+      if (_deliveryDispatches.any((d) => d.pendingBillId == pbId)) {
+        _deliveryDispatches.removeWhere((d) => d.pendingBillId == pbId);
+        removedDispatchIds.add(pbId);
       }
-      await deletePendingBill(pbId);
+    }
+    if (removedDispatchIds.isNotEmpty) {
+      await _storage.saveDeliveryDispatches(_deliveryDispatches);
     }
 
     if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
       final ordIdx = _salesOrders.indexWhere((o) => o.id == sb.orderId);
       if (ordIdx != -1 && _salesOrders[ordIdx].status == 'Billed') {
-        await addSalesOrder(
-          _salesOrders[ordIdx].copyWith(
-            status: 'Booked',
-            updatedAt: DateTime.now(),
-          ),
+        final revertedOrder = _salesOrders[ordIdx].copyWith(
+          status: 'Booked',
+          updatedAt: DateTime.now(),
         );
+        _salesOrders[ordIdx] = revertedOrder;
+        _syncOpenOrderStockReservations();
+        _dirtyOrderIds.add(revertedOrder.id);
+        await _storage.saveSalesOrders(_salesOrders);
+        await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+        if (await _supabase.saveSalesOrder(revertedOrder)) {
+          _dirtyOrderIds.remove(revertedOrder.id);
+          await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+        }
       }
     }
 
+    for (final pbId in matchingPendingIds) {
+      _pendingBills.removeWhere((b) => b.id == pbId);
+    }
+    await _storage.savePendingBills(_pendingBills);
     notifyListeners();
+
     await _flushDirtyCustomProducts(touchedProductIds);
+    if (removedDispatchIds.isNotEmpty &&
+        await _supabase.deleteDeliveryDispatchesBulk(removedDispatchIds)) {
+      _locallyDeletedDispatchIds.removeAll(removedDispatchIds);
+      await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+    }
+    if (matchingPendingIds.isNotEmpty &&
+        await _supabase.deletePendingBillsBulk(matchingPendingIds.toList())) {
+      _locallyDeletedBillIds.removeAll(matchingPendingIds);
+      await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+    }
     if (await _supabase.deleteSalesBillsBulk([salesBillId])) {
       _locallyDeletedSalesBillIds.remove(salesBillId);
       await _storage.saveIdSet(_keyDeletedSalesBills, _locallyDeletedSalesBillIds);
@@ -5788,8 +5993,25 @@ _Daily Collection Pro Cash Verification_
       createdAt: now,
     );
 
+    // Mark order 'Billed' & release reservation BEFORE createSalesBill notifies/pushes
+    // so UI and Order Login never observe a double deduction.
+    final billedOrder = order.copyWith(status: 'Billed', updatedAt: now);
+    final ordIdx = _salesOrders.indexWhere((o) => o.id == billedOrder.id);
+    if (ordIdx != -1) {
+      _salesOrders[ordIdx] = billedOrder;
+    } else {
+      _salesOrders.insert(0, billedOrder);
+    }
+    _syncOpenOrderStockReservations();
+    _dirtyOrderIds.add(billedOrder.id);
+    await _storage.saveSalesOrders(_salesOrders);
+    await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+
     final savedBill = await createSalesBill(draft, deductStock: true);
-    await addSalesOrder(order.copyWith(status: 'Billed', updatedAt: now));
+    if (await _supabase.saveSalesOrder(billedOrder)) {
+      _dirtyOrderIds.remove(billedOrder.id);
+      await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+    }
     return savedBill;
   }
 
@@ -6082,11 +6304,58 @@ _Daily Collection Pro Cash Verification_
   }
 
   /// Driver or Office marks a dispatched bill as CANCELLED.
+  /// Restores stock for linked ERP Sales Bills (if not already restored) and
+  /// removes uncollected awaiting_delivery receivables so stock & ledgers stay accurate.
   Future<void> markDeliveryCancelled({
     required PendingBillModel bill,
     required UserModel actor,
     String? note,
   }) async {
+    final sb = getSalesBillForPendingBill(bill);
+    final touchedProductIds = <String>{};
+    if (sb != null && sb.status.trim().toLowerCase() != 'cancelled') {
+      for (final it in sb.items) {
+        if (it.totalUnits <= 0) continue;
+        final updated = OrderCatalogService.applyStockAndRates(
+          productId: it.productId,
+          variantLabel: it.variantLabel,
+          batchId: it.batchId,
+          batchNo: it.batchNo,
+          stockDeltaUnits: it.totalUnits.toDouble(),
+        );
+        if (updated != null) {
+          await _upsertUpdatedProductOverride(updated);
+          touchedProductIds.add(updated.id);
+        }
+      }
+      final sbIdx = _salesBills.indexWhere((b) => b.id == sb.id);
+      if (sbIdx != -1) {
+        final cancelledSb = sb.copyWith(status: 'Cancelled');
+        _salesBills[sbIdx] = cancelledSb;
+        _dirtySalesBillIds.add(cancelledSb.id);
+        await _storage.saveSalesBills(_salesBills);
+        await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+      }
+      if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
+        final ordIdx = _salesOrders.indexWhere((o) => o.id == sb.orderId);
+        if (ordIdx != -1 && _salesOrders[ordIdx].status == 'Billed') {
+          final revOrder = _salesOrders[ordIdx].copyWith(
+            status: 'Booked',
+            updatedAt: DateTime.now(),
+          );
+          _salesOrders[ordIdx] = revOrder;
+          _syncOpenOrderStockReservations();
+          _dirtyOrderIds.add(revOrder.id);
+          await _storage.saveSalesOrders(_salesOrders);
+          await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+          if (await _supabase.saveSalesOrder(revOrder)) {
+            _dirtyOrderIds.remove(revOrder.id);
+            await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+          }
+        }
+      }
+    }
+
     await _updateDispatchStatus(
       bill.id,
       'cancelled',
@@ -6094,6 +6363,31 @@ _Daily Collection Pro Cash Verification_
           ? note.trim()
           : 'Cancelled by ${actor.plainName}',
     );
+
+    if (bill.collectedAmount <= 0.001 &&
+        (bill.isAwaitingDelivery || bill.id.startsWith('pb_sb_'))) {
+      _pendingBills.removeWhere((b) => b.id == bill.id);
+      _dirtyBillIds.remove(bill.id);
+      _locallyDeletedBillIds.add(bill.id);
+      await _storage.savePendingBills(_pendingBills);
+      await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+      await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      notifyListeners();
+      if (await _supabase.deletePendingBill(bill.id)) {
+        _locallyDeletedBillIds.remove(bill.id);
+        await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      }
+    }
+
+    if (touchedProductIds.isNotEmpty) {
+      await _flushDirtyCustomProducts(touchedProductIds);
+    }
+    if (sb != null && _dirtySalesBillIds.contains(sb.id)) {
+      final sbCur = _salesBills.where((b) => b.id == sb.id).firstOrNull;
+      if (sbCur != null && await _supabase.saveSalesBillsBulk([sbCur])) {
+        await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [sbCur.id]);
+      }
+    }
   }
 
   /// Records goods delivered on credit / partial or split payment from Driver login.
@@ -6124,8 +6418,11 @@ _Daily Collection Pro Cash Verification_
     required UserModel driver,
     String? note,
   }) async {
-    if (bill.isAwaitingDelivery || bill.status != 'pending') {
-      await updatePendingBill(bill.copyWith(status: 'pending'));
+    if (bill.isAwaitingDelivery) {
+      final promotedStatus = bill.isPaid
+          ? 'paid'
+          : (bill.collectedAmount > 0.001 ? 'partial' : 'pending');
+      await updatePendingBill(bill.copyWith(status: promotedStatus));
     }
     await _updateDispatchStatus(
       bill.id,

@@ -645,28 +645,37 @@ void main() {
       // Tab 0: Sales Billing -> Order -> Bill
       expect(find.text('Convert Order to Bill'), findsOneWidget);
 
-      // Switch Sales inner mode to Manual Sales Bill -> full ErpCatalogBrowserPane visible with Purva & Dabur catalog!
+      // Switch Sales inner mode to Manual Sales Bill -> docked Product Catalog & List of Stock Items removed; Alt+S opens complete Stock List with single search bar!
       await tester.tap(find.text('Manual Sales Bill').last);
       await tester.pumpAndSettle();
-      expect(find.byType(ErpCatalogBrowserPane), findsOneWidget);
+      expect(find.byType(ErpCatalogBrowserPane), findsNothing);
+      expect(find.text('List of Stock Items'), findsNothing);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('alt_s_stock_search_field')),
+        'Fena Detergent Powder',
+      );
+      await tester.pumpAndSettle();
       expect(find.textContaining('Fena Detergent Powder'), findsWidgets);
       await tester.enterText(
-        find.byKey(const ValueKey('erp_catalog_search_input')),
+        find.byKey(const ValueKey('alt_s_stock_search_field')),
         'Dabur Amla Hair Oil',
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Dabur Amla Hair Oil'), findsWidgets);
-      await tester.enterText(
-        find.byKey(const ValueKey('erp_catalog_search_input')),
-        '',
-      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
 
-      // Tab 1: Purchase (Manual & Import Excel)
+      // Tab 1: Purchase (Manual & Import Excel) — also clean without docked catalog/stock list
       await tester.tap(find.text('Purchase (0)'));
       await tester.pumpAndSettle();
       expect(find.text('Purchase Invoice Entry (Manual)'), findsOneWidget);
-      expect(find.byType(ErpCatalogBrowserPane), findsOneWidget);
+      expect(find.byType(ErpCatalogBrowserPane), findsNothing);
+      expect(find.text('List of Stock Items'), findsNothing);
       await tester.tap(find.text('Import Excel'));
       await tester.pumpAndSettle();
       expect(find.text('Bulk Import Purchase Register (.xlsx)'), findsOneWidget);
@@ -1275,11 +1284,13 @@ void main() {
       );
       final decoded = xl.Excel.decodeBytes(excelBytes);
       final rows = decoded['Day_Book'].rows;
-      expect(rows.length, equals(3)); // Header + 1 Sales row + 1 Purchase row
+      expect(rows.length, equals(4)); // Header + Sales + Purchase + Purchase Round Off (-0.2)
       expect(rows[0][0]?.value.toString(), equals('INVOICE DATE'));
       expect(rows[0][11]?.value.toString(), equals('Total Amt'));
       expect(rows[1][1]?.value.toString(), equals('PE-2611-001'));
       expect(rows[2][1]?.value.toString(), equals('PUR-001'));
+      expect(rows[3][4]?.value.toString(), equals('Round Off'));
+      expect(rows[3][11]?.value.toString(), equals('-0.2'));
     });
 
     testWidgets('OfficeBillingHubScreen renders Tally Gateway Keys, F8 Item Autocomplete, Day Book (F10) & Stock Summary', (tester) async {
@@ -5080,8 +5091,10 @@ void main() {
         await tester.tap(find.text('Manual Sales Bill').last);
         await tester.pumpAndSettle();
 
-        // Docked Right Contextual List & Right F-Key Strip render cleanly on 1280x800
-        expect(find.text('List of Stock Items'), findsOneWidget);
+        // Docked List of Stock Items & Product Catalog are removed; Alt+S opens full Stock List on demand
+        expect(find.text('List of Stock Items'), findsNothing);
+        expect(find.byType(ErpCatalogBrowserPane), findsNothing);
+        expect(find.textContaining('Alt+S:'), findsOneWidget);
         expect(find.text('Narration :'), findsOneWidget);
         expect(find.textContaining('F5:'), findsOneWidget);
         expect(find.text('TallyPrime'), findsNothing);
@@ -5091,10 +5104,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('List of Ledger Accounts'), findsOneWidget);
 
-        // Press F6 -> jumps to Name of Item & switches Right List back to List of Stock Items!
+        // Press F6 -> jumps to Name of Item (no docked List of Stock Items; Alt+S opens Stock List!)
         await tester.sendKeyEvent(LogicalKeyboardKey.f6);
         await tester.pumpAndSettle();
-        expect(find.text('List of Stock Items'), findsOneWidget);
+        expect(find.text('List of Stock Items'), findsNothing);
 
         // Add two items strictly by typing & pressing Enter
         final salesSearch =
@@ -5142,11 +5155,12 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
 
-        // Switch via F9 to Purchase Voucher -> verify docked Panel, Disc % column & Narration
+        // Switch via F9 to Purchase Voucher -> no docked Stock List, Disc % column & Narration
         await tester.sendKeyEvent(LogicalKeyboardKey.f9);
         await tester.pumpAndSettle();
         expect(find.text('F9 : PURCHASE'), findsOneWidget);
-        expect(find.text('List of Stock Items'), findsOneWidget);
+        expect(find.text('List of Stock Items'), findsNothing);
+        expect(find.byType(ErpCatalogBrowserPane), findsNothing);
         final purSearch =
             find.byKey(const ValueKey('tally_purchase_item_search'));
         await tester.enterText(purSearch, 'Nip');
@@ -5334,6 +5348,509 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Disc %'), findsOneWidget);
         expect(find.textContaining('Nip Dishwash Bar 100x4'), findsWidgets);
+      },
+    );
+
+    test(
+      'Multi-variant Purchase inward preserves sibling variant stock, creates distinct rate lots, and supports adjustProductVariantStock + importTallyStock',
+      () async {
+        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'multi_var_dabur_oil',
+            name: 'Dabur Test Multi Oil',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            packing: '50ML / 100ML',
+            firm: OrderCatalogService.manas,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            mrp: 50,
+            purchaseRate: 35,
+            rate: 42,
+            gstPercent: 18,
+            stock: 30,
+            variants: [
+              ProductPackVariant(
+                label: '50ML',
+                mrp: 30,
+                purchaseRate: 20,
+                rate: 25,
+                gstPercent: 18,
+                unitsPerCase: 24,
+                stock: 10,
+              ),
+              ProductPackVariant(
+                label: '100ML',
+                mrp: 55,
+                purchaseRate: 38,
+                rate: 46,
+                gstPercent: 18,
+                unitsPerCase: 12,
+                stock: 20,
+              ),
+            ],
+          ),
+        );
+
+        // Purchase 1: +24 Pcs into 50ML at Purchase Rate 22 -> 50ML = 34, sibling 100ML stays 20!
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'mv_pur_1',
+            billNumber: 'MV-001',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Dabur Depot',
+            purchaseDate: DateTime(2026, 12, 7),
+            items: const [
+              ErpBillLineItem(
+                productId: 'multi_var_dabur_oil',
+                productName: 'Dabur Test Multi Oil',
+                variantLabel: ' 50ML ',
+                company: 'Dabur',
+                category: 'Hair Care',
+                subcategory: 'Hair Oils',
+                packing: '50ML',
+                unit: 'Pcs',
+                unitsPerCase: 24,
+                cases: 1,
+                units: 0,
+                mrp: 30,
+                rate: 22,
+                gstPercent: 18,
+              ),
+            ],
+            subtotal: 24 * 22.0,
+            totalGst: 24 * 22.0 * 0.18,
+            grandTotal: 24 * 22.0 * 1.18,
+          ),
+        );
+
+        expect(
+          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '50ML'),
+          equals(34.0),
+        );
+        expect(
+          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '100ML'),
+          equals(20.0),
+        );
+
+        // Purchase 2: +12 Pcs into 50ML at distinct paid rate 24 (no batchNo) -> creates separate rate lot!
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'mv_pur_2',
+            billNumber: 'MV-002',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Dabur Depot',
+            purchaseDate: DateTime(2026, 12, 7),
+            items: const [
+              ErpBillLineItem(
+                productId: 'multi_var_dabur_oil',
+                productName: 'Dabur Test Multi Oil',
+                variantLabel: '50ML',
+                company: 'Dabur',
+                category: 'Hair Care',
+                subcategory: 'Hair Oils',
+                packing: '50ML',
+                unit: 'Pcs',
+                unitsPerCase: 24,
+                cases: 0,
+                units: 12,
+                mrp: 30,
+                rate: 24,
+                gstPercent: 18,
+              ),
+            ],
+            subtotal: 12 * 24.0,
+            totalGst: 12 * 24.0 * 0.18,
+            grandTotal: 12 * 24.0 * 1.18,
+          ),
+        );
+
+        expect(
+          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '50ML'),
+          equals(46.0),
+        );
+        final updatedProd = OrderCatalogService.findProductById('multi_var_dabur_oil')!;
+        final lots50 = updatedProd.batchesForVariant('50ML');
+        expect(lots50.length, greaterThanOrEqualTo(2));
+
+        // Direct Stock Master adjustment on batch-tracked variant must persist (not revert to batch sum)
+        await provider.adjustProductVariantStock(
+          productId: 'multi_var_dabur_oil',
+          variantLabel: '50ML',
+          newStockUnits: 40.0,
+        );
+        expect(
+          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '50ML'),
+          equals(40.0),
+        );
+
+        // Excel Stock Summary import on variant name must update that exact variant cleanly
+        final impRes = await provider.importTallyStock(
+          const [
+            TallyStockItemRow(
+              name: 'Dabur Test Multi Oil 100ML',
+              closingQty: 55.0,
+              unit: 'Pcs',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              scheme: '',
+              firm: OrderCatalogService.manas,
+              unitsPerCase: 12,
+            ),
+          ],
+          defaultFirm: OrderCatalogService.manas,
+        );
+        expect(impRes.updatedCount, equals(1));
+        expect(
+          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '100ML'),
+          equals(55.0),
+        );
+      },
+    );
+
+    testWidgets(
+      'Sales Bill deduction, Order conversion no-double-deduction, cancellation restore, and Outlet Order Login zero-stock red sync',
+      (tester) async {
+        final salesman = UserModel(
+          id: 'u_sm_sync_1',
+          phone: '9999900088',
+          name: 'Salesman Sync',
+          role: UserRole.salesman,
+          password: '123',
+        );
+        final office = UserModel(
+          id: 'u_off_sync_1',
+          phone: '9999900089',
+          name: 'Office Sync',
+          role: UserRole.office,
+          password: '123',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([salesman.toJson(), office.toJson()]),
+          'current_logged_in_user_id_v1': salesman.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        final route = await provider.addRoute(name: 'Sync Market');
+        final shop = await provider.addShop(
+          name: 'Sync Kirana Store',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9888877777',
+          address: 'Market Road',
+        );
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'sync_test_soap',
+            name: 'Sync Chandrika Soap Test',
+            company: 'Wipro',
+            category: 'Personal Care',
+            subcategory: 'Soaps',
+            packing: '75 g',
+            firm: OrderCatalogService.purva,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            mrp: 40,
+            purchaseRate: 28,
+            rate: 32,
+            gstPercent: 18,
+            stock: 30,
+          ),
+        );
+
+        // Book Sales Order for 10 units -> available stock with reservations = 20
+        final order = SalesOrderModel(
+          id: 'ord_sync_1',
+          orderNumber: 'ORD-SYNC-1',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: salesman.name,
+          orderDate: DateTime(2026, 12, 7),
+          items: [
+            OrderItem(
+              productId: 'sync_test_soap',
+              productName: 'Sync Chandrika Soap Test',
+              company: 'Wipro',
+              category: 'Personal Care',
+              subcategory: 'Soaps',
+              packing: '75 g',
+              rate: 32,
+              quantity: 10,
+              cases: 0,
+              units: 10,
+              unitsPerCase: 24,
+            ),
+          ],
+          totalAmount: 320,
+          totalQuantity: 10,
+        );
+        await provider.addSalesOrder(order);
+        expect(
+          OrderCatalogService.getLiveStock('sync_test_soap', includeOrderReservations: true),
+          equals(20.0),
+        );
+
+        // Convert Order to Bill -> NO double deduction (physical & reserved both = 20)!
+        await provider.convertOrderToBill(
+          order: order,
+          items: const [
+            ErpBillLineItem(
+              productId: 'sync_test_soap',
+              productName: 'Sync Chandrika Soap Test',
+              company: 'Wipro',
+              category: 'Personal Care',
+              subcategory: 'Soaps',
+              packing: '75 g',
+              unit: 'Pcs',
+              unitsPerCase: 24,
+              cases: 0,
+              units: 10,
+              mrp: 40,
+              rate: 32,
+              gstPercent: 18,
+            ),
+          ],
+          invoiceNumber: 'INV-SYNC-1',
+        );
+        expect(
+          OrderCatalogService.getLiveStock('sync_test_soap', includeOrderReservations: false),
+          equals(20.0),
+        );
+        expect(
+          OrderCatalogService.getLiveStock('sync_test_soap', includeOrderReservations: true),
+          equals(20.0),
+        );
+
+        // Manual Sales Bill deducts remaining 20 units -> physical & order stock = 0
+        final manualBill = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_sync_2',
+            billNumber: 'INV-SYNC-2',
+            pendingBillId: 'pb_sb_sync_2',
+            firm: OrderCatalogService.purva,
+            shopId: shop.id,
+            shopName: shop.name,
+            shopMobile: shop.mobileNumber,
+            routeId: route.id,
+            routeName: route.name,
+            billDate: DateTime(2026, 12, 7),
+            items: const [
+              ErpBillLineItem(
+                productId: 'sync_test_soap',
+                productName: 'Sync Chandrika Soap Test',
+                company: 'Wipro',
+                category: 'Personal Care',
+                subcategory: 'Soaps',
+                packing: '75 g',
+                unit: 'Pcs',
+                unitsPerCase: 24,
+                cases: 0,
+                units: 20,
+                mrp: 40,
+                rate: 32,
+                gstPercent: 18,
+              ),
+            ],
+            subtotal: 640,
+            totalGst: 115.2,
+            grandTotal: 755.2,
+          ),
+        );
+        expect(OrderCatalogService.getLiveStock('sync_test_soap'), equals(0.0));
+
+        // Open OutletOrderBookingScreen in Order Login -> deducted-to-zero SKU MUST show red "Stock: 0 Pcs" (not disappear!)
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 7),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final searchField = find.byType(TextField).first;
+        await tester.enterText(searchField, 'Sync Chandrika Soap Test');
+        await tester.pumpAndSettle();
+        expect(find.text('Sync Chandrika Soap Test'), findsWidgets);
+        expect(find.text('Stock: 0'), findsWidgets);
+
+        // Cancel manual bill via markDeliveryCancelled -> restores 20 units & removes uncollected awaiting_delivery pending bill!
+        final pb = provider.allPendingBills.firstWhere((p) => p.id == manualBill.pendingBillId);
+        await provider.markDeliveryCancelled(bill: pb, actor: office, note: 'Shop closed');
+        expect(OrderCatalogService.getLiveStock('sync_test_soap'), equals(20.0));
+        expect(
+          provider.allPendingBills.any((p) => p.id == manualBill.pendingBillId),
+          isFalse,
+        );
+        expect(
+          provider.salesBills.firstWhere((b) => b.id == manualBill.id).status,
+          equals('Cancelled'),
+        );
+      },
+    );
+
+    testWidgets(
+      'Alt+S opens complete Stock List popup with single search bar, highlights Out-of-Stock items in RED, and adds selected SKU to Sales & Purchase vouchers',
+      (tester) async {
+        final office = UserModel(
+          id: 'u_off_alts_1',
+          phone: '9999900090',
+          name: 'Office AltS',
+          role: UserRole.office,
+          password: '123',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'alts_in_stock',
+            name: 'AltS Active Soap',
+            company: 'Wipro',
+            category: 'Personal Care',
+            subcategory: 'Soaps',
+            packing: '100g',
+            firm: OrderCatalogService.purva,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            mrp: 35,
+            purchaseRate: 25,
+            rate: 29,
+            gstPercent: 18,
+            stock: 18,
+          ),
+        );
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'alts_out_stock',
+            name: 'AltS Dry Balm',
+            company: 'Emami',
+            category: 'Health',
+            subcategory: 'Balm',
+            packing: '10g',
+            firm: OrderCatalogService.purva,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 12,
+            mrp: 45,
+            purchaseRate: 30,
+            rate: 36,
+            gstPercent: 12,
+            stock: 0,
+            availability: 'Out of Stock',
+          ),
+        );
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // F8 Sales Voucher: docked stock panels are absent
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.text('List of Stock Items'), findsNothing);
+        expect(find.byType(ErpCatalogBrowserPane), findsNothing);
+
+        // Press Alt+S -> TallyStockListDialog opens with ONE search bar and complete stock
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsOneWidget);
+        expect(find.text('AltS Active Soap'), findsOneWidget);
+        expect(find.text('AltS Dry Balm'), findsOneWidget);
+
+        // Verify Out of Stock row has red 'OUT OF STOCK (0)' badge with #DC2626 color & #FEF2F2 container
+        final outBadge = find.text('OUT OF STOCK (0)');
+        expect(outBadge, findsWidgets);
+        final outText = tester.widget<Text>(outBadge.first);
+        expect(outText.style?.color, equals(const Color(0xFFDC2626)));
+
+        // Filter via single search bar for AltS Active Soap and press Enter to add to Sales bill
+        await tester.enterText(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          'AltS Active Soap',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // Dialog dismissed & item added to Sales Voucher grid
+        expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsNothing);
+        expect(find.textContaining('AltS Active Soap'), findsWidgets);
+
+        // Switch to F9 Purchase Voucher & press Alt+S -> opens Purchase stock list (Pur Rate column) & picks Out-of-Stock SKU for inward
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        expect(find.text('F9 : PURCHASE'), findsOneWidget);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pur Rate'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          'AltS Dry Balm',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('AltS Dry Balm'), findsWidgets);
       },
     );
   });

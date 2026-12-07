@@ -249,6 +249,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           );
           if (mounted) setState(() {});
         },
+        const SingleActivator(LogicalKeyboardKey.keyS, alt: true): () async {
+          await TallyStockListDialog.show(
+            context,
+            isSales: _tabController.index != 1,
+            pickMode: false,
+          );
+        },
       },
       child: FocusScope(
         autofocus: true,

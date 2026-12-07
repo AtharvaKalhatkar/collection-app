@@ -64,14 +64,50 @@ class OrderCatalogService {
 
   static void setCustomProducts(List<CatalogProduct> products) {
     _customProducts.clear();
-    final seenIds = <String>{};
-    final seenSkus = <String>{};
+    final List<CatalogProduct> deduped = [];
+    final Map<String, int> idxById = {};
+    final Map<String, int> idxBySku = {};
+
+    bool shouldReplaceSkuTwin(CatalogProduct existing, CatalogProduct incoming) {
+      final exBuiltIn = isBuiltInProduct(existing.id);
+      final inBuiltIn = isBuiltInProduct(incoming.id);
+      if (inBuiltIn && !exBuiltIn) return true;
+      if (exBuiltIn && !inBuiltIn) return false;
+      final exHasData = existing.stock > 0 ||
+          existing.batches.isNotEmpty ||
+          existing.variants.any((v) => v.stock > 0);
+      final inHasData = incoming.stock > 0 ||
+          incoming.batches.isNotEmpty ||
+          incoming.variants.any((v) => v.stock > 0);
+      if (inHasData && !exHasData) return true;
+      if (exHasData && !inHasData) return false;
+      return true; // prefer latest entry
+    }
+
     for (final p in products) {
       final key = skuKey(p);
-      if (seenIds.add(p.id) && seenSkus.add(key)) {
-        _customProducts.add(p);
+      final exIdIdx = idxById[p.id];
+      if (exIdIdx != null) {
+        deduped[exIdIdx] = p;
+        idxBySku[key] = exIdIdx;
+        continue;
       }
+      final exSkuIdx = idxBySku[key];
+      if (exSkuIdx != null) {
+        final existing = deduped[exSkuIdx];
+        if (shouldReplaceSkuTwin(existing, p)) {
+          idxById.remove(existing.id);
+          deduped[exSkuIdx] = p;
+          idxById[p.id] = exSkuIdx;
+        }
+        continue;
+      }
+      final nextIdx = deduped.length;
+      deduped.add(p);
+      idxById[p.id] = nextIdx;
+      idxBySku[key] = nextIdx;
     }
+    _customProducts.addAll(deduped);
   }
 
   static void addCustomProduct(CatalogProduct product) {
@@ -507,61 +543,98 @@ class OrderCatalogService {
         (batchId != null && batchId.trim().isNotEmpty) ||
         (batchNo != null && batchNo.trim().isNotEmpty);
 
+    final targetVariant =
+        base.hasVariants ? base.variantByLabel(variantLabel) : null;
+    final String? canonicalVariantLabel = base.hasVariants
+        ? targetVariant?.label
+        : (variantLabel != null && variantLabel.trim().isNotEmpty
+            ? variantLabel.trim()
+            : null);
+    final String normCanonicalVar =
+        (canonicalVariantLabel ?? '').trim().toLowerCase();
+
+    bool batchMatchesVariant(ProductBatch b, {bool allowUnlabeledFallback = false}) {
+      if (normCanonicalVar.isEmpty) {
+        return true;
+      }
+      final bVar = (b.variantLabel ?? '').trim().toLowerCase();
+      if (bVar.isEmpty) return allowUnlabeledFallback;
+      return bVar == normCanonicalVar;
+    }
+
     // 1. Update batch list when batches already exist OR auto-batch purchase mode is enabled
     if (base.hasBatches || hasExplicitBatchRef || autoCreateBatchOnRateChange) {
       final batches = List<ProductBatch>.from(base.batches);
 
-      // Seed legacy single-rate stock into Batch 1 before introducing batch inward
-      // so old-rate stock is always preserved accurately (merged if same rate, split if different).
-      // For multi-variant products, only seed the targeted variant's existing stock so other
-      // variants' opening stock is never lumped into this variant's batch.
-      final targetVariant =
-          base.hasVariants ? base.variantByLabel(variantLabel) : null;
-      final double seedStock =
-          base.hasVariants ? (targetVariant?.stock ?? 0.0) : base.stock;
-      if (batches.isEmpty && seedStock > 0.0001 && autoCreateBatchOnRateChange) {
-        final seedPRate = targetVariant?.purchaseRate ?? base.purchaseRate;
-        final seedSRate = targetVariant?.rate ?? base.rate;
-        final seedMrp = targetVariant?.mrp ?? base.mrp;
-        final seedGst = targetVariant?.gstPercent ?? base.gstPercent;
+      // Seed legacy single-rate stock into an opening batch before introducing batch inward
+      // so old-rate stock is always preserved accurately per variant.
+      final double seedStock = base.hasVariants
+          ? (targetVariant?.stock ?? 0.0)
+          : base.stock;
+      final bool hasBatchesForTarget = base.hasVariants
+          ? batches.any(
+              (b) => (b.variantLabel ?? '').trim().toLowerCase() == normCanonicalVar,
+            )
+          : batches.isNotEmpty;
+      final double effBasePRate = (targetVariant != null && targetVariant.purchaseRate > 0)
+          ? targetVariant.purchaseRate
+          : base.purchaseRate;
+      final double effBaseSRate = (targetVariant != null && targetVariant.rate > 0)
+          ? targetVariant.rate
+          : base.rate;
+      final double effBaseMrp = (targetVariant != null && targetVariant.mrp > 0)
+          ? targetVariant.mrp
+          : base.mrp;
+      final double effBaseGst = (targetVariant != null && targetVariant.gstPercent > 0)
+          ? targetVariant.gstPercent
+          : base.gstPercent;
+
+      if (!hasBatchesForTarget && seedStock > 0.0001 && autoCreateBatchOnRateChange) {
         batches.add(
           ProductBatch(
-            id: 'b_${base.id}_seed1',
+            id: 'b_${base.id}_seed_${batches.length + 1}',
             batchNo: ProductBatch.generateBatchNo(
-              purchaseRate: seedPRate,
-              saleRate: seedSRate,
+              purchaseRate: effBasePRate,
+              saleRate: effBaseSRate,
               existingBatches: batches,
             ),
-            purchaseRate: seedPRate,
-            saleRate: seedSRate,
-            mrp: seedMrp,
-            gstPercent: seedGst,
+            purchaseRate: effBasePRate,
+            saleRate: effBaseSRate,
+            mrp: effBaseMrp,
+            gstPercent: effBaseGst,
             stock: seedStock,
-            variantLabel: targetVariant?.label ?? variantLabel,
+            variantLabel: canonicalVariantLabel,
             notes: 'Opening / Previous Stock Batch',
           ),
         );
       }
 
       if (autoCreateBatchOnRateChange && (stockDeltaUnits ?? 0.0) > 0) {
-        // Purchase Inward: match an explicit batchNo OR an existing batch with the exact same price
+        // Purchase Inward: match an explicit batchNo OR an existing batch with the exact same price & variant
         int matchIdx = -1;
         if (hasExplicitBatchRef) {
           matchIdx = batches.indexWhere(
             (b) =>
                 (batchId != null && b.id == batchId) ||
                 (batchNo != null &&
-                    b.batchNo.trim().toLowerCase() == batchNo.trim().toLowerCase()),
+                    b.batchNo.trim().toLowerCase() == batchNo.trim().toLowerCase() &&
+                    batchMatchesVariant(b, allowUnlabeledFallback: true)),
           );
         }
         final double targetPRate =
-            (purchaseRate != null && purchaseRate > 0) ? purchaseRate : base.purchaseRate;
+            (purchaseRate != null && purchaseRate > 0) ? purchaseRate : effBasePRate;
         final double targetSRate =
-            (saleRate != null && saleRate > 0) ? saleRate : base.rate;
+            (saleRate != null && saleRate > 0) ? saleRate : effBaseSRate;
+        final double targetMrp =
+            (mrp != null && mrp > 0) ? mrp : effBaseMrp;
+        final double targetGst =
+            (gstPercent != null && gstPercent >= 0) ? gstPercent : effBaseGst;
 
         if (matchIdx == -1) {
           matchIdx = batches.indexWhere((b) {
-            final sameVar = (b.variantLabel ?? '') == (variantLabel ?? '');
+            final sameVar = normCanonicalVar.isEmpty
+                ? (b.variantLabel ?? '').trim().isEmpty
+                : (b.variantLabel ?? '').trim().toLowerCase() == normCanonicalVar;
             final samePurchase = targetPRate <= 0 ||
                 (b.purchaseRate - targetPRate).abs() <= 0.005;
             final sameSale = targetSRate <= 0 ||
@@ -583,6 +656,7 @@ class OrderCatalogService {
             mrp: mrp != null && mrp > 0 ? mrp : existing.mrp,
             gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : existing.gstPercent,
             supplierName: batchSupplier ?? existing.supplierName,
+            variantLabel: canonicalVariantLabel ?? existing.variantLabel,
           );
           batches[matchIdx] = touchedBatch;
         } else {
@@ -602,76 +676,163 @@ class OrderCatalogService {
             batchNo: resolvedBatchNo,
             purchaseRate: targetPRate,
             saleRate: targetSRate,
-            mrp: mrp ?? base.mrp,
-            gstPercent: gstPercent ?? base.gstPercent,
+            mrp: targetMrp,
+            gstPercent: targetGst,
             stock: nextBatchStock,
             supplierName: batchSupplier,
-            variantLabel: variantLabel,
+            variantLabel: canonicalVariantLabel,
             receivedDate: batchDate ?? DateTime.now(),
             notes: batchNotes,
           );
           batches.add(touchedBatch);
         }
       } else if (batches.isNotEmpty) {
-        // Explicit batch adjustment, Sales deduction, or Purchase reversal
+        // Explicit batch adjustment, Sales deduction (with FIFO spillover), Stock/Rate edit, or Purchase reversal
+        final strictVariantIndices = <int>[
+          for (int i = 0; i < batches.length; i++)
+            if (batchMatchesVariant(batches[i], allowUnlabeledFallback: false)) i,
+        ];
+        final candidateIndices = strictVariantIndices.isNotEmpty
+            ? strictVariantIndices
+            : (!base.hasVariants
+                ? [for (int i = 0; i < batches.length; i++) i]
+                : [
+                    for (int i = 0; i < batches.length; i++)
+                      if (batchMatchesVariant(batches[i], allowUnlabeledFallback: true)) i,
+                  ]);
+
+        int explicitIdx = -1;
         if (hasExplicitBatchRef) {
-          final matchIdx = batches.indexWhere(
+          explicitIdx = batches.indexWhere(
             (b) =>
                 (batchId != null && b.id == batchId) ||
                 (batchNo != null &&
-                    b.batchNo.trim().toLowerCase() == batchNo.trim().toLowerCase()),
+                    b.batchNo.trim().toLowerCase() == batchNo.trim().toLowerCase() &&
+                    batchMatchesVariant(b, allowUnlabeledFallback: true)),
           );
-          if (matchIdx != -1) {
-            final existing = batches[matchIdx];
-            final nextBatchStock = absoluteStockUnits != null
-                ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)
-                : (existing.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+        }
+
+        if (absoluteStockUnits != null) {
+          final double nextTargetStock =
+              absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits;
+          if (explicitIdx != -1) {
+            final existing = batches[explicitIdx];
             touchedBatch = existing.copyWith(
-              stock: nextBatchStock,
-              purchaseRate:
-                  purchaseRate != null && purchaseRate >= 0 ? purchaseRate : existing.purchaseRate,
+              stock: nextTargetStock,
+              purchaseRate: purchaseRate != null && purchaseRate >= 0
+                  ? purchaseRate
+                  : existing.purchaseRate,
               saleRate: saleRate != null && saleRate >= 0 ? saleRate : existing.saleRate,
               mrp: mrp != null && mrp >= 0 ? mrp : existing.mrp,
-              gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : existing.gstPercent,
+              gstPercent: gstPercent != null && gstPercent >= 0
+                  ? gstPercent
+                  : existing.gstPercent,
             );
-            batches[matchIdx] = touchedBatch;
+            batches[explicitIdx] = touchedBatch;
+          } else if (candidateIndices.isNotEmpty) {
+            final double curVarTotal = candidateIndices.fold<double>(
+              0.0,
+              (s, idx) => s + batches[idx].stock,
+            );
+            final double diff = nextTargetStock - curVarTotal;
+            int activeIdx = candidateIndices.firstWhere(
+              (idx) => batches[idx].stock > 0.0001,
+              orElse: () => candidateIndices.last,
+            );
+            final active = batches[activeIdx];
+            final updatedRatesBatch = active.copyWith(
+              purchaseRate: purchaseRate != null && purchaseRate >= 0
+                  ? purchaseRate
+                  : active.purchaseRate,
+              saleRate: saleRate != null && saleRate >= 0 ? saleRate : active.saleRate,
+              mrp: mrp != null && mrp >= 0 ? mrp : active.mrp,
+              gstPercent: gstPercent != null && gstPercent >= 0
+                  ? gstPercent
+                  : active.gstPercent,
+            );
+            batches[activeIdx] = updatedRatesBatch;
+            touchedBatch = updatedRatesBatch;
+
+            if (diff > 0.0001) {
+              touchedBatch = updatedRatesBatch.copyWith(
+                stock: (updatedRatesBatch.stock + diff).clamp(0.0, 1e12).toDouble(),
+              );
+              batches[activeIdx] = touchedBatch;
+            } else if (diff < -0.0001) {
+              double toDeduct = -diff;
+              for (final idx in candidateIndices) {
+                if (toDeduct <= 0.0001) break;
+                final b = batches[idx];
+                if (b.stock <= 0) continue;
+                final take = b.stock >= toDeduct ? toDeduct : b.stock;
+                batches[idx] = b.copyWith(stock: b.stock - take);
+                touchedBatch ??= batches[idx];
+                toDeduct -= take;
+              }
+            }
           }
         } else if (stockDeltaUnits != null && stockDeltaUnits < 0) {
-          // FIFO deduction across active batches matching variant (if specified)
-          final normVar = variantLabel?.trim().toLowerCase() ?? '';
           double remainingToDeduct = -stockDeltaUnits;
-          for (int i = 0; i < batches.length && remainingToDeduct > 0.0001; i++) {
-            final b = batches[i];
-            if (normVar.isNotEmpty &&
-                (b.variantLabel ?? '').trim().isNotEmpty &&
-                b.variantLabel!.trim().toLowerCase() != normVar) {
-              continue;
+          if (explicitIdx != -1) {
+            final b = batches[explicitIdx];
+            final take = b.stock >= remainingToDeduct ? remainingToDeduct : b.stock;
+            if (take > 0) {
+              batches[explicitIdx] = b.copyWith(stock: b.stock - take);
+              touchedBatch = batches[explicitIdx];
+              remainingToDeduct -= take;
             }
+          }
+          // Spillover FIFO across remaining batches of the targeted variant/product
+          for (final idx in candidateIndices) {
+            if (remainingToDeduct <= 0.0001) break;
+            if (idx == explicitIdx) continue;
+            final b = batches[idx];
             if (b.stock <= 0) continue;
             final take = b.stock >= remainingToDeduct ? remainingToDeduct : b.stock;
-            batches[i] = b.copyWith(stock: b.stock - take);
-            touchedBatch ??= batches[i];
+            batches[idx] = b.copyWith(stock: b.stock - take);
+            touchedBatch ??= batches[idx];
             remainingToDeduct -= take;
           }
         } else if (stockDeltaUnits != null && stockDeltaUnits > 0) {
-          final normVar = variantLabel?.trim().toLowerCase() ?? '';
-          int targetIdx = batches.indexWhere(
-            (b) =>
-                (normVar.isEmpty ||
-                    (b.variantLabel ?? '').trim().toLowerCase() == normVar) &&
-                b.stock > 0,
-          );
-          if (targetIdx == -1 && normVar.isNotEmpty) {
-            targetIdx = batches.indexWhere(
-              (b) => (b.variantLabel ?? '').trim().toLowerCase() == normVar,
+          if (explicitIdx != -1) {
+            final existing = batches[explicitIdx];
+            touchedBatch = existing.copyWith(
+              stock: (existing.stock + stockDeltaUnits).clamp(0.0, 1e12).toDouble(),
+              purchaseRate: purchaseRate != null && purchaseRate >= 0
+                  ? purchaseRate
+                  : existing.purchaseRate,
+              saleRate: saleRate != null && saleRate >= 0 ? saleRate : existing.saleRate,
+              mrp: mrp != null && mrp >= 0 ? mrp : existing.mrp,
+              gstPercent: gstPercent != null && gstPercent >= 0
+                  ? gstPercent
+                  : existing.gstPercent,
             );
+            batches[explicitIdx] = touchedBatch;
+          } else if (candidateIndices.isNotEmpty) {
+            final int targetIdx = candidateIndices.firstWhere(
+              (idx) => batches[idx].stock > 0,
+              orElse: () => candidateIndices.first,
+            );
+            final existing = batches[targetIdx];
+            touchedBatch = existing.copyWith(
+              stock: (existing.stock + stockDeltaUnits).clamp(0.0, 1e12).toDouble(),
+            );
+            batches[targetIdx] = touchedBatch;
           }
-          final idxToUse = targetIdx != -1 ? targetIdx : 0;
-          final existing = batches[idxToUse];
+        } else if (explicitIdx != -1) {
+          // Rate/GST-only update on explicit batch
+          final existing = batches[explicitIdx];
           touchedBatch = existing.copyWith(
-            stock: (existing.stock + stockDeltaUnits).clamp(0.0, 1e12).toDouble(),
+            purchaseRate: purchaseRate != null && purchaseRate >= 0
+                ? purchaseRate
+                : existing.purchaseRate,
+            saleRate: saleRate != null && saleRate >= 0 ? saleRate : existing.saleRate,
+            mrp: mrp != null && mrp >= 0 ? mrp : existing.mrp,
+            gstPercent: gstPercent != null && gstPercent >= 0
+                ? gstPercent
+                : existing.gstPercent,
           );
-          batches[idxToUse] = touchedBatch;
+          batches[explicitIdx] = touchedBatch;
         }
       }
 
@@ -682,31 +843,49 @@ class OrderCatalogService {
                 final vBatches = batches
                     .where((b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm)
                     .toList();
-                if (vBatches.isEmpty) return v;
-                final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
-                final vActive = vBatches.firstWhere(
-                  (b) => b.stock > 0.0001,
-                  orElse: () => vBatches.last,
-                );
-                return v.copyWith(
-                  stock: vStock,
-                  purchaseRate:
-                      vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
-                  rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
-                  mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
-                  gstPercent:
-                      vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
-                );
+                if (vBatches.isNotEmpty) {
+                  final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
+                  final vActive = vBatches.firstWhere(
+                    (b) => b.stock > 0.0001,
+                    orElse: () => vBatches.last,
+                  );
+                  return v.copyWith(
+                    stock: vStock,
+                    purchaseRate:
+                        vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
+                    rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
+                    mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
+                    gstPercent:
+                        vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
+                  );
+                }
+                // Unbatched variant in a partially-batched product (e.g. Sales or Quick Edit)
+                if (normCanonicalVar.isNotEmpty && vNorm == normCanonicalVar) {
+                  final nextStock = absoluteStockUnits != null
+                      ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)
+                      : (v.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+                  return v.copyWith(
+                    stock: nextStock,
+                    purchaseRate: purchaseRate != null && purchaseRate >= 0
+                        ? purchaseRate
+                        : v.purchaseRate,
+                    rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
+                    mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
+                    gstPercent: gstPercent != null && gstPercent >= 0
+                        ? gstPercent
+                        : v.gstPercent,
+                  );
+                }
+                return v;
               }).toList()
             : base.variants;
 
         final batchTotalStock = batches.fold<double>(0.0, (s, b) => s + b.stock);
         final variantTotalStock =
             nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
-        final sumStock =
-            base.hasVariants && variantTotalStock > batchTotalStock
-                ? variantTotalStock
-                : batchTotalStock;
+        final sumStock = base.hasVariants
+            ? (variantTotalStock > batchTotalStock ? variantTotalStock : batchTotalStock)
+            : batchTotalStock;
         final active = batches.firstWhere(
           (b) => b.stock > 0.0001,
           orElse: () => batches.last,
@@ -868,18 +1047,47 @@ class OrderCatalogService {
     }
 
     final totalStock = batches.fold<double>(0.0, (s, b) => s + b.stock);
+    final nextVariants = base.hasVariants
+        ? base.variants.map((v) {
+            final vNorm = v.label.trim().toLowerCase();
+            final vBatches = batches
+                .where((b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm)
+                .toList();
+            if (vBatches.isEmpty) return v;
+            final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
+            final vActive = vBatches.firstWhere(
+              (b) => b.stock > 0.0001,
+              orElse: () => vBatches.last,
+            );
+            return v.copyWith(
+              stock: vStock,
+              purchaseRate:
+                  vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
+              rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
+              mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
+              gstPercent:
+                  vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
+            );
+          }).toList()
+        : base.variants;
+    final variantTotalStock =
+        nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+    final resolvedTotal = base.hasVariants && variantTotalStock > totalStock
+        ? variantTotalStock
+        : totalStock;
     final active = batches.firstWhere(
       (b) => b.stock > 0.0001,
       orElse: () => batches.last,
     );
     final updated = base.copyWith(
       batches: batches,
-      stock: totalStock,
+      variants: nextVariants,
+      stock: resolvedTotal,
       purchaseRate: active.purchaseRate > 0 ? active.purchaseRate : base.purchaseRate,
       rate: active.saleRate > 0 ? active.saleRate : base.rate,
       mrp: active.mrp > 0 ? active.mrp : base.mrp,
       gstPercent: active.gstPercent > 0 ? active.gstPercent : base.gstPercent,
-      availability: totalStock > 0 ? 'In Stock' : 'Out of Stock',
+      availability: resolvedTotal > 0 ? 'In Stock' : 'Out of Stock',
     );
     addCustomProduct(updated);
     return updated;
@@ -893,6 +1101,34 @@ class OrderCatalogService {
     if (base == null) return null;
     final batches = base.batches.where((b) => b.id != batchId).toList();
     final totalStock = batches.fold<double>(0.0, (s, b) => s + b.stock);
+    final nextVariants = base.hasVariants
+        ? base.variants.map((v) {
+            final vNorm = v.label.trim().toLowerCase();
+            final vBatches = batches
+                .where((b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm)
+                .toList();
+            if (vBatches.isEmpty) return v;
+            final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
+            final vActive = vBatches.firstWhere(
+              (b) => b.stock > 0.0001,
+              orElse: () => vBatches.last,
+            );
+            return v.copyWith(
+              stock: vStock,
+              purchaseRate:
+                  vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
+              rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
+              mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
+              gstPercent:
+                  vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
+            );
+          }).toList()
+        : base.variants;
+    final variantTotalStock =
+        nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+    final resolvedTotal = base.hasVariants && variantTotalStock > totalStock
+        ? variantTotalStock
+        : totalStock;
     final active = batches.isEmpty
         ? null
         : batches.firstWhere(
@@ -901,12 +1137,13 @@ class OrderCatalogService {
           );
     final updated = base.copyWith(
       batches: batches,
-      stock: totalStock,
+      variants: nextVariants,
+      stock: resolvedTotal,
       purchaseRate: active != null && active.purchaseRate > 0
           ? active.purchaseRate
           : base.purchaseRate,
       rate: active != null && active.saleRate > 0 ? active.saleRate : base.rate,
-      availability: totalStock > 0 ? 'In Stock' : 'Out of Stock',
+      availability: resolvedTotal > 0 ? 'In Stock' : 'Out of Stock',
     );
     addCustomProduct(updated);
     return updated;

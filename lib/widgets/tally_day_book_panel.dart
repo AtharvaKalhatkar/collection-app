@@ -8,6 +8,7 @@ import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import 'erp_sales_invoice_editor_dialog.dart';
 
@@ -89,6 +90,9 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
   void initState() {
     super.initState();
     widget.dateFilterNotifier?.addListener(_onExternalDateChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _listFocusNode.requestFocus();
+    });
   }
 
   @override
@@ -174,6 +178,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
         final q = _search.trim().toLowerCase();
         return e.voucherNo.toLowerCase().contains(q) ||
             e.partyName.toLowerCase().contains(q) ||
+            MarathiSearchHelper.matches(e.partyName, q) ||
             e.firm.toLowerCase().contains(q) ||
             e.vchTypeName.toLowerCase().contains(q) ||
             e.particulars.toLowerCase().contains(q);
@@ -268,7 +273,10 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                     width: 230,
                     child: TextField(
                       controller: _searchCtrl,
-                      onChanged: (v) => setState(() => _search = v),
+                      onChanged: (v) => setState(() {
+                        _search = v;
+                        _selectedIdx = 0;
+                      }),
                       style: const TextStyle(fontSize: 12),
                       decoration: InputDecoration(
                         hintText: 'Search party, voucher no, firm...',

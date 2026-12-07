@@ -16,7 +16,6 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
-import 'erp_catalog_browser_pane.dart';
 import 'tally_creation_chrome.dart';
 import 'tally_voucher_widgets.dart';
 
@@ -69,8 +68,6 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   bool _saving = false;
   bool _autoPrintPdf = false;
   bool _billNoManuallyEdited = false;
-  bool _mobileShowCatalog = false;
-  bool _showDesktopCatalog = true;
   bool _rateIncludesGst = false;
   bool _onlyShowIncludedInGrid = true;
   bool _externalFocusHandled = false;
@@ -192,7 +189,36 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     }
   }
 
-  TallySelectionListSpec _buildSalesSelectionSpec(
+  void _applySalesLedgerGst(String val) {
+    _salesLedger = val;
+    final fixedGst = TallyLedgerCatalog.fixedGstForLedger(val);
+    if (fixedGst != null) {
+      for (final r in _rows) {
+        if (!r.included) continue;
+        final oldGst = r.gstPercent;
+        if (_rateIncludesGst && r.rate > 0) {
+          final taxable = oldGst > 0 ? r.rate / (1.0 + oldGst / 100.0) : r.rate;
+          final nextIncl =
+              fixedGst > 0 ? taxable * (1.0 + fixedGst / 100.0) : taxable;
+          r.rateCtrl.text = nextIncl.toStringAsFixed(2);
+        }
+        r.gstPercent = fixedGst;
+      }
+    }
+  }
+
+  Future<void> _openAltSStockListDialog() async {
+    final picked = await TallyStockListDialog.show(
+      context,
+      preferredFirm: _firm,
+      isSales: true,
+    );
+    if (picked != null && mounted) {
+      _addCatalogItem(picked.product, picked.variant);
+    }
+  }
+
+  TallySelectionListSpec? _buildSalesSelectionSpec(
     CollectionProvider provider,
     List<dynamic> routes,
     List<ShopModel> dropdownShops,
@@ -227,15 +253,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               TallySelectionOption(label: l),
           ],
           onSelected: (val) {
-            setState(() {
-              _salesLedger = val;
-              final fixedGst = TallyLedgerCatalog.fixedGstForLedger(val);
-              if (fixedGst != null) {
-                for (final r in _rows) {
-                  r.gstPercent = fixedGst;
-                }
-              }
-            });
+            setState(() => _applySalesLedgerGst(val));
             _focusAndSelect(
               widget.sourceOrder == null ? _routeFocus : _itemSearchFocus,
             );
@@ -304,34 +322,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         );
       case 'items':
       default:
-        final stockOpts = TallyStockItemOption.buildOptions(
-          preferredFirm: _firm,
-        ).take(80).toList();
-        return TallySelectionListSpec(
-          title: 'List of Stock Items',
-          selectedValue: _rows.isNotEmpty ? _rows.last.productName : '',
-          createLabel: 'Create',
-          filterHint: 'Filter stock item...',
-          onCreateNew: _openCreateStockDialog,
-          options: [
-            for (final opt in stockOpts)
-              TallySelectionOption(
-                label: opt.displayName,
-                value: '${opt.product.id}::${opt.variant?.label ?? ""}',
-                subtitle: '${opt.liveStock.toInt()} ${opt.unit}',
-              ),
-          ],
-          onSelected: (key) {
-            final hit = stockOpts
-                .where(
-                  (o) => '${o.product.id}::${o.variant?.label ?? ""}' == key,
-                )
-                .firstOrNull;
-            if (hit != null) {
-              _addCatalogItem(hit.product, hit.variant);
-            }
-          },
-        );
+        return null;
     }
   }
 
@@ -382,12 +373,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           onPressed: () => _focusAndSelect(_itemSearchFocus),
         ),
         TallyFKeyAction(
-          keyCode: 'F12',
-          label: _showDesktopCatalog ? 'Hide Cat.' : 'Catalog',
-          onPressed: isWide
-              ? () => setState(() => _showDesktopCatalog = !_showDesktopCatalog)
-              : null,
-          enabled: isWide,
+          keyCode: 'Alt+S',
+          label: 'Stock List',
+          onPressed: _openAltSStockListDialog,
         ),
         TallyFKeyAction(
           keyCode: 'I',
@@ -570,6 +558,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         final stock = OrderCatalogService.getLiveStock(
           r.productId,
           variantLabel: r.variantLabel,
+          batchId: r.batchId,
+          batchNo: r.batchNo,
           excludingOrderId: widget.sourceOrder?.id,
         );
         if (stock <= 0.0001) {
@@ -626,13 +616,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       mrp: resolved.mrp,
       rate: initialRate,
       gstPercent: rowGst,
-      hsnCode: base.hsnCode.isNotEmpty ? base.hsnCode : (base.code ?? ''),
+      hsnCode: resolved.hsnCode.isNotEmpty
+          ? resolved.hsnCode
+          : (base.code ?? ''),
       batchId: batch?.id,
       batchNo: batch?.batchNo,
     );
     setState(() {
       _rows.add(newRow);
-      _mobileShowCatalog = false;
     });
     _focusAndSelect(newRow.csFocus, newRow.csCtrl);
   }
@@ -842,7 +833,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         !dropdownShops.any((s) => s.id == _selectedShop!.id)) {
       dropdownShops.insert(0, _selectedShop!);
     }
-    if ((_selectedShop == null || !dropdownShops.any((s) => s.id == _selectedShop!.id)) &&
+    if (widget.existingBill == null &&
+        (_selectedShop == null || !dropdownShops.any((s) => s.id == _selectedShop!.id)) &&
         dropdownShops.isNotEmpty) {
       _selectedShop = dropdownShops.first;
       if (_shopSearchCtrl.text.trim().isEmpty) {
@@ -852,9 +844,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f12): () {
-          setState(() => _showDesktopCatalog = !_showDesktopCatalog);
-        },
+        const SingleActivator(LogicalKeyboardKey.keyS, alt: true):
+            _openAltSStockListDialog,
         const SingleActivator(LogicalKeyboardKey.f2): () {
           _focusAndSelect(_billDateFocus, _billDateCtrl);
         },
@@ -933,25 +924,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 820;
           final showDockedTallyPanels = constraints.maxWidth >= 1020;
+          final sideSpec = showDockedTallyPanels
+              ? _buildSalesSelectionSpec(provider, routes, dropdownShops)
+              : null;
           if (isWide) {
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_showDesktopCatalog) ...[
-                  SizedBox(
-                    width: showDockedTallyPanels
-                        ? (constraints.maxWidth * 0.20).clamp(210.0, 255.0)
-                        : (constraints.maxWidth * 0.36).clamp(300.0, 400.0),
-                    child: ErpCatalogBrowserPane(
-                      defaultFirm: _firm,
-                      isSalesMode: true,
-                      onAddNewProduct: _openCreateStockDialog,
-                      onAddItem: _addCatalogItem,
-                      onAddBatchItem: _addCatalogItem,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
                 Expanded(
                   child: _buildInvoicePane(
                     context,
@@ -962,14 +941,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   ),
                 ),
                 if (showDockedTallyPanels) ...[
-                  TallySelectionSidePane(
-                    width: 192,
-                    spec: _buildSalesSelectionSpec(
-                      provider,
-                      routes,
-                      dropdownShops,
+                  if (sideSpec != null)
+                    TallySelectionSidePane(
+                      width: 192,
+                      spec: sideSpec,
                     ),
-                  ),
                   TallyFKeyRailPane(
                     width: 96,
                     sideActions: _buildSalesFKeyActions(provider, isWide),
@@ -979,65 +955,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             );
           }
 
-        return Column(
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => setState(() => _mobileShowCatalog = true),
-                    icon: const Icon(Icons.inventory_2_outlined, size: 16),
-                    label: const Text('Catalog'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _mobileShowCatalog
-                          ? AppTheme.primaryLight
-                          : const Color(0xFFF1F5F9),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => setState(() => _mobileShowCatalog = false),
-                    icon: const Icon(Icons.receipt_long_rounded, size: 16),
-                    label: Text('Invoice (${_rows.length})'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: !_mobileShowCatalog
-                          ? AppTheme.primaryLight
-                          : const Color(0xFFF1F5F9),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: _mobileShowCatalog
-                  ? ErpCatalogBrowserPane(
-                      defaultFirm: _firm,
-                      isSalesMode: true,
-                      onAddNewProduct: () async {
-                        await showDialog<void>(
-                          context: context,
-                          builder: (_) => AddProductDialog(
-                            initialFirm: _firm,
-                            enableSchemeAndStock: true,
-                          ),
-                        );
-                        if (mounted) setState(() {});
-                      },
-                      onAddItem: _addCatalogItem,
-                      onAddBatchItem: _addCatalogItem,
-                    )
-                  : _buildInvoicePane(
-                      context,
-                      provider,
-                      routes,
-                      dropdownShops,
-                      isWide: false,
-                    ),
-            ),
-          ],
+        return _buildInvoicePane(
+          context,
+          provider,
+          routes,
+          dropdownShops,
+          isWide: false,
         );
         },
       ),
@@ -1306,18 +1229,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                         itemLabel: (v) => v,
                         compactAccountingStyle: true,
                         onFocusGained: () => _setSideContext('ledger'),
-                        onChanged: (val) {
-                          setState(() {
-                            _salesLedger = val;
-                            final fixedGst =
-                                TallyLedgerCatalog.fixedGstForLedger(val);
-                            if (fixedGst != null) {
-                              for (final r in _rows) {
-                                r.gstPercent = fixedGst;
-                              }
-                            }
-                          });
-                        },
+                        onChanged: (val) =>
+                            setState(() => _applySalesLedgerGst(val)),
                         onAdvanceFocus: () => _focusAndSelect(
                           widget.sourceOrder == null
                               ? _routeFocus
@@ -1594,14 +1507,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   },
                   onItemSelected: _addCatalogItem,
                   onEmptyEnter: _rows.isEmpty ? null : _promptAcceptVoucher,
-                  showCatalogPane: _showDesktopCatalog,
                   addNewItemKey: const ValueKey('sales_add_item_btn'),
                   onAddNewItem: _openCreateStockDialog,
-                  onToggleCatalogPane: isWide
-                      ? () => setState(
-                            () => _showDesktopCatalog = !_showDesktopCatalog,
-                          )
-                      : null,
+                  onOpenStockList: _openAltSStockListDialog,
                 ),
                 if (zeroRateCount > 0)
                   Padding(
@@ -2066,19 +1974,33 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                 ),
                               ),
                               DataCell(
-                                TallyGridDropdownField<double>(
-                                  focusNode: r.gstFocus,
-                                  value: [0.0, 5.0, 12.0, 18.0, 28.0].contains(r.gstPercent)
-                                      ? r.gstPercent
-                                      : 0.0,
-                                  items: const [0.0, 5.0, 12.0, 18.0, 28.0],
-                                  itemLabel: (g) => '${g.toInt()}%',
-                                  width: 52,
-                                  onChanged: (g) => setState(() => r.gstPercent = g),
-                                  onPrevious: () =>
-                                      _focusAndSelect(r.discFocus, r.discCtrl),
-                                  onAdvance: () =>
-                                      _focusAndSelect(_itemSearchFocus),
+                                Builder(
+                                  builder: (_) {
+                                    final gstItems = (<double>{
+                                      0.0,
+                                      5.0,
+                                      12.0,
+                                      18.0,
+                                      28.0,
+                                      if (r.gstPercent >= 0) r.gstPercent,
+                                    }.toList()
+                                      ..sort());
+                                    return TallyGridDropdownField<double>(
+                                      focusNode: r.gstFocus,
+                                      value: r.gstPercent,
+                                      items: gstItems,
+                                      itemLabel: (g) => g % 1 == 0
+                                          ? '${g.toInt()}%'
+                                          : '${g.toStringAsFixed(1)}%',
+                                      width: 54,
+                                      onChanged: (g) =>
+                                          setState(() => r.gstPercent = g),
+                                      onPrevious: () => _focusAndSelect(
+                                          r.discFocus, r.discCtrl),
+                                      onAdvance: () =>
+                                          _focusAndSelect(_itemSearchFocus),
+                                    );
+                                  },
                                 ),
                               ),
                               DataCell(

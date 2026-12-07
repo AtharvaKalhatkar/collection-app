@@ -154,9 +154,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
 
-    // Record field store visit for live Timeline tracking
+    // Sync latest stock/sales deductions & record field store visit for live Timeline tracking
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      context
+          .read<CollectionProvider>()
+          .syncAllWithCloud(notify: false, syncShopsAndRoutes: false);
       final user = context.read<AuthProvider>().currentUser;
       if (user != null && !user.isSuperAdmin && !user.isOffice) {
         LocationTrackingService().recordCustomEvent(
@@ -591,7 +594,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final caseSaleVal = _caseSaleValueFor(prod);
     final showLiveScheme =
         activeSchemePct > 0 || (isCaseAmtMode && activeSchemePerCase > 0);
-    final showStock = baseStock > 0 || liveStock > 0 || prod.stock > 0;
+    final showStock = baseStock > 0 ||
+        liveStock > 0 ||
+        prod.stock > 0 ||
+        prod.hasBatches ||
+        prod.availability == 'Out of Stock' ||
+        OrderCatalogService.customProducts.any((c) => c.id == prod.id);
     final hasAny = prod.mrp > 0 ||
         displaySaleRate > 0 ||
         prod.gstPercent > 0 ||

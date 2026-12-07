@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
+import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/marathi_search_helper.dart';
 
 /// Shared Tally GST Ledger options for Sales (F8) and Purchase (F9) vouchers.
 class TallyLedgerCatalog {
@@ -93,6 +96,20 @@ class TallyStockItemOption {
   String get unit => (variant != null && variant!.defaultUnit.trim().isNotEmpty)
       ? variant!.defaultUnit
       : product.defaultUnit;
+
+  static int searchRelevanceScore(
+    TallyStockItemOption opt,
+    String queryLower, {
+    Set<String>? customIds,
+  }) {
+    final nameLower = opt.product.name.trim().toLowerCase();
+    final isCustom = customIds != null && customIds.contains(opt.product.id);
+    if (nameLower == queryLower) return 0;
+    if (nameLower.startsWith(queryLower)) return isCustom ? 1 : 2;
+    if (nameLower.contains(' $queryLower')) return isCustom ? 3 : 4;
+    if (nameLower.contains(queryLower)) return isCustom ? 5 : 6;
+    return isCustom ? 7 : 8;
+  }
 
   static List<TallyStockItemOption> buildOptions({String? preferredFirm}) {
     final out = <TallyStockItemOption>[];
@@ -208,6 +225,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
   final VoidCallback? onEmptyEnter;
   final VoidCallback? onFocusGained;
   final VoidCallback? onPreviousFocus;
+  final VoidCallback? onOpenStockList;
   final String accentLabel;
 
   const TallyStockItemAutocompleteBar({
@@ -224,6 +242,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
     this.onEmptyEnter,
     this.onFocusGained,
     this.onPreviousFocus,
+    this.onOpenStockList,
     this.accentLabel = 'Name of Item (Type & Enter)',
   });
 
@@ -275,10 +294,18 @@ class _TallyStockItemAutocompleteBarState
       preferredFirm: widget.preferredFirm,
     );
     if (q.isEmpty) return all.take(20);
-    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty);
-    return all
+    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final customIds = OrderCatalogService.customProducts.map((p) => p.id).toSet();
+    final matched = all
         .where((opt) => tokens.every(opt.searchIndex.contains))
-        .take(30);
+        .toList();
+    matched.sort((a, b) {
+      final sa = TallyStockItemOption.searchRelevanceScore(a, q, customIds: customIds);
+      final sb = TallyStockItemOption.searchRelevanceScore(b, q, customIds: customIds);
+      if (sa != sb) return sa.compareTo(sb);
+      return 0;
+    });
+    return matched.take(30);
   }
 
   void _commitSelection(TallyStockItemOption option) {
@@ -694,6 +721,37 @@ class _TallyStockItemAutocompleteBarState
                 style: FilledButton.styleFrom(
                   backgroundColor: accent.withValues(alpha: 0.12),
                   foregroundColor: accent,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compactBar ? 7 : 10,
+                    vertical: 7,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
+          ],
+          if (widget.onOpenStockList != null) ...[
+            SizedBox(width: compactBar ? 5 : 8),
+            Tooltip(
+              message: 'Open Complete Stock List (Alt+S)',
+              child: OutlinedButton.icon(
+                key: ValueKey(
+                  widget.isSales
+                      ? 'sales_alt_s_stock_btn'
+                      : 'purchase_alt_s_stock_btn',
+                ),
+                onPressed: widget.onOpenStockList,
+                icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                label: Text(
+                  compactBar ? 'Alt+S' : 'Alt+S Stock',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0F172A),
+                  side: const BorderSide(color: Color(0xFF94A3B8)),
                   padding: EdgeInsets.symmetric(
                     horizontal: compactBar ? 7 : 10,
                     vertical: 7,
@@ -2776,6 +2834,566 @@ class _TallyGridDropdownFieldState<T>
                 ),
               ),
               const Icon(Icons.arrow_drop_down, size: 15),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Keyboard-driven Complete Stock List dialog (`Alt+S`): single search bar +
+/// complete inventory list where Out-of-Stock items are highlighted in RED.
+class TallyStockListDialog extends StatefulWidget {
+  final String? preferredFirm;
+  final bool isSales;
+  final bool pickMode;
+
+  const TallyStockListDialog({
+    super.key,
+    this.preferredFirm,
+    this.isSales = true,
+    this.pickMode = true,
+  });
+
+  static Future<TallyStockItemOption?> show(
+    BuildContext context, {
+    String? preferredFirm,
+    bool isSales = true,
+    bool pickMode = true,
+  }) =>
+      showDialog<TallyStockItemOption>(
+        context: context,
+        builder: (_) => TallyStockListDialog(
+          preferredFirm: preferredFirm,
+          isSales: isSales,
+          pickMode: pickMode,
+        ),
+      );
+
+  @override
+  State<TallyStockListDialog> createState() => _TallyStockListDialogState();
+}
+
+class _TallyStockListDialogState extends State<TallyStockListDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  final ScrollController _scrollCtrl = ScrollController();
+  String _query = '';
+  int _selectedIdx = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _ensureSelectedVisible(int index) {
+    if (!_scrollCtrl.hasClients) return;
+    final targetOffset = (index * 54.0).clamp(
+      0.0,
+      _scrollCtrl.position.maxScrollExtent,
+    );
+    _scrollCtrl.jumpTo(targetOffset);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    context.watch<CollectionProvider>();
+    final allOptions = TallyStockItemOption.buildOptions(
+      preferredFirm: widget.preferredFirm,
+    );
+    final q = _query.trim().toLowerCase();
+    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final customIds = OrderCatalogService.customProducts.map((p) => p.id).toSet();
+    final filtered = tokens.isEmpty
+        ? allOptions
+        : (allOptions.where((opt) {
+            final stk = opt.liveStock;
+            final stkTag = stk <= 0.0001 ? 'out of stock zero 0' : 'in stock';
+            final searchable =
+                '${opt.searchIndex} ${opt.product.hsnCode} ${opt.product.firm} $stkTag'
+                    .toLowerCase();
+            return tokens.every((t) =>
+                searchable.contains(t) ||
+                MarathiSearchHelper.matches(opt.displayName, t));
+          }).toList()
+          ..sort((a, b) {
+            final sa = TallyStockItemOption.searchRelevanceScore(
+              a,
+              q,
+              customIds: customIds,
+            );
+            final sb = TallyStockItemOption.searchRelevanceScore(
+              b,
+              q,
+              customIds: customIds,
+            );
+            return sa.compareTo(sb);
+          }));
+
+    final outOfStockCount =
+        allOptions.where((o) => o.liveStock <= 0.0001).length;
+    final inStockCount = allOptions.length - outOfStockCount;
+    final clampedIdx = filtered.isEmpty
+        ? 0
+        : _selectedIdx.clamp(0, filtered.length - 1);
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).pop(),
+      },
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Container(
+          width: 780,
+          height: MediaQuery.sizeOf(context).height * 0.80,
+          constraints: const BoxConstraints(maxHeight: 680, maxWidth: 840),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0F172A),
+                  borderRadius:
+                      BorderRadius.vertical(top: Radius.circular(12)),
+                ),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFACC15),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            'Alt+S',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Complete Stock List',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDCFCE7),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'In Stock: $inStockCount',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF15803D),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEE2E2),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'Out of Stock: $outOfStockCount',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFFDC2626),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close (Esc)',
+                          icon: const Icon(Icons.close, color: Colors.white70, size: 18),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              // Single Search Bar
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                child: Focus(
+                  skipTraversal: true,
+                  onKeyEvent: (_, event) {
+                    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                      return KeyEventResult.ignored;
+                    }
+                    if (filtered.isEmpty) return KeyEventResult.ignored;
+                    final k = event.logicalKey;
+                    if (k == LogicalKeyboardKey.arrowDown) {
+                      final next = (clampedIdx + 1) % filtered.length;
+                      setState(() => _selectedIdx = next);
+                      _ensureSelectedVisible(next);
+                      return KeyEventResult.handled;
+                    }
+                    if (k == LogicalKeyboardKey.arrowUp) {
+                      final prev =
+                          (clampedIdx - 1 + filtered.length) % filtered.length;
+                      setState(() => _selectedIdx = prev);
+                      _ensureSelectedVisible(prev);
+                      return KeyEventResult.handled;
+                    }
+                    if ((k == LogicalKeyboardKey.enter ||
+                            k == LogicalKeyboardKey.numpadEnter) &&
+                        widget.pickMode) {
+                      Navigator.of(context).pop(filtered[clampedIdx]);
+                      return KeyEventResult.handled;
+                    }
+                    return KeyEventResult.ignored;
+                  },
+                  child: TextField(
+                    key: const ValueKey('alt_s_stock_search_field'),
+                    controller: _searchCtrl,
+                    focusNode: _searchFocus,
+                    autofocus: true,
+                    onChanged: (v) => setState(() {
+                      _query = v;
+                      _selectedIdx = 0;
+                    }),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      hintText:
+                          'Search stock by item, brand, pack, MRP or "out"...',
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 16),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() {
+                                  _query = '';
+                                  _selectedIdx = 0;
+                                });
+                                _searchFocus.requestFocus();
+                              },
+                            )
+                          : null,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Table Header
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                color: const Color(0xFFF1F5F9),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      flex: 5,
+                      child: Text(
+                        'Item / Pack Variant',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(
+                      width: 70,
+                      child: Text(
+                        'MRP',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 82,
+                      child: Text(
+                        widget.isSales ? 'Sale Rate' : 'Pur Rate',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(
+                      width: 138,
+                      child: Text(
+                        'Live Stock',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+
+              // Complete List
+              Expanded(
+                child: filtered.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No matching stock items.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.all(8),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 4),
+                        itemBuilder: (context, idx) {
+                          final opt = filtered[idx];
+                          final stk = opt.liveStock;
+                          final isOut = stk <= 0.0001;
+                          final isSelected = idx == clampedIdx;
+                          final resolved = opt.variant != null
+                              ? opt.product.resolveVariant(opt.variant)
+                              : opt.product;
+                          final rate = widget.isSales
+                              ? opt.saleRate
+                              : opt.purchaseRate;
+                          final stkStr = stk == stk.roundToDouble()
+                              ? '${stk.toInt()}'
+                              : stk.toStringAsFixed(1);
+
+                          return InkWell(
+                            key: ValueKey(
+                              'alt_s_stock_row_${opt.product.id}_${opt.variant?.label ?? ""}',
+                            ),
+                            onTap: () {
+                              if (widget.pickMode) {
+                                Navigator.of(context).pop(opt);
+                              } else {
+                                setState(() => _selectedIdx = idx);
+                              }
+                            },
+                            borderRadius: BorderRadius.circular(7),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isOut
+                                    ? (isSelected
+                                        ? const Color(0xFFFEE2E2)
+                                        : const Color(0xFFFEF2F2))
+                                    : (isSelected
+                                        ? const Color(0xFFFEF9C3)
+                                        : Colors.white),
+                                borderRadius: BorderRadius.circular(7),
+                                border: Border.all(
+                                  color: isOut
+                                      ? (isSelected
+                                          ? const Color(0xFFDC2626)
+                                          : const Color(0xFFFCA5A5))
+                                      : (isSelected
+                                          ? const Color(0xFFF59E0B)
+                                          : const Color(0xFFE2E8F0)),
+                                  width: isSelected ? 1.4 : 0.9,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    flex: 5,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          opt.displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: isOut
+                                                ? const Color(0xFF991B1B)
+                                                : const Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                        Text(
+                                          '${opt.product.company} • ${opt.product.firm} • ${resolved.unitsPerCase}/CS • GST ${opt.gstPercent % 1 == 0 ? "${opt.gstPercent.toInt()}%" : "${opt.gstPercent.toStringAsFixed(1)}%"}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            color: isOut
+                                                ? const Color(0xFFB91C1C)
+                                                : const Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 70,
+                                    child: Text(
+                                      resolved.mrp > 0
+                                          ? CurrencyFormatter.format(
+                                              resolved.mrp)
+                                          : '-',
+                                      textAlign: TextAlign.right,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 82,
+                                    child: Text(
+                                      CurrencyFormatter.format(rate),
+                                      textAlign: TextAlign.right,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    width: 130,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    alignment: Alignment.centerRight,
+                                    decoration: BoxDecoration(
+                                      color: isOut
+                                          ? const Color(0xFFFEE2E2)
+                                          : const Color(0xFFDCFCE7),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(
+                                        color: isOut
+                                            ? const Color(0xFFEF4444)
+                                            : const Color(0xFF86EFAC),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      isOut
+                                          ? 'OUT OF STOCK (0)'
+                                          : '$stkStr ${opt.unit}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: isOut
+                                            ? const Color(0xFFDC2626)
+                                            : const Color(0xFF15803D),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+
+              // Footer hint
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF8FAFC),
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(12)),
+                  border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      widget.pickMode
+                          ? '↑↓ Select • Enter/Click Add to Bill • Esc Close'
+                          : 'Showing ${filtered.length} items • Red = Out of Stock',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Close (Esc)'),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

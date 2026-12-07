@@ -478,10 +478,20 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                             ),
                                             Builder(
                                               builder: (_) {
-                                                final liveStk = OrderCatalogService.getLiveStock(
-                                                  p.id,
-                                                  variantLabel: p.hasVariants ? p.variants.first.label : null,
-                                                );
+                                                final liveStk = p.hasVariants
+                                                    ? p.variants.fold<double>(
+                                                        0.0,
+                                                        (s, v) =>
+                                                            s +
+                                                            OrderCatalogService
+                                                                .getLiveStock(
+                                                              p.id,
+                                                              variantLabel:
+                                                                  v.label,
+                                                            ),
+                                                      )
+                                                    : OrderCatalogService
+                                                        .getLiveStock(p.id);
                                                 final stkLabel = liveStk == liveStk.roundToDouble()
                                                     ? '${liveStk.toInt()}'
                                                     : liveStk.toStringAsFixed(2);

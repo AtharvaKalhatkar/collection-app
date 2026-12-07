@@ -127,14 +127,18 @@ class _AiReviewRow {
     CatalogProduct prod,
     ProductPackVariant? variant,
   ) {
-    final effective = variant != null ? prod.resolveVariant(variant) : prod;
+    final effVar = variant ?? (prod.hasVariants ? prod.variants.first : null);
+    final effective = effVar != null ? prod.resolveVariant(effVar) : prod;
     resolvedProduct = prod;
-    resolvedVariant = variant;
+    resolvedVariant = effVar;
     userConfirmed = true;
     final upc = effective.unitsPerCase > 0 ? effective.unitsPerCase : 24;
     // Re-split total units cleanly by matched SKU's actual unitsPerCase
     final currentTotal = source.totalUnits > 0 ? source.totalUnits : totalUnits;
     if (currentTotal >= upc && upc > 1 && source.cases == 0) {
+      csCtrl.text = '${currentTotal ~/ upc}';
+      utCtrl.text = '${currentTotal % upc}';
+    } else if (currentTotal > 0 && upc > 1 && totalUnits != currentTotal) {
       csCtrl.text = '${currentTotal ~/ upc}';
       utCtrl.text = '${currentTotal % upc}';
     }
@@ -154,16 +158,17 @@ class _AiReviewRow {
   ErpBillLineItem? toLineItem() {
     final prod = resolvedProduct;
     if (prod == null || totalUnits <= 0) return null;
-    final effective =
-        resolvedVariant != null ? prod.resolveVariant(resolvedVariant) : prod;
+    final effVar =
+        resolvedVariant ?? (prod.hasVariants ? prod.variants.first : null);
+    final effective = effVar != null ? prod.resolveVariant(effVar) : prod;
     return ErpBillLineItem(
       productId: prod.id,
       productName: prod.name,
-      variantLabel: resolvedVariant?.label,
+      variantLabel: effVar?.label,
       company: prod.company,
       category: prod.category,
       subcategory: prod.subcategory,
-      packing: resolvedVariant?.label ?? prod.packing,
+      packing: effVar?.label ?? prod.packing,
       unit: effective.defaultUnit,
       unitsPerCase: effective.unitsPerCase,
       cases: cases,
@@ -172,6 +177,7 @@ class _AiReviewRow {
       rate: grossRate,
       discountPercent: discountPercent,
       gstPercent: gstPercent,
+      hsnCode: effective.hsnCode,
     );
   }
 }
@@ -820,6 +826,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     try {
       final provider = context.read<CollectionProvider>();
       final auth = context.read<AuthProvider>();
+      final exactSub = double.parse(subtotal.toStringAsFixed(2));
+      final exactGst = double.parse(gst.toStringAsFixed(2));
+      final roundOff = double.parse((grand - (exactSub + exactGst)).toStringAsFixed(2));
       final saved = await provider.savePurchaseBill(
         PurchaseBillModel(
           id: 'pb_ai_${const Uuid().v4()}',
@@ -833,8 +842,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
           supplierGst: _gstinCtrl.text.trim().toUpperCase(),
           purchaseDate: _invoiceDate!,
           items: items,
-          subtotal: double.parse(subtotal.toStringAsFixed(2)),
-          totalGst: double.parse(gst.toStringAsFixed(2)),
+          subtotal: exactSub,
+          totalGst: exactGst,
+          roundOff: roundOff,
           grandTotal: grand,
           notes: 'Scanned via AI Bill Scan (${_pickedFileName ?? "bill"})',
           createdBy: auth.currentUser?.plainName ?? 'Office Staff',
