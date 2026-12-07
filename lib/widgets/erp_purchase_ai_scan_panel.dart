@@ -193,12 +193,15 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
   final TextEditingController _supplierCtrl = TextEditingController();
   final FocusNode _supplierFocus = FocusNode();
   final TextEditingController _gstinCtrl = TextEditingController();
+  final TextEditingController _formatHintCtrl = TextEditingController();
+  AiCompanyBillFormat _selectedFormat = AiCompanyBillFormat.autoDetect;
   String _purchaseLedger = TallyLedgerCatalog.autoLedger;
 
   bool _scanning = false;
   bool _saving = false;
   bool _missingApiKey = false;
   String? _statusMessage;
+  String? _detectedFormatBanner;
   String? _errorMessage;
   String? _pickedFileName;
   Uint8List? _previewImageBytes;
@@ -220,6 +223,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
     _supplierCtrl.dispose();
     _supplierFocus.dispose();
     _gstinCtrl.dispose();
+    _formatHintCtrl.dispose();
     for (final r in _rows) {
       r.dispose();
     }
@@ -240,6 +244,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
     _previewImageBytes = null;
     _printedGrandTotal = 0.0;
     _statusMessage = null;
+    _detectedFormatBanner = null;
     _errorMessage = null;
     setState(() {});
   }
@@ -334,6 +339,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
       fileName: fileName,
       mimeType: mimeType,
       preferredFirm: _firm,
+      formatProfile: _selectedFormat,
+      customFormatHint: _formatHintCtrl.text.trim(),
     );
 
     if (!mounted) return;
@@ -397,15 +404,26 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
           units: item.looseUnits,
           purchaseRate: item.purchaseRate,
           mrp: item.mrp > 0 ? item.mrp : (effective?.mrp ?? 0.0),
-          saleRate: effective?.rate ?? 0.0,
+          saleRate: item.suggestedSaleRate > 0
+              ? item.suggestedSaleRate
+              : (effective?.rate ?? 0.0),
           gstPercent:
               item.gstPercent > 0 ? item.gstPercent : (effective?.gstPercent ?? 0.0),
         ),
       );
     }
 
+    final bannerParts = <String>[
+      if (aiResult.detectedFormat.trim().isNotEmpty)
+        'Format: ${aiResult.detectedFormat.trim()}',
+      if (aiResult.extractionNotes.trim().isNotEmpty)
+        aiResult.extractionNotes.trim(),
+    ];
+
     setState(() {
       _scanning = false;
+      _detectedFormatBanner =
+          bannerParts.isEmpty ? null : bannerParts.join(' • ');
       _statusMessage =
           'AI read ${_rows.length} items: ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
     });
@@ -772,6 +790,69 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                   icon: const Icon(Icons.vpn_key_outlined, size: 15),
                   label: const Text('AI Key'),
                 ),
+                SizedBox(
+                  width: 235,
+                  child: DropdownButtonFormField<AiCompanyBillFormat>(
+                    key: ValueKey('ai_pur_format_${_selectedFormat.name}'),
+                    initialValue: _selectedFormat,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Company Bill Format',
+                      isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: AiCompanyBillFormat.values
+                        .map(
+                          (f) => DropdownMenuItem(
+                            value: f,
+                            child: Text(
+                              f.label,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (f) {
+                      if (f == null) return;
+                      setState(() {
+                        _selectedFormat = f;
+                        if (_rows.isEmpty && f.firmHint != null) {
+                          _firm = f.firmHint!;
+                        }
+                      });
+                    },
+                  ),
+                ),
+                SizedBox(
+                  width: 215,
+                  child: TextField(
+                    key: const ValueKey('ai_pur_format_hint'),
+                    controller: _formatHintCtrl,
+                    style: const TextStyle(fontSize: 11.5),
+                    decoration: const InputDecoration(
+                      labelText: 'Format Hint (Optional)',
+                      hintText: 'e.g. Rate per Case, +Free col',
+                      isDense: true,
+                      filled: true,
+                      fillColor: Colors.white,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
                 if (_pickedFileName != null)
                   Chip(
                     avatar: Icon(
@@ -868,13 +949,30 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               color: const Color(0xFFEFF6FF),
-              child: Text(
-                _statusMessage!,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF1E3A8A),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _statusMessage!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1E3A8A),
+                    ),
+                  ),
+                  if (_detectedFormatBanner != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      _detectedFormatBanner!,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0369A1),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
 
@@ -1267,14 +1365,16 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                                                             fontSize: 12,
                                                           ),
                                                         ),
-                                                        Text(
-                                                          'Bill: "${row.source.rawName}"',
-                                                          maxLines: 1,
+                                                         Text(
+                                                          row.source.conversionNote.isNotEmpty
+                                                              ? '${row.source.rawName} • ${row.source.conversionNote}'
+                                                              : 'Bill: "${row.source.rawName}"',
+                                                          maxLines: 2,
                                                           overflow: TextOverflow
                                                               .ellipsis,
                                                           style:
                                                               const TextStyle(
-                                                            fontSize: 10,
+                                                            fontSize: 9.8,
                                                             color: AppTheme
                                                                 .textSecondary,
                                                           ),
@@ -1524,7 +1624,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                         ),
                       ),
                       Text(
-                        '${row.totalUnits} UT (${row.cases} CS + ${row.looseUnits} UT) • Pur Rate: ₹${row.purchaseRate.toStringAsFixed(2)}'
+                        '${row.totalUnits} UT (${row.cases} CS + ${row.looseUnits} UT'
+                        '${s.freeUnits > 0 ? " incl. ${s.freeUnits} Free" : ""}'
+                        ') • Pur Rate: ₹${row.purchaseRate.toStringAsFixed(2)}'
                         '${s.mrp > 0 ? " • MRP ₹${s.mrp.toStringAsFixed(0)}" : ""}'
                         '${s.hsnCode.isNotEmpty ? " • HSN ${s.hsnCode}" : ""}',
                         style: const TextStyle(
@@ -1532,6 +1634,18 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel> {
                           color: AppTheme.textSecondary,
                         ),
                       ),
+                      if (s.conversionNote.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            s.conversionNote,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0369A1),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

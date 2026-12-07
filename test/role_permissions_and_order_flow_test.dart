@@ -143,7 +143,7 @@ void main() {
       expect(find.text('Book Orders'), findsOneWidget);
       expect(find.text('All Booked Orders'), findsOneWidget);
       expect(find.text('Assign Routes'), findsOneWidget);
-      expect(find.text('Tally Hub'), findsNothing);
+      expect(find.text('Accounting Hub'), findsNothing);
     });
 
     testWidgets('Collection-only login shows Assign Routes and hides Order options',
@@ -175,10 +175,10 @@ void main() {
       expect(find.text('Assign Routes'), findsOneWidget);
       expect(find.text('Book Orders'), findsNothing);
       expect(find.text('All Booked Orders'), findsNothing);
-      expect(find.text('Tally Hub'), findsNothing);
+      expect(find.text('Accounting Hub'), findsNothing);
     });
 
-    testWidgets('Office Staff login shows Orders, Tally Hub and Assign Routes',
+    testWidgets('Office Staff login shows Orders, Accounting Hub and Assign Routes',
         (tester) async {
       final officeUser = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
       SharedPreferences.setMockInitialValues({
@@ -195,7 +195,7 @@ void main() {
 
       expect(find.text('Book Orders'), findsOneWidget);
       expect(find.text('All Booked Orders'), findsOneWidget);
-      expect(find.text('Tally Hub'), findsOneWidget);
+      expect(find.text('Accounting Hub'), findsOneWidget);
       expect(find.text('Assign Routes'), findsOneWidget);
     });
   });

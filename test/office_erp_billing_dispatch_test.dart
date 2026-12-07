@@ -39,6 +39,7 @@ import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:daily_collection_app/utils/currency_formatter.dart';
 import 'package:daily_collection_app/utils/firm_details.dart';
 import 'package:daily_collection_app/utils/timeline_segment_builder.dart';
+import 'package:daily_collection_app/widgets/add_party_dialog.dart';
 import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 import 'package:daily_collection_app/widgets/erp_catalog_browser_pane.dart';
 import 'package:daily_collection_app/widgets/erp_purchase_ai_scan_panel.dart';
@@ -669,7 +670,7 @@ void main() {
       expect(find.byType(ErpCatalogBrowserPane), findsOneWidget);
       await tester.tap(find.text('Import Excel'));
       await tester.pumpAndSettle();
-      expect(find.text('Bulk Import Tally Purchase Register (.xlsx)'), findsOneWidget);
+      expect(find.text('Bulk Import Purchase Register (.xlsx)'), findsOneWidget);
 
       // Tab 2: Delivery Dispatch (1 Ready) -> tick & Assign -> Assigned Popup opens
       await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
@@ -1461,7 +1462,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Stock & Catalog'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Tally Stock Summary'), findsOneWidget);
+      expect(find.textContaining('Stock Summary •'), findsOneWidget);
       await tester.enterText(
         find.widgetWithText(TextField, 'Search SKU stock & rates...'),
         '₹10 • 30ML',
@@ -4493,6 +4494,548 @@ void main() {
         expect(saved.items.length, 2);
         expect(OrderCatalogService.getLiveStock('ai_clear_nip'), 34.0);
         expect(OrderCatalogService.getLiveStock('ai_ambig_1'), 29.0);
+      },
+    );
+
+    testWidgets(
+      'Tally Ledger Creation (AddPartyDialog): Enter and ArrowUp/ArrowDown navigate every field, cycle right selection panel, and save on Accept',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        bool descendantHasFocus(Finder ancestor) {
+          final matches = tester
+              .widgetList<Focus>(
+                find.descendant(
+                  of: ancestor,
+                  matching: find.byType(Focus),
+                ),
+              )
+              .where((f) => f.focusNode?.hasFocus == true);
+          return matches.isNotEmpty;
+        }
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () => AddPartyDialog.show(
+                        ctx,
+                        initialType: PartyCreationType.purchaseSupplier,
+                      ),
+                      child: const Text('Open Party'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Party'));
+        await tester.pumpAndSettle();
+        expect(find.text('Ledger Creation (Secondary)'), findsOneWidget);
+
+        // Name field is autofocused -> enter Name and press Enter to go to (alias)
+        final nameFinder = find.byKey(const ValueKey('add_party_name_field'));
+        final aliasFinder = find.byKey(const ValueKey('add_party_alias_field'));
+        final groupFinder =
+            find.byKey(const ValueKey('add_party_group_selector'));
+        expect(descendantHasFocus(nameFinder), isTrue);
+
+        await tester.enterText(nameFinder, 'SHREE KEYBOARD TRADERS');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(aliasFinder), isTrue);
+
+        // Enter on (alias) -> moves to Under selector and opens List of Groups
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(groupFinder), isTrue);
+        expect(find.text('List of Groups'), findsOneWidget);
+        expect(
+          find.descendant(of: groupFinder, matching: find.text('Sundry Creditors')),
+          findsOneWidget,
+        );
+
+        // ArrowDown steps in List of Groups; ArrowUp restores Sundry Creditors
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: groupFinder, matching: find.text('Sundry Creditors')),
+          findsNothing,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: groupFinder, matching: find.text('Sundry Creditors')),
+          findsOneWidget,
+        );
+
+        // ArrowDown on single-line alias text field advances -> ArrowUp returns to Name!
+        await tester.tap(aliasFinder);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(aliasFinder), isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(nameFinder), isTrue);
+
+        // Step from GSTIN -> Set/Alter GST -> A: Accept via Enter, then save with Enter
+        final addressFinder =
+            find.byKey(const ValueKey('add_party_address_field'));
+        final stateFinder =
+            find.byKey(const ValueKey('add_party_state_selector'));
+        await tester.tap(addressFinder);
+        await tester.pumpAndSettle();
+        await tester.enterText(addressFinder, 'Chakan MIDC');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(stateFinder), isTrue);
+
+        // ArrowDown on State changes from Maharashtra to next state, then back with ArrowUp
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: stateFinder, matching: find.text('Maharashtra')),
+          findsNothing,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: stateFinder, matching: find.text('Maharashtra')),
+          findsOneWidget,
+        );
+
+        // Continue Enter -> Country -> Pincode -> Bank Details -> PAN -> RegType -> GSTIN -> Set/Alter -> Accept
+        for (int i = 0; i < 8; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+        }
+        // Pressing Enter on A: Accept saves ledger and closes dialog
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Ledger Creation (Secondary)'), findsNothing);
+        expect(
+          provider.purchaseParties.any((p) => p.name == 'SHREE KEYBOARD TRADERS'),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Tally Stock Item Creation (AddProductDialog): Enter & ArrowUp/ArrowDown navigate fields and step GST% before saving',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        bool descendantHasFocus(Finder ancestor) {
+          final matches = tester
+              .widgetList<Focus>(
+                find.descendant(
+                  of: ancestor,
+                  matching: find.byType(Focus),
+                ),
+              )
+              .where((f) => f.focusNode?.hasFocus == true);
+          return matches.isNotEmpty;
+        }
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () => showDialog<void>(
+                        context: ctx,
+                        builder: (_) => const AddProductDialog(
+                          enableSchemeAndStock: true,
+                        ),
+                      ),
+                      child: const Text('Open Stock'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Stock'));
+        await tester.pumpAndSettle();
+        expect(find.text('Stock Item Creation'), findsOneWidget);
+
+        final nameFinder = find.byKey(const ValueKey('add_prod_name_field'));
+        final aliasFinder = find.byKey(const ValueKey('add_prod_alias_field'));
+        final companyFinder =
+            find.byKey(const ValueKey('add_prod_company_selector'));
+        final gstFinder = find.byKey(const ValueKey('add_prod_gst_selector'));
+        final stockFinder = find.byKey(const ValueKey('add_prod_stock_field'));
+        final purRateFinder = find.byKey(const ValueKey('add_prod_pur_rate'));
+        final openingValFinder =
+            find.byKey(const ValueKey('add_prod_opening_val'));
+
+        expect(descendantHasFocus(nameFinder), isTrue);
+        await tester.enterText(nameFinder, 'KEYBOARD TEST SOAP 100G');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(aliasFinder), isTrue);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(companyFinder), isTrue);
+        expect(find.text('List of Groups'), findsOneWidget);
+
+        // Step company down and up
+        final initialComp = tester
+            .widget<Text>(
+              find.descendant(of: companyFinder, matching: find.byType(Text)),
+            )
+            .data;
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        final steppedComp = tester
+            .widget<Text>(
+              find.descendant(of: companyFinder, matching: find.byType(Text)),
+            )
+            .data;
+        expect(steppedComp, isNot(initialComp));
+
+        // Focus GST Rate selector and cycle slabs via ArrowDown: 0 % -> 5 % -> 12 %
+        await tester.tap(gstFinder);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(gstFinder), isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: gstFinder, matching: find.text('5 %')),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: gstFinder, matching: find.text('12 %')),
+          findsOneWidget,
+        );
+
+        // Navigate across Opening Balance strip via Enter and save on A: Accept
+        await tester.ensureVisible(stockFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(stockFinder);
+        await tester.pumpAndSettle();
+        await tester.enterText(stockFinder, '50');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(purRateFinder), isTrue);
+
+        await tester.enterText(purRateFinder, '20');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(descendantHasFocus(openingValFinder), isTrue);
+
+        // Enter on Opening Value moves to A: Accept, then Enter saves & closes dialog
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Stock Item Creation'), findsNothing);
+        expect(
+          provider.customProducts.any(
+            (p) =>
+                p.name == 'KEYBOARD TEST SOAP 100G' && p.gstPercent == 12.0,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'F9 Purchase & F8 Sales TallyKeyboardDropdown supports ArrowDown/Up cycling and Enter focus advance + Office Hub global shortcuts',
+      (tester) async {
+        final office = UserModel(
+          id: 'u_off_kbd',
+          phone: '9999900001',
+          name: 'Office Admin',
+          role: UserRole.office,
+          password: '123',
+        );
+        final route = RouteModel(id: 'r_kbd', name: 'Chakan Route');
+        final shop = ShopModel(
+          id: 's_kbd',
+          name: 'Kulkarni Kirana',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9888877777',
+          address: 'Main Road',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        bool descendantHasFocus(Finder ancestor) {
+          final matches = tester
+              .widgetList<Focus>(
+                find.descendant(
+                  of: ancestor,
+                  matching: find.byType(Focus),
+                ),
+              )
+              .where((f) => f.focusNode?.hasFocus == true);
+          return matches.isNotEmpty;
+        }
+
+        // 1. OfficeBillingHubScreen global F9 works immediately without prior click
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: OfficeBillingHubScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.f9);
+        await tester.pumpAndSettle();
+        expect(find.text('F9 : PURCHASE'), findsOneWidget);
+
+        // 2. Test F9 Purchase header TallyKeyboardDropdown (Billing Firm -> Invoice No -> Date -> Purchase Ledger -> Supplier)
+        final purFirmFinder = find.byKey(const ValueKey('pur_firm_Purva Enterprises'));
+        final purFirmFocus = tester.widget<Focus>(
+          find.ancestor(
+            of: purFirmFinder,
+            matching: find.byType(Focus),
+          ).first,
+        );
+        purFirmFocus.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        expect(purFirmFocus.focusNode!.hasFocus, isTrue);
+
+        // ArrowDown changes Billing Firm from Purva Enterprises -> Manas Sales while staying focused
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('pur_firm_Manas Sales')), findsOneWidget);
+
+        // Enter advances from Billing Firm -> Purchase Invoice No -> Invoice Date -> Purchase Ledger
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        // Enter on Purchase Invoice No -> Date
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        // Enter valid date on blank Purchase Date first, then Enter -> Purchase Ledger
+        final dateField = find.byKey(const ValueKey('purchase_invoice_date_field'));
+        expect(descendantHasFocus(dateField), isTrue);
+        await tester.enterText(dateField, '07-12-2026');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        final purLedgerFinder =
+            find.byKey(const ValueKey('pur_ledger_Auto (Item-wise GST)'));
+        expect(purLedgerFinder, findsOneWidget);
+        // ArrowDown cycles Purchase Ledger to Purchase @ 5%
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('pur_ledger_Purchases GST 5 %')),
+          findsOneWidget,
+        );
+        // Enter advances to Party A/c / Supplier
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(
+          descendantHasFocus(find.byKey(const ValueKey('purchase_supplier_field'))),
+          isTrue,
+        );
+
+        // 3. Switch via F8 to Sales Billing and test Sales Ledger TallyKeyboardDropdown
+        await tester.sendKeyEvent(LogicalKeyboardKey.f8);
+        await tester.pumpAndSettle();
+        expect(find.text('F8 : SALES'), findsOneWidget);
+
+        final salesLedgerFinder =
+            find.byKey(const ValueKey('sales_ledger_Auto (Item-wise GST)'));
+        final salesLedgerFocus = tester.widget<Focus>(
+          find.ancestor(
+            of: salesLedgerFinder,
+            matching: find.byType(Focus),
+          ).first,
+        );
+        salesLedgerFocus.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('sales_ledger_Sales GST 5%')),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // Enter advances from Sales Ledger -> Route / Beat -> ArrowDown selects Chakan Route -> Enter advances to Party A/c
+        final routeFinder = find.byKey(const ValueKey('sales_route_all'));
+        expect(routeFinder, findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('sales_route_r_kbd')), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(
+          descendantHasFocus(
+            find.byKey(const ValueKey('sales_party_autocomplete')),
+          ),
+          isTrue,
+        );
+
+        // Verify no TallyPrime / SILVER branding appears in AddPartyDialog / AddProductDialog
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        expect(find.text('Purva & Manas'), findsOneWidget);
+        expect(find.text('BILLING ERP'), findsOneWidget);
+        expect(find.text('TallyPrime'), findsNothing);
+        expect(find.text('SILVER'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      },
+    );
+
+    test(
+      'PurchaseBillAiService translates multi-company invoice formats (Fena Case+Sch+Free+CGST/SGST, Dozen+Incl-GST, FMCG shorthand) into normalized ERP rows',
+      () {
+        final fenaStyleJson = jsonEncode({
+          'detected_company_format':
+              'Fena / Nip Distributor Invoice — Case Rate + 2% Sch + CGST/SGST',
+          'extraction_notes':
+              'Converted case rates (72/CS) and merged free bonus pcs into net UT cost.',
+          'bill_number': 'FNA-2026-991',
+          'bill_date': '2026-12-07',
+          'supplier_name': 'Fena Agencies Pune',
+          'supplier_gstin': '27AAACF1234A1Z5',
+          'firm_hint': 'Purva Enterprises',
+          'grand_total': 1520.0,
+          'items': [
+            {
+              'raw_name': 'FNA DET PWDR 110G MRP 10',
+              'brand_hint': 'Fena',
+              'cases': 2,
+              'loose_units': 0,
+              'free_units': 6,
+              'billed_unit_type': 'cs',
+              'pack_units_hint': 72,
+              'total_units': 150,
+              'purchase_rate': 512.64,
+              'rate_basis': 'per_case',
+              'rate_includes_gst': false,
+              'discount_percent': 2,
+              'cgst_percent': 9,
+              'sgst_percent': 9,
+              'taxable_amount': 1004.77,
+              'mrp': 10,
+              'line_total': 1185.63,
+            },
+            {
+              'raw_name': 'DBR AMLA OIL 30ML',
+              'brand_hint': 'Dabur',
+              'cases': 0,
+              'loose_units': 3,
+              'free_units': 0,
+              'billed_unit_type': 'doz',
+              'total_units': 36,
+              'purchase_rate': 112.0,
+              'rate_basis': 'per_dozen',
+              'rate_includes_gst': true,
+              'gst_percent': 12,
+              'mrp': 10,
+              'line_total': 336.0,
+            },
+          ],
+        });
+
+        final parsed = PurchaseBillAiService.parseAndMatchStructuredJson(
+          rawJsonText: fenaStyleJson,
+          formatProfile: AiCompanyBillFormat.fena,
+        );
+
+        expect(parsed.success, isTrue);
+        expect(parsed.detectedFormat, contains('Fena'));
+        expect(parsed.items.length, 2);
+
+        final fenaRow = parsed.items[0];
+        expect(fenaRow.gstPercent, 18.0);
+        expect(fenaRow.totalUnits, 150);
+        expect(fenaRow.freeUnits, 6);
+        expect(fenaRow.rateBasis, 'per_case');
+        expect(fenaRow.purchaseRate, closeTo(6.70, 0.05));
+        expect(fenaRow.conversionNote, contains('/CS'));
+
+        final dozRow = parsed.items[1];
+        expect(dozRow.totalUnits, 36);
+        expect(dozRow.rateBasis, 'per_dozen');
+        // 112/doz = 9.3333 incl 12% GST -> 9.3333 / 1.12 = 8.33 excl GST
+        expect(dozRow.purchaseRate, closeTo(8.33, 0.05));
+        expect(dozRow.conversionNote, contains('/Doz'));
       },
     );
   });

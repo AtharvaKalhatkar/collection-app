@@ -110,7 +110,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
         companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
       );
       if (mounted) {
-        QuickAlert.success(context, 'Exported ${list.length} Receipt Vouchers to Tally XML!');
+        QuickAlert.success(context, 'Exported ${list.length} Receipt Vouchers to Accounting XML!');
       }
     } catch (e) {
       if (mounted) QuickAlert.error(context, 'Export failed: $e');
@@ -132,7 +132,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
         companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
       );
       if (mounted) {
-        QuickAlert.success(context, 'Exported ${list.length} Receipts to Tally Prime Excel!');
+        QuickAlert.success(context, 'Exported ${list.length} Receipts to Accounting Excel!');
       }
     } catch (e) {
       if (mounted) QuickAlert.error(context, 'Export failed: $e');
@@ -154,7 +154,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
         companyName: _selectedFirm,
       );
       if (mounted) {
-        QuickAlert.success(context, 'Exported ${list.length} Sales Orders to Tally XML!');
+        QuickAlert.success(context, 'Exported ${list.length} Sales Orders to Accounting XML!');
       }
     } catch (e) {
       if (mounted) QuickAlert.error(context, 'Export failed: $e');
@@ -173,7 +173,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
     try {
       await TallyIntegrationService.exportOutletsToTallyXml(shops: shops);
       if (mounted) {
-        QuickAlert.success(context, 'Exported ${shops.length} Outlets to Tally XML!');
+        QuickAlert.success(context, 'Exported ${shops.length} Outlets to Accounting XML!');
       }
     } catch (e) {
       if (mounted) QuickAlert.error(context, 'Export failed: $e');
@@ -260,7 +260,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
             const SizedBox(width: 12),
             const Expanded(
               child: Text(
-                'Tally Bills Import Preview',
+                'Pending Bills Import Preview',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
               ),
             ),
@@ -496,7 +496,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Tally Prime & ERP 9 Hub',
+                              'Accounting XML & Excel Hub',
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
@@ -597,11 +597,11 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
                       tabs: const [
                         Tab(
                           icon: Icon(Icons.file_upload_outlined, size: 18),
-                          text: 'Export to Tally',
+                          text: 'Export Data',
                         ),
                         Tab(
                           icon: Icon(Icons.file_download_outlined, size: 18),
-                          text: 'Import from Tally',
+                          text: 'Import Data',
                         ),
                       ],
                     ),
@@ -617,7 +617,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
                           children: [
                             CircularProgressIndicator(color: Color(0xFF1E3A8A)),
                             SizedBox(height: 12),
-                            Text('Processing Tally Data...', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+                            Text('Processing Accounting Data...', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
                           ],
                         ),
                       ),
@@ -659,11 +659,11 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
         ),
         const SizedBox(height: 10),
 
-        // Card 2: Receipts Excel (Tally Prime)
+        // Card 2: Receipts Excel
         _buildActionTile(
           icon: Icons.table_chart_rounded,
           iconColor: const Color(0xFF0284C7),
-          title: 'Tally Prime Excel (${filteredCollections.length})',
+          title: 'Receipts Excel (${filteredCollections.length})',
           buttonText: 'Export Excel',
           onTap: () => _exportReceiptsExcel(provider),
         ),
@@ -768,14 +768,14 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
                   Icon(Icons.file_open_rounded, color: Colors.white, size: 24),
                   SizedBox(width: 10),
                   Text(
-                    'Select Tally File (XML or Excel)',
+                    'Select Accounting File (XML or Excel)',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
               const Text(
-                'Supports Tally Sales XML, Outstanding Bills XML, or Excel reports from Tally ERP 9 / Tally Prime.',
+                'Supports Sales XML, Outstanding Bills XML, or Accounting Excel reports.',
                 style: TextStyle(fontSize: 12, color: Color(0xFFBFDBFE)),
               ),
               const SizedBox(height: 14),
@@ -820,7 +820,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
               ),
               const SizedBox(height: 5),
               const Text(
-                'Update catalog stock from Tally Stock Summary XML or Excel sheet.',
+                'Update catalog stock from Stock Summary XML or Excel sheet.',
                 style: TextStyle(fontSize: 11.5, color: Color(0xFF0369A1)),
               ),
               const SizedBox(height: 10),
@@ -869,7 +869,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
 
         // Sample Template Downloads
         const Text(
-          'Sample Tally Templates:',
+          'Sample Accounting Templates:',
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
         ),
         const SizedBox(height: 8),

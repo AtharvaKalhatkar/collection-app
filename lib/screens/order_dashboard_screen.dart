@@ -1806,7 +1806,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     Icon(Icons.filter_list_rounded, size: 16, color: _bizomBlue),
                     SizedBox(width: 6),
                     Text(
-                      'All Booked Orders Master (Staff & Tally)',
+                      'All Booked Orders Master',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _bizomBlue),
                     ),
                   ],

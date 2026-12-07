@@ -67,7 +67,7 @@ class AdminProductsScreen extends StatefulWidget {
       );
     } catch (e) {
       if (context.mounted) {
-        QuickAlert.error(context, 'Failed to read Tally Stock file: $e');
+        QuickAlert.error(context, 'Failed to read Stock file: $e');
       }
     }
   }
@@ -105,7 +105,7 @@ class AdminProductsScreen extends StatefulWidget {
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Tally Stock Import Preview',
+                  'Stock Summary Import Preview',
                   style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
                 ),
               ),
@@ -135,7 +135,7 @@ class AdminProductsScreen extends StatefulWidget {
                       contentPadding: EdgeInsets.zero,
                       dense: true,
                       title: const Text(
-                        'Add unmatched Tally items as new products',
+                        'Add unmatched imported items as new products',
                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                       ),
                       value: createUnmatched,
@@ -993,7 +993,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Tally Closing Stock',
+                                  'Import Closing Stock',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0C4A6E)),
@@ -1151,7 +1151,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                         ),
                         const SizedBox(height: 4),
                         const Text(
-                          'Tap "Add Product" or import Tally Stock XML/Excel above.',
+                          'Tap "Add Product" or import Stock XML/Excel above.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
                         ),

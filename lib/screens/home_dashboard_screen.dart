@@ -1877,7 +1877,7 @@ class HomeDashboardScreen extends StatelessWidget {
           },
         ),
         _HomeToolSpec(
-          title: 'Tally Hub',
+          title: 'Accounting Hub',
           icon: Icons.swap_horiz_rounded,
           color: const Color(0xFF0284C7),
           onTap: () => TallySyncDialog.show(context),

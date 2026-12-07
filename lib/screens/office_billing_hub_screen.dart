@@ -250,8 +250,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           if (mounted) setState(() {});
         },
       },
-      child: Scaffold(
-        backgroundColor: AppTheme.background,
+      child: FocusScope(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: AppTheme.background,
       appBar: AppBar(
         automaticallyImplyLeading: !widget.isEmbedded,
         backgroundColor: Colors.white,
@@ -345,7 +347,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               onPressed: () => AssignRoutesDialog.show(context),
             ),
           IconButton(
-            tooltip: 'Tally Prime XML / Stock Sync',
+            tooltip: 'Accounting XML / Stock Sync',
             icon: const Icon(Icons.sync_alt_rounded),
             onPressed: () => TallySyncDialog.show(context),
           ),
@@ -582,6 +584,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           ),
         ],
       ),
+        ),
       ),
     );
   }
@@ -1271,13 +1274,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
-                                'Exported ${bills.length} Sales vouchers to Tally XML',
+                                'Exported ${bills.length} Sales vouchers to Accounting XML',
                               ),
                             ),
                           );
                         },
                   icon: const Icon(Icons.code_rounded, size: 15),
-                  label: const Text('Export Tally XML', style: TextStyle(fontSize: 11.5)),
+                  label: const Text('Export Accounting XML', style: TextStyle(fontSize: 11.5)),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     foregroundColor: const Color(0xFF0F766E),
@@ -1292,7 +1295,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           await TallyIntegrationService
                               .exportSalesAndPurchaseRegisterExcel(
                             salesBills: bills,
-                            fileNamePrefix: 'Tally_Sales_Register',
+                            fileNamePrefix: 'Sales_Register',
                             sheetTitle: 'Sales_Register',
                           );
                           if (!mounted) return;
@@ -1790,7 +1793,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 key: const ValueKey('stock_view_ledgers_chip'),
                 avatar: const Icon(Icons.menu_book_outlined, size: 15),
                 label: const Text(
-                  'Tally Ledgers & Groups',
+                  'Ledgers & Groups',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
                 selected: _stockMasterView == _StockMasterView.ledgers,
@@ -1900,7 +1903,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   visualDensity: VisualDensity.compact,
                   backgroundColor: const Color(0xFFF0FDFA),
                   label: Text(
-                    'Tally Stock Summary • In: $sumInward UT • Out: $sumOutward UT • Cls: $sumClosingUnits UT • Val: ${CurrencyFormatter.format(sumClosingValue)} (${displayRows.length}/${flatRows.length})',
+                    'Stock Summary • In: $sumInward UT • Out: $sumOutward UT • Cls: $sumClosingUnits UT • Val: ${CurrencyFormatter.format(sumClosingValue)} (${displayRows.length}/${flatRows.length})',
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,

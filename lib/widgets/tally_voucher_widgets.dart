@@ -832,6 +832,337 @@ class _TallyAdvanceFocusIntent extends Intent {
   const _TallyAdvanceFocusIntent();
 }
 
+/// Keyboard-native dropdown for Tally/Marg voucher headers.
+///
+/// Unlike Flutter's [DropdownButtonFormField] (which consumes `Enter` internally
+/// and ignores `ArrowUp`/`ArrowDown` while closed), this control cycles options
+/// via `ArrowUp`/`ArrowDown`, opens the popup menu on `Space`/`Alt+ArrowDown` or
+/// click, and confirms + advances focus to the next field on `Enter`.
+class TallyKeyboardDropdown<T> extends StatefulWidget {
+  final Key? fieldKey;
+  final FocusNode focusNode;
+  final T value;
+  final List<T> items;
+  final String labelText;
+  final String Function(T item) itemLabel;
+  final ValueChanged<T>? onChanged;
+  final VoidCallback? onAdvanceFocus;
+  final VoidCallback? onPreviousFocus;
+  final bool enabled;
+
+  const TallyKeyboardDropdown({
+    super.key,
+    this.fieldKey,
+    required this.focusNode,
+    required this.value,
+    required this.items,
+    required this.labelText,
+    required this.itemLabel,
+    this.onChanged,
+    this.onAdvanceFocus,
+    this.onPreviousFocus,
+    this.enabled = true,
+  });
+
+  @override
+  State<TallyKeyboardDropdown<T>> createState() =>
+      _TallyKeyboardDropdownState<T>();
+}
+
+class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
+  bool _hasFocus = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _hasFocus = widget.focusNode.hasFocus;
+    widget.focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyKeyboardDropdown<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChange);
+      _hasFocus = widget.focusNode.hasFocus;
+      widget.focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocusChange);
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    final next = widget.focusNode.hasFocus;
+    if (next != _hasFocus && mounted) {
+      setState(() => _hasFocus = next);
+    }
+  }
+
+  void _stepOption(int delta) {
+    if (!widget.enabled || widget.onChanged == null || widget.items.isEmpty) {
+      return;
+    }
+    var idx = widget.items.indexOf(widget.value);
+    if (idx < 0) idx = 0;
+    final nextIdx = (idx + delta).clamp(0, widget.items.length - 1);
+    if (nextIdx != idx) {
+      widget.onChanged!(widget.items[nextIdx]);
+    }
+  }
+
+  Future<void> _openMenu() async {
+    if (!widget.enabled || widget.onChanged == null || widget.items.isEmpty) {
+      return;
+    }
+    final box = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+
+    final topLeft = box.localToGlobal(
+      Offset(0, box.size.height),
+      ancestor: overlay,
+    );
+    final bottomRight = box.localToGlobal(
+      Offset(box.size.width, box.size.height),
+      ancestor: overlay,
+    );
+    final position = RelativeRect.fromRect(
+      Rect.fromPoints(topLeft, bottomRight),
+      Offset.zero & overlay.size,
+    );
+
+    final pickedIdx = await showMenu<int>(
+      context: context,
+      position: position,
+      color: Colors.white,
+      elevation: 6,
+      items: [
+        for (int i = 0; i < widget.items.length; i++)
+          PopupMenuItem<int>(
+            value: i,
+            height: 34,
+            child: Row(
+              children: [
+                if (widget.items[i] == widget.value)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: Icon(
+                      Icons.check,
+                      size: 14,
+                      color: Color(0xFFB45309),
+                    ),
+                  )
+                else
+                  const SizedBox(width: 20),
+                Expanded(
+                  child: Text(
+                    widget.itemLabel(widget.items[i]),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: widget.items[i] == widget.value
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: const Color(0xFF0F172A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    if (!mounted || pickedIdx == null) return;
+    widget.onChanged!(widget.items[pickedIdx]);
+    widget.onAdvanceFocus?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeBorderColor =
+        _hasFocus ? const Color(0xFFD97706) : const Color(0xFFCBD5E1);
+    return Focus(
+      focusNode: widget.focusNode,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) {
+          widget.onAdvanceFocus?.call();
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowDown) {
+          if (HardwareKeyboard.instance.isAltPressed) {
+            _openMenu();
+          } else {
+            _stepOption(1);
+          }
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowUp) {
+          _stepOption(-1);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.space) {
+          _openMenu();
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowLeft &&
+            widget.onPreviousFocus != null) {
+          widget.onPreviousFocus!.call();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: InkWell(
+        key: widget.fieldKey,
+        canRequestFocus: false,
+        borderRadius: BorderRadius.circular(8),
+        onTap: () {
+          widget.focusNode.requestFocus();
+          _openMenu();
+        },
+        child: InputDecorator(
+          isFocused: _hasFocus,
+          decoration: InputDecoration(
+            labelText: widget.labelText,
+            labelStyle: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color:
+                  _hasFocus ? const Color(0xFFB45309) : const Color(0xFF475569),
+            ),
+            isDense: true,
+            filled: true,
+            fillColor: widget.enabled
+                ? (_hasFocus ? const Color(0xFFFEF3C7) : Colors.white)
+                : const Color(0xFFF1F5F9),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(color: activeBorderColor),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: BorderSide(
+                color: activeBorderColor,
+                width: _hasFocus ? 1.8 : 1.0,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(
+                color: Color(0xFFD97706),
+                width: 1.8,
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.itemLabel(widget.value),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: widget.enabled
+                        ? const Color(0xFF0F172A)
+                        : const Color(0xFF64748B),
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.arrow_drop_down_rounded,
+                size: 18,
+                color: _hasFocus
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFF64748B),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Single-line keyboard-first header TextField for voucher metadata (`Invoice No`,
+/// `GSTIN`, etc.) where physical `Enter`, `NumpadEnter`, or `ArrowDown` moves to
+/// [onAdvanceFocus] synchronously across Web/Desktop/Mobile keyboards, and
+/// `ArrowUp` returns to [onPreviousFocus].
+class TallyHeaderTextField extends StatelessWidget {
+  final Key? fieldKey;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final InputDecoration decoration;
+  final TextStyle? style;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onAdvanceFocus;
+  final VoidCallback? onPreviousFocus;
+
+  const TallyHeaderTextField({
+    super.key,
+    this.fieldKey,
+    required this.controller,
+    required this.focusNode,
+    required this.decoration,
+    this.style,
+    this.onChanged,
+    this.onAdvanceFocus,
+    this.onPreviousFocus,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final k = event.logicalKey;
+        if ((k == LogicalKeyboardKey.enter ||
+                k == LogicalKeyboardKey.numpadEnter) &&
+            event is KeyDownEvent &&
+            onAdvanceFocus != null) {
+          onAdvanceFocus!();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowDown && onAdvanceFocus != null) {
+          onAdvanceFocus!();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp && onPreviousFocus != null) {
+          onPreviousFocus!();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: TextField(
+        key: fieldKey,
+        controller: controller,
+        focusNode: focusNode,
+        textInputAction: TextInputAction.next,
+        onSubmitted: (_) => onAdvanceFocus?.call(),
+        onChanged: onChanged,
+        style: style ?? const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        decoration: decoration,
+      ),
+    );
+  }
+}
+
 /// Intercepts Enter / NumpadEnter on non-text header controls (Dropdowns, Date
 /// pickers) while closed and moves keyboard focus to [nextFocus], just like
 /// Tally/Marg field progression.
@@ -982,6 +1313,7 @@ class TallyKeyboardDateField extends StatefulWidget {
   final DateTime? pickerInitialDate;
   final ValueChanged<DateTime?> onDateChanged;
   final VoidCallback? onSubmittedFocus;
+  final VoidCallback? onPreviousFocus;
 
   const TallyKeyboardDateField({
     super.key,
@@ -994,6 +1326,7 @@ class TallyKeyboardDateField extends StatefulWidget {
     this.pickerInitialDate,
     required this.onDateChanged,
     this.onSubmittedFocus,
+    this.onPreviousFocus,
   });
 
   @override
@@ -1081,8 +1414,32 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
-      key: widget.fieldKey,
+    return Focus(
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final k = event.logicalKey;
+        if ((k == LogicalKeyboardKey.enter ||
+                k == LogicalKeyboardKey.numpadEnter) &&
+            event is KeyDownEvent) {
+          _handleSubmit();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowDown) {
+          _handleSubmit();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp &&
+            widget.onPreviousFocus != null) {
+          widget.onPreviousFocus!.call();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: TextField(
+        key: widget.fieldKey,
       controller: widget.controller,
       focusNode: widget.focusNode,
       keyboardType: TextInputType.datetime,
@@ -1139,6 +1496,7 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
           },
         ),
       ),
+    ),
     );
   }
 }

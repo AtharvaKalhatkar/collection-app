@@ -11,6 +11,97 @@ import 'order_catalog_service.dart';
 
 enum AiPurchaseMatchStatus { matched, confusing, unmatched }
 
+/// Pre-configured company / distributor invoice format profiles for AI extraction.
+///
+/// Even when left on [autoDetect], the AI uses this registry as a rulebook to
+/// translate diverse vendor bill layouts (case vs pc vs doz billing, PTR vs case rate,
+/// scheme/CD discounts, free bonus columns, CGST+SGST half-slabs, MRP-inclusive prices)
+/// into our ERP system's normalized `CS / UT + Net Unit Excl-GST Rate + MRP + Sale Rate + GST%`.
+enum AiCompanyBillFormat {
+  autoDetect(
+    label: 'Auto-Detect Company Format (Smart)',
+    companyKey: null,
+    firmHint: null,
+    rules:
+        'Automatically detect the supplier/brand format from the bill header, logo, GSTIN, and column layout.',
+  ),
+  wipro(
+    label: 'Wipro / Santoor (Purva)',
+    companyKey: 'Wipro',
+    firmHint: OrderCatalogService.purva,
+    rules:
+        'Wipro/Santoor tax invoices often print Cases/C/S & Loose Pcs, Basic Rate/PTR per Case OR per Pc, Sch%/CD discounts, and separate CGST% + SGST% columns (sum them!). Short names like SNTR/SANT = Santoor.',
+  ),
+  fena(
+    label: 'Fena / Nip (Purva)',
+    companyKey: 'Fena',
+    firmHint: OrderCatalogService.purva,
+    rules:
+        'Fena/Nip invoices often bill in Cartons/CS/Boxes (e.g. 72/CS or 15/CS) with Rate per Case, Trade/Scheme Disc % or ₹, and Free/Bonus qty column. Short names: FNA/DTG/PWDR = Fena Detergent Powder, NIP DW = Nip Dishwash.',
+  ),
+  emami(
+    label: 'Emami / Zandu / Kesh King (Purva)',
+    companyKey: 'Emami',
+    firmHint: OrderCatalogService.purva,
+    rules:
+        'Emami/Zandu invoices use Shipper/Case & Pcs, PTR/Basic Rate, multiple discount columns (Sch%, CD%, Spl%), Free Qty, HSN 3004/3304/3305, and CGST+SGST.',
+  ),
+  funfoods(
+    label: 'Funfoods / Dr. Oetker (Purva)',
+    companyKey: 'Funfoods',
+    firmHint: OrderCatalogService.purva,
+    rules:
+        'Funfoods invoices show Tray/Case & Units, Rate/Pc or Rate/Case, Net Taxable value, GST 12%/18%/5%.',
+  ),
+  dabur(
+    label: 'Dabur India (Manas)',
+    companyKey: 'Dabur',
+    firmHint: OrderCatalogService.manas,
+    rules:
+        'Dabur invoices often bill in PCS/NOS or CS + Free bonus units, Batch/MRP/Rate, Tiered Sch/Trade Disc, HSN + CGST+SGST. Short names: DBR CHWNPRSH = Dabur Chyawanprash, AMLA = Dabur Amla, RED = Dabur Red.',
+  ),
+  gowardhan(
+    label: 'Gowardhan / Parag Milk (Manas)',
+    companyKey: 'Gowardhan',
+    firmHint: OrderCatalogService.manas,
+    rules:
+        'Gowardhan/Parag invoices bill Ghee/Cheese/Paneer/Butter in Litres/Kg/Jars/Pouches/Crates/Boxes with Rate/Pc or Rate/Crate and GST 0%, 5%, or 12%.',
+  ),
+  cadbury(
+    label: 'Cadbury / Mondelez (Manas)',
+    companyKey: 'Cadbury',
+    firmHint: OrderCatalogService.manas,
+    rules:
+        'Cadbury/Mondelez invoices often bill Display Boxes/Outers/Pcs or Dozens with Box Rate/PTR, Free qty, MRP, and 18% GST.',
+  ),
+  reckitt(
+    label: 'Reckitt (Dettol / Harpic / Lizol) (Manas)',
+    companyKey: 'Reckitt',
+    firmHint: OrderCatalogService.manas,
+    rules:
+        'Reckitt invoices show Pack/Case & Units, Net PTS/PTR before GST, Scheme %, HSN 3401/3808, and CGST+SGST.',
+  ),
+  mahaTea(
+    label: 'Maha Tea / Local Wholesaler (Manas)',
+    companyKey: 'Maha Tea',
+    firmHint: OrderCatalogService.manas,
+    rules:
+        'Wholesale/Local bills may print GST-Inclusive Rates, Dozen/Box rates, or omit line GST% (check bottom tax summary).',
+  );
+
+  final String label;
+  final String? companyKey;
+  final String? firmHint;
+  final String rules;
+
+  const AiCompanyBillFormat({
+    required this.label,
+    required this.companyKey,
+    required this.firmHint,
+    required this.rules,
+  });
+}
+
 class AiSkuMatchCandidate {
   final CatalogProduct product;
   final ProductPackVariant? variant;
@@ -41,11 +132,17 @@ class AiExtractedPurchaseItem {
   final String hsnCode;
   final int cases;
   final int looseUnits;
+  final int freeUnits;
   final int totalUnits;
   final double purchaseRate;
+  final String rateBasis;
+  final double discountPercent;
+  final double taxableAmount;
   final double mrp;
+  final double suggestedSaleRate;
   final double gstPercent;
   final double lineTotal;
+  final String conversionNote;
   final AiPurchaseMatchStatus status;
   final AiSkuMatchCandidate? bestMatch;
   final List<AiSkuMatchCandidate> candidates;
@@ -56,11 +153,17 @@ class AiExtractedPurchaseItem {
     this.hsnCode = '',
     this.cases = 0,
     this.looseUnits = 0,
+    this.freeUnits = 0,
     this.totalUnits = 0,
     this.purchaseRate = 0.0,
+    this.rateBasis = 'per_unit',
+    this.discountPercent = 0.0,
+    this.taxableAmount = 0.0,
     this.mrp = 0.0,
+    this.suggestedSaleRate = 0.0,
     this.gstPercent = 0.0,
     this.lineTotal = 0.0,
+    this.conversionNote = '',
     required this.status,
     this.bestMatch,
     this.candidates = const [],
@@ -76,6 +179,8 @@ class PurchaseBillAiResult {
   final String? supplierName;
   final String? supplierGstin;
   final String? firmHint;
+  final String detectedFormat;
+  final String extractionNotes;
   final double printedGrandTotal;
   final List<AiExtractedPurchaseItem> items;
   final String rawResponseText;
@@ -89,6 +194,8 @@ class PurchaseBillAiResult {
     this.supplierName,
     this.supplierGstin,
     this.firmHint,
+    this.detectedFormat = '',
+    this.extractionNotes = '',
     this.printedGrandTotal = 0.0,
     this.items = const [],
     this.rawResponseText = '',
@@ -138,6 +245,8 @@ class PurchaseBillAiService {
     required String fileName,
     required String mimeType,
     String? preferredFirm,
+    AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
+    String customFormatHint = '',
     http.Client? httpClient,
   }) async {
     if (testExtractor != null) {
@@ -145,7 +254,7 @@ class PurchaseBillAiService {
         bytes: bytes,
         fileName: fileName,
         mimeType: mimeType,
-        preferredFirm: preferredFirm,
+        preferredFirm: preferredFirm ?? formatProfile.firmHint,
       );
     }
 
@@ -181,31 +290,70 @@ class PurchaseBillAiService {
             'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
           );
 
-          final promptText = '''You are an expert Indian FMCG / Wholesale Purchase Tax Invoice analyzer.
-Extract the complete supplier invoice strictly into pure JSON with NO markdown code fences:
+          final catalogHint = _buildCompactCatalogPromptContext(
+            firm: preferredFirm ?? formatProfile.firmHint,
+            companyKey: formatProfile.companyKey,
+          );
+          final customHintBlock = customFormatHint.trim().isNotEmpty
+              ? '\nUSER BILL INSTRUCTION OVERRIDE: ${customFormatHint.trim()}'
+              : '';
+
+          final promptText = '''You are an expert Indian FMCG & Wholesale Distributor ERP Purchase Bill Parser for "Purva Enterprises" (Wipro, Fena, Emami, Funfoods) and "Manas Sales" (Cadbury, Dabur, Gowardhan, Reckitt, Maha Tea).
+
+Companies send bills in VERY different formats (Case-based vs Piece-based vs Dozen/Kg/Ltr, Rate/Case vs Rate/Pc vs Rate Incl-GST, Free/Scheme columns, Trade/Cash Discount % or ₹, separate CGST+SGST vs bottom GST summary). Your job is to understand THAT specific bill's layout and normalize every row into EXACTLY what our ERP needs:
+
+SELECTED FORMAT PROFILE: ${formatProfile.label}
+FORMAT RULES: ${formatProfile.rules}$customHintBlock
+
+OUR ERP REQUIREMENTS (CRITICAL):
+1. "purchase_rate" MUST be Base Rate BEFORE GST (excluding GST). Also report whether printed rate was per_case, per_dozen, or per_unit in "rate_basis", AND set "rate_includes_gst": true ONLY if the bill rate is MRP/tax-inclusive.
+2. Always report row discounts ("discount_percent", "discount_amount") AND net row "taxable_amount" (before GST, after scheme/trade/CD discount) if printed.
+3. Combine CGST% + SGST% into "gst_percent" (e.g. CGST 9% + SGST 9% => gst_percent: 18, never 9!). If row GST% is blank, check the HSN/Tax Summary table at the bottom of the bill.
+4. Capture "free_units" (Free / Sch / Bonus qty) separately AND include both paid and free physical units in "total_units". If a FREE / 0.00 rate row appears for a scheme, set rate=0 and mark it cleanly.
+5. Map abbreviated company descriptions using our SKU Catalog Reference below and put the matching catalog name in "catalog_match_hint".
+
+CATALOG REFERENCE (Name | Company | Pack/CS | MRP | HSN | GST%):
+$catalogHint
+
+Extract STRICTLY into pure JSON with NO markdown code fences:
 {
+  "detected_company_format": "short description of the invoice company & layout detected (e.g. Dabur Distributor — PCS + Free + Trade Disc)",
+  "extraction_notes": "1-sentence summary of how qty, case/unit rate, discounts & GST were normalized",
   "bill_number": "supplier invoice/bill number or null",
   "bill_date": "YYYY-MM-DD (or null if missing/illegible — NEVER guess today)",
   "supplier_name": "seller / supplier firm name from invoice header",
   "supplier_gstin": "15-char seller GSTIN if printed or empty string",
-  "firm_hint": "Purva Enterprises or Manas Sales if clear from Buyer/Consignee section, else null",
-  "grand_total": numeric total payable amount on invoice (e.g. 14280.00),
+  "firm_hint": "Purva Enterprises or Manas Sales if clear from Buyer/Consignee or products, else null",
+  "grand_total": numeric final payable invoice total (e.g. 14280.00),
   "items": [
     {
-      "raw_name": "exact line item name printed on bill including pack/grammage/MRP",
+      "raw_name": "exact item description printed on the bill",
+      "catalog_match_hint": "closest matching SKU name from Catalog Reference above or empty",
+      "brand_hint": "company/brand name (e.g. Wipro, Fena, Dabur, Emami, Gowardhan, Funfoods, Cadbury, Reckitt, Maha Tea)",
       "hsn_code": "HSN code string or empty",
-      "cases": integer full cases/boxes if billed in cases else 0,
-      "loose_units": integer loose pieces/units if billed in pcs/nos else 0,
-      "total_units": integer total pieces (e.g. 24 if 1 box of 24, or billed qty),
-      "purchase_rate": numeric taxable base rate BEFORE GST,
-      "rate_is_per_case": true if purchase_rate is per Case/Box, false if per piece/unit,
-      "mrp": numeric MRP if printed else 0,
-      "gst_percent": numeric GST % (e.g. 5, 12, 18, 28, or 0),
-      "line_total": numeric final amount of that row
+      "cases": integer full Cases/Boxes/Shippers/Crates if billed in cases else 0,
+      "loose_units": integer loose PCS/Units if billed in pcs/nos else 0,
+      "free_units": integer FREE/Bonus pieces received free on this row (0 if none),
+      "billed_unit_type": "cs | pc | doz | box | kg | ltr | tray",
+      "pack_units_hint": integer pcs-per-case if printed (e.g. 60 for CL60 or 24 for 1x24) else 0,
+      "total_units": integer TOTAL physical units (paid + free pcs),
+      "purchase_rate": numeric printed rate before GST (keep raw number if per_case and set rate_basis),
+      "rate_basis": "per_unit | per_case | per_dozen",
+      "rate_includes_gst": false,
+      "discount_percent": numeric total trade/scheme discount % on row else 0,
+      "discount_amount": numeric discount ₹ on row else 0,
+      "taxable_amount": numeric net taxable value BEFORE GST after discounts else 0,
+      "cgst_percent": numeric CGST % else 0,
+      "sgst_percent": numeric SGST % else 0,
+      "igst_percent": numeric IGST % else 0,
+      "gst_percent": numeric TOTAL GST % (CGST+SGST or IGST),
+      "mrp": numeric single-piece MRP else 0,
+      "suggested_sale_rate": numeric landing/selling rate if printed else 0,
+      "line_total": numeric final row total payable amount
     }
   ]
 }
-Include every product line from the invoice table (skip blank headers or tax-summary-only rows).''';
+Include every product line from the bill table (skip column headers, subtotals, or HSN tax-summary-only rows).''';
 
           final payload = {
             'contents': [
@@ -250,7 +398,8 @@ Include every product line from the invoice table (skip blank headers or tax-sum
 
           return parseAndMatchStructuredJson(
             rawJsonText: rawText,
-            preferredFirm: preferredFirm,
+            preferredFirm: preferredFirm ?? formatProfile.firmHint,
+            formatProfile: formatProfile,
           );
         } catch (e) {
           lastError = '$e';
@@ -274,6 +423,7 @@ Include every product line from the invoice table (skip blank headers or tax-sum
   static PurchaseBillAiResult parseAndMatchStructuredJson({
     required String rawJsonText,
     String? preferredFirm,
+    AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
   }) {
     var clean = rawJsonText.trim();
     if (clean.startsWith('```json')) clean = clean.substring(7);
@@ -291,11 +441,15 @@ Include every product line from the invoice table (skip blank headers or tax-sum
     final supplierGstin =
         decoded['supplier_gstin']?.toString().trim().toUpperCase();
     final firmHintRaw = decoded['firm_hint']?.toString().trim() ?? '';
+    final detectedFormat =
+        decoded['detected_company_format']?.toString().trim() ?? '';
+    final extractionNotes =
+        decoded['extraction_notes']?.toString().trim() ?? '';
     final firmHint = firmHintRaw.toLowerCase().contains('manas')
         ? OrderCatalogService.manas
         : (firmHintRaw.toLowerCase().contains('purva')
             ? OrderCatalogService.purva
-            : preferredFirm);
+            : (preferredFirm ?? formatProfile.firmHint));
     final grandTotal = _toDouble(decoded['grand_total']);
 
     final rawItems = (decoded['items'] as List<dynamic>?) ?? const [];
@@ -307,50 +461,182 @@ Include every product line from the invoice table (skip blank headers or tax-sum
       final itemMap = Map<String, dynamic>.from(map);
       final rawName = itemMap['raw_name']?.toString().trim() ?? '';
       if (rawName.isEmpty) continue;
+      final catalogMatchHint =
+          itemMap['catalog_match_hint']?.toString().trim() ?? '';
+      final brandHint =
+          (itemMap['brand_hint']?.toString().trim().isNotEmpty == true)
+              ? itemMap['brand_hint']!.toString().trim()
+              : (formatProfile.companyKey ?? '');
       final hsn = itemMap['hsn_code']?.toString().trim() ?? '';
       int cases = _toDouble(itemMap['cases']).round();
       int loose = _toDouble(itemMap['loose_units']).round();
+      int freeUnits = _toDouble(itemMap['free_units']).round();
       int totalUnits = _toDouble(itemMap['total_units']).round();
-      double rate = _toDouble(itemMap['purchase_rate']);
-      final rateIsPerCase = itemMap['rate_is_per_case'] == true;
+      final packUnitsHint = _toDouble(itemMap['pack_units_hint']).round();
+      final billedUnitType =
+          (itemMap['billed_unit_type']?.toString().trim().toLowerCase() ?? '');
+      double rawRate = _toDouble(itemMap['purchase_rate']);
+      final rateBasisRaw =
+          (itemMap['rate_basis']?.toString().trim().toLowerCase() ?? '');
+      final bool rateIsPerCase = itemMap['rate_is_per_case'] == true ||
+          rateBasisRaw == 'per_case' ||
+          rateBasisRaw == 'case' ||
+          rateBasisRaw == 'box' ||
+          rateBasisRaw == 'cs';
+      final bool rateIsPerDozen =
+          rateBasisRaw == 'per_dozen' || rateBasisRaw == 'doz';
+      final bool rateIncludesGst = itemMap['rate_includes_gst'] == true;
+      final discPct = _toDouble(itemMap['discount_percent']);
+      final discAmt = _toDouble(itemMap['discount_amount']);
+      final taxableAmt = _toDouble(itemMap['taxable_amount']);
+      final cgstPct = _toDouble(itemMap['cgst_percent']);
+      final sgstPct = _toDouble(itemMap['sgst_percent']);
+      final igstPct = _toDouble(itemMap['igst_percent']);
+      double gst = _toDouble(itemMap['gst_percent']);
       final mrp = _toDouble(itemMap['mrp']);
-      final gst = _toDouble(itemMap['gst_percent']);
+      final suggestedSaleRate = _toDouble(itemMap['suggested_sale_rate']);
       final lineTotal = _toDouble(itemMap['line_total']);
 
       final matchRes = matchLineToCatalog(
         rawName: rawName,
+        catalogHint: catalogMatchHint,
+        brandHint: brandHint,
         hsnCode: hsn,
         mrp: mrp,
         preferredFirm: firmHint,
       );
 
-      final refUpc = matchRes.bestMatch?.resolvedProduct.unitsPerCase ?? 24;
-      if (totalUnits <= 0) {
-        totalUnits = (cases * refUpc) + loose;
-        if (totalUnits <= 0 && cases == 0 && loose == 0) {
-          loose = 1;
-          totalUnits = 1;
+      final matchedUpc = matchRes.bestMatch?.resolvedProduct.unitsPerCase ?? 0;
+      final refUpc = matchedUpc > 0
+          ? matchedUpc
+          : (packUnitsHint > 0 ? packUnitsHint : 24);
+
+      // Normalize GST%: sum CGST+SGST or IGST when combined GST is missing,
+      // and catch single-half CGST/SGST slips (e.g., 9% instead of 18%).
+      if (gst <= 0) {
+        if (cgstPct > 0 || sgstPct > 0) {
+          gst = cgstPct + sgstPct;
+        } else if (igstPct > 0) {
+          gst = igstPct;
         }
-      } else if (cases == 0 && loose == 0) {
-        if (matchRes.bestMatch != null && totalUnits >= refUpc && refUpc > 1) {
-          cases = totalUnits ~/ refUpc;
-          loose = totalUnits % refUpc;
-        } else {
-          loose = totalUnits;
+      }
+      if ((gst == 2.5 || gst == 6.0 || gst == 9.0 || gst == 14.0) &&
+          taxableAmt > 0 &&
+          lineTotal > taxableAmt) {
+        final actualTaxPct = ((lineTotal - taxableAmt) / taxableAmt) * 100.0;
+        if ((actualTaxPct - (gst * 2.0)).abs() <= 2.0) {
+          gst = gst * 2.0;
         }
+      }
+      if (gst <= 0 &&
+          matchRes.bestMatch != null &&
+          matchRes.bestMatch!.resolvedProduct.gstPercent > 0) {
+        gst = matchRes.bestMatch!.resolvedProduct.gstPercent;
       }
 
-      if (rateIsPerCase && cases > 0 && totalUnits > cases && rate > 0) {
-        final effectivePerCaseUpc = totalUnits / cases;
-        rate = double.parse((rate / effectivePerCaseUpc).toStringAsFixed(2));
-      } else if (rate > 0 &&
-          cases > 0 &&
-          totalUnits > cases &&
-          lineTotal > 0 &&
-          (rate * cases - lineTotal).abs() <= lineTotal * 0.25 &&
-          (rate * totalUnits - lineTotal).abs() > lineTotal * 0.45) {
-        rate = double.parse((rate / (totalUnits / cases)).toStringAsFixed(2));
+      // Normalize total physical units (paid + free), handling dozen / case / pcs billing
+      int paidUnits;
+      if (totalUnits > 0) {
+        paidUnits = math.max(1, totalUnits - math.max(0, freeUnits));
+      } else if (billedUnitType == 'doz' && loose > 0) {
+        paidUnits = loose * 12;
+        totalUnits = paidUnits + math.max(0, freeUnits);
+        loose = 0;
+      } else {
+        paidUnits = (cases * refUpc) + loose;
+        if (paidUnits <= 0 && freeUnits <= 0 && cases == 0 && loose == 0) {
+          loose = 1;
+          paidUnits = 1;
+        }
+        totalUnits = paidUnits + math.max(0, freeUnits);
       }
+
+      // Express totalUnits cleanly as cases + looseUnits in our ERP's unitsPerCase
+      if (freeUnits > 0 ||
+          billedUnitType == 'doz' ||
+          (cases == 0 && totalUnits >= refUpc && refUpc > 1 && matchRes.bestMatch != null)) {
+        cases = totalUnits ~/ refUpc;
+        loose = totalUnits % refUpc;
+      } else if (cases == 0 && loose == 0) {
+        loose = totalUnits;
+      }
+
+      // Compute exact unit purchase rate (Excl. GST per 1 UT) regardless of vendor rate format
+      double unitRate = rawRate;
+      String detectedRateBasis = rateIsPerCase
+          ? 'per_case'
+          : (rateIsPerDozen ? 'per_dozen' : 'per_unit');
+
+      if (taxableAmt > 0 && totalUnits > 0) {
+        unitRate = double.parse((taxableAmt / totalUnits).toStringAsFixed(2));
+        if (rateIsPerCase) {
+          detectedRateBasis = 'per_case';
+        } else if (rateIsPerDozen) {
+          detectedRateBasis = 'per_dozen';
+        }
+      } else if (rawRate > 0) {
+        final paidCheckUnits = math.max(1, paidUnits);
+        final compareTotal = taxableAmt > 0 ? taxableAmt : lineTotal;
+
+        if (rateIsPerCase && refUpc > 1) {
+          final caseCount =
+              (cases > 0) ? cases : math.max(1.0, paidCheckUnits / refUpc);
+          final perCaseDiv =
+              (cases > 0 && paidCheckUnits > cases) ? (paidCheckUnits / cases) : refUpc;
+          if (caseCount > 0) {
+            unitRate = rawRate / perCaseDiv;
+            detectedRateBasis = 'per_case';
+          }
+        } else if (rateIsPerDozen || billedUnitType == 'doz') {
+          unitRate = rawRate / 12.0;
+          detectedRateBasis = 'per_dozen';
+        } else if (cases > 0 &&
+            paidCheckUnits > cases &&
+            compareTotal > 0 &&
+            (rawRate * cases - compareTotal).abs() <= compareTotal * 0.25 &&
+            (rawRate * paidCheckUnits - compareTotal).abs() > compareTotal * 0.45) {
+          unitRate = rawRate / (paidCheckUnits / cases);
+          detectedRateBasis = 'per_case';
+        }
+
+        if (discPct > 0 && discPct < 100) {
+          unitRate = unitRate * (1.0 - (discPct / 100.0));
+        } else if (discAmt > 0 && paidCheckUnits > 0) {
+          unitRate = math.max(0.0, unitRate - (discAmt / paidCheckUnits));
+        }
+
+        if (freeUnits > 0 && paidUnits > 0 && totalUnits > paidUnits) {
+          // Dilute effective cost across paid + free stock received
+          unitRate = (unitRate * paidUnits) / totalUnits;
+        }
+
+        if (rateIncludesGst && gst > 0) {
+          unitRate = unitRate / (1.0 + (gst / 100.0));
+        }
+
+        unitRate = double.parse(unitRate.toStringAsFixed(2));
+      }
+
+      // Build readable conversion transparency badge for user verification
+      final billParts = <String>[];
+      if (cases > 0 || billedUnitType == 'cs') {
+        billParts.add('${cases}CS${loose > 0 ? "+$loose" : ""}');
+      } else if (billedUnitType == 'doz') {
+        billParts.add('${(paidUnits / 12).toStringAsFixed(0)} Doz');
+      } else {
+        billParts.add('$paidUnits UT');
+      }
+      if (freeUnits > 0) billParts.add('+$freeUnits Free');
+      if (rawRate > 0) {
+        final basisTag = detectedRateBasis == 'per_case'
+            ? '/CS'
+            : (detectedRateBasis == 'per_dozen' ? '/Doz' : '/UT');
+        billParts.add('@ ₹${rawRate.toStringAsFixed(2)}$basisTag');
+      }
+      if (discPct > 0) billParts.add('-${discPct.toStringAsFixed(discPct == discPct.roundToDouble() ? 0 : 1)}%');
+      if (rateIncludesGst) billParts.add('Incl.GST');
+      final conversionNote =
+          'Bill: ${billParts.join(' ')} → ERP: $cases CS + $loose UT @ ₹${unitRate.toStringAsFixed(2)}/UT (GST ${gst.toInt()}%)';
 
       matchedItems.add(
         AiExtractedPurchaseItem(
@@ -359,11 +645,19 @@ Include every product line from the invoice table (skip blank headers or tax-sum
           hsnCode: hsn,
           cases: cases,
           looseUnits: loose,
+          freeUnits: freeUnits,
           totalUnits: totalUnits,
-          purchaseRate: rate,
+          purchaseRate: unitRate,
+          rateBasis: detectedRateBasis,
+          discountPercent: discPct,
+          taxableAmount: taxableAmt > 0
+              ? taxableAmt
+              : double.parse((unitRate * totalUnits).toStringAsFixed(2)),
           mrp: mrp,
+          suggestedSaleRate: suggestedSaleRate,
           gstPercent: gst,
           lineTotal: lineTotal,
+          conversionNote: conversionNote,
           status: matchRes.status,
           bestMatch: matchRes.bestMatch,
           candidates: matchRes.candidates,
@@ -384,6 +678,10 @@ Include every product line from the invoice table (skip blank headers or tax-sum
           ? supplierGstin
           : null,
       firmHint: firmHint,
+      detectedFormat: detectedFormat.isNotEmpty
+          ? detectedFormat
+          : formatProfile.label,
+      extractionNotes: extractionNotes,
       printedGrandTotal: grandTotal,
       items: matchedItems,
       rawResponseText: clean,
@@ -398,13 +696,20 @@ Include every product line from the invoice table (skip blank headers or tax-sum
     List<AiSkuMatchCandidate> candidates,
   }) matchLineToCatalog({
     required String rawName,
+    String catalogHint = '',
+    String brandHint = '',
     String hsnCode = '',
     double mrp = 0.0,
     String? preferredFirm,
   }) {
-    final normRaw = _normalize(rawName);
-    final rawTokens = _tokenize(rawName);
+    final effectiveQuery =
+        catalogHint.isNotEmpty ? '$rawName $catalogHint' : rawName;
+    final normRaw = _normalize(_expandFmcgShorts(rawName));
+    final normHint =
+        catalogHint.isNotEmpty ? _normalize(_expandFmcgShorts(catalogHint)) : '';
+    final rawTokens = _tokenize(_expandFmcgShorts(effectiveQuery));
     final rawSizeTokens = _extractSizeTokens(rawName);
+    final brandLower = brandHint.trim().toLowerCase();
 
     final scored = <AiSkuMatchCandidate>[];
     for (final p in OrderCatalogService.allProducts) {
@@ -414,18 +719,21 @@ Include every product line from the invoice table (skip blank headers or tax-sum
         final effective = v != null ? p.resolveVariant(v) : p;
         final candidateName =
             v != null ? '${p.name} ${v.label}' : p.name;
-        final normCand = _normalize(candidateName);
+        final normCand = _normalize(_expandFmcgShorts(candidateName));
 
         double score = 0.0;
         final reasons = <String>[];
-        final isExactMatch =
-            normRaw == normCand || normRaw == _normalize(p.name);
+        final isExactMatch = normRaw == normCand ||
+            normRaw == _normalize(_expandFmcgShorts(p.name)) ||
+            (normHint.isNotEmpty &&
+                (normHint == normCand ||
+                    normHint == _normalize(_expandFmcgShorts(p.name))));
 
         if (isExactMatch) {
           score = 0.99;
           reasons.add('Exact SKU match');
         } else {
-          final candTokens = _tokenize(candidateName);
+          final candTokens = _tokenize(_expandFmcgShorts(candidateName));
           if (rawTokens.isNotEmpty && candTokens.isNotEmpty) {
             final intersection = rawTokens.intersection(candTokens).length;
             final union = rawTokens.union(candTokens).length;
@@ -439,6 +747,14 @@ Include every product line from the invoice table (skip blank headers or tax-sum
           if (normCand.contains(normRaw) || normRaw.contains(normCand)) {
             score = math.max(score, 0.80);
             reasons.add('Name substring');
+          }
+
+          // Company / brand hint agreement boost
+          if (brandLower.isNotEmpty &&
+              (p.company.toLowerCase().contains(brandLower) ||
+                  brandLower.contains(p.company.toLowerCase()))) {
+            score += 0.08;
+            reasons.add(p.company);
           }
 
           // Pack/size agreement or conflict penalty prevents wrong-size auto-picks
@@ -568,6 +884,74 @@ Include every product line from the invoice table (skip blank headers or tax-sum
       }
     }
     return best;
+  }
+
+  static String _buildCompactCatalogPromptContext({
+    String? firm,
+    String? companyKey,
+  }) {
+    final products = OrderCatalogService.allProducts.where((p) {
+      if (companyKey != null && companyKey.isNotEmpty) {
+        return p.company.toLowerCase() == companyKey.toLowerCase();
+      }
+      if (firm != null && firm.isNotEmpty) {
+        return p.firm.toLowerCase() == firm.toLowerCase();
+      }
+      return true;
+    }).toList();
+
+    final lines = <String>[];
+    for (final p in products.take(120)) {
+      if (p.hasVariants) {
+        for (final v in p.variants.take(4)) {
+          final eff = p.resolveVariant(v);
+          lines.add(
+            '${p.name} (${v.label}) | ${p.company} | ${eff.unitsPerCase}/CS | MRP ${eff.mrp.toStringAsFixed(0)} | HSN ${eff.hsnCode} | GST ${eff.gstPercent.toInt()}%',
+          );
+        }
+      } else {
+        lines.add(
+          '${p.name} | ${p.company} | ${p.unitsPerCase}/CS | MRP ${p.mrp.toStringAsFixed(0)} | HSN ${p.hsnCode} | GST ${p.gstPercent.toInt()}%',
+        );
+      }
+      if (lines.length >= 140) break;
+    }
+    return lines.join('\n');
+  }
+
+  static const Map<String, String> _fmcgAbbreviations = {
+    'sntr': 'santoor',
+    'sant': 'santoor',
+    'fna': 'fena',
+    'dbr': 'dabur',
+    'emmi': 'emami',
+    'gwr': 'gowardhan',
+    'gwrdhn': 'gowardhan',
+    'prg': 'parag',
+    'ff': 'funfoods',
+    'cdb': 'cadbury',
+    'rckt': 'reckitt',
+    'dtl': 'dettol',
+    'hrpc': 'harpic',
+    'pwdr': 'powder',
+    'pwd': 'powder',
+    'dtg': 'detergent',
+    'det': 'detergent',
+    'dw': 'dishwash',
+    'chwnprsh': 'chyawanprash',
+    'chyw': 'chyawanprash',
+    'aml': 'amla',
+    'ksr': 'kesar',
+    'znd': 'zandu',
+    'blm': 'balm',
+    'btl': 'bottle',
+    'pkt': 'packet',
+    'pckt': 'packet',
+  };
+
+  static String _expandFmcgShorts(String input) {
+    final words = _normalize(input).split(' ');
+    return words.map((w) => _fmcgAbbreviations[w] ?? w).join(' ');
   }
 
   static double _toDouble(dynamic val) {

@@ -493,7 +493,7 @@ class TallyIntegrationService {
       final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
       await downloadFile(
         bytes: bytes,
-        fileName: 'TallyPrime_Receipts_${cleanCompany}_$timestamp.xlsx',
+        fileName: 'Accounting_Receipts_${cleanCompany}_$timestamp.xlsx',
         mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
     }
@@ -694,7 +694,7 @@ class TallyIntegrationService {
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
     await downloadFile(
       bytes: bytes,
-      fileName: 'TallyPrime_Sales_${cleanCompany}_$timestamp.xml',
+      fileName: 'Accounting_Sales_${cleanCompany}_$timestamp.xml',
       mimeType: 'application/xml',
     );
   }
@@ -760,7 +760,7 @@ class TallyIntegrationService {
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
     await downloadFile(
       bytes: bytes,
-      fileName: 'TallyPrime_Purchase_${cleanCompany}_$timestamp.xml',
+      fileName: 'Accounting_Purchase_${cleanCompany}_$timestamp.xml',
       mimeType: 'application/xml',
     );
   }
@@ -769,7 +769,7 @@ class TallyIntegrationService {
   static List<int> buildSalesAndPurchaseRegisterExcelBytes({
     List<SalesBillModel> salesBills = const [],
     List<PurchaseBillModel> purchaseBills = const [],
-    String sheetTitle = 'Tally Register',
+    String sheetTitle = 'Register',
   }) {
     final excel = xl.Excel.createExcel();
     final safeSheet = sheetTitle.length > 30 ? sheetTitle.substring(0, 30) : sheetTitle;
@@ -871,7 +871,7 @@ class TallyIntegrationService {
     List<SalesBillModel> salesBills = const [],
     List<PurchaseBillModel> purchaseBills = const [],
     required String fileNamePrefix,
-    String sheetTitle = 'Tally Register',
+    String sheetTitle = 'Register',
   }) async {
     final bytes = buildSalesAndPurchaseRegisterExcelBytes(
       salesBills: salesBills,

@@ -285,7 +285,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
             if (auth.currentUser?.canAccessTally == true)
               IconButton(
                 icon: const Icon(Icons.swap_horiz_rounded, color: AppTheme.primary),
-                tooltip: 'Export Orders to Tally XML',
+                tooltip: 'Export Orders to Accounting XML',
                 onPressed: () => TallySyncDialog.show(
                   context,
                   initialTabIndex: 0,

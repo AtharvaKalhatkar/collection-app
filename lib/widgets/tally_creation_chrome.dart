@@ -86,6 +86,7 @@ class TallyPrimeCreationShell extends StatefulWidget {
   final VoidCallback onAccept;
   final VoidCallback? onDelete;
   final Key? acceptButtonKey;
+  final FocusNode? acceptFocusNode;
   final String acceptLabel;
   final bool isSaving;
   final TallySelectionListSpec? selectionPanel;
@@ -107,6 +108,7 @@ class TallyPrimeCreationShell extends StatefulWidget {
     required this.onAccept,
     this.onDelete,
     this.acceptButtonKey,
+    this.acceptFocusNode,
     this.acceptLabel = 'A: Accept',
     this.isSaving = false,
     this.selectionPanel,
@@ -126,6 +128,8 @@ class TallyPrimeCreationShell extends StatefulWidget {
 
 class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
   final TextEditingController _listFilterCtrl = TextEditingController();
+  final FocusNode _listFilterSkipFocus = FocusNode(skipTraversal: true);
+  final ScrollController _listScrollCtrl = ScrollController();
   String _listQuery = '';
 
   @override
@@ -135,11 +139,39 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
       _listQuery = '';
       _listFilterCtrl.clear();
     }
+    if (oldWidget.selectionPanel?.selectedValue !=
+            widget.selectionPanel?.selectedValue &&
+        widget.selectionPanel != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_listScrollCtrl.hasClients) return;
+        final spec = widget.selectionPanel!;
+        final idx = spec.options.indexWhere(
+          (o) =>
+              o.effectiveValue.trim().toLowerCase() ==
+                  spec.selectedValue.trim().toLowerCase() ||
+              o.label.trim().toLowerCase() ==
+                  spec.selectedValue.trim().toLowerCase(),
+        );
+        if (idx >= 0) {
+          final target = (idx * 20.0 - 80.0).clamp(
+            0.0,
+            _listScrollCtrl.position.maxScrollExtent,
+          );
+          _listScrollCtrl.animateTo(
+            target,
+            duration: const Duration(milliseconds: 90),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
     _listFilterCtrl.dispose();
+    _listFilterSkipFocus.dispose();
+    _listScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -161,17 +193,16 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'TallyPrime',
+                'Purva & Manas',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w900,
-                  fontStyle: FontStyle.italic,
                   color: Colors.white,
                   height: 1.0,
                 ),
               ),
               Text(
-                'SILVER',
+                'BILLING ERP',
                 style: TextStyle(
                   fontSize: 7.5,
                   letterSpacing: 1.1,
@@ -380,6 +411,7 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
                 height: 26,
                 child: TextField(
                   controller: _listFilterCtrl,
+                  focusNode: _listFilterSkipFocus,
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
                   decoration: InputDecoration(
                     hintText: spec.filterHint ?? 'Filter...',
@@ -397,9 +429,11 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
               ),
             ),
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              itemCount: filtered.length,
+            child: ExcludeFocus(
+              child: ListView.builder(
+                controller: _listScrollCtrl,
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                itemCount: filtered.length,
               itemBuilder: (ctx, idx) {
                 final opt = filtered[idx];
                 final isSel =
@@ -445,6 +479,7 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
                 );
               },
             ),
+            ),
           ),
         ],
       ),
@@ -452,7 +487,8 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
   }
 
   Widget _buildFKeyRail() {
-    return Container(
+    return ExcludeFocus(
+      child: Container(
       width: 112,
       decoration: const BoxDecoration(
         color: TallyPalette.fKeyPanelBg,
@@ -509,6 +545,7 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
               ),
             ),
         ],
+      ),
       ),
     );
   }
@@ -583,13 +620,32 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
               ],
               ElevatedButton(
                 key: widget.acceptButtonKey,
+                focusNode: widget.acceptFocusNode,
                 onPressed: widget.isSaving ? null : widget.onAccept,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: TallyPalette.navyHeader,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
+                style: ButtonStyle(
+                  backgroundColor: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.focused)) {
+                      return const Color(0xFF0F766E);
+                    }
+                    return TallyPalette.navyHeader;
+                  }),
+                  foregroundColor: WidgetStateProperty.all(Colors.white),
+                  side: WidgetStateProperty.resolveWith((states) {
+                    if (states.contains(WidgetState.focused)) {
+                      return const BorderSide(
+                        color: TallyPalette.focusGold,
+                        width: 2.2,
+                      );
+                    }
+                    return BorderSide.none;
+                  }),
+                  padding: WidgetStateProperty.all(
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  ),
+                  shape: WidgetStateProperty.all(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
                   visualDensity: VisualDensity.compact,
                 ),
@@ -617,11 +673,31 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
     );
   }
 
+  VoidCallback? _sideHandler(String keyCode) {
+    final target = keyCode.toUpperCase();
+    for (final a in widget.sideActions) {
+      if (a.enabled && a.keyCode.toUpperCase() == target) {
+        return a.onPressed;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final f4 = _sideHandler('F4');
+    final f5 = _sideHandler('F5');
+    final f6 = _sideHandler('F6');
+    final f7 = _sideHandler('F7');
+    final keyL = _sideHandler('L');
+    final keyI = _sideHandler('I');
+
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!widget.isSaving) widget.onQuit();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyQ, alt: true): () {
           if (!widget.isSaving) widget.onQuit();
         },
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
@@ -633,8 +709,17 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () {
           if (!widget.isSaving) widget.onAccept();
         },
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): () {
+          if (!widget.isSaving) widget.onAccept();
+        },
         if (widget.onToggleFirm != null)
           const SingleActivator(LogicalKeyboardKey.f3): widget.onToggleFirm!,
+        const SingleActivator(LogicalKeyboardKey.f4): ?f4,
+        const SingleActivator(LogicalKeyboardKey.f5): ?f5,
+        const SingleActivator(LogicalKeyboardKey.f6): ?f6,
+        const SingleActivator(LogicalKeyboardKey.f7): ?f7,
+        const SingleActivator(LogicalKeyboardKey.keyL, alt: true): ?keyL,
+        const SingleActivator(LogicalKeyboardKey.keyI, alt: true): ?keyI,
       },
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -833,6 +918,8 @@ class TallyInlineTextField extends StatefulWidget {
   final ValueChanged<String>? onFieldSubmitted;
   final FormFieldValidator<String>? validator;
   final VoidCallback? onFocusGained;
+  final VoidCallback? onNextFocus;
+  final VoidCallback? onPreviousFocus;
 
   const TallyInlineTextField({
     super.key,
@@ -851,6 +938,8 @@ class TallyInlineTextField extends StatefulWidget {
     this.onFieldSubmitted,
     this.validator,
     this.onFocusGained,
+    this.onNextFocus,
+    this.onPreviousFocus,
   });
 
   @override
@@ -884,7 +973,18 @@ class _TallyInlineTextFieldState extends State<TallyInlineTextField> {
     if (next != _focused) {
       setState(() => _focused = next);
     }
-    if (next) widget.onFocusGained?.call();
+    if (next) {
+      widget.onFocusGained?.call();
+      if (widget.controller.text.isNotEmpty && widget.maxLines == 1) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_effectiveNode.hasFocus) return;
+          widget.controller.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: widget.controller.text.length,
+          );
+        });
+      }
+    }
   }
 
   @override
@@ -894,124 +994,273 @@ class _TallyInlineTextFieldState extends State<TallyInlineTextField> {
     super.dispose();
   }
 
+  KeyEventResult _handleFieldKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final k = event.logicalKey;
+    if (widget.maxLines == 1) {
+      if (k == LogicalKeyboardKey.arrowDown && widget.onNextFocus != null) {
+        widget.onNextFocus!();
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.arrowUp && widget.onPreviousFocus != null) {
+        widget.onPreviousFocus!();
+        return KeyEventResult.handled;
+      }
+    }
+    if ((k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) &&
+        event is KeyDownEvent &&
+        widget.onNextFocus != null &&
+        !HardwareKeyboard.instance.isShiftPressed) {
+      widget.onFieldSubmitted?.call(widget.controller.text);
+      widget.onNextFocus!();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return TextFormField(
-      key: widget.fieldKey,
-      controller: widget.controller,
-      focusNode: _effectiveNode,
-      autofocus: widget.autofocus,
-      keyboardType:
-          widget.maxLines > 1 && widget.keyboardType == TextInputType.text
-              ? TextInputType.multiline
-              : widget.keyboardType,
-      inputFormatters: widget.inputFormatters,
-      textCapitalization: widget.textCapitalization,
-      textInputAction:
-          widget.maxLines > 1 ? TextInputAction.newline : TextInputAction.next,
-      maxLines: widget.maxLines,
-      style: const TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-        color: TallyPalette.textDark,
-      ),
-      onChanged: widget.onChanged,
-      onFieldSubmitted: widget.onFieldSubmitted,
-      validator: widget.validator,
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: widget.hintText,
-        hintStyle: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w400,
-          color: Color(0xFF94A3B8),
-        ),
-        prefixText: widget.prefixText,
-        suffixText: widget.suffixText,
-        suffixStyle: const TextStyle(
-          fontSize: 11,
+    return Focus(
+      skipTraversal: true,
+      onKeyEvent: _handleFieldKey,
+      child: TextFormField(
+        key: widget.fieldKey,
+        controller: widget.controller,
+        focusNode: _effectiveNode,
+        autofocus: widget.autofocus,
+        keyboardType:
+            widget.maxLines > 1 && widget.keyboardType == TextInputType.text
+                ? TextInputType.multiline
+                : widget.keyboardType,
+        inputFormatters: widget.inputFormatters,
+        textCapitalization: widget.textCapitalization,
+        textInputAction:
+            widget.maxLines > 1 ? TextInputAction.newline : TextInputAction.next,
+        maxLines: widget.maxLines,
+        style: const TextStyle(
+          fontSize: 12,
           fontWeight: FontWeight.w700,
           color: TallyPalette.textDark,
         ),
-        filled: true,
-        fillColor: _focused ? TallyPalette.focusGold : Colors.white,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-        border: const OutlineInputBorder(
-          borderRadius: BorderRadius.zero,
-          borderSide: BorderSide(color: Color(0xFFE2E8F0)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.zero,
-          borderSide: BorderSide(
-            color: _focused ? const Color(0xFFD97706) : const Color(0xFFE2E8F0),
+        onChanged: widget.onChanged,
+        onFieldSubmitted: (v) {
+          widget.onFieldSubmitted?.call(v);
+          widget.onNextFocus?.call();
+        },
+        validator: widget.validator,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: widget.hintText,
+          hintStyle: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w400,
+            color: Color(0xFF94A3B8),
           ),
-        ),
-        focusedBorder: const OutlineInputBorder(
-          borderRadius: BorderRadius.zero,
-          borderSide: BorderSide(color: Color(0xFFB45309), width: 1.3),
+          prefixText: widget.prefixText,
+          suffixText: widget.suffixText,
+          suffixStyle: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: TallyPalette.textDark,
+          ),
+          filled: true,
+          fillColor: _focused ? TallyPalette.focusGold : Colors.white,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          border: const OutlineInputBorder(
+            borderRadius: BorderRadius.zero,
+            borderSide: BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.zero,
+            borderSide: BorderSide(
+              color: _focused ? const Color(0xFFD97706) : const Color(0xFFE2E8F0),
+            ),
+          ),
+          focusedBorder: const OutlineInputBorder(
+            borderRadius: BorderRadius.zero,
+            borderSide: BorderSide(color: Color(0xFFB45309), width: 1.3),
+          ),
         ),
       ),
     );
   }
 }
 
-/// Interactive Tally selector box that highlights gold when active and opens
-/// a searchable picker modal on narrow screens (or triggers right panel on wide screens).
-class TallySelectorBox extends StatelessWidget {
+/// Keyboard-native Tally selector box (`Focus` + gold focus highlight):
+/// supports `↑`/`↓` to cycle list or toggle Yes/No, `Enter` to commit & advance,
+/// `Space` to open picker / toggle, and mouse tap.
+class TallySelectorBox extends StatefulWidget {
   final Key? boxKey;
+  final FocusNode? focusNode;
   final String value;
   final bool isFocused;
   final bool showPrimaryDiamond;
   final VoidCallback onTap;
+  final VoidCallback? onFocusGained;
+  final VoidCallback? onNextFocus;
+  final VoidCallback? onPreviousFocus;
+  final ValueChanged<int>? onArrowStep;
+  final VoidCallback? onSpaceOrToggle;
 
   const TallySelectorBox({
     super.key,
     this.boxKey,
+    this.focusNode,
     required this.value,
     required this.isFocused,
     this.showPrimaryDiamond = false,
     required this.onTap,
+    this.onFocusGained,
+    this.onNextFocus,
+    this.onPreviousFocus,
+    this.onArrowStep,
+    this.onSpaceOrToggle,
   });
 
   @override
+  State<TallySelectorBox> createState() => _TallySelectorBoxState();
+}
+
+class _TallySelectorBoxState extends State<TallySelectorBox> {
+  FocusNode? _ownedNode;
+  bool _hasKeyFocus = false;
+
+  FocusNode get _effectiveNode =>
+      widget.focusNode ?? (_ownedNode ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _effectiveNode.addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallySelectorBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode?.removeListener(_onFocusChanged);
+      _effectiveNode.addListener(_onFocusChanged);
+    }
+  }
+
+  void _onFocusChanged() {
+    final next = _effectiveNode.hasFocus;
+    if (next != _hasKeyFocus) {
+      setState(() => _hasKeyFocus = next);
+    }
+    if (next) widget.onFocusGained?.call();
+  }
+
+  @override
+  void dispose() {
+    _effectiveNode.removeListener(_onFocusChanged);
+    _ownedNode?.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final k = event.logicalKey;
+    if (k == LogicalKeyboardKey.arrowDown) {
+      if (widget.onArrowStep != null) {
+        widget.onArrowStep!(1);
+      } else {
+        widget.onNextFocus?.call();
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.arrowUp) {
+      if (widget.onArrowStep != null) {
+        widget.onArrowStep!(-1);
+      } else {
+        widget.onPreviousFocus?.call();
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.tab &&
+        HardwareKeyboard.instance.isShiftPressed &&
+        widget.onPreviousFocus != null) {
+      widget.onPreviousFocus!();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      if (widget.onNextFocus != null) {
+        widget.onNextFocus!();
+      } else {
+        widget.onTap();
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.space) {
+      if (widget.onSpaceOrToggle != null) {
+        widget.onSpaceOrToggle!();
+      } else {
+        widget.onTap();
+      }
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.keyY || k == LogicalKeyboardKey.keyN) {
+      if (widget.onSpaceOrToggle != null) {
+        widget.onSpaceOrToggle!();
+        if (widget.onNextFocus != null) widget.onNextFocus!();
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return InkWell(
-      key: boxKey,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-        decoration: BoxDecoration(
-          color: isFocused ? TallyPalette.focusGold : Colors.white,
-          border: Border.all(
-            color: isFocused ? const Color(0xFFB45309) : const Color(0xFFE2E8F0),
-            width: isFocused ? 1.2 : 1.0,
+    final active = _hasKeyFocus || widget.isFocused;
+    return GestureDetector(
+      key: widget.boxKey,
+      onTap: () {
+        _effectiveNode.requestFocus();
+        widget.onTap();
+      },
+      child: Focus(
+        focusNode: _effectiveNode,
+        onKeyEvent: _handleKey,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          decoration: BoxDecoration(
+            color: active ? TallyPalette.focusGold : Colors.white,
+            border: Border.all(
+              color: active ? const Color(0xFFB45309) : const Color(0xFFE2E8F0),
+              width: active ? 1.2 : 1.0,
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            if (showPrimaryDiamond)
-              const Text(
-                '◆ ',
-                style: TextStyle(fontSize: 9.5, color: TallyPalette.navyHeader),
-              ),
-            Expanded(
-              child: Text(
-                value.isEmpty ? ' ' : value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: TallyPalette.textDark,
+          child: Row(
+            children: [
+              if (widget.showPrimaryDiamond)
+                const Text(
+                  '◆ ',
+                  style: TextStyle(fontSize: 9.5, color: TallyPalette.navyHeader),
+                ),
+              Expanded(
+                child: Text(
+                  widget.value.isEmpty ? ' ' : widget.value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: TallyPalette.textDark,
+                  ),
                 ),
               ),
-            ),
-            const Icon(
-              Icons.arrow_drop_down_rounded,
-              size: 16,
-              color: TallyPalette.textMuted,
-            ),
-          ],
+              const Icon(
+                Icons.arrow_drop_down_rounded,
+                size: 16,
+                color: TallyPalette.textMuted,
+              ),
+            ],
+          ),
         ),
       ),
     );

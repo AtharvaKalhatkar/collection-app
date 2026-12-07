@@ -185,7 +185,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
           if (context.watch<AuthProvider>().currentUser?.canAccessTally == true)
             IconButton(
               icon: const Icon(Icons.swap_horiz_rounded),
-              tooltip: 'Tally Hub (Import / Export)',
+              tooltip: 'Accounting Hub (Import / Export)',
               onPressed: () => TallySyncDialog.show(
                 context,
                 initialTabIndex: 1,

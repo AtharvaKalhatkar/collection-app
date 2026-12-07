@@ -402,7 +402,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                 .exportSalesAndPurchaseRegisterExcel(
                               salesBills: filteredSales,
                               purchaseBills: filteredPurchases,
-                              fileNamePrefix: 'Tally_DayBook',
+                              fileNamePrefix: 'Bill_DayBook',
                               sheetTitle: 'Day_Book',
                             );
                             if (!context.mounted) return;

@@ -144,16 +144,20 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
   }
 
   void _focusAndSelect(FocusNode target, [TextEditingController? ctrl]) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      target.requestFocus();
-      if (ctrl != null && ctrl.text.isNotEmpty) {
+    target.requestFocus();
+    if (ctrl != null && ctrl.text.isNotEmpty) {
+      ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: ctrl.text.length,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !target.hasFocus) return;
         ctrl.selection = TextSelection(
           baseOffset: 0,
           extentOffset: ctrl.text.length,
         );
-      }
-    });
+      });
+    }
   }
 
   void _resetForNextManualBill(CollectionProvider provider) {
@@ -891,55 +895,36 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                   children: [
                     SizedBox(
                       width: 155,
-                      child: TallyHeaderEnterScope(
-                        nextFocus: _billNoFocus,
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('sales_firm_$_firm'),
-                          focusNode: _firmFocus,
-                          initialValue: _firm,
-                          isExpanded: true,
-                          decoration: _fieldDecoration('Billing Firm'),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Purva Enterprises',
-                              child: Text(
-                                'Purva Enterprises',
-                                style: TextStyle(fontSize: 11.5),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Manas Sales',
-                              child: Text(
-                                'Manas Sales',
-                                style: TextStyle(fontSize: 11.5),
-                              ),
-                            ),
-                          ],
-                          onChanged: widget.sourceOrder != null
-                              ? null
-                              : (v) {
-                                  if (v == null) return;
-                                  setState(() {
-                                    _firm = v;
-                                    if (!_billNoManuallyEdited) {
-                                      _billNoCtrl.text = provider
-                                          .generateNextSalesInvoiceNumber(_firm);
-                                    }
-                                  });
-                                },
-                        ),
+                      child: TallyKeyboardDropdown<String>(
+                        fieldKey: ValueKey('sales_firm_$_firm'),
+                        focusNode: _firmFocus,
+                        value: _firm,
+                        items: const ['Purva Enterprises', 'Manas Sales'],
+                        labelText: 'Billing Firm',
+                        itemLabel: (v) => v,
+                        enabled: widget.sourceOrder == null,
+                        onChanged: (v) {
+                          setState(() {
+                            _firm = v;
+                            if (!_billNoManuallyEdited) {
+                              _billNoCtrl.text = provider
+                                  .generateNextSalesInvoiceNumber(_firm);
+                            }
+                          });
+                        },
+                        onAdvanceFocus: () =>
+                            _focusAndSelect(_billNoFocus, _billNoCtrl),
                       ),
                     ),
                     SizedBox(
                       width: 130,
-                      child: TextField(
+                      child: TallyHeaderTextField(
                         controller: _billNoCtrl,
                         focusNode: _billNoFocus,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) =>
+                        onAdvanceFocus: () =>
                             _focusAndSelect(_billDateFocus, _billDateCtrl),
+                        onPreviousFocus: () => _focusAndSelect(_firmFocus),
                         onChanged: (_) => _billNoManuallyEdited = true,
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Voucher / Bill No'),
                       ),
                     ),
@@ -957,55 +942,43 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                           if (d != null) setState(() => _billDate = d);
                         },
                         onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
+                        onPreviousFocus: () =>
+                            _focusAndSelect(_billNoFocus, _billNoCtrl),
                       ),
                     ),
                     SizedBox(
                       width: 165,
-                      child: TallyHeaderEnterScope(
-                        nextFocus: widget.sourceOrder == null
-                            ? _routeFocus
-                            : _itemSearchFocus,
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('sales_ledger_$_salesLedger'),
-                          focusNode: _ledgerFocus,
-                          initialValue: _salesLedger,
-                          isExpanded: true,
-                          decoration: _fieldDecoration('Sales Ledger'),
-                          items: TallyLedgerCatalog.salesLedgers
-                              .map(
-                                (l) => DropdownMenuItem(
-                                  value: l,
-                                  child: Text(
-                                    l,
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (val) {
-                            if (val == null) return;
-                            setState(() {
-                              _salesLedger = val;
-                              final fixedGst =
-                                  TallyLedgerCatalog.fixedGstForLedger(val);
-                              if (fixedGst != null) {
-                                for (final r in _rows) {
-                                  r.gstPercent = fixedGst;
-                                }
+                      child: TallyKeyboardDropdown<String>(
+                        fieldKey: ValueKey('sales_ledger_$_salesLedger'),
+                        focusNode: _ledgerFocus,
+                        value: _salesLedger,
+                        items: TallyLedgerCatalog.salesLedgers,
+                        labelText: 'Sales Ledger',
+                        itemLabel: (v) => v,
+                        onChanged: (val) {
+                          setState(() {
+                            _salesLedger = val;
+                            final fixedGst =
+                                TallyLedgerCatalog.fixedGstForLedger(val);
+                            if (fixedGst != null) {
+                              for (final r in _rows) {
+                                r.gstPercent = fixedGst;
                               }
-                            });
-                            _focusAndSelect(
-                              widget.sourceOrder == null
-                                  ? _routeFocus
-                                  : _itemSearchFocus,
-                            );
-                          },
+                            }
+                          });
+                        },
+                        onAdvanceFocus: () => _focusAndSelect(
+                          widget.sourceOrder == null
+                              ? _routeFocus
+                              : _itemSearchFocus,
                         ),
+                        onPreviousFocus: () =>
+                            _focusAndSelect(_billDateFocus, _billDateCtrl),
                       ),
                     ),
                     Tooltip(
                       message:
-                          'Excl. GST = Tally Taxable Base Rate (+CGST/SGST added on top)\nIncl. GST = MRP/Customer Rate (Taxable Rate auto back-calculated)',
+                          'Excl. GST = Taxable Base Rate (+CGST/SGST added on top)\nIncl. GST = MRP/Customer Rate (Taxable Rate auto back-calculated)',
                       child: FilterChip(
                         key: const ValueKey('sales_rate_mode_chip'),
                         avatar: Icon(
@@ -1052,50 +1025,42 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder> {
                     if (widget.sourceOrder == null) ...[
                       SizedBox(
                         width: 140,
-                        child: TallyHeaderEnterScope(
-                          nextFocus: _shopSearchFocus,
-                          child: DropdownButtonFormField<String?>(
-                            key: ValueKey(
-                              'sales_route_${_selectedRouteId ?? "all"}',
-                            ),
-                            focusNode: _routeFocus,
-                            initialValue: _selectedRouteId,
-                            isExpanded: true,
-                            decoration: _fieldDecoration('Route / Beat'),
-                            items: [
-                              const DropdownMenuItem<String?>(
-                                value: null,
-                                child: Text(
-                                  'All Routes',
-                                  style: TextStyle(fontSize: 11.5),
-                                ),
-                              ),
-                              ...routes.map(
-                                (r) => DropdownMenuItem<String?>(
-                                  value: r.id as String,
-                                  child: Text(
-                                    r.name as String,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                                ),
-                              ),
-                            ],
-                              onChanged: (val) {
-                              setState(() {
-                                _selectedRouteId = val;
-                                final matching = provider.allShops.where(
-                                  (s) => val == null || s.routeId == val,
-                                );
-                                if (matching.isNotEmpty) {
-                                  _selectedShop = matching.first;
-                                  _shopSearchCtrl.text = provider
-                                      .formatOutletDisplay(_selectedShop!.name);
-                                }
-                              });
-                              _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
-                            },
+                        child: TallyKeyboardDropdown<String?>(
+                          fieldKey: ValueKey(
+                            'sales_route_${_selectedRouteId ?? "all"}',
                           ),
+                          focusNode: _routeFocus,
+                          value: _selectedRouteId,
+                          items: <String?>[
+                            null,
+                            for (final r in routes) r.id as String,
+                          ],
+                          labelText: 'Route / Beat',
+                          itemLabel: (val) {
+                            if (val == null) return 'All Routes';
+                            for (final r in routes) {
+                              if (r.id == val) return r.name as String;
+                            }
+                            return 'All Routes';
+                          },
+                          onChanged: (val) {
+                            setState(() {
+                              _selectedRouteId = val;
+                              final matching = provider.allShops.where(
+                                (s) => val == null || s.routeId == val,
+                              );
+                              if (matching.isNotEmpty) {
+                                _selectedShop = matching.first;
+                                _shopSearchCtrl.text = provider
+                                    .formatOutletDisplay(_selectedShop!.name);
+                              }
+                            });
+                          },
+                          onAdvanceFocus: () => _focusAndSelect(
+                            _shopSearchFocus,
+                            _shopSearchCtrl,
+                          ),
+                          onPreviousFocus: () => _focusAndSelect(_ledgerFocus),
                         ),
                       ),
                       SizedBox(

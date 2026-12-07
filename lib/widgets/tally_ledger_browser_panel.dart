@@ -278,7 +278,7 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
                 ),
                 onPressed: _openCreateLedger,
                 icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Create Ledger (Tally)'),
+                label: const Text('Create Ledger'),
               ),
             ],
           ),
@@ -299,7 +299,7 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
               color: Colors.indigo.shade700,
             ),
             _LedgerSummaryBadge(
-              label: 'Other Tally Groups',
+              label: 'Other Groups',
               count: otherCount,
               color: TallyPalette.navyHeader,
             ),

@@ -145,16 +145,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
   }
 
   void _focusAndSelect(FocusNode target, [TextEditingController? ctrl]) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      target.requestFocus();
-      if (ctrl != null && ctrl.text.isNotEmpty) {
+    target.requestFocus();
+    if (ctrl != null && ctrl.text.isNotEmpty) {
+      ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: ctrl.text.length,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !target.hasFocus) return;
         ctrl.selection = TextSelection(
           baseOffset: 0,
           extentOffset: ctrl.text.length,
         );
-      }
-    });
+      });
+    }
   }
 
   void _addCatalogItemToPurchase(CatalogProduct p, ProductPackVariant? v) {
@@ -1052,49 +1056,27 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                   children: [
                     SizedBox(
                       width: 155,
-                      child: TallyHeaderEnterScope(
-                        nextFocus: _billNoFocus,
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('pur_firm_$_firm'),
-                          focusNode: _firmFocus,
-                          initialValue: _firm,
-                          isExpanded: true,
-                          decoration: _fieldDecoration('Billing Firm'),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Purva Enterprises',
-                              child: Text(
-                                'Purva Enterprises',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Manas Sales',
-                              child: Text(
-                                'Manas Sales',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          ],
-                          onChanged: (v) {
-                            setState(
-                              () => _firm = v ?? OrderCatalogService.purva,
-                            );
-                            _focusAndSelect(_billNoFocus, _billNoController);
-                          },
-                        ),
+                      child: TallyKeyboardDropdown<String>(
+                        fieldKey: ValueKey('pur_firm_$_firm'),
+                        focusNode: _firmFocus,
+                        value: _firm,
+                        items: const ['Purva Enterprises', 'Manas Sales'],
+                        labelText: 'Billing Firm',
+                        itemLabel: (v) => v,
+                        onChanged: (v) => setState(() => _firm = v),
+                        onAdvanceFocus: () =>
+                            _focusAndSelect(_billNoFocus, _billNoController),
                       ),
                     ),
                     SizedBox(
                       width: 140,
-                      child: TextField(
+                      child: TallyHeaderTextField(
                         controller: _billNoController,
                         focusNode: _billNoFocus,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) =>
-                            _focusAndSelect(_dateFocus, _dateController),
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                         decoration: _fieldDecoration('Purchase Invoice No'),
+                        onAdvanceFocus: () =>
+                            _focusAndSelect(_dateFocus, _dateController),
+                        onPreviousFocus: () => _focusAndSelect(_firmFocus),
                       ),
                     ),
                     SizedBox(
@@ -1110,47 +1092,37 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                         onDateChanged: (d) =>
                             setState(() => _purchaseDate = d),
                         onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
+                        onPreviousFocus: () =>
+                            _focusAndSelect(_billNoFocus, _billNoController),
                       ),
                     ),
                     SizedBox(
                       width: 165,
-                      child: TallyHeaderEnterScope(
-                        nextFocus: _supplierFocus,
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('pur_ledger_$_purchaseLedger'),
-                          focusNode: _ledgerFocus,
-                          initialValue: _purchaseLedger,
-                          isExpanded: true,
-                          decoration: _fieldDecoration('Purchase Ledger'),
-                          items: TallyLedgerCatalog.purchaseLedgers
-                              .map(
-                                (l) => DropdownMenuItem(
-                                  value: l,
-                                  child: Text(
-                                    l,
-                                    style: const TextStyle(fontSize: 11.5),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (val) {
-                            if (val == null) return;
-                            setState(() {
-                              _purchaseLedger = val;
-                              final fixedGst =
-                                  TallyLedgerCatalog.fixedGstForLedger(val);
-                              if (fixedGst != null) {
-                                for (final l in _lines) {
-                                  l.gstPercent = fixedGst;
-                                }
+                      child: TallyKeyboardDropdown<String>(
+                        fieldKey: ValueKey('pur_ledger_$_purchaseLedger'),
+                        focusNode: _ledgerFocus,
+                        value: _purchaseLedger,
+                        items: TallyLedgerCatalog.purchaseLedgers,
+                        labelText: 'Purchase Ledger',
+                        itemLabel: (v) => v,
+                        onChanged: (val) {
+                          setState(() {
+                            _purchaseLedger = val;
+                            final fixedGst =
+                                TallyLedgerCatalog.fixedGstForLedger(val);
+                            if (fixedGst != null) {
+                              for (final l in _lines) {
+                                l.gstPercent = fixedGst;
                               }
-                            });
-                            _focusAndSelect(
-                              _supplierFocus,
-                              _supplierController,
-                            );
-                          },
+                            }
+                          });
+                        },
+                        onAdvanceFocus: () => _focusAndSelect(
+                          _supplierFocus,
+                          _supplierController,
                         ),
+                        onPreviousFocus: () =>
+                            _focusAndSelect(_dateFocus, _dateController),
                       ),
                     ),
                     SizedBox(
@@ -1248,13 +1220,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                     ),
                     SizedBox(
                       width: 145,
-                      child: TextField(
+                      child: TallyHeaderTextField(
                         controller: _gstinController,
                         focusNode: _gstinFocus,
-                        textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _focusAndSelect(_itemSearchFocus),
                         style: const TextStyle(fontSize: 12),
                         decoration: _fieldDecoration('Supplier GSTIN (Opt.)'),
+                        onAdvanceFocus: () => _focusAndSelect(_itemSearchFocus),
+                        onPreviousFocus: () => _focusAndSelect(
+                          _supplierFocus,
+                          _supplierController,
+                        ),
                       ),
                     ),
                   ],
@@ -1691,12 +1666,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                           ),
                           const SizedBox(height: 14),
                           const Text(
-                            'Bulk Import Tally Purchase Register (.xlsx)',
+                            'Bulk Import Purchase Register (.xlsx)',
                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                           ),
                           const SizedBox(height: 6),
                           const Text(
-                            'Supports Tally Sales/Purchase item exports like Purchase-with-2026.xlsx\nColumns detected automatically: INVOICE DATE, Voucher No, PARTY A/C NAME, PURCHASE LEDGER, NAME OF ITEM, QUANTITY, RATE, Discount %, SGST, CGST, Total Amt.',
+                            'Supports multi-voucher Sales/Purchase item exports like Purchase-with-2026.xlsx\nColumns detected automatically: INVOICE DATE, Voucher No, PARTY A/C NAME, PURCHASE LEDGER, NAME OF ITEM, QUANTITY, RATE, Discount %, SGST, CGST, Total Amt.',
                             textAlign: TextAlign.center,
                             style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary, height: 1.45),
                           ),
@@ -2048,13 +2023,13 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
-                                'Exported ${bills.length} Purchase vouchers to Tally XML',
+                                'Exported ${bills.length} Purchase vouchers to Accounting XML',
                               ),
                             ),
                           );
                         },
                   icon: const Icon(Icons.code_rounded, size: 15),
-                  label: const Text('Export Tally XML', style: TextStyle(fontSize: 11.5)),
+                  label: const Text('Export Accounting XML', style: TextStyle(fontSize: 11.5)),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     foregroundColor: const Color(0xFF1E3A8A),
@@ -2069,7 +2044,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel> {
                           await TallyIntegrationService
                               .exportSalesAndPurchaseRegisterExcel(
                             purchaseBills: bills,
-                            fileNamePrefix: 'Tally_Purchase_Register',
+                            fileNamePrefix: 'Purchase_Register',
                             sheetTitle: 'Purchase_Register',
                           );
                           if (!context.mounted) return;

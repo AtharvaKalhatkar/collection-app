@@ -786,7 +786,7 @@ class _StatementScreenState extends State<StatementScreen> {
           if (Provider.of<AuthProvider?>(context)?.currentUser?.canAccessTally == true)
             IconButton(
               icon: const Icon(Icons.swap_horiz_rounded),
-              tooltip: 'Tally Hub (Export Receipts)',
+              tooltip: 'Accounting Hub (Export Receipts)',
               onPressed: () => TallySyncDialog.show(
                 context,
                 initialTabIndex: 0,

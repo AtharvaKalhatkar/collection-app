@@ -839,7 +839,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
             if (context.watch<AuthProvider>().currentUser?.canAccessTally == true)
               IconButton(
                 icon: const Icon(Icons.swap_horiz_rounded, size: 20),
-                tooltip: 'Tally Hub (Masters Sync)',
+                tooltip: 'Accounting Hub (Masters Sync)',
                 onPressed: () => TallySyncDialog.show(
                   context,
                   initialTabIndex: 0,
@@ -878,7 +878,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                 const PopupMenuItem(value: 'add_route', child: Text('Add Route')),
                 const PopupMenuItem(value: 'reorder', child: Text('Reorder Outlets')),
                 if (context.read<AuthProvider>().currentUser?.canAccessTally == true)
-                  const PopupMenuItem(value: 'tally', child: Text('Tally Hub (Masters Sync)')),
+                  const PopupMenuItem(value: 'tally', child: Text('Accounting Hub (Masters Sync)')),
                 const PopupMenuItem(value: 'export', child: Text('Export Outlets to Excel')),
               ],
             ),

@@ -96,6 +96,38 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   String _activeSelector = 'company';
 
+  final _nameFocus = FocusNode();
+  final _aliasFocus = FocusNode();
+  final _companyFocus = FocusNode();
+  final _newCompanyFocus = FocusNode();
+  final _categoryFocus = FocusNode();
+  final _newCategoryFocus = FocusNode();
+  final _subcategoryFocus = FocusNode();
+  final _newSubcategoryFocus = FocusNode();
+  final _unitFocus = FocusNode();
+  final _altUnitFocus = FocusNode();
+  final _upcFocus = FocusNode();
+  final _batchesFocus = FocusNode();
+  final _mrpFocus = FocusNode();
+  final _saleRateFocus = FocusNode();
+  final _schemeFocus = FocusNode();
+  final _marginFocus = FocusNode();
+  final _photoUrlFocus = FocusNode();
+  final _gstAvailFocus = FocusNode();
+  final _hsnSourceFocus = FocusNode();
+  final _hsnFocus = FocusNode();
+  final _hsnDescFocus = FocusNode();
+  final _gstSourceFocus = FocusNode();
+  final _taxabilityFocus = FocusNode();
+  final _gstRateFocus = FocusNode();
+  final _supplyTypeFocus = FocusNode();
+  final _reportingUomFocus = FocusNode();
+  final _rateOfDutyFocus = FocusNode();
+  final _stockFocus = FocusNode();
+  final _purRateFocus = FocusNode();
+  final _openingValFocus = FocusNode();
+  final _acceptFocus = FocusNode();
+
   bool get _isEditing => widget.existingProduct != null;
   bool get _showSchemeAndStock => _isEditing || widget.enableSchemeAndStock;
   bool get _isWideViewport =>
@@ -289,7 +321,111 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _hsnDescController.dispose();
     _reportingUomController.dispose();
     _rateOfDutyController.dispose();
+    _nameFocus.dispose();
+    _aliasFocus.dispose();
+    _companyFocus.dispose();
+    _newCompanyFocus.dispose();
+    _categoryFocus.dispose();
+    _newCategoryFocus.dispose();
+    _subcategoryFocus.dispose();
+    _newSubcategoryFocus.dispose();
+    _unitFocus.dispose();
+    _altUnitFocus.dispose();
+    _upcFocus.dispose();
+    _batchesFocus.dispose();
+    _mrpFocus.dispose();
+    _saleRateFocus.dispose();
+    _schemeFocus.dispose();
+    _marginFocus.dispose();
+    _photoUrlFocus.dispose();
+    _gstAvailFocus.dispose();
+    _hsnSourceFocus.dispose();
+    _hsnFocus.dispose();
+    _hsnDescFocus.dispose();
+    _gstSourceFocus.dispose();
+    _taxabilityFocus.dispose();
+    _gstRateFocus.dispose();
+    _supplyTypeFocus.dispose();
+    _reportingUomFocus.dispose();
+    _rateOfDutyFocus.dispose();
+    _stockFocus.dispose();
+    _purRateFocus.dispose();
+    _openingValFocus.dispose();
+    _acceptFocus.dispose();
     super.dispose();
+  }
+
+  List<FocusNode> _orderedFocusNodes() => [
+        _nameFocus,
+        _aliasFocus,
+        _companyFocus,
+        if (_isNewCompany) _newCompanyFocus,
+        _categoryFocus,
+        if (_isNewCategory) _newCategoryFocus,
+        _subcategoryFocus,
+        if (_isNewSubcategory) _newSubcategoryFocus,
+        _unitFocus,
+        _altUnitFocus,
+        if (_alternateUnit != 'Not Applicable') _upcFocus,
+        _batchesFocus,
+        if (_showSchemeAndStock) ...[
+          _mrpFocus,
+          _saleRateFocus,
+          _schemeFocus,
+          _marginFocus,
+        ],
+        if (_showUrlField) _photoUrlFocus,
+        if (_showSchemeAndStock) ...[
+          _gstAvailFocus,
+          if (_gstApplicable) ...[
+            _hsnSourceFocus,
+            _hsnFocus,
+            _hsnDescFocus,
+            _gstSourceFocus,
+            _taxabilityFocus,
+            _gstRateFocus,
+          ],
+          _supplyTypeFocus,
+          _reportingUomFocus,
+          _rateOfDutyFocus,
+          _stockFocus,
+          _purRateFocus,
+          _openingValFocus,
+        ],
+        _acceptFocus,
+      ];
+
+  void _focusNext(FocusNode current) {
+    final order = _orderedFocusNodes();
+    final idx = order.indexOf(current);
+    if (idx >= 0 && idx + 1 < order.length) {
+      order[idx + 1].requestFocus();
+    }
+  }
+
+  void _focusPrev(FocusNode current) {
+    final order = _orderedFocusNodes();
+    final idx = order.indexOf(current);
+    if (idx > 0) {
+      order[idx - 1].requestFocus();
+    }
+  }
+
+  void _stepSelector(String selectorKey, int delta) {
+    if (_activeSelector != selectorKey) {
+      setState(() => _activeSelector = selectorKey);
+    }
+    final spec = _buildSelectionSpec();
+    if (spec.options.isEmpty) return;
+    var currentIdx = spec.options.indexWhere(
+      (o) => o.effectiveValue == spec.selectedValue || o.label == spec.selectedValue,
+    );
+    if (currentIdx < 0) {
+      currentIdx = delta > 0 ? 0 : spec.options.length - 1;
+    } else {
+      currentIdx = (currentIdx + delta).clamp(0, spec.options.length - 1);
+    }
+    spec.onSelected(spec.options[currentIdx].effectiveValue);
   }
 
   String _currentCompanyName() {
@@ -694,9 +830,16 @@ class _AddProductDialogState extends State<AddProductDialog> {
     }
   }
 
-  Future<void> _activateSelector(String selectorKey) async {
-    setState(() => _activeSelector = selectorKey);
-    if (!_isWideViewport) {
+  Future<void> _activateSelector(
+    String selectorKey, {
+    bool openMobileSheet = true,
+    FocusNode? focusNode,
+  }) async {
+    focusNode?.requestFocus();
+    if (_activeSelector != selectorKey) {
+      setState(() => _activeSelector = selectorKey);
+    }
+    if (openMobileSheet && !_isWideViewport) {
       final spec = _buildSelectionSpec();
       final chosen = await showTallyMobileSelectionModal(context, spec);
       if (chosen != null && mounted) {
@@ -879,10 +1022,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_prod_name_field'),
             controller: _productNameController,
+            focusNode: _nameFocus,
             autofocus: !_isEditing,
             hintText: 'e.g. REFRESHING BABY SOAP 125G Rs.100 CL60',
             textCapitalization: TextCapitalization.characters,
             onChanged: (_) => _refreshAutoImage(force: false),
+            onNextFocus: () => _focusNext(_nameFocus),
+            onPreviousFocus: () => _focusPrev(_nameFocus),
             validator: (v) {
               if (v == null || v.trim().isEmpty) {
                 return 'Stock Item Name is required';
@@ -898,7 +1044,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_prod_alias_field'),
             controller: _aliasController,
+            focusNode: _aliasFocus,
             hintText: 'Optional SKU code / barcode',
+            onNextFocus: () => _focusNext(_aliasFocus),
+            onPreviousFocus: () => _focusPrev(_aliasFocus),
           ),
         ),
       ],
@@ -917,55 +1066,58 @@ class _AddProductDialogState extends State<AddProductDialog> {
       mainAxisSize: MainAxisSize.min,
       children: [
         const TallySectionTitle('Product Photo & AI Cutout'),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _MiniTallyChip(
-              chipKey: const ValueKey('add_prod_auto_image_btn'),
-              icon: Icons.auto_awesome_rounded,
-              label: _generatingAiImage ? 'Generating...' : 'AI Cutout (No BG)',
-              onTap: _generatingAiImage
-                  ? null
-                  : () => _refreshAutoImage(force: true),
-            ),
-            _MiniTallyChip(
-              icon: Icons.photo_library_outlined,
-              label: 'Gallery',
-              onTap: () => _pickFromDevice(ImageSource.gallery),
-            ),
-            _MiniTallyChip(
-              icon: Icons.link_rounded,
-              label: 'URL',
-              onTap: () => setState(() => _showUrlField = !_showUrlField),
-            ),
-            _MiniTallyChip(
-              chipKey: const ValueKey('add_prod_set_gemini_key_btn'),
-              icon: Icons.vpn_key_outlined,
-              label: 'AI Key',
-              highlight: _aiMissingKey,
-              onTap: _showQuickGeminiKeyDialog,
-            ),
-            if (!_generatingAiImage && previewBytes != null)
+        ExcludeFocus(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
               _MiniTallyChip(
-                chipKey: const ValueKey('add_prod_strip_bg_btn'),
-                icon: Icons.layers_clear_outlined,
-                label: 'Remove BG',
-                onTap: () {
-                  final cutout =
-                      ImageCompressHelper.removeBackgroundToTransparentPng(
-                    previewBytes,
-                  );
-                  setState(() {
-                    _photoBase64 =
-                        ImageCompressHelper.compressProductPhotoBase64(cutout);
-                    _aiImageStatusNote =
-                        'Background removed into transparent PNG.';
-                  });
-                },
+                chipKey: const ValueKey('add_prod_auto_image_btn'),
+                icon: Icons.auto_awesome_rounded,
+                label:
+                    _generatingAiImage ? 'Generating...' : 'AI Cutout (No BG)',
+                onTap: _generatingAiImage
+                    ? null
+                    : () => _refreshAutoImage(force: true),
               ),
-          ],
+              _MiniTallyChip(
+                icon: Icons.photo_library_outlined,
+                label: 'Gallery',
+                onTap: () => _pickFromDevice(ImageSource.gallery),
+              ),
+              _MiniTallyChip(
+                icon: Icons.link_rounded,
+                label: 'URL',
+                onTap: () => setState(() => _showUrlField = !_showUrlField),
+              ),
+              _MiniTallyChip(
+                chipKey: const ValueKey('add_prod_set_gemini_key_btn'),
+                icon: Icons.vpn_key_outlined,
+                label: 'AI Key',
+                highlight: _aiMissingKey,
+                onTap: _showQuickGeminiKeyDialog,
+              ),
+              if (!_generatingAiImage && previewBytes != null)
+                _MiniTallyChip(
+                  chipKey: const ValueKey('add_prod_strip_bg_btn'),
+                  icon: Icons.layers_clear_outlined,
+                  label: 'Remove BG',
+                  onTap: () {
+                    final cutout =
+                        ImageCompressHelper.removeBackgroundToTransparentPng(
+                      previewBytes,
+                    );
+                    setState(() {
+                      _photoBase64 =
+                          ImageCompressHelper.compressProductPhotoBase64(cutout);
+                      _aiImageStatusNote =
+                          'Background removed into transparent PNG.';
+                    });
+                  },
+                ),
+            ],
+          ),
         ),
         if (_showUrlField) ...[
           const SizedBox(height: 5),
@@ -974,11 +1126,14 @@ class _AddProductDialogState extends State<AddProductDialog> {
             labelWidth: 94,
             valueWidget: TallyInlineTextField(
               controller: _photoUrlController,
+              focusNode: _photoUrlFocus,
               hintText: 'https://...',
               onChanged: (_) => setState(() {
                 _manualPhotoOverride = true;
                 _photoBase64 = null;
               }),
+              onNextFocus: () => _focusNext(_photoUrlFocus),
+              onPreviousFocus: () => _focusPrev(_photoUrlFocus),
             ),
           ),
         ],
@@ -1028,20 +1183,22 @@ class _AddProductDialogState extends State<AddProductDialog> {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    InkWell(
-                      onTap: () => setState(() {
-                        _manualPhotoOverride = true;
-                        _photoBase64 = null;
-                        _photoUrlController.clear();
-                        _aiImageStatusNote = null;
-                      }),
-                      child: Text(
-                        'Clear Photo',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.red.shade700,
-                          decoration: TextDecoration.underline,
+                    ExcludeFocus(
+                      child: InkWell(
+                        onTap: () => setState(() {
+                          _manualPhotoOverride = true;
+                          _photoBase64 = null;
+                          _photoUrlController.clear();
+                          _aiImageStatusNote = null;
+                        }),
+                        child: Text(
+                          'Clear Photo',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.red.shade700,
+                            decoration: TextDecoration.underline,
+                          ),
                         ),
                       ),
                     ),
@@ -1075,10 +1232,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 120,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_prod_company_selector'),
+            focusNode: _companyFocus,
             value: compLabel,
             showPrimaryDiamond: !_isNewCompany && _selectedCompany == null,
             isFocused: _activeSelector == 'company',
-            onTap: () => _activateSelector('company'),
+            onFocusGained: () => _activateSelector(
+              'company',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('company', d),
+            onNextFocus: () => _focusNext(_companyFocus),
+            onPreviousFocus: () => _focusPrev(_companyFocus),
+            onTap: () => _activateSelector('company', focusNode: _companyFocus),
           ),
         ),
         if (_isNewCompany)
@@ -1089,7 +1254,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
             valueWidget: TallyInlineTextField(
               fieldKey: const ValueKey('add_prod_new_company_field'),
               controller: _newCompanyController,
+              focusNode: _newCompanyFocus,
               hintText: 'Enter Company / Group name',
+              onNextFocus: () => _focusNext(_newCompanyFocus),
+              onPreviousFocus: () => _focusPrev(_newCompanyFocus),
               validator: (v) {
                 if (_isNewCompany && (v == null || v.trim().isEmpty)) {
                   return 'Company name required';
@@ -1103,9 +1271,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 120,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_prod_category_selector'),
+            focusNode: _categoryFocus,
             value: catLabel,
             isFocused: _activeSelector == 'category',
-            onTap: () => _activateSelector('category'),
+            onFocusGained: () => _activateSelector(
+              'category',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('category', d),
+            onNextFocus: () => _focusNext(_categoryFocus),
+            onPreviousFocus: () => _focusPrev(_categoryFocus),
+            onTap: () =>
+                _activateSelector('category', focusNode: _categoryFocus),
           ),
         ),
         if (_isNewCategory)
@@ -1115,7 +1292,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
             italicSubLabel: true,
             valueWidget: TallyInlineTextField(
               controller: _newCategoryController,
+              focusNode: _newCategoryFocus,
               hintText: 'Enter Category',
+              onNextFocus: () => _focusNext(_newCategoryFocus),
+              onPreviousFocus: () => _focusPrev(_newCategoryFocus),
             ),
           ),
         TallyFieldRow(
@@ -1123,9 +1303,20 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 120,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_prod_subcategory_selector'),
+            focusNode: _subcategoryFocus,
             value: subLabel,
             isFocused: _activeSelector == 'subcategory',
-            onTap: () => _activateSelector('subcategory'),
+            onFocusGained: () => _activateSelector(
+              'subcategory',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('subcategory', d),
+            onNextFocus: () => _focusNext(_subcategoryFocus),
+            onPreviousFocus: () => _focusPrev(_subcategoryFocus),
+            onTap: () => _activateSelector(
+              'subcategory',
+              focusNode: _subcategoryFocus,
+            ),
           ),
         ),
         if (_isNewSubcategory)
@@ -1135,7 +1326,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
             italicSubLabel: true,
             valueWidget: TallyInlineTextField(
               controller: _newSubcategoryController,
+              focusNode: _newSubcategoryFocus,
               hintText: 'Enter Subcategory',
+              onNextFocus: () => _focusNext(_newSubcategoryFocus),
+              onPreviousFocus: () => _focusPrev(_newSubcategoryFocus),
             ),
           ),
         TallyFieldRow(
@@ -1143,9 +1337,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 120,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_prod_unit_selector'),
+            focusNode: _unitFocus,
             value: _selectedUnit.toUpperCase(),
             isFocused: _activeSelector == 'unit',
-            onTap: () => _activateSelector('unit'),
+            onFocusGained: () => _activateSelector(
+              'unit',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('unit', d),
+            onNextFocus: () => _focusNext(_unitFocus),
+            onPreviousFocus: () => _focusPrev(_unitFocus),
+            onTap: () => _activateSelector('unit', focusNode: _unitFocus),
           ),
         ),
         TallyFieldRow(
@@ -1153,9 +1355,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 120,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_prod_alt_unit_selector'),
+            focusNode: _altUnitFocus,
             value: _alternateUnit,
             isFocused: _activeSelector == 'altUnit',
-            onTap: () => _activateSelector('altUnit'),
+            onFocusGained: () => _activateSelector(
+              'altUnit',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('altUnit', d),
+            onNextFocus: () => _focusNext(_altUnitFocus),
+            onPreviousFocus: () => _focusPrev(_altUnitFocus),
+            onTap: () =>
+                _activateSelector('altUnit', focusNode: _altUnitFocus),
           ),
         ),
         if (_alternateUnit != 'Not Applicable')
@@ -1182,9 +1393,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   child: TallyInlineTextField(
                     fieldKey: const ValueKey('add_prod_upc_field'),
                     controller: _unitsPerCaseController,
+                    focusNode: _upcFocus,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onChanged: (_) => setState(() {}),
+                    onNextFocus: () => _focusNext(_upcFocus),
+                    onPreviousFocus: () => _focusPrev(_upcFocus),
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -1211,16 +1425,26 @@ class _AddProductDialogState extends State<AddProductDialog> {
               Expanded(
                 child: TallySelectorBox(
                   boxKey: const ValueKey('add_prod_batches_toggle'),
+                  focusNode: _batchesFocus,
                   value: _maintainInBatches ? 'Yes' : 'No',
-                  isFocused: false,
-                  onTap: () =>
+                  isFocused: _batchesFocus.hasFocus,
+                  onArrowStep: (_) =>
                       setState(() => _maintainInBatches = !_maintainInBatches),
+                  onSpaceOrToggle: () =>
+                      setState(() => _maintainInBatches = !_maintainInBatches),
+                  onNextFocus: () => _focusNext(_batchesFocus),
+                  onPreviousFocus: () => _focusPrev(_batchesFocus),
+                  onTap: () {
+                    _batchesFocus.requestFocus();
+                    setState(() => _maintainInBatches = !_maintainInBatches);
+                  },
                 ),
               ),
               if (_isEditing || (_showSchemeAndStock && _maintainInBatches))
                 Padding(
                   padding: const EdgeInsets.only(left: 6),
-                  child: InkWell(
+                  child: ExcludeFocus(
+                    child: InkWell(
                     key: const ValueKey('add_prod_manage_batches_btn'),
                     onTap: () async {
                       final base = widget.existingProduct ??
@@ -1277,6 +1501,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     ),
                   ),
                 ),
+                ),
             ],
           ),
         ),
@@ -1287,9 +1512,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
             valueWidget: TallyInlineTextField(
               fieldKey: const ValueKey('add_prod_mrp'),
               controller: _mrpController,
+              focusNode: _mrpFocus,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               hintText: '0.00',
+              onNextFocus: () => _focusNext(_mrpFocus),
+              onPreviousFocus: () => _focusPrev(_mrpFocus),
             ),
           ),
           TallyFieldRow(
@@ -1298,9 +1526,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
             valueWidget: TallyInlineTextField(
               fieldKey: const ValueKey('add_prod_sale_rate'),
               controller: _saleRateController,
+              focusNode: _saleRateFocus,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               hintText: '0.00',
+              onNextFocus: () => _focusNext(_saleRateFocus),
+              onPreviousFocus: () => _focusPrev(_saleRateFocus),
             ),
           ),
           TallyFieldRow(
@@ -1311,14 +1542,20 @@ class _AddProductDialogState extends State<AddProductDialog> {
                 Expanded(
                   child: TallyInlineTextField(
                     controller: _schemeController,
+                    focusNode: _schemeFocus,
                     hintText: 'Scheme (e.g. 5%)',
+                    onNextFocus: () => _focusNext(_schemeFocus),
+                    onPreviousFocus: () => _focusPrev(_schemeFocus),
                   ),
                 ),
                 const SizedBox(width: 4),
                 Expanded(
                   child: TallyInlineTextField(
                     controller: _marginController,
+                    focusNode: _marginFocus,
                     hintText: 'Margin %',
+                    onNextFocus: () => _focusNext(_marginFocus),
+                    onPreviousFocus: () => _focusPrev(_marginFocus),
                   ),
                 ),
               ],
@@ -1391,10 +1628,19 @@ class _AddProductDialogState extends State<AddProductDialog> {
           label: 'GST applicability',
           labelWidth: 138,
           valueWidget: TallySelectorBox(
+            focusNode: _gstAvailFocus,
             value: _gstApplicable ? 'Applicable' : 'Not Applicable',
             showPrimaryDiamond: _gstApplicable,
             isFocused: _activeSelector == 'gstAvail',
-            onTap: () => _activateSelector('gstAvail'),
+            onFocusGained: () => _activateSelector(
+              'gstAvail',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('gstAvail', d),
+            onNextFocus: () => _focusNext(_gstAvailFocus),
+            onPreviousFocus: () => _focusPrev(_gstAvailFocus),
+            onTap: () =>
+                _activateSelector('gstAvail', focusNode: _gstAvailFocus),
           ),
         ),
         if (_gstApplicable) ...[
@@ -1403,9 +1649,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
             label: 'HSN/SAC Details',
             labelWidth: 138,
             valueWidget: TallySelectorBox(
+              focusNode: _hsnSourceFocus,
               value: _hsnSource,
               isFocused: _activeSelector == 'hsnSource',
-              onTap: () => _activateSelector('hsnSource'),
+              onFocusGained: () => _activateSelector(
+                'hsnSource',
+                openMobileSheet: false,
+              ),
+              onArrowStep: (d) => _stepSelector('hsnSource', d),
+              onNextFocus: () => _focusNext(_hsnSourceFocus),
+              onPreviousFocus: () => _focusPrev(_hsnSourceFocus),
+              onTap: () =>
+                  _activateSelector('hsnSource', focusNode: _hsnSourceFocus),
             ),
           ),
           TallyFieldRow(
@@ -1414,8 +1669,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
             valueWidget: TallyInlineTextField(
               fieldKey: const ValueKey('add_prod_hsn_field'),
               controller: _hsnController,
+              focusNode: _hsnFocus,
               keyboardType: TextInputType.number,
               hintText: 'e.g. 34011110',
+              onNextFocus: () => _focusNext(_hsnFocus),
+              onPreviousFocus: () => _focusPrev(_hsnFocus),
             ),
           ),
           TallyFieldRow(
@@ -1423,7 +1681,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
             labelWidth: 138,
             valueWidget: TallyInlineTextField(
               controller: _hsnDescController,
+              focusNode: _hsnDescFocus,
               hintText: 'Optional HSN description',
+              onNextFocus: () => _focusNext(_hsnDescFocus),
+              onPreviousFocus: () => _focusPrev(_hsnDescFocus),
             ),
           ),
           const TallySectionTitle('GST Rate & Related Details'),
@@ -1431,18 +1692,36 @@ class _AddProductDialogState extends State<AddProductDialog> {
             label: 'GST Rate Details',
             labelWidth: 138,
             valueWidget: TallySelectorBox(
+              focusNode: _gstSourceFocus,
               value: _gstRateSource,
               isFocused: _activeSelector == 'gstSource',
-              onTap: () => _activateSelector('gstSource'),
+              onFocusGained: () => _activateSelector(
+                'gstSource',
+                openMobileSheet: false,
+              ),
+              onArrowStep: (d) => _stepSelector('gstSource', d),
+              onNextFocus: () => _focusNext(_gstSourceFocus),
+              onPreviousFocus: () => _focusPrev(_gstSourceFocus),
+              onTap: () =>
+                  _activateSelector('gstSource', focusNode: _gstSourceFocus),
             ),
           ),
           TallyFieldRow(
             label: 'Taxability Type',
             labelWidth: 138,
             valueWidget: TallySelectorBox(
+              focusNode: _taxabilityFocus,
               value: _taxabilityType,
               isFocused: _activeSelector == 'taxability',
-              onTap: () => _activateSelector('taxability'),
+              onFocusGained: () => _activateSelector(
+                'taxability',
+                openMobileSheet: false,
+              ),
+              onArrowStep: (d) => _stepSelector('taxability', d),
+              onNextFocus: () => _focusNext(_taxabilityFocus),
+              onPreviousFocus: () => _focusPrev(_taxabilityFocus),
+              onTap: () =>
+                  _activateSelector('taxability', focusNode: _taxabilityFocus),
             ),
           ),
           TallyFieldRow(
@@ -1450,9 +1729,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
             labelWidth: 138,
             valueWidget: TallySelectorBox(
               boxKey: const ValueKey('add_prod_gst_selector'),
+              focusNode: _gstRateFocus,
               value: gstLabel,
               isFocused: _activeSelector == 'gstRate',
-              onTap: () => _activateSelector('gstRate'),
+              onFocusGained: () => _activateSelector(
+                'gstRate',
+                openMobileSheet: false,
+              ),
+              onArrowStep: (d) => _stepSelector('gstRate', d),
+              onNextFocus: () => _focusNext(_gstRateFocus),
+              onPreviousFocus: () => _focusPrev(_gstRateFocus),
+              onTap: () =>
+                  _activateSelector('gstRate', focusNode: _gstRateFocus),
             ),
           ),
         ],
@@ -1461,9 +1749,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
           label: 'Type of Supply',
           labelWidth: 138,
           valueWidget: TallySelectorBox(
+            focusNode: _supplyTypeFocus,
             value: _typeOfSupply,
             isFocused: _activeSelector == 'supplyType',
-            onTap: () => _activateSelector('supplyType'),
+            onFocusGained: () => _activateSelector(
+              'supplyType',
+              openMobileSheet: false,
+            ),
+            onArrowStep: (d) => _stepSelector('supplyType', d),
+            onNextFocus: () => _focusNext(_supplyTypeFocus),
+            onPreviousFocus: () => _focusPrev(_supplyTypeFocus),
+            onTap: () =>
+                _activateSelector('supplyType', focusNode: _supplyTypeFocus),
           ),
         ),
         TallyFieldRow(
@@ -1471,8 +1768,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 138,
           valueWidget: TallyInlineTextField(
             controller: _reportingUomController,
+            focusNode: _reportingUomFocus,
             textCapitalization: TextCapitalization.characters,
             hintText: 'PCS',
+            onNextFocus: () => _focusNext(_reportingUomFocus),
+            onPreviousFocus: () => _focusPrev(_reportingUomFocus),
           ),
         ),
         TallyFieldRow(
@@ -1480,8 +1780,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
           labelWidth: 138,
           valueWidget: TallyInlineTextField(
             controller: _rateOfDutyController,
+            focusNode: _rateOfDutyFocus,
             keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
+            onNextFocus: () => _focusNext(_rateOfDutyFocus),
+            onPreviousFocus: () => _focusPrev(_rateOfDutyFocus),
           ),
         ),
       ],
@@ -1523,10 +1826,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   TallyInlineTextField(
                     fieldKey: const ValueKey('add_prod_stock_field'),
                     controller: _stockController,
+                    focusNode: _stockFocus,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     suffixText: unitTag,
                     onChanged: (_) => setState(_syncOpeningValue),
+                    onNextFocus: () => _focusNext(_stockFocus),
+                    onPreviousFocus: () => _focusPrev(_stockFocus),
                   ),
                   if (altText.isNotEmpty)
                     Padding(
@@ -1560,11 +1866,14 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   TallyInlineTextField(
                     fieldKey: const ValueKey('add_prod_pur_rate'),
                     controller: _purchaseRateController,
+                    focusNode: _purRateFocus,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     suffixText: unitTag,
                     hintText: '0.00',
                     onChanged: (_) => setState(_syncOpeningValue),
+                    onNextFocus: () => _focusNext(_purRateFocus),
+                    onPreviousFocus: () => _focusPrev(_purRateFocus),
                   ),
                 ],
               ),
@@ -1586,10 +1895,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   TallyInlineTextField(
                     fieldKey: const ValueKey('add_prod_opening_val'),
                     controller: _openingValueController,
+                    focusNode: _openingValFocus,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     hintText: '0.00',
                     onChanged: (v) => setState(() => _onOpeningValueEdited(v)),
+                    onNextFocus: () => _focusNext(_openingValFocus),
+                    onPreviousFocus: () => _focusPrev(_openingValFocus),
                   ),
                 ],
               ),
@@ -1660,26 +1972,29 @@ class _AddProductDialogState extends State<AddProductDialog> {
         keyCode: 'F4',
         label: 'Groups',
         highlighted: _activeSelector == 'company',
-        onPressed: () => _activateSelector('company'),
+        onPressed: () =>
+            _activateSelector('company', focusNode: _companyFocus),
       ),
       TallyFKeyAction(
         keyCode: 'F5',
         label: 'Categories',
         highlighted: _activeSelector == 'category',
-        onPressed: () => _activateSelector('category'),
+        onPressed: () =>
+            _activateSelector('category', focusNode: _categoryFocus),
       ),
       TallyFKeyAction(
         keyCode: 'F6',
         label: 'Units',
         highlighted: _activeSelector == 'unit',
-        onPressed: () => _activateSelector('unit'),
+        onPressed: () => _activateSelector('unit', focusNode: _unitFocus),
       ),
       if (_showSchemeAndStock)
         TallyFKeyAction(
           keyCode: 'B',
           label: 'GST Slab',
           highlighted: _activeSelector == 'gstRate',
-          onPressed: () => _activateSelector('gstRate'),
+          onPressed: () =>
+              _activateSelector('gstRate', focusNode: _gstRateFocus),
         ),
       TallyFKeyAction(
         keyCode: 'I',
@@ -1708,6 +2023,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             onAccept: _onSave,
             onDelete: _isEditing ? _deleteProduct : null,
             acceptButtonKey: const ValueKey('add_prod_save_btn'),
+            acceptFocusNode: _acceptFocus,
             acceptLabel: 'A: Accept',
             isSaving: _isSaving,
             selectionPanel: selectionSpec,

@@ -96,6 +96,32 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   final _gstinCtrl = TextEditingController();
   final _newRouteCtrl = TextEditingController();
 
+  final _nameFocus = FocusNode();
+  final _aliasFocus = FocusNode();
+  final _groupFocus = FocusNode();
+  final _billByBillFocus = FocusNode();
+  final _creditPeriodFocus = FocusNode();
+  final _checkCreditFocus = FocusNode();
+  final _routeFocus = FocusNode();
+  final _newRouteFocus = FocusNode();
+  final _mobileFocus = FocusNode();
+  final _openingBalFocus = FocusNode();
+  final _drCrFocus = FocusNode();
+  final _mailingNameFocus = FocusNode();
+  final _addressFocus = FocusNode();
+  final _stateFocus = FocusNode();
+  final _countryFocus = FocusNode();
+  final _pincodeFocus = FocusNode();
+  final _bankToggleFocus = FocusNode();
+  final _bankNameFocus = FocusNode();
+  final _bankAccFocus = FocusNode();
+  final _bankIfscFocus = FocusNode();
+  final _panFocus = FocusNode();
+  final _regTypeFocus = FocusNode();
+  final _gstinFocus = FocusNode();
+  final _addlGstFocus = FocusNode();
+  final _acceptFocus = FocusNode();
+
   late String _firm;
   late String _selectedGroup;
   String? _selectedRouteId;
@@ -259,7 +285,107 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     _panCtrl.dispose();
     _gstinCtrl.dispose();
     _newRouteCtrl.dispose();
+    for (final fn in [
+      _nameFocus,
+      _aliasFocus,
+      _groupFocus,
+      _billByBillFocus,
+      _creditPeriodFocus,
+      _checkCreditFocus,
+      _routeFocus,
+      _newRouteFocus,
+      _mobileFocus,
+      _openingBalFocus,
+      _drCrFocus,
+      _mailingNameFocus,
+      _addressFocus,
+      _stateFocus,
+      _countryFocus,
+      _pincodeFocus,
+      _bankToggleFocus,
+      _bankNameFocus,
+      _bankAccFocus,
+      _bankIfscFocus,
+      _panFocus,
+      _regTypeFocus,
+      _gstinFocus,
+      _addlGstFocus,
+      _acceptFocus,
+    ]) {
+      fn.dispose();
+    }
     super.dispose();
+  }
+
+  List<FocusNode> _orderedFocusNodes() => [
+        _nameFocus,
+        _aliasFocus,
+        _groupFocus,
+        if (TallyLedgerGroups.isPartyGroup(_selectedGroup)) ...[
+          _billByBillFocus,
+          _creditPeriodFocus,
+          _checkCreditFocus,
+        ],
+        if (_selectedGroup == TallyLedgerGroups.sundryDebtors) ...[
+          _routeFocus,
+          if (_creatingNewRoute) _newRouteFocus,
+        ],
+        _mobileFocus,
+        _openingBalFocus,
+        _drCrFocus,
+        _mailingNameFocus,
+        _addressFocus,
+        _stateFocus,
+        _countryFocus,
+        _pincodeFocus,
+        _bankToggleFocus,
+        if (_provideBankDetails) ...[
+          _bankNameFocus,
+          _bankAccFocus,
+          _bankIfscFocus,
+        ],
+        _panFocus,
+        _regTypeFocus,
+        if (_regType != 'Unregistered/Consumer') _gstinFocus,
+        _addlGstFocus,
+        _acceptFocus,
+      ];
+
+  void _focusNext(FocusNode current) {
+    final nodes = _orderedFocusNodes();
+    final idx = nodes.indexOf(current);
+    if (idx != -1 && idx + 1 < nodes.length) {
+      nodes[idx + 1].requestFocus();
+    }
+  }
+
+  void _focusPrev(FocusNode current) {
+    final nodes = _orderedFocusNodes();
+    final idx = nodes.indexOf(current);
+    if (idx > 0) {
+      nodes[idx - 1].requestFocus();
+    }
+  }
+
+  void _stepSelector(
+    String selectorKey,
+    int delta,
+    CollectionProvider provider,
+  ) {
+    setState(() => _activeSelector = selectorKey);
+    final spec = _buildSelectionSpec(provider);
+    if (spec.options.isEmpty) return;
+    final currentIdx = spec.options.indexWhere(
+      (o) =>
+          o.effectiveValue.trim().toLowerCase() ==
+              spec.selectedValue.trim().toLowerCase() ||
+          o.label.trim().toLowerCase() ==
+              spec.selectedValue.trim().toLowerCase(),
+    );
+    final start = currentIdx >= 0 ? currentIdx : 0;
+    final nextIdx =
+        (start + delta + spec.options.length) % spec.options.length;
+    spec.onSelected(spec.options[nextIdx].effectiveValue);
   }
 
   bool get _isWideViewport =>
@@ -629,10 +755,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_name_field'),
             controller: _nameCtrl,
+            focusNode: _nameFocus,
             autofocus: !_isAltering,
             hintText: 'Enter Ledger / Party Name',
             textCapitalization: TextCapitalization.words,
             onChanged: _onNameChanged,
+            onNextFocus: () => _focusNext(_nameFocus),
+            onPreviousFocus: () => _focusPrev(_nameFocus),
             validator: (v) {
               if (v == null || v.trim().isEmpty) {
                 return 'Ledger Name is required';
@@ -648,7 +777,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_alias_field'),
             controller: _aliasCtrl,
+            focusNode: _aliasFocus,
             hintText: 'Optional short code / alias',
+            onNextFocus: () => _focusNext(_aliasFocus),
+            onPreviousFocus: () => _focusPrev(_aliasFocus),
           ),
         ),
       ],
@@ -679,8 +811,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           subHint: '($parentHint)',
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_party_group_selector'),
+            focusNode: _groupFocus,
             value: _selectedGroup,
             isFocused: _activeSelector == 'group',
+            onFocusGained: () => setState(() => _activeSelector = 'group'),
+            onArrowStep: (d) => _stepSelector('group', d, provider),
+            onNextFocus: () => _focusNext(_groupFocus),
+            onPreviousFocus: () => _focusPrev(_groupFocus),
             onTap: () => _activateSelector('group', provider),
           ),
         ),
@@ -690,8 +827,17 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             label: 'Maintain balances bill-by-bill',
             labelWidth: 138,
             valueWidget: TallySelectorBox(
+              focusNode: _billByBillFocus,
               value: _maintainBillByBill ? 'Yes' : 'No',
               isFocused: false,
+              onArrowStep: (_) => setState(
+                () => _maintainBillByBill = !_maintainBillByBill,
+              ),
+              onSpaceOrToggle: () => setState(
+                () => _maintainBillByBill = !_maintainBillByBill,
+              ),
+              onNextFocus: () => _focusNext(_billByBillFocus),
+              onPreviousFocus: () => _focusPrev(_billByBillFocus),
               onTap: () =>
                   setState(() => _maintainBillByBill = !_maintainBillByBill),
             ),
@@ -701,15 +847,25 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             labelWidth: 138,
             valueWidget: TallyInlineTextField(
               controller: _creditPeriodCtrl,
+              focusNode: _creditPeriodFocus,
               hintText: 'e.g. 15 Days',
+              onNextFocus: () => _focusNext(_creditPeriodFocus),
+              onPreviousFocus: () => _focusPrev(_creditPeriodFocus),
             ),
           ),
           TallyFieldRow(
             label: 'Check for credit days during voucher entry',
             labelWidth: 138,
             valueWidget: TallySelectorBox(
+              focusNode: _checkCreditFocus,
               value: _checkCreditDays ? 'Yes' : 'No',
               isFocused: false,
+              onArrowStep: (_) =>
+                  setState(() => _checkCreditDays = !_checkCreditDays),
+              onSpaceOrToggle: () =>
+                  setState(() => _checkCreditDays = !_checkCreditDays),
+              onNextFocus: () => _focusNext(_checkCreditFocus),
+              onPreviousFocus: () => _focusPrev(_checkCreditFocus),
               onTap: () =>
                   setState(() => _checkCreditDays = !_checkCreditDays),
             ),
@@ -722,8 +878,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             labelWidth: 138,
             valueWidget: TallySelectorBox(
               boxKey: const ValueKey('add_party_route_selector'),
+              focusNode: _routeFocus,
               value: routeDisplay,
               isFocused: _activeSelector == 'route',
+              onFocusGained: () => setState(() => _activeSelector = 'route'),
+              onArrowStep: (d) => _stepSelector('route', d, provider),
+              onNextFocus: () => _focusNext(_routeFocus),
+              onPreviousFocus: () => _focusPrev(_routeFocus),
               onTap: () => _activateSelector('route', provider),
             ),
           ),
@@ -735,9 +896,12 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
               valueWidget: TallyInlineTextField(
                 fieldKey: const ValueKey('add_party_new_route_field'),
                 controller: _newRouteCtrl,
+                focusNode: _newRouteFocus,
                 autofocus: true,
                 hintText: 'e.g. Market Yard Beat',
                 textCapitalization: TextCapitalization.words,
+                onNextFocus: () => _focusNext(_newRouteFocus),
+                onPreviousFocus: () => _focusPrev(_newRouteFocus),
                 validator: (v) {
                   if (_selectedGroup == TallyLedgerGroups.sundryDebtors &&
                       _creatingNewRoute &&
@@ -756,8 +920,11 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_mobile_field'),
             controller: _mobileCtrl,
+            focusNode: _mobileFocus,
             keyboardType: TextInputType.phone,
             hintText: '10-digit WhatsApp / Call',
+            onNextFocus: () => _focusNext(_mobileFocus),
+            onPreviousFocus: () => _focusPrev(_mobileFocus),
           ),
         ),
         const SizedBox(height: 10),
@@ -770,35 +937,88 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                 child: TallyInlineTextField(
                   fieldKey: const ValueKey('add_party_opening_bal_field'),
                   controller: _openingBalCtrl,
+                  focusNode: _openingBalFocus,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   inputFormatters: [
                     FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
                   ],
                   hintText: '0.00',
+                  onNextFocus: () => _focusNext(_openingBalFocus),
+                  onPreviousFocus: () => _focusPrev(_openingBalFocus),
                 ),
               ),
               const SizedBox(width: 4),
-              InkWell(
-                onTap: () => setState(() {
-                  _drCrManuallyChosen = true;
-                  _openingDrCr = _openingDrCr == 'Dr' ? 'Cr' : 'Dr';
-                }),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: TallyPalette.focusGoldSoft,
-                    border: Border.all(color: const Color(0xFFD97706)),
-                  ),
-                  child: Text(
-                    _openingDrCr,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: TallyPalette.textDark,
-                    ),
-                  ),
+              Focus(
+                focusNode: _drCrFocus,
+                onKeyEvent: (_, ev) {
+                  if (ev is! KeyDownEvent) return KeyEventResult.ignored;
+                  final k = ev.logicalKey;
+                  if (k == LogicalKeyboardKey.arrowUp ||
+                      k == LogicalKeyboardKey.arrowDown ||
+                      k == LogicalKeyboardKey.space) {
+                    setState(() {
+                      _drCrManuallyChosen = true;
+                      _openingDrCr = _openingDrCr == 'Dr' ? 'Cr' : 'Dr';
+                    });
+                    return KeyEventResult.handled;
+                  }
+                  if (k == LogicalKeyboardKey.keyD) {
+                    setState(() {
+                      _drCrManuallyChosen = true;
+                      _openingDrCr = 'Dr';
+                    });
+                    _focusNext(_drCrFocus);
+                    return KeyEventResult.handled;
+                  }
+                  if (k == LogicalKeyboardKey.keyC) {
+                    setState(() {
+                      _drCrManuallyChosen = true;
+                      _openingDrCr = 'Cr';
+                    });
+                    _focusNext(_drCrFocus);
+                    return KeyEventResult.handled;
+                  }
+                  if (k == LogicalKeyboardKey.enter ||
+                      k == LogicalKeyboardKey.numpadEnter) {
+                    _focusNext(_drCrFocus);
+                    return KeyEventResult.handled;
+                  }
+                  return KeyEventResult.ignored;
+                },
+                child: Builder(
+                  builder: (ctx) {
+                    final focused = Focus.of(ctx).hasFocus;
+                    return InkWell(
+                      onTap: () => setState(() {
+                        _drCrManuallyChosen = true;
+                        _openingDrCr = _openingDrCr == 'Dr' ? 'Cr' : 'Dr';
+                      }),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: focused
+                              ? TallyPalette.focusGold
+                              : TallyPalette.focusGoldSoft,
+                          border: Border.all(
+                            color: const Color(0xFFD97706),
+                            width: focused ? 1.5 : 1.0,
+                          ),
+                        ),
+                        child: Text(
+                          _openingDrCr,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: TallyPalette.textDark,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
@@ -820,7 +1040,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_mailing_name_field'),
             controller: _mailingNameCtrl,
+            focusNode: _mailingNameFocus,
             onChanged: (_) => _mailingNameManuallyEdited = true,
+            onNextFocus: () => _focusNext(_mailingNameFocus),
+            onPreviousFocus: () => _focusPrev(_mailingNameFocus),
           ),
         ),
         TallyFieldRow(
@@ -829,8 +1052,11 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_address_field'),
             controller: _addressCtrl,
-            maxLines: 2,
+            focusNode: _addressFocus,
+            maxLines: 1,
             hintText: 'Shop / Street / Area',
+            onNextFocus: () => _focusNext(_addressFocus),
+            onPreviousFocus: () => _focusPrev(_addressFocus),
           ),
         ),
         TallyFieldRow(
@@ -838,8 +1064,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           labelWidth: 134,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_party_state_selector'),
+            focusNode: _stateFocus,
             value: _selectedState,
             isFocused: _activeSelector == 'state',
+            onFocusGained: () => setState(() => _activeSelector = 'state'),
+            onArrowStep: (d) => _stepSelector('state', d, provider),
+            onNextFocus: () => _focusNext(_stateFocus),
+            onPreviousFocus: () => _focusPrev(_stateFocus),
             onTap: () => _activateSelector('state', provider),
           ),
         ),
@@ -849,6 +1080,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_country_field'),
             controller: _countryCtrl,
+            focusNode: _countryFocus,
+            onNextFocus: () => _focusNext(_countryFocus),
+            onPreviousFocus: () => _focusPrev(_countryFocus),
           ),
         ),
         TallyFieldRow(
@@ -857,12 +1091,15 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_pincode_field'),
             controller: _pincodeCtrl,
+            focusNode: _pincodeFocus,
             keyboardType: TextInputType.number,
             inputFormatters: [
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(6),
             ],
             hintText: 'e.g. 416416',
+            onNextFocus: () => _focusNext(_pincodeFocus),
+            onPreviousFocus: () => _focusPrev(_pincodeFocus),
           ),
         ),
         const TallySectionTitle('Banking Details'),
@@ -871,8 +1108,15 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           labelWidth: 134,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_party_bank_toggle'),
+            focusNode: _bankToggleFocus,
             value: _provideBankDetails ? 'Yes' : 'No',
             isFocused: false,
+            onArrowStep: (_) =>
+                setState(() => _provideBankDetails = !_provideBankDetails),
+            onSpaceOrToggle: () =>
+                setState(() => _provideBankDetails = !_provideBankDetails),
+            onNextFocus: () => _focusNext(_bankToggleFocus),
+            onPreviousFocus: () => _focusPrev(_bankToggleFocus),
             onTap: () =>
                 setState(() => _provideBankDetails = !_provideBankDetails),
           ),
@@ -883,7 +1127,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             labelWidth: 134,
             valueWidget: TallyInlineTextField(
               controller: _bankNameCtrl,
+              focusNode: _bankNameFocus,
               hintText: 'Bank / Branch',
+              onNextFocus: () => _focusNext(_bankNameFocus),
+              onPreviousFocus: () => _focusPrev(_bankNameFocus),
             ),
           ),
           TallyFieldRow(
@@ -895,7 +1142,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                   flex: 3,
                   child: TallyInlineTextField(
                     controller: _bankAccCtrl,
+                    focusNode: _bankAccFocus,
                     hintText: 'Account No',
+                    onNextFocus: () => _focusNext(_bankAccFocus),
+                    onPreviousFocus: () => _focusPrev(_bankAccFocus),
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -903,8 +1153,11 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                   flex: 2,
                   child: TallyInlineTextField(
                     controller: _bankIfscCtrl,
+                    focusNode: _bankIfscFocus,
                     textCapitalization: TextCapitalization.characters,
                     hintText: 'IFSC',
+                    onNextFocus: () => _focusNext(_bankIfscFocus),
+                    onPreviousFocus: () => _focusPrev(_bankIfscFocus),
                   ),
                 ),
               ],
@@ -918,9 +1171,12 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           valueWidget: TallyInlineTextField(
             fieldKey: const ValueKey('add_party_pan_field'),
             controller: _panCtrl,
+            focusNode: _panFocus,
             textCapitalization: TextCapitalization.characters,
             inputFormatters: [LengthLimitingTextInputFormatter(10)],
             hintText: 'Auto from GSTIN',
+            onNextFocus: () => _focusNext(_panFocus),
+            onPreviousFocus: () => _focusPrev(_panFocus),
           ),
         ),
         TallyFieldRow(
@@ -928,8 +1184,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           labelWidth: 134,
           valueWidget: TallySelectorBox(
             boxKey: const ValueKey('add_party_reg_type_selector'),
+            focusNode: _regTypeFocus,
             value: _regType,
             isFocused: _activeSelector == 'regType',
+            onFocusGained: () => setState(() => _activeSelector = 'regType'),
+            onArrowStep: (d) => _stepSelector('regType', d, provider),
+            onNextFocus: () => _focusNext(_regTypeFocus),
+            onPreviousFocus: () => _focusPrev(_regTypeFocus),
             onTap: () => _activateSelector('regType', provider),
           ),
         ),
@@ -943,31 +1204,36 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                   child: TallyInlineTextField(
                     fieldKey: const ValueKey('add_party_gstin_field'),
                     controller: _gstinCtrl,
+                    focusNode: _gstinFocus,
                     textCapitalization: TextCapitalization.characters,
                     inputFormatters: [LengthLimitingTextInputFormatter(15)],
                     hintText: 'e.g. 27BDSPJ7659L1Z3',
                     onChanged: _onGstinChanged,
+                    onNextFocus: () => _focusNext(_gstinFocus),
+                    onPreviousFocus: () => _focusPrev(_gstinFocus),
                   ),
                 ),
                 const SizedBox(width: 4),
-                InkWell(
-                  key: const ValueKey('add_party_fetch_gstin_btn'),
-                  onTap: _fetchDetailsFromGstin,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: TallyPalette.fKeyPanelBg,
-                      border: Border.all(color: const Color(0xFF93C5FD)),
-                    ),
-                    child: const Text(
-                      'L: Fetch',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: TallyPalette.navyHeader,
+                ExcludeFocus(
+                  child: InkWell(
+                    key: const ValueKey('add_party_fetch_gstin_btn'),
+                    onTap: _fetchDetailsFromGstin,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TallyPalette.fKeyPanelBg,
+                        border: Border.all(color: const Color(0xFF93C5FD)),
+                      ),
+                      child: const Text(
+                        'L: Fetch',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: TallyPalette.navyHeader,
+                        ),
                       ),
                     ),
                   ),
@@ -979,8 +1245,17 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           label: 'Set/Alter additional GST details',
           labelWidth: 134,
           valueWidget: TallySelectorBox(
+            focusNode: _addlGstFocus,
             value: _setAlterAdditionalGst ? 'Yes' : 'No',
             isFocused: false,
+            onArrowStep: (_) => setState(
+              () => _setAlterAdditionalGst = !_setAlterAdditionalGst,
+            ),
+            onSpaceOrToggle: () => setState(
+              () => _setAlterAdditionalGst = !_setAlterAdditionalGst,
+            ),
+            onNextFocus: () => _focusNext(_addlGstFocus),
+            onPreviousFocus: () => _focusPrev(_addlGstFocus),
             onTap: () => setState(
               () => _setAlterAdditionalGst = !_setAlterAdditionalGst,
             ),
@@ -1029,26 +1304,38 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
         keyCode: 'F4',
         label: 'Groups',
         highlighted: _activeSelector == 'group',
-        onPressed: () => _activateSelector('group', provider),
+        onPressed: () {
+          _groupFocus.requestFocus();
+          _activateSelector('group', provider);
+        },
       ),
       TallyFKeyAction(
         keyCode: 'F5',
         label: 'States',
         highlighted: _activeSelector == 'state',
-        onPressed: () => _activateSelector('state', provider),
+        onPressed: () {
+          _stateFocus.requestFocus();
+          _activateSelector('state', provider);
+        },
       ),
       TallyFKeyAction(
         keyCode: 'F6',
         label: 'Reg. Types',
         highlighted: _activeSelector == 'regType',
-        onPressed: () => _activateSelector('regType', provider),
+        onPressed: () {
+          _regTypeFocus.requestFocus();
+          _activateSelector('regType', provider);
+        },
       ),
       if (_selectedGroup == TallyLedgerGroups.sundryDebtors)
         TallyFKeyAction(
           keyCode: 'F7',
           label: 'Routes',
           highlighted: _activeSelector == 'route',
-          onPressed: () => _activateSelector('route', provider),
+          onPressed: () {
+            _routeFocus.requestFocus();
+            _activateSelector('route', provider);
+          },
         ),
       TallyFKeyAction(
         keyCode: 'I',
@@ -1083,6 +1370,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             onAccept: _save,
             onDelete: _isAltering ? _deleteLedger : null,
             acceptButtonKey: const ValueKey('add_party_save_btn'),
+            acceptFocusNode: _acceptFocus,
             acceptLabel: 'A: Accept',
             isSaving: _saving,
             selectionPanel: selectionSpec,
