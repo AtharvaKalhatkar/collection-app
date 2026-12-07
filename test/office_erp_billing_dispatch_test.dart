@@ -6040,5 +6040,173 @@ void main() {
         expect(find.textContaining('आंबेठाण'), findsNothing);
       },
     );
+
+    test(
+      'Product search supports shorthand, spacing, rs/MRP tokens, and ranks exact 500ML ₹129 Lizol DFC Citrus #1 across firms',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        final allOptions = TallyStockItemOption.buildOptions(
+          preferredFirm: OrderCatalogService.purva,
+        );
+
+        for (final query in [
+          'Lizol DFC Citrus 500ml rs 129',
+          'DFC citrus 129',
+        ]) {
+          final results = TallyStockItemOption.filterAndSort(
+            options: allOptions,
+            rawQuery: query,
+            preferredFirm: OrderCatalogService.purva,
+          );
+          expect(results, isNotEmpty, reason: 'Expected match for "$query"');
+          final top = results.first;
+          expect(
+            top.product.name,
+            'Lizol Disinfectant Surface Cleaner Citrus',
+            reason: 'Expected Lizol Citrus #1 for "$query"',
+          );
+          expect(top.mrp, 129.0, reason: 'Expected MRP 129 #1 for "$query"');
+          expect(
+            top.variant?.label ?? '',
+            contains('500ML'),
+            reason: 'Expected 500ML variant #1 for "$query"',
+          );
+          expect(
+            (top.variant?.label ?? '').toUpperCase(),
+            isNot(contains('JASMIN')),
+            reason: 'Expected base 500ML variant ahead of JASMIN #2 for "$query"',
+          );
+          expect(
+            results.any((o) => (o.variant?.label ?? '').contains('1129')),
+            isFalse,
+            reason: 'Token "129" should not false-match ₹1129 for "$query"',
+          );
+
+          final catalogMatches = OrderCatalogService.getProducts(query: query);
+          expect(catalogMatches, isNotEmpty);
+          expect(
+            catalogMatches.first.id,
+            'manas_reckitt_lizol_disinfectant_surface_cleaner_citrus',
+            reason: 'OrderCatalogService.getProducts failed for "$query"',
+          );
+        }
+
+        // Numeric boundary check: standalone "129" must not false-match ₹1129 5LTR.
+        final mrp129Results = TallyStockItemOption.filterAndSort(
+          options: allOptions,
+          rawQuery: '129',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(
+          mrp129Results.any(
+            (o) =>
+                o.product.id ==
+                    'manas_reckitt_lizol_disinfectant_surface_cleaner_citrus' &&
+                o.mrp == 129.0,
+          ),
+          isTrue,
+        );
+        expect(
+          mrp129Results.any((o) => (o.variant?.label ?? '').contains('1129')),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'Manual Sales Bill (F8) and Stock List dialog find Lizol DFC Citrus 500ml ₹129 via shorthand queries',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open F8 Manual Sales Bill (default preferredFirm is Purva Enterprises,
+        // while Lizol Citrus belongs to Manas Sales — cross-firm shorthand search must still work).
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+
+        final salesSearch =
+            find.byKey(const ValueKey('tally_sales_item_search'));
+        await tester.tap(salesSearch);
+        await tester.enterText(salesSearch, 'DFC citrus 129');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Lizol Disinfectant Surface Cleaner Citrus'),
+          findsWidgets,
+        );
+        expect(find.textContaining('₹129 • 500ML'), findsWidgets);
+
+        // Verify TallyStockListDialog (Alt+S) filters identically for full mixed query
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: TallyStockListDialog(
+                  preferredFirm: OrderCatalogService.purva,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final dialogSearch = find.descendant(
+          of: find.byType(TallyStockListDialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(
+          dialogSearch.first,
+          'Lizol DFC Citrus 500ml rs 129',
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('Lizol Disinfectant Surface Cleaner Citrus'),
+          findsWidgets,
+        );
+        expect(find.textContaining('₹129 • 500ML (24/CS)'), findsWidgets);
+        expect(find.textContaining('5LTR'), findsNothing);
+      },
+    );
   });
 }

@@ -314,6 +314,269 @@ class OrderCatalogService {
     return list;
   }
 
+  static final RegExp _digitStartReg = RegExp(r'^\d');
+  static final RegExp _pureNumericReg = RegExp(r'^\d+(?:\.\d+)?$');
+  static final RegExp _unitTokenReg = RegExp(r'^(\d+(?:\.\d+)?)(g|gm|ml|ltr|l|kg)$');
+
+  static const Set<String> _currencyNoiseTokens = {
+    'rs',
+    'inr',
+    'mrp',
+    'rupee',
+    'rupees',
+  };
+
+  static const Map<String, List<String>> _fmcgShorthandAliases = {
+    'dfc': ['dfc', 'disinfectant', 'floor cleaner', 'surface cleaner', 'lizol'],
+    'dsc': ['dsc', 'dfc', 'disinfectant', 'surface cleaner', 'lizol'],
+    'sfc': ['sfc', 'surface cleaner', 'dfc'],
+    'dw': ['dw', 'dishwash', 'dish wash'],
+    'dtg': ['dtg', 'detergent', 'det'],
+    'det': ['det', 'detergent', 'dtg'],
+    'pwdr': ['pwdr', 'powder', 'pdr'],
+    'pdr': ['pdr', 'powder', 'pwdr'],
+    'hw': ['hw', 'handwash', 'hand wash'],
+    'bw': ['bw', 'bodywash', 'body wash'],
+    'fw': ['fw', 'facewash', 'face wash'],
+    'ho': ['ho', 'hair oil', 'hairoil'],
+    'shp': ['shp', 'shampoo', 'shmp'],
+    'shmp': ['shmp', 'shampoo', 'shp'],
+    'tp': ['tp', 'toothpaste'],
+    'liq': ['liq', 'liquid', 'ld'],
+    'ld': ['ld', 'liquid', 'liq'],
+    'nw': ['nw', 'new'],
+    'cre': ['cre', 'cream', 'creme', 'crm'],
+    'crm': ['crm', 'cream', 'creme', 'cre'],
+    'jaz': ['jaz', 'jasmin', 'jasmine'],
+    'jasmin': ['jasmin', 'jaz', 'jasmine'],
+    'jasmine': ['jasmine', 'jasmin', 'jaz'],
+    'bpr': ['bpr', 'boroplus'],
+    'sntr': ['sntr', 'santoor'],
+    'fna': ['fna', 'fena'],
+    'hrp': ['hrp', 'harpic'],
+    'dtl': ['dtl', 'dettol'],
+    'lzl': ['lzl', 'lizol'],
+    'cdm': ['cdm', 'cadbury', 'dairy milk'],
+    'dm': ['dm', 'dairy milk', 'cadbury'],
+    'blk': ['blk', 'black'],
+    'org': ['org', 'orange'],
+    'grn': ['grn', 'green'],
+    'lmn': ['lmn', 'lemon'],
+    'lem': ['lem', 'lemon'],
+  };
+
+  static String _normalizeBrandTypos(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'\bdabar\b'), 'dabur')
+        .replaceAll(RegExp(r'\brack[ei]tt?\b'), 'reckitt')
+        .replaceAll(RegExp(r'\bimami\b'), 'emami')
+        .replaceAll(RegExp(r'\bfunfoods?\b'), 'funfoods')
+        .replaceAll(RegExp(r'\bononil\b'), 'odonil')
+        .replaceAll(RegExp(r'\bly[sz]ol[e]?\b'), 'lizol')
+        .replaceAll(RegExp(r'\blizole\b'), 'lizol')
+        .replaceAll(RegExp(r'\bharpick\b'), 'harpic')
+        .replaceAll(RegExp(r'\bsantur\b'), 'santoor');
+  }
+
+  /// Normalizes a typed billing/stock search string into crisp tokens:
+  /// strips currency prefixes (`rs 129`, `₹129`, `mrp 129` -> `129`) and aligns
+  /// compact units (`500 ml` -> `500ml`, `50 gm` -> `50g`).
+  static List<String> tokenizeProductQuery(String rawQuery) {
+    var s = _normalizeBrandTypos(rawQuery.trim());
+    if (s.isEmpty) return const [];
+    s = s
+        .replaceAll('₹', ' ')
+        .replaceAll('/-', ' ')
+        .replaceAllMapped(RegExp(r'(?:rs\.?|inr|mrp|rupees?)\s*(\d+(?:\.\d+)?)'), (m) => ' ${m[1]} ')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:rs\.?|inr)\b'), (m) => ' ${m[1]} ')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|grams|gr|g)\b'), (m) => ' ${m[1]}g ')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*ml\b'), (m) => ' ${m[1]}ml ')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:ltr|ltrs|litre|litres|l)\b'), (m) => ' ${m[1]}ltr ')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:kg|kgs)\b'), (m) => ' ${m[1]}kg ');
+
+    final rawParts = s
+        .split(RegExp(r'[^a-z0-9.]+'))
+        .map((t) => t.replaceAll(RegExp(r'^\.+|\.+$'), ''))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (rawParts.isEmpty) return const [];
+
+    final nonNoise =
+        rawParts.where((t) => !_currencyNoiseTokens.contains(t)).toList();
+    return nonNoise.isNotEmpty ? nonNoise : rawParts;
+  }
+
+  /// Builds spaced & compact search strings containing SKU name, pack/variant labels,
+  /// MRP/rates, company, category, HSN, and industry shorthands (e.g. `dfc`, `dw`, `hw`).
+  static ({String spaced, String compact, String coreText}) buildSearchCorpus(
+    CatalogProduct p, {
+    ProductPackVariant? variant,
+  }) {
+    final coreParts = <String>[
+      p.name,
+      if (variant != null)
+        variant.label
+      else ...[
+        p.packing,
+        for (final v in p.variants) v.label,
+      ],
+    ];
+    final extraParts = <String>[
+      p.company,
+      p.category,
+      p.subcategory,
+      p.hsnCode,
+      p.firm,
+      if (p.code != null && p.code!.isNotEmpty) p.code!,
+    ];
+
+    void addPrice(double val) {
+      if (val <= 0) return;
+      extraParts.add(val % 1 == 0 ? '${val.toInt()}' : val.toStringAsFixed(2));
+    }
+
+    if (variant != null) {
+      addPrice(variant.mrp);
+      addPrice(variant.rate);
+      addPrice(variant.purchaseRate);
+    } else {
+      addPrice(p.mrp);
+      addPrice(p.rate);
+      for (final v in p.variants) {
+        addPrice(v.mrp);
+      }
+    }
+
+    var coreRaw = coreParts.join(' ').toLowerCase();
+    // Normalize space-separated units inside variant/product labels (`500 ml` -> `500ml`, `50 g` -> `50g`)
+    coreRaw = coreRaw
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|gr|g)\b'), (m) => '${m[1]}g')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*ml\b'), (m) => '${m[1]}ml')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:ltrs?|litres?|l)\b'), (m) => '${m[1]}ltr')
+        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*kgs?\b'), (m) => '${m[1]}kg');
+
+    final combinedBase =
+        '$coreRaw ${coreParts.join(' ')} ${extraParts.join(' ')}'.toLowerCase();
+    final aliases = <String>[];
+    if (combinedBase.contains('disinfectant') ||
+        combinedBase.contains('floor cleaner') ||
+        combinedBase.contains('surface cleaner') ||
+        combinedBase.contains('lizol')) {
+      aliases.add('dfc dsc sfc floor cleaner surface cleaner lzl');
+    }
+    if (combinedBase.contains('dishwash') ||
+        combinedBase.contains('dish wash') ||
+        combinedBase.contains('nip') ||
+        combinedBase.contains('giffy')) {
+      aliases.add('dw dishwash');
+    }
+    if (combinedBase.contains('detergent')) aliases.add('dtg det');
+    if (combinedBase.contains('powder')) aliases.add('pwdr pdr');
+    if (combinedBase.contains('liquid')) aliases.add('liq ld');
+    if (combinedBase.contains('handwash') || combinedBase.contains('hand wash')) {
+      aliases.add('hw handwash');
+    }
+    if (combinedBase.contains('bodywash') || combinedBase.contains('body wash')) {
+      aliases.add('bw bodywash');
+    }
+    if (combinedBase.contains('facewash') || combinedBase.contains('face wash')) {
+      aliases.add('fw facewash');
+    }
+    if (combinedBase.contains('hair oil')) aliases.add('ho hairoil');
+    if (combinedBase.contains('shampoo')) aliases.add('shp shmp');
+    if (combinedBase.contains('toothpaste')) aliases.add('tp');
+    if (combinedBase.contains('boroplus')) aliases.add('bpr bp');
+    if (combinedBase.contains('santoor')) aliases.add('sntr sant');
+    if (combinedBase.contains('fena')) aliases.add('fna');
+    if (combinedBase.contains('harpic')) aliases.add('hrp har');
+    if (combinedBase.contains('dettol')) aliases.add('dtl detl');
+    if (combinedBase.contains('cadbury') || combinedBase.contains('dairy milk')) {
+      aliases.add('cdm dm');
+    }
+    if (combinedBase.contains('jasmin') || combinedBase.contains('jaz')) {
+      aliases.add('jaz jasmin jasmine');
+    }
+    if (combinedBase.contains('1ltr') || combinedBase.contains('1l')) {
+      aliases.add('1000ml 1l 1ltr');
+    }
+    if (combinedBase.contains('1000ml')) {
+      aliases.add('1l 1ltr 1000ml');
+    }
+    if (combinedBase.contains('2ltr') || combinedBase.contains('2l')) {
+      aliases.add('2000ml 2l 2ltr');
+    }
+    if (combinedBase.contains('5ltr') || combinedBase.contains('5l')) {
+      aliases.add('5000ml 5l 5ltr');
+    }
+
+    final spaced = '$combinedBase ${aliases.join(' ')}';
+    final compact = spaced.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return (
+      spaced: spaced,
+      compact: compact,
+      coreText: '$coreRaw ${coreParts.join(' ').toLowerCase()}',
+    );
+  }
+
+  static bool _matchesRawToken(String spaced, String compact, String alt) {
+    if (_pureNumericReg.hasMatch(alt)) {
+      final esc = RegExp.escape(alt);
+      return RegExp('(?<!\\d)$esc(?!\\d|\\.\\d)').hasMatch(spaced);
+    }
+    if (_digitStartReg.hasMatch(alt)) {
+      final esc = RegExp.escape(alt);
+      return RegExp('(?<!\\d)$esc').hasMatch(spaced) ||
+          RegExp('(?<!\\d)$esc').hasMatch(compact);
+    }
+    return spaced.contains(alt) || compact.contains(alt);
+  }
+
+  /// Checks whether one normalized query [token] matches a search corpus,
+  /// expanding FMCG shorthand codes and equivalent metric units cleanly.
+  static bool tokenMatchesCorpus(
+    ({String spaced, String compact, String coreText}) corpus,
+    String token,
+  ) {
+    if (_matchesRawToken(corpus.spaced, corpus.compact, token)) return true;
+
+    final unitMatch = _unitTokenReg.firstMatch(token);
+    if (unitMatch != null) {
+      final numPart = unitMatch.group(1)!;
+      final unitPart = unitMatch.group(2)!;
+      final unitAlts = <String>[];
+      if (unitPart == 'g' || unitPart == 'gm') {
+        unitAlts.addAll(['${numPart}g', '${numPart}gm']);
+      } else if (unitPart == 'l' || unitPart == 'ltr') {
+        unitAlts.addAll(['${numPart}l', '${numPart}ltr']);
+        final numVal = double.tryParse(numPart);
+        if (numVal != null) {
+          unitAlts.add('${(numVal * 1000).round()}ml');
+        }
+      } else if (unitPart == 'ml') {
+        unitAlts.add('${numPart}ml');
+        final numVal = double.tryParse(numPart);
+        if (numVal != null && numVal >= 1000 && numVal % 1000 == 0) {
+          final lInt = (numVal / 1000).round();
+          unitAlts.addAll(['${lInt}l', '${lInt}ltr']);
+        }
+      } else {
+        unitAlts.add('$numPart$unitPart');
+      }
+      for (final a in unitAlts) {
+        if (_matchesRawToken(corpus.spaced, corpus.compact, a)) return true;
+      }
+    }
+
+    final aliases = _fmcgShorthandAliases[token];
+    if (aliases != null) {
+      for (final alt in aliases) {
+        if (_matchesRawToken(corpus.spaced, corpus.compact, alt)) return true;
+      }
+    }
+    return false;
+  }
+
   static List<CatalogProduct> getProducts({
     String? firm,
     String? company,
@@ -321,7 +584,9 @@ class OrderCatalogService {
     String? subcategory,
     String? query,
   }) {
-    return allProducts.where((p) {
+    final tokens = query != null ? tokenizeProductQuery(query) : const <String>[];
+    final cleanQ = query?.toLowerCase().trim() ?? '';
+    final matched = allProducts.where((p) {
       if (firm != null && firm.isNotEmpty && firm != 'All' && p.firm.toLowerCase() != firm.toLowerCase()) {
         return false;
       }
@@ -334,33 +599,66 @@ class OrderCatalogService {
       if (subcategory != null && subcategory.isNotEmpty && subcategory != 'All' && subcategory != 'All Subcategory' && p.subcategory.toLowerCase() != subcategory.toLowerCase()) {
         return false;
       }
-      if (query != null && query.trim().isNotEmpty) {
-        final q = query.toLowerCase().trim();
-        final normQ = q
-            .replaceAll(RegExp(r'\bdabar\b'), 'dabur')
-            .replaceAll(RegExp(r'\brack[ei]tt?\b'), 'reckitt')
-            .replaceAll(RegExp(r'\bimami\b'), 'emami')
-            .replaceAll(RegExp(r'\bfunfoods?\b'), 'funfoods')
-            .replaceAll(RegExp(r'\bononil\b'), 'odonil');
-        final match = p.name.toLowerCase().contains(q) ||
-            p.name.toLowerCase().contains(normQ) ||
-            p.company.toLowerCase().contains(q) ||
-            p.company.toLowerCase().contains(normQ) ||
-            p.category.toLowerCase().contains(q) ||
-            p.subcategory.toLowerCase().contains(q) ||
-            p.packing.toLowerCase().contains(q) ||
-            p.hsnCode.toLowerCase().contains(q) ||
-            p.variants.any(
-              (v) =>
-                  v.label.toLowerCase().contains(q) ||
-                  v.hsnCode.toLowerCase().contains(q) ||
-                  (v.mrp > 0 && v.mrp.toStringAsFixed(0) == q),
-            ) ||
-            (p.code != null && p.code!.toLowerCase().contains(q));
-        if (!match) return false;
+      if (cleanQ.isNotEmpty) {
+        if (tokens.isEmpty) return true;
+        final corpus = buildSearchCorpus(p);
+        if (tokens.every((t) => tokenMatchesCorpus(corpus, t))) return true;
+        // Also check individual variant corpora so one variant's MRP/pack matches cleanly
+        for (final v in p.variants) {
+          final vCorpus = buildSearchCorpus(p, variant: v);
+          if (tokens.every((t) => tokenMatchesCorpus(vCorpus, t))) return true;
+        }
+        return false;
       }
       return true;
     }).toList();
+
+    if (cleanQ.isNotEmpty && tokens.isNotEmpty && matched.length > 1) {
+      final queryNumbers = tokens.where(_pureNumericReg.hasMatch).toList();
+      int productScore(CatalogProduct p) {
+        final nameLower = p.name.trim().toLowerCase();
+        var score = 500;
+        if (nameLower == cleanQ) {
+          score -= 300;
+        } else if (nameLower.startsWith(cleanQ)) {
+          score -= 220;
+        } else if (nameLower.contains(' $cleanQ')) {
+          score -= 160;
+        } else if (nameLower.contains(cleanQ)) {
+          score -= 120;
+        }
+
+        // Strongly prefer products where a single variant matches every token (+ MRP).
+        var hasSingleVariantMatch = !p.hasVariants;
+        var hasVariantMrpMatch = false;
+        if (p.hasVariants) {
+          for (final v in p.variants) {
+            final vCorpus = buildSearchCorpus(p, variant: v);
+            if (tokens.every((t) => tokenMatchesCorpus(vCorpus, t))) {
+              hasSingleVariantMatch = true;
+              final mrpStr = v.mrp > 0 ? '${v.mrp.round()}' : '';
+              if (queryNumbers.contains(mrpStr)) {
+                hasVariantMrpMatch = true;
+              }
+            }
+          }
+        } else if (p.mrp > 0 && queryNumbers.contains('${p.mrp.round()}')) {
+          hasVariantMrpMatch = true;
+        }
+        if (hasSingleVariantMatch) score -= 250;
+        if (hasVariantMrpMatch) score -= 200;
+
+        var nameTokenHits = 0;
+        for (final t in tokens) {
+          if (nameLower.contains(t)) nameTokenHits++;
+        }
+        score -= nameTokenHits * 30;
+        return score;
+      }
+
+      matched.sort((a, b) => productScore(a).compareTo(productScore(b)));
+    }
+    return matched;
   }
 
   /// Looks up the active CatalogProduct (including custom overrides on built-in items).

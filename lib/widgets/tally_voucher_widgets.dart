@@ -97,6 +97,9 @@ class TallyStockItemOption {
       ? variant!.defaultUnit
       : product.defaultUnit;
 
+  double get mrp =>
+      (variant != null && variant!.mrp > 0) ? variant!.mrp : product.mrp;
+
   static int searchRelevanceScore(
     TallyStockItemOption opt,
     String queryLower, {
@@ -109,6 +112,168 @@ class TallyStockItemOption {
     if (nameLower.contains(' $queryLower')) return isCustom ? 3 : 4;
     if (nameLower.contains(queryLower)) return isCustom ? 5 : 6;
     return isCustom ? 7 : 8;
+  }
+
+  /// Smart multi-token filter and relevance ranking shared across Tally
+  /// autocomplete bars and the Alt+S stock list dialog.
+  static List<TallyStockItemOption> filterAndSort({
+    required List<TallyStockItemOption> options,
+    required String rawQuery,
+    String? preferredFirm,
+    bool includeStockStatusTags = false,
+  }) {
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return List<TallyStockItemOption>.from(options);
+
+    final tokens = OrderCatalogService.tokenizeProductQuery(rawQuery);
+    if (tokens.isEmpty) {
+      return List<TallyStockItemOption>.from(options);
+    }
+
+    final customIds = OrderCatalogService.customProducts.map((p) => p.id).toSet();
+    final firmLower = (preferredFirm != null &&
+            preferredFirm.trim().isNotEmpty &&
+            preferredFirm.trim() != 'All')
+        ? preferredFirm.trim().toLowerCase()
+        : null;
+
+    final numPattern = RegExp(r'^\d+(?:\.\d+)?$');
+    final queryNumbers = tokens.where(numPattern.hasMatch).toList();
+    final queryHasSecondaryHint = tokens.any(
+      (t) =>
+          t == 'jasmin' ||
+          t == 'jasmine' ||
+          t == 'jaz' ||
+          t == 'neem' ||
+          t == '#2' ||
+          t == '#3' ||
+          t == '2' ||
+          t == '3',
+    );
+    final tokenWordPatterns = [
+      for (final t in tokens)
+        RegExp('(?<![a-z0-9])${RegExp.escape(t)}(?![a-z0-9])'),
+    ];
+
+    int computeScore(
+      TallyStockItemOption opt,
+      ({String spaced, String compact, String coreText}) corpus,
+      bool usedMarathiFallback,
+    ) {
+      var score = searchRelevanceScore(opt, q, customIds: customIds) * 100;
+
+      if (queryNumbers.isNotEmpty) {
+        final optMrp = opt.mrp;
+        final mrpInt = optMrp > 0 ? optMrp.round().toString() : '';
+        final mrpExact = optMrp > 0
+            ? (optMrp == optMrp.roundToDouble()
+                ? mrpInt
+                : optMrp.toStringAsFixed(2))
+            : '';
+        if (queryNumbers.any((n) => n == mrpInt || n == mrpExact)) {
+          score -= 350;
+        }
+      }
+
+      var coreHits = 0;
+      for (var i = 0; i < tokens.length; i++) {
+        if (tokenWordPatterns[i].hasMatch(corpus.coreText) ||
+            corpus.coreText.contains(tokens[i])) {
+          coreHits++;
+        }
+      }
+      score -= coreHits * 35;
+
+      if (!queryHasSecondaryHint) {
+        final vLower = (opt.variant?.label ?? '').toLowerCase();
+        if (vLower.contains('#2') ||
+            vLower.contains('#3') ||
+            vLower.contains('jasmin') ||
+            vLower.contains('jasmine') ||
+            vLower.contains('neem')) {
+          score += 60;
+        }
+      }
+
+      if (usedMarathiFallback) {
+        score += 40;
+      }
+
+      if (firmLower != null &&
+          opt.product.firm.trim().toLowerCase() != firmLower) {
+        score += 10;
+      }
+      return score;
+    }
+
+    final strictMatches = <({TallyStockItemOption opt, int score})>[];
+    final partialMatches =
+        <({TallyStockItemOption opt, int matchedCount, int score})>[];
+
+    for (final opt in options) {
+      var corpus = OrderCatalogService.buildSearchCorpus(
+        opt.product,
+        variant: opt.variant,
+      );
+      if (includeStockStatusTags) {
+        final stk = opt.liveStock;
+        final stkTag = stk <= 0.0001 ? 'out of stock zero 0' : 'in stock';
+        corpus = (
+          spaced: '${corpus.spaced} $stkTag',
+          compact: corpus.compact,
+          coreText: corpus.coreText,
+        );
+      }
+
+      var matchedCount = 0;
+      var usedMarathi = false;
+      for (final t in tokens) {
+        if (OrderCatalogService.tokenMatchesCorpus(corpus, t)) {
+          matchedCount++;
+        } else if (!RegExp(r'\d').hasMatch(t) &&
+            MarathiSearchHelper.matches(opt.displayName, t)) {
+          matchedCount++;
+          usedMarathi = true;
+        }
+      }
+
+      if (matchedCount == tokens.length) {
+        strictMatches.add((
+          opt: opt,
+          score: computeScore(opt, corpus, usedMarathi),
+        ));
+      } else if (tokens.length >= 2 &&
+          matchedCount >= tokens.length - 1 &&
+          matchedCount >= 2) {
+        partialMatches.add((
+          opt: opt,
+          matchedCount: matchedCount,
+          score: computeScore(opt, corpus, usedMarathi),
+        ));
+      }
+    }
+
+    if (strictMatches.isNotEmpty) {
+      strictMatches.sort((a, b) {
+        final cmp = a.score.compareTo(b.score);
+        if (cmp != 0) return cmp;
+        return a.opt.displayName.compareTo(b.opt.displayName);
+      });
+      return strictMatches.map((e) => e.opt).toList();
+    }
+
+    if (partialMatches.isNotEmpty) {
+      partialMatches.sort((a, b) {
+        final hitCmp = b.matchedCount.compareTo(a.matchedCount);
+        if (hitCmp != 0) return hitCmp;
+        final cmp = a.score.compareTo(b.score);
+        if (cmp != 0) return cmp;
+        return a.opt.displayName.compareTo(b.opt.displayName);
+      });
+      return partialMatches.map((e) => e.opt).toList();
+    }
+
+    return const [];
   }
 
   static List<TallyStockItemOption> buildOptions({String? preferredFirm}) {
@@ -294,18 +459,11 @@ class _TallyStockItemAutocompleteBarState
       preferredFirm: widget.preferredFirm,
     );
     if (q.isEmpty) return all.take(20);
-    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    final customIds = OrderCatalogService.customProducts.map((p) => p.id).toSet();
-    final matched = all
-        .where((opt) => tokens.every(opt.searchIndex.contains))
-        .toList();
-    matched.sort((a, b) {
-      final sa = TallyStockItemOption.searchRelevanceScore(a, q, customIds: customIds);
-      final sb = TallyStockItemOption.searchRelevanceScore(b, q, customIds: customIds);
-      if (sa != sb) return sa.compareTo(sb);
-      return 0;
-    });
-    return matched.take(30);
+    return TallyStockItemOption.filterAndSort(
+      options: all,
+      rawQuery: rawText,
+      preferredFirm: widget.preferredFirm,
+    ).take(30);
   }
 
   void _commitSelection(TallyStockItemOption option) {
@@ -640,7 +798,7 @@ class _TallyStockItemAutocompleteBarState
                                                       ),
                                                     ),
                                                     Text(
-                                                      '${opt.product.company} • ${opt.product.category} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
+                                                      '${opt.product.company} • ${opt.product.category}${opt.mrp > 0 ? " • MRP ₹${opt.mrp.toStringAsFixed(0)}" : ""} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
                                                       maxLines: 1,
                                                       overflow:
                                                           TextOverflow.ellipsis,
@@ -2913,34 +3071,12 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
     final allOptions = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
     );
-    final q = _query.trim().toLowerCase();
-    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
-    final customIds = OrderCatalogService.customProducts.map((p) => p.id).toSet();
-    final filtered = tokens.isEmpty
-        ? allOptions
-        : (allOptions.where((opt) {
-            final stk = opt.liveStock;
-            final stkTag = stk <= 0.0001 ? 'out of stock zero 0' : 'in stock';
-            final searchable =
-                '${opt.searchIndex} ${opt.product.hsnCode} ${opt.product.firm} $stkTag'
-                    .toLowerCase();
-            return tokens.every((t) =>
-                searchable.contains(t) ||
-                MarathiSearchHelper.matches(opt.displayName, t));
-          }).toList()
-          ..sort((a, b) {
-            final sa = TallyStockItemOption.searchRelevanceScore(
-              a,
-              q,
-              customIds: customIds,
-            );
-            final sb = TallyStockItemOption.searchRelevanceScore(
-              b,
-              q,
-              customIds: customIds,
-            );
-            return sa.compareTo(sb);
-          }));
+    final filtered = TallyStockItemOption.filterAndSort(
+      options: allOptions,
+      rawQuery: _query,
+      preferredFirm: widget.preferredFirm,
+      includeStockStatusTags: true,
+    );
 
     final outOfStockCount =
         allOptions.where((o) => o.liveStock <= 0.0001).length;
