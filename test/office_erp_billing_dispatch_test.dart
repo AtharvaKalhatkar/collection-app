@@ -3383,9 +3383,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Shows GST-added Sale Rate 11.80 (10 * 1.18) + GST 18% + Stock: 100; hides Purchase Price, Unit Price & Margin
+        // Shows GST-inclusive Sale Rate 11.80 (10 * 1.18) + Stock: 100; hides GST% badge, Purchase Price, Unit Price & Margin
         expect(find.text('Sale Rate 11.80'), findsOneWidget);
-        expect(find.text('GST 18%'), findsOneWidget);
+        expect(find.text('GST 18%'), findsNothing);
         expect(find.text('Stock: 100'), findsOneWidget);
         expect(find.textContaining('Purchase Price'), findsNothing);
         expect(find.textContaining('Unit Price'), findsNothing);
@@ -3731,10 +3731,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Switch Scheme field from % -> ₹/CS mode (target selling price for 1 case)
-        await tester.tap(
-          find.byKey(const ValueKey('order_scheme_mode_amt_cust_nip_case_rate')),
-        );
+        // Switch Scheme field from % -> ₹/CS mode using the enlarged mobile-friendly toggle
+        final amtToggleFinder = find.byKey(const ValueKey('order_scheme_mode_amt_cust_nip_case_rate'));
+        final toggleSize = tester.getSize(amtToggleFinder);
+        expect(toggleSize.height, greaterThanOrEqualTo(32.0));
+        expect(toggleSize.width, greaterThanOrEqualTo(44.0));
+        await tester.tap(amtToggleFinder);
         await tester.pumpAndSettle();
 
         // Enter ₹500 per case (sell 24 UT case for ₹500 instead of ₹640.08 -> 21.88% disc!)

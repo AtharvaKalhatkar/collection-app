@@ -373,22 +373,34 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     required bool isCaseAmtMode,
     required ValueChanged<bool> onSelectMode,
     String keyPrefix = 'order_scheme_mode',
+    double height = 38.0,
   }) {
     Widget pill(Key key, String text, bool selected, bool targetCaseAmt) {
       return InkWell(
         key: key,
         onTap: () => onSelectMode(targetCaseAmt),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(6),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+          constraints: BoxConstraints(minWidth: 36, minHeight: height - 4),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             color: selected ? const Color(0xFFD97706) : Colors.transparent,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(6),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFFD97706).withValues(alpha: 0.28),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
           ),
           child: Text(
             text,
             style: TextStyle(
-              fontSize: 9.5,
+              fontSize: 12.5,
               fontWeight: FontWeight.w800,
               color: selected ? Colors.white : const Color(0xFF475569),
             ),
@@ -398,16 +410,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     }
 
     return Container(
+      height: height,
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: const Color(0xFFF1F5F9),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: const Color(0xFFCBD5E1), width: 0.8),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFCBD5E1), width: 1.0),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           pill(ValueKey('${keyPrefix}_pct_$cartKey'), '%', !isCaseAmtMode, false),
-          pill(ValueKey('${keyPrefix}_amt_$cartKey'), '₹', isCaseAmtMode, true),
+          pill(ValueKey('${keyPrefix}_amt_$cartKey'), '₹/CS', isCaseAmtMode, true),
         ],
       ),
     );
@@ -572,8 +586,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     }
   }
 
-  /// Shared MRP / Sale Rate (incl. GST) / GST % / Active Scheme / Live Stock pills
-  /// for Order cards & detail modal (omits Margin & Unit Price per Order Login spec).
+  /// Shared MRP / Sale Rate (incl. GST) / Active Scheme / Live Stock pills
+  /// for Order cards & detail modal (omits GST%, Margin & Unit Price on Order screen).
   Widget _buildOrderPriceBadges(
     CatalogProduct prod, {
     bool dense = true,
@@ -602,7 +616,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         OrderCatalogService.customProducts.any((c) => c.id == prod.id);
     final hasAny = prod.mrp > 0 ||
         displaySaleRate > 0 ||
-        prod.gstPercent > 0 ||
         prod.scheme.trim().isNotEmpty ||
         showLiveScheme ||
         showStock;
@@ -616,9 +629,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final stockStr = liveStock == liveStock.roundToDouble()
         ? '${liveStock.toInt()}'
         : liveStock.toStringAsFixed(2);
-    final gstStr = prod.gstPercent % 1 == 0
-        ? '${prod.gstPercent.toInt()}%'
-        : '${prod.gstPercent.toStringAsFixed(1)}%';
 
     String? liveSchemeLabel;
     if (showLiveScheme) {
@@ -667,19 +677,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             child: Text(
               'Sale Rate ${displaySaleRate.toStringAsFixed(2)}',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: fontSize, color: const Color(0xFFC2410C)),
-            ),
-          ),
-        if (prod.gstPercent > 0)
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 8, vertical: padV),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-            ),
-            child: Text(
-              'GST $gstStr',
-              style: TextStyle(fontSize: smallFont, fontWeight: FontWeight.w700, color: const Color(0xFF475569)),
             ),
           ),
         if (liveSchemeLabel != null)
@@ -931,7 +928,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ],
                     const SizedBox(height: 12),
 
-                    // Optional MRP, Sale Rate, GST %, Active Scheme & Stock (No Margin / No Unit Price)
+                    // Optional MRP, Sale Rate, Active Scheme & Stock (No GST%, No Margin, No Unit Price)
                     _buildOrderPriceBadges(
                       prod,
                       dense: false,
@@ -946,7 +943,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ),
                     const SizedBox(height: 14),
 
-                    // Side-by-side Live CS, UT & Scheme % Inputs
+                    // Finger-friendly CS, UT & Scheme (% or ₹/CS) Inputs
                     Row(
                       children: [
                         Expanded(
@@ -1068,70 +1065,70 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Flexible(
-                                    child: Text(
-                                      'Scheme',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  _buildSchemeModeToggle(
-                                    modalCartKey,
-                                    isCaseAmtMode: _schemeAmtModeKeys.contains(modalCartKey),
-                                    keyPrefix: 'modal_scheme_mode',
-                                    onSelectMode: (useAmt) => _setSchemeMode(
-                                      baseProd,
-                                      activeVariant,
-                                      useCaseAmount: useAmt,
-                                      onModeChanged: () {
-                                        setModalState(() {
-                                          loadProd(baseProd);
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              TextField(
-                                controller: schemeModalCtrl,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-                                ],
-                                decoration: InputDecoration(
-                                  hintText: '0',
-                                  prefixText: _schemeAmtModeKeys.contains(modalCartKey) ? '₹' : null,
-                                  prefixStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
-                                  suffixText: _schemeAmtModeKeys.contains(modalCartKey) ? '/CS' : '%',
-                                  suffixStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                                onChanged: (val) {
-                                  final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Scheme (% Discount or ₹/Case)',
+                          style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            _buildSchemeModeToggle(
+                              modalCartKey,
+                              isCaseAmtMode: _schemeAmtModeKeys.contains(modalCartKey),
+                              keyPrefix: 'modal_scheme_mode',
+                              height: 42,
+                              onSelectMode: (useAmt) => _setSchemeMode(
+                                baseProd,
+                                activeVariant,
+                                useCaseAmount: useAmt,
+                                onModeChanged: () {
                                   setModalState(() {
-                                    _updateCartItem(
-                                      baseProd,
-                                      variant: activeVariant,
-                                      discountPercent: isAmt ? null : _parsePercentInput(val),
-                                      schemePerCase: isAmt ? _parseCaseAmountInput(val) : null,
-                                      syncSchemeText: true,
-                                    );
+                                    loadProd(baseProd);
                                   });
                                 },
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SizedBox(
+                                height: 42,
+                                child: TextField(
+                                  controller: schemeModalCtrl,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                                  ],
+                                  decoration: InputDecoration(
+                                    hintText: '0',
+                                    prefixText: _schemeAmtModeKeys.contains(modalCartKey) ? '₹' : null,
+                                    prefixStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                                    suffixText: _schemeAmtModeKeys.contains(modalCartKey) ? '/CS' : '%',
+                                    suffixStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B)),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                  onChanged: (val) {
+                                    final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
+                                    setModalState(() {
+                                      _updateCartItem(
+                                        baseProd,
+                                        variant: activeVariant,
+                                        discountPercent: isAmt ? null : _parsePercentInput(val),
+                                        schemePerCase: isAmt ? _parseCaseAmountInput(val) : null,
+                                        syncSchemeText: true,
+                                      );
+                                    });
+                                  },
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -2091,10 +2088,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     ),
                                     const SizedBox(height: 8),
 
-                                    // Direct Numeric Input Boxes: CS | UT | Scheme (% or ₹/CS)
-                                    Row(
-                                      children: [
-                                        _buildCompactOrderInput(
+                                    // Direct Numeric Input Boxes: CS | UT | Scheme (responsive mobile-friendly toggle)
+                                    LayoutBuilder(
+                                      builder: (context, inputBox) {
+                                        final csInput = _buildCompactOrderInput(
                                           key: ValueKey('order_cs_input_$cartKey'),
                                           label: 'CS (${product.unitsPerCase} UT)',
                                           controller: csCtrl,
@@ -2103,9 +2100,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             final parsedCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
                                             _updateCartItem(baseProduct, variant: activeVariant, cases: parsedCs);
                                           },
-                                        ),
-                                        const SizedBox(width: 6),
-                                        _buildCompactOrderInput(
+                                        );
+                                        final utInput = _buildCompactOrderInput(
                                           key: ValueKey('order_ut_input_$cartKey'),
                                           label: 'UT (1 ${product.defaultUnit})',
                                           controller: utCtrl,
@@ -2114,68 +2110,164 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             final parsedUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
                                             _updateCartItem(baseProduct, variant: activeVariant, units: parsedUt);
                                           },
-                                        ),
-                                        const SizedBox(width: 6),
-                                        _buildCompactOrderInput(
-                                          key: ValueKey('order_scheme_input_$cartKey'),
-                                          label: 'Scheme',
-                                          labelWidget: Row(
-                                            children: [
-                                              const Flexible(
-                                                child: Text(
-                                                  'Scheme',
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontSize: 10.5,
-                                                    color: Color(0xFF64748B),
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
+                                        );
+                                        final schemeField = SizedBox(
+                                          height: 38,
+                                          child: TextField(
+                                            key: ValueKey('order_scheme_input_$cartKey'),
+                                            controller: schemeCtrl,
+                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                            inputFormatters: [
+                                              FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                                            ],
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13,
+                                              color: Color(0xFF0F172A),
+                                            ),
+                                            decoration: InputDecoration(
+                                              contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                                              hintText: isSchemeAmtMode && _caseSaleValueFor(product) > 0
+                                                  ? '${_caseSaleValueFor(product).round()}'
+                                                  : null,
+                                              hintStyle: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w500,
+                                                color: Color(0xFF94A3B8),
+                                              ),
+                                              prefixText: isSchemeAmtMode ? '₹' : null,
+                                              prefixStyle: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF475569),
+                                              ),
+                                              suffixText: isSchemeAmtMode ? '/CS' : '%',
+                                              suffixStyle: TextStyle(
+                                                fontSize: isSchemeAmtMode ? 9.5 : 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: const Color(0xFF64748B),
+                                              ),
+                                              filled: true,
+                                              fillColor: (schemeVal > 0 || (isSchemeAmtMode && schemeCaseAmtVal > 0))
+                                                  ? const Color(0xFFFEF3C7)
+                                                  : Colors.white,
+                                              border: OutlineInputBorder(
+                                                borderRadius: BorderRadius.circular(8),
+                                                borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                              ),
+                                              enabledBorder: OutlineInputBorder(
+                                                borderRadius: BorderRadius.circular(8),
+                                                borderSide: BorderSide(
+                                                  color: (schemeVal > 0 || (isSchemeAmtMode && schemeCaseAmtVal > 0))
+                                                      ? const Color(0xFFD97706)
+                                                      : const Color(0xFFCBD5E1),
+                                                  width: (schemeVal > 0 || (isSchemeAmtMode && schemeCaseAmtVal > 0)) ? 1.4 : 1.0,
                                                 ),
                                               ),
-                                              const SizedBox(width: 3),
-                                              _buildSchemeModeToggle(
-                                                cartKey,
-                                                isCaseAmtMode: isSchemeAmtMode,
-                                                onSelectMode: (useAmt) => _setSchemeMode(
+                                              focusedBorder: OutlineInputBorder(
+                                                borderRadius: BorderRadius.circular(8),
+                                                borderSide: const BorderSide(color: Color(0xFFD97706), width: 1.6),
+                                              ),
+                                            ),
+                                            onChanged: (val) {
+                                              if (isSchemeAmtMode) {
+                                                final parsedAmt = _parseCaseAmountInput(val);
+                                                _updateCartItem(
                                                   baseProduct,
-                                                  activeVariant,
-                                                  useCaseAmount: useAmt,
+                                                  variant: activeVariant,
+                                                  schemePerCase: parsedAmt,
+                                                );
+                                              } else {
+                                                final parsedSch = _parsePercentInput(val);
+                                                _updateCartItem(
+                                                  baseProduct,
+                                                  variant: activeVariant,
+                                                  discountPercent: parsedSch,
+                                                );
+                                              }
+                                            },
+                                          ),
+                                        );
+                                        final schemeToggle = _buildSchemeModeToggle(
+                                          cartKey,
+                                          isCaseAmtMode: isSchemeAmtMode,
+                                          onSelectMode: (useAmt) => _setSchemeMode(
+                                            baseProduct,
+                                            activeVariant,
+                                            useCaseAmount: useAmt,
+                                          ),
+                                        );
+
+                                        // On narrow mobile screens, give Scheme its own full-width row so % / ₹/CS buttons are effortless to tap
+                                        if (inputBox.maxWidth < 460) {
+                                          return Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  csInput,
+                                                  const SizedBox(width: 8),
+                                                  utInput,
+                                                ],
+                                              ),
+                                              const SizedBox(height: 8),
+                                              const Text(
+                                                'Scheme (% Off or ₹/Case)',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: Color(0xFF64748B),
+                                                  fontWeight: FontWeight.w600,
                                                 ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Row(
+                                                children: [
+                                                  schemeToggle,
+                                                  const SizedBox(width: 8),
+                                                  Expanded(child: schemeField),
+                                                ],
                                               ),
                                             ],
-                                          ),
-                                          controller: schemeCtrl,
-                                          isActive: schemeVal > 0 ||
-                                              (isSchemeAmtMode && schemeCaseAmtVal > 0),
-                                          decimal: true,
-                                          hintText: isSchemeAmtMode &&
-                                                  _caseSaleValueFor(product) > 0
-                                              ? '${_caseSaleValueFor(product).round()}'
-                                              : null,
-                                          prefixText: isSchemeAmtMode ? '₹' : null,
-                                          suffixText: isSchemeAmtMode ? '/CS' : '%',
-                                          activeFillColor: const Color(0xFFFEF3C7),
-                                          activeBorderColor: const Color(0xFFD97706),
-                                          onChanged: (val) {
-                                            if (isSchemeAmtMode) {
-                                              final parsedAmt = _parseCaseAmountInput(val);
-                                              _updateCartItem(
-                                                baseProduct,
-                                                variant: activeVariant,
-                                                schemePerCase: parsedAmt,
-                                              );
-                                            } else {
-                                              final parsedSch = _parsePercentInput(val);
-                                              _updateCartItem(
-                                                baseProduct,
-                                                variant: activeVariant,
-                                                discountPercent: parsedSch,
-                                              );
-                                            }
-                                          },
-                                        ),
-                                      ],
+                                          );
+                                        }
+
+                                        return Row(
+                                          children: [
+                                            csInput,
+                                            const SizedBox(width: 6),
+                                            utInput,
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              flex: 2,
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  const Text(
+                                                    'Scheme (% / ₹)',
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      color: Color(0xFF64748B),
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  Row(
+                                                    children: [
+                                                      schemeToggle,
+                                                      const SizedBox(width: 6),
+                                                      Expanded(child: schemeField),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
                                     ),
                                     if (otherPackItems.isNotEmpty) ...[
                                       const SizedBox(height: 6),
@@ -2863,80 +2955,78 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       decoration: const InputDecoration(labelText: 'Cases (CS)'),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: utCtrl,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(labelText: 'Units (UT)'),
-                    ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: utCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(labelText: 'Units (UT)'),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Flexible(
-                              child: Text(
-                                'Scheme',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
-                              ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Scheme (% Discount or ₹/Case)',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    _buildSchemeModeToggle(
+                      item.cartKey,
+                      isCaseAmtMode: editCaseAmt,
+                      keyPrefix: 'edit_scheme_mode',
+                      onSelectMode: (useAmt) {
+                        if (useAmt == editCaseAmt) return;
+                        if (useAmt && itemCaseSaleVal <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Sale Rate is ₹0 — enter Scheme % instead.'),
+                              behavior: SnackBarBehavior.floating,
+                              duration: Duration(seconds: 2),
                             ),
-                            const SizedBox(width: 4),
-                            _buildSchemeModeToggle(
-                              item.cartKey,
-                              isCaseAmtMode: editCaseAmt,
-                              keyPrefix: 'edit_scheme_mode',
-                              onSelectMode: (useAmt) {
-                                if (useAmt == editCaseAmt) return;
-                                if (useAmt && itemCaseSaleVal <= 0) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('Sale Rate is ₹0 — enter Scheme % instead.'),
-                                      behavior: SnackBarBehavior.floating,
-                                      duration: Duration(seconds: 2),
-                                    ),
-                                  );
-                                  return;
-                                }
-                                setDlgState(() {
-                                  if (useAmt) {
-                                    final pct = _parsePercentInput(schemeCtrl.text);
-                                    final amt = pct > 0
-                                        ? double.parse(
-                                            OrderItem.caseSchemeFromDiscountPercent(
-                                              discountPercent: pct,
-                                              rate: item.rate,
-                                              gstPercent: item.gstPercent,
-                                              unitsPerCase: item.unitsPerCase,
-                                            ).toStringAsFixed(2),
-                                          )
-                                        : 0.0;
-                                    editCaseAmt = true;
-                                    schemeCtrl.text = _formatNumInput(amt);
-                                  } else {
-                                    final amt = _parseCaseAmountInput(schemeCtrl.text);
-                                    final pct = OrderItem.discountPercentForCaseScheme(
-                                      schemePerCase: amt,
+                          );
+                          return;
+                        }
+                        setDlgState(() {
+                          if (useAmt) {
+                            final pct = _parsePercentInput(schemeCtrl.text);
+                            final amt = pct > 0
+                                ? double.parse(
+                                    OrderItem.caseSchemeFromDiscountPercent(
+                                      discountPercent: pct,
                                       rate: item.rate,
                                       gstPercent: item.gstPercent,
                                       unitsPerCase: item.unitsPerCase,
-                                    );
-                                    editCaseAmt = false;
-                                    schemeCtrl.text = _formatNumInput(pct);
-                                  }
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                        TextField(
+                                    ).toStringAsFixed(2),
+                                  )
+                                : 0.0;
+                            editCaseAmt = true;
+                            schemeCtrl.text = _formatNumInput(amt);
+                          } else {
+                            final amt = _parseCaseAmountInput(schemeCtrl.text);
+                            final pct = OrderItem.discountPercentForCaseScheme(
+                              schemePerCase: amt,
+                              rate: item.rate,
+                              gstPercent: item.gstPercent,
+                              unitsPerCase: item.unitsPerCase,
+                            );
+                            editCaseAmt = false;
+                            schemeCtrl.text = _formatNumInput(pct);
+                          }
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SizedBox(
+                        height: 40,
+                        child: TextField(
                           controller: schemeCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           inputFormatters: [
@@ -2948,14 +3038,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 : '0',
                             prefixText: editCaseAmt ? '₹' : null,
                             suffixText: editCaseAmt ? '/CS' : '%',
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
+          ],
           ),
           actions: [
             TextButton(
