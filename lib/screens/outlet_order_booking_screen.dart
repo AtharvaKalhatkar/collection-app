@@ -155,12 +155,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
 
-    // Sync latest stock/sales deductions & record field store visit for live Timeline tracking
+    // Sync latest operational stock/sales deductions if stale (>45s) & record store visit
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       context
           .read<CollectionProvider>()
-          .syncAllWithCloud(notify: false, syncShopsAndRoutes: false);
+          .syncLightweightOperationalIfStale(
+            minAge: const Duration(seconds: 45),
+            notify: false,
+          );
       final user = context.read<AuthProvider>().currentUser;
       if (user != null && !user.isSuperAdmin && !user.isOffice) {
         LocationTrackingService().recordCustomEvent(

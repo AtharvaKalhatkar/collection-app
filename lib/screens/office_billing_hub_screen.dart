@@ -217,11 +217,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ),
         TallyVoucherModeOption(
           id: 'ai',
-          title: 'OCR Bill Scan (Photo / PDF)',
-          subtitle: 'Precision local OCR for bill photos & PDF invoices',
-          icon: Icons.document_scanner_outlined,
+          title: 'AI Bill Scan (Photo / PDF)',
+          subtitle: 'Auto-extract multi-page vendor invoices',
+          icon: Icons.auto_awesome_rounded,
           accentColor: Color(0xFFD97706),
-          badge: 'OCR Scan',
+          badge: 'AI Scan',
         ),
       ],
     );

@@ -146,7 +146,7 @@ class LocationTrackingService {
     });
 
     _periodicTimer?.cancel();
-    _periodicTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+    _periodicTimer = Timer.periodic(const Duration(seconds: 120), (_) {
       if (_activeAuth != null && _activeCollectionProvider != null) {
         _captureAndSync(_activeAuth!, _activeCollectionProvider!);
       }

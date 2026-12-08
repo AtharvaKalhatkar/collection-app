@@ -62,11 +62,11 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
       LocationTrackingService().onAppResumed();
       final now = DateTime.now();
       if (_lastResumeSyncAt == null ||
-          now.difference(_lastResumeSyncAt!).inSeconds >= 12) {
+          now.difference(_lastResumeSyncAt!).inSeconds >= 45) {
         _lastResumeSyncAt = now;
-        _collectionProviderRef?.syncAllWithCloud(
+        _collectionProviderRef?.syncLightweightOperationalIfStale(
+          minAge: const Duration(seconds: 45),
           notify: true,
-          syncShopsAndRoutes: false,
         );
       }
     }

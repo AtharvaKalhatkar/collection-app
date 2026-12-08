@@ -36,8 +36,16 @@ class InMemoryCloudDatabase {
 class FakeSupabaseService extends SupabaseService {
   final InMemoryCloudDatabase db;
   bool online;
+  final Map<String, int> fetchCounts = {};
 
   FakeSupabaseService(this.db, {this.online = true}) : super.forTesting();
+
+  CloudFetchResult<T> _countAndReturn<T>(String key, List<T> items) {
+    fetchCounts[key] = (fetchCounts[key] ?? 0) + 1;
+    return online
+        ? CloudFetchResult(success: true, items: items)
+        : const CloudFetchResult(success: false, items: []);
+  }
 
   @override
   bool get isInitialized => online;
@@ -49,9 +57,8 @@ class FakeSupabaseService extends SupabaseService {
   Future<void> init() async {}
 
   @override
-  Future<CloudFetchResult<RouteModel>> fetchRoutesWithStatus() async => online
-      ? CloudFetchResult(success: true, items: db.routes.values.toList())
-      : const CloudFetchResult(success: false, items: []);
+  Future<CloudFetchResult<RouteModel>> fetchRoutesWithStatus() async =>
+      _countAndReturn('routes', db.routes.values.toList());
 
   @override
   Future<bool> saveRoute(RouteModel route) async {
@@ -104,9 +111,8 @@ class FakeSupabaseService extends SupabaseService {
   }
 
   @override
-  Future<CloudFetchResult<ShopModel>> fetchShopsWithStatus() async => online
-      ? CloudFetchResult(success: true, items: db.shops.values.toList())
-      : const CloudFetchResult(success: false, items: []);
+  Future<CloudFetchResult<ShopModel>> fetchShopsWithStatus() async =>
+      _countAndReturn('shops', db.shops.values.toList());
 
   @override
   Future<bool> saveShop(ShopModel shop) async {
@@ -142,9 +148,8 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<PendingBillModel>>
-      fetchPendingBillsWithStatus() async => online
-          ? CloudFetchResult(success: true, items: db.bills.values.toList())
-          : const CloudFetchResult(success: false, items: []);
+      fetchPendingBillsWithStatus() async =>
+          _countAndReturn('pending_bills', db.bills.values.toList());
 
   @override
   Future<bool> savePendingBill(PendingBillModel bill) async {
@@ -180,10 +185,8 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<CollectionModel>>
-      fetchCollectionsWithStatus() async => online
-          ? CloudFetchResult(
-              success: true, items: db.collections.values.toList())
-          : const CloudFetchResult(success: false, items: []);
+      fetchCollectionsWithStatus() async =>
+          _countAndReturn('collections', db.collections.values.toList());
 
   @override
   Future<bool> saveCollection(CollectionModel collection) async {
@@ -227,9 +230,8 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<SalesOrderModel>>
-      fetchSalesOrdersWithStatus() async => online
-          ? CloudFetchResult(success: true, items: db.orders.values.toList())
-          : const CloudFetchResult(success: false, items: []);
+      fetchSalesOrdersWithStatus() async =>
+          _countAndReturn('orders', db.orders.values.toList());
 
   @override
   Future<bool> saveSalesOrder(SalesOrderModel order) async {
@@ -265,9 +267,8 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<CatalogProduct>>
-      fetchCustomProductsWithStatus() async => online
-          ? CloudFetchResult(success: true, items: db.products.values.toList())
-          : const CloudFetchResult(success: false, items: []);
+      fetchCustomProductsWithStatus() async =>
+          _countAndReturn('products', db.products.values.toList());
 
   @override
   Future<bool> saveCustomProduct(CatalogProduct product) async {
@@ -303,9 +304,8 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<CashHandoverModel>>
-      fetchCashHandoversWithStatus() async => online
-          ? CloudFetchResult(success: true, items: db.handovers.values.toList())
-          : const CloudFetchResult(success: false, items: []);
+      fetchCashHandoversWithStatus() async =>
+          _countAndReturn('handovers', db.handovers.values.toList());
 
   @override
   Future<bool> saveCashHandover(CashHandoverModel h) async {
@@ -341,10 +341,8 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<VehicleCollectionModel>>
-      fetchVehicleCollectionsWithStatus() async => online
-          ? CloudFetchResult(
-              success: true, items: db.vehicleCollections.values.toList())
-          : const CloudFetchResult(success: false, items: []);
+      fetchVehicleCollectionsWithStatus() async => _countAndReturn(
+          'vehicle_collections', db.vehicleCollections.values.toList());
 
   @override
   Future<bool> saveVehicleCollection(VehicleCollectionModel vc) async {
@@ -381,10 +379,7 @@ class FakeSupabaseService extends SupabaseService {
 
   @override
   Future<CloudFetchResult<String>> fetchManagedVehiclesWithStatus() async =>
-      online
-          ? CloudFetchResult(
-              success: true, items: List<String>.from(db.managedVehicles))
-          : const CloudFetchResult(success: false, items: []);
+      _countAndReturn('vehicles', List<String>.from(db.managedVehicles));
 
   @override
   Future<bool> saveManagedVehicles(List<String> vehicles) async {
@@ -770,6 +765,146 @@ void main() {
         adminReassigned.copyWith(isActive: false),
       ]);
       expect(authProvider.isAuthenticated, isFalse);
+    });
+
+    test(
+        'SupabaseService.classifyRealtimeSignal ignores location heartbeats & isolates app_users table prefixes',
+        () {
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'tl_user_1_17967', 'role': 'timeline'},
+        ),
+        isNull,
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'att_rec_123', 'role': 'attendance'},
+        ),
+        isNull,
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'user_akash', 'role': 'order', 'latitude': 18.7},
+        ),
+        equals('app_users:staff'),
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'so_ORD-1', 'role': 'sales_order'},
+        ),
+        equals('app_users:orders'),
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          oldRecord: {'id': 'sbill_SB-9'},
+        ),
+        equals('app_users:sales_bills'),
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'pbill_PB-2', 'role': 'purchase_bill'},
+        ),
+        equals('app_users:purchase_bills'),
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'cp_101', 'role': 'custom_product'},
+        ),
+        equals('app_users:products'),
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'route_order_r1', 'role': 'route_order'},
+        ),
+        equals('routes'),
+      );
+      expect(
+        SupabaseService.classifyRealtimeSignal('collections'),
+        equals('collections'),
+      );
+    });
+
+    test(
+        'Egress-safe selective sync & cooldown skip unchanged heavy tables and repeated screen syncs',
+        () async {
+      final db = InMemoryCloudDatabase();
+      final r1 = RouteModel(id: 'r_egress', name: 'Chakan');
+      final s1 = ShopModel(
+        id: 's_egress',
+        name: 'Shree Mart',
+        address: 'Main',
+        mobileNumber: '9800000001',
+        routeId: r1.id,
+        routeName: r1.name,
+      );
+      const p1 = CatalogProduct(
+        id: 'cp_egress_1',
+        name: 'Dermicool 50g',
+        company: 'Dabur',
+        category: 'Powder',
+        subcategory: 'Cooling',
+        packing: '50g',
+        mrp: 50,
+        rate: 34.5,
+      );
+      db.routes[r1.id] = r1;
+      db.shops[s1.id] = s1;
+      db.products[p1.id] = p1;
+
+      SharedPreferences.setMockInitialValues({});
+      final backend = FakeSupabaseService(db, online: true);
+      final provider =
+          CollectionProvider(supabase: backend, autoInitialize: false);
+      await provider.initialize();
+
+      // 1. Initial initialize() prefetches routes/shops ONCE and background-syncs products ONCE
+      await provider.syncLightweightOperationalIfStale(
+        minAge: const Duration(seconds: 60),
+      );
+      expect(backend.fetchCounts['routes'], equals(1));
+      expect(backend.fetchCounts['shops'], equals(1));
+      expect(backend.fetchCounts['products'], equals(1));
+
+      backend.fetchCounts.clear();
+
+      // 2. Screen open within cooldown makes ZERO cloud fetches
+      await provider.syncLightweightOperationalIfStale(
+        minAge: const Duration(seconds: 60),
+      );
+      expect(backend.fetchCounts, isEmpty);
+
+      // 3. Stale operational sync pulls collections/orders/bills but SKIPS routes, shops, products & configs
+      await provider.syncLightweightOperationalIfStale(minAge: Duration.zero);
+      expect(backend.fetchCounts['collections'], equals(1));
+      expect(backend.fetchCounts['pending_bills'], equals(1));
+      expect(backend.fetchCounts['orders'], equals(1));
+      expect(backend.fetchCounts['products'], isNull);
+      expect(backend.fetchCounts['routes'], isNull);
+      expect(backend.fetchCounts['shops'], isNull);
+      expect(backend.fetchCounts['vehicles'], isNull);
+
+      backend.fetchCounts.clear();
+
+      // 4. Narrow Realtime signal for orders ONLY fetches orders (0 unrelated table egress)
+      await provider.syncAllWithCloud(
+        notify: false,
+        syncShopsAndRoutes: false,
+        scopes: const {CollectionProvider.syncScopeOrders},
+      );
+      expect(backend.fetchCounts['orders'], equals(1));
+      expect(backend.fetchCounts['collections'], isNull);
+      expect(backend.fetchCounts['pending_bills'], isNull);
+      expect(backend.fetchCounts['products'], isNull);
+      expect(backend.fetchCounts['routes'], isNull);
+      expect(backend.fetchCounts['shops'], isNull);
     });
   });
 }

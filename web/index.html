@@ -228,9 +228,21 @@
       if (banner) banner.style.display = 'none';
     });
 
-    // Global in-browser Fast OCR Engine with Pre-warming and Multi-Slice Spatial Extraction
+    // Global in-browser Fast OCR Engine with Pre-warming and Live Percentage Progress
     let _tessWorker = null;
     let _tessWorkerPromise = null;
+    let _purchaseOcrProgressFn = null;
+
+    function _emitPurchaseOcrProgress(fraction, message) {
+      if (typeof _purchaseOcrProgressFn === 'function') {
+        try {
+          _purchaseOcrProgressFn(
+            Math.max(0, Math.min(0.99, Number(fraction) || 0)),
+            String(message || 'Running OCR...'),
+          );
+        } catch (_) {}
+      }
+    }
 
     async function initTesseractWorker() {
       if (_tessWorker) return _tessWorker;
@@ -238,14 +250,36 @@
 
       _tessWorkerPromise = (async () => {
         try {
-          if (typeof Tesseract === 'undefined') return null;
+          if (typeof Tesseract === 'undefined') {
+            _tessWorkerPromise = null;
+            return null;
+          }
           console.log('[Bill OCR] Pre-warming Tesseract worker...');
+          _emitPurchaseOcrProgress(0.08, 'Starting OCR engine...');
           const worker = await Tesseract.createWorker('eng', 1, {
             workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',
             corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5/tesseract-core.wasm.js',
             logger: m => {
-              if (m.status === 'recognizing text') {
-                console.log('[Bill OCR]', Math.round((m.progress || 0) * 100) + '%');
+              const rawProg = typeof m.progress === 'number' ? m.progress : 0;
+              const status = String(m.status || '');
+              let scaled = null;
+              let label = null;
+              if (status.includes('loading tesseract') || status.includes('loading core')) {
+                scaled = 0.08 + rawProg * 0.14;
+                label = 'Loading OCR engine (' + Math.round(rawProg * 100) + '%)...';
+              } else if (status.includes('loading language')) {
+                scaled = 0.22 + rawProg * 0.20;
+                label = 'Downloading OCR language (' + Math.round(rawProg * 100) + '%)...';
+              } else if (status.includes('initializing')) {
+                scaled = 0.42 + rawProg * 0.06;
+                label = 'Initializing OCR...';
+              } else if (status.includes('recognizing text')) {
+                scaled = 0.48 + rawProg * 0.46;
+                label = 'Reading bill text (' + Math.round(rawProg * 100) + '%)...';
+                console.log('[Bill OCR]', Math.round(rawProg * 100) + '%');
+              }
+              if (scaled !== null) {
+                _emitPurchaseOcrProgress(scaled, label);
               }
             }
           });
@@ -254,6 +288,7 @@
           return worker;
         } catch (e) {
           console.warn('[Bill OCR] Worker initialization error:', e);
+          _tessWorkerPromise = null;
           return null;
         }
       })();
@@ -474,8 +509,8 @@
         });
         let w = img.naturalWidth || img.width;
         let h = img.naturalHeight || img.height;
-        const maxDim = 2100;
-        const minDim = 1500;
+        const maxDim = 1650;
+        const minDim = 1350;
         const longest = Math.max(w, h);
         if (longest > maxDim) {
           const s = maxDim / longest;
@@ -486,7 +521,7 @@
           w = Math.round(w * s);
           h = Math.round(h * s);
         }
-        const pad = 24;
+        const pad = 20;
         canvas = document.createElement('canvas');
         canvas.width = w + pad * 2;
         canvas.height = h + pad * 2;
@@ -532,8 +567,10 @@
       return '';
     }
 
-    window.extractPurchaseBillOcrFromBase64 = async function(base64Data, mimeType, callback) {
+    window.extractPurchaseBillOcrFromBase64 = async function(base64Data, mimeType, callback, progressCallback) {
+      _purchaseOcrProgressFn = typeof progressCallback === 'function' ? progressCallback : null;
       try {
+        _emitPurchaseOcrProgress(0.05, 'Preparing bill file for OCR...');
         const lowerMime = String(mimeType || 'image/jpeg').toLowerCase();
         const worker = await initTesseractWorker();
 
@@ -541,6 +578,7 @@
           if (!window.pdfjsLib) {
             throw new Error('PDF reader library did not load in browser.');
           }
+          _emitPurchaseOcrProgress(0.15, 'Opening PDF document...');
           const rawStr = atob(base64Data);
           const bytes = new Uint8Array(rawStr.length);
           for (let i = 0; i < rawStr.length; i++) bytes[i] = rawStr.charCodeAt(i);
@@ -548,6 +586,10 @@
           const pdfDoc = await window.pdfjsLib.getDocument({ data: bytes }).promise;
           const pageTexts = [];
           for (let p = 1; p <= pdfDoc.numPages; p++) {
+            _emitPurchaseOcrProgress(
+              0.2 + ((p - 1) / pdfDoc.numPages) * 0.7,
+              'Scanning PDF page ' + p + ' of ' + pdfDoc.numPages + '...',
+            );
             const page = await pdfDoc.getPage(p);
             const content = await page.getTextContent();
             const nativeAligned = _reconstructAlignedRowsFromPdfItems(content?.items || []);
@@ -565,6 +607,7 @@
               if (ocrText) pageTexts.push(ocrText);
             }
           }
+          _emitPurchaseOcrProgress(0.95, 'Finalizing PDF text...');
           if (callback) {
             callback(JSON.stringify({
               text: pageTexts.join('\n=== PAGE BREAK ===\n'),
@@ -575,11 +618,13 @@
           return;
         }
 
+        _emitPurchaseOcrProgress(0.42, 'Enhancing bill image for sharp OCR...');
         let src = base64Data;
         if (!src.startsWith('data:')) {
           src = 'data:' + lowerMime + ';base64,' + base64Data;
         }
         const alignedText = await _runTabularImageOcr(src, worker);
+        _emitPurchaseOcrProgress(0.95, 'Matching scanned rows...');
         if (callback) {
           callback(JSON.stringify({
             text: alignedText,
@@ -594,6 +639,8 @@
             error: err ? err.toString() : 'Unknown Purchase OCR error',
           }));
         }
+      } finally {
+        _purchaseOcrProgressFn = null;
       }
     };
   </script>

@@ -670,6 +670,62 @@ using (bucket_id = 'product-images');
   Map<String, dynamic> collectionCloudJsonForTest(CollectionModel collection) =>
       _collectionCloudJson(collection);
 
+  /// Classifies a Postgres Realtime payload into a narrow table/bucket signal so
+  /// routine GPS pings (`tl_*`, `att_*`, or staff lat/lng heartbeats) never
+  /// trigger full-app bill/catalog re-downloads across connected clients.
+  @visibleForTesting
+  static String? classifyRealtimeSignal(
+    String table, {
+    Map<String, dynamic> newRecord = const {},
+    Map<String, dynamic> oldRecord = const {},
+  }) {
+    if (table != 'app_users') return table;
+    final id = (newRecord['id'] ?? oldRecord['id'] ?? '').toString().trim();
+    final role = (newRecord['role'] ?? oldRecord['role'] ?? '').toString().trim();
+
+    if (id.startsWith('tl_') || id.startsWith('att_')) {
+      return null;
+    }
+    if (id == 'cfg_deleted_orders' ||
+        id.startsWith('so_') ||
+        role == 'sales_order') {
+      return 'app_users:orders';
+    }
+    if (id.startsWith('sbill_') || role == 'sales_bill') {
+      return 'app_users:sales_bills';
+    }
+    if (id.startsWith('pbill_') || role == 'purchase_bill') {
+      return 'app_users:purchase_bills';
+    }
+    if (id.startsWith('disp_') || role == 'delivery_dispatch') {
+      return 'app_users:dispatches';
+    }
+    if (id.startsWith('cp_') ||
+        id == 'cfg_hidden_products' ||
+        role == 'custom_product') {
+      return 'app_users:products';
+    }
+    if (id.startsWith('ch_') || role == 'cash_handover') {
+      return 'app_users:cash_handovers';
+    }
+    if (id.startsWith('vc_') || role == 'vehicle_collection') {
+      return 'app_users:vehicle_collections';
+    }
+    if (id.startsWith('route_order_') || role == 'route_order') {
+      return 'routes';
+    }
+    if (id.startsWith('cfg_') || role == 'app_config') {
+      return 'app_users:configs';
+    }
+    if (id == 'config_gemini_api') {
+      return null;
+    }
+    if (id.isNotEmpty) {
+      return 'app_users:staff';
+    }
+    return 'app_users';
+  }
+
   /// Single lightweight Realtime change notification channel (0 bytes on connect/reconnect,
   /// unlike `.stream()` which re-downloads full tables on every connect).
   RealtimeChannel? subscribeToLightweightChanges({
@@ -689,7 +745,16 @@ using (bucket_id = 'product-images');
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: table,
-          callback: (_) => onTableChanged(table),
+          callback: (payload) {
+            final signal = classifyRealtimeSignal(
+              table,
+              newRecord: payload.newRecord,
+              oldRecord: payload.oldRecord,
+            );
+            if (signal != null) {
+              onTableChanged(signal);
+            }
+          },
         );
       }
       channel.subscribe();
@@ -1238,6 +1303,7 @@ using (bucket_id = 'product-images');
     try {
       final data = await _fetchPaginated(
         'app_users',
+        columns: 'id,phone,password',
         orderColumn: 'createdAt',
         ascending: true,
         filter: (q) => q.like('id', 'route_order_%'),
@@ -1301,6 +1367,7 @@ using (bucket_id = 'product-images');
     try {
       final data = await _fetchPaginated(
         'app_users',
+        columns: 'id,password',
         orderColumn: 'createdAt',
         ascending: false,
         filter: (q) => q.like('id', 'so_%'),
@@ -1526,6 +1593,7 @@ using (bucket_id = 'product-images');
     try {
       final data = await _fetchPaginated(
         'app_users',
+        columns: 'id,password',
         orderColumn: 'createdAt',
         ascending: true,
         filter: (q) => q.like('id', 'cp_%'),
@@ -1623,6 +1691,7 @@ using (bucket_id = 'product-images');
     try {
       final data = await _fetchPaginated(
         'app_users',
+        columns: 'id,password',
         orderColumn: 'createdAt',
         ascending: false,
         filter: (q) => q.like('id', 'ch_%'),
@@ -1701,6 +1770,7 @@ using (bucket_id = 'product-images');
     try {
       final data = await _fetchPaginated(
         'app_users',
+        columns: 'id,password',
         orderColumn: 'createdAt',
         ascending: false,
         filter: (q) => q.like('id', 'vc_%'),
@@ -1912,6 +1982,7 @@ using (bucket_id = 'product-images');
     try {
       final data = await _fetchPaginated(
         'app_users',
+        columns: 'id,password',
         orderColumn: 'createdAt',
         ascending: false,
         filter: (q) => q.like('id', '$prefix%'),

@@ -917,8 +917,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                 ),
                 const ButtonSegment(
                   value: _PurchaseMode.aiScan,
-                  icon: Icon(Icons.document_scanner_outlined, size: 15),
-                  label: Text('OCR Bill Scan', style: TextStyle(fontSize: 11.5)),
+                  icon: Icon(Icons.auto_awesome_rounded, size: 15),
+                  label: Text('AI Bill Scan', style: TextStyle(fontSize: 11.5)),
                 ),
                 ButtonSegment(
                   value: _PurchaseMode.register,

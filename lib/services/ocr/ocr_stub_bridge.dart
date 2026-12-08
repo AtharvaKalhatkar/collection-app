@@ -25,6 +25,7 @@ class OcrBridge {
   static Future<OcrExtractedText?> extractPurchaseBillText({
     required Uint8List bytes,
     required String mimeType,
+    void Function(double progress, String status)? onProgress,
   }) async {
     return null;
   }

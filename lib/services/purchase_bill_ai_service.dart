@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
@@ -261,7 +262,7 @@ class PurchaseBillAiService {
     String? preferredFirm,
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
     String customFormatHint = '',
-    ValueChanged<String>? onProgress,
+    void Function(double progress, String message)? onProgress,
     http.Client? httpClient,
   }) =>
       extractAndMatchPurchaseBillFiles(
@@ -273,11 +274,16 @@ class PurchaseBillAiService {
         httpClient: httpClient,
       );
 
-  static Map<String, dynamic> _generationConfigForModel(String model) {
+  static Map<String, dynamic> _generationConfigForModel(
+    String model, {
+    bool includeThinkingConfig = true,
+  }) {
     final config = <String, dynamic>{
       'temperature': 0.1,
+      'maxOutputTokens': 16384,
       'responseMimeType': 'application/json',
     };
+    if (!includeThinkingConfig) return config;
     if (model.startsWith('gemini-2.5-')) {
       // Turn off dynamic reasoning tokens on 2.5 models so dense tables don't stall 30s+
       config['thinkingConfig'] = const {'thinkingBudget': 0};
@@ -326,7 +332,7 @@ class PurchaseBillAiService {
     String? preferredFirm,
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
     String customFormatHint = '',
-    ValueChanged<String>? onProgress,
+    void Function(double progress, String message)? onProgress,
     http.Client? httpClient,
   }) async {
     if (files.isEmpty) {
@@ -336,20 +342,27 @@ class PurchaseBillAiService {
       );
     }
     if (testMultiExtractor != null) {
-      return testMultiExtractor!(
+      onProgress?.call(0.5, 'Scanning attached pages with AI...');
+      final res = await testMultiExtractor!(
         files: files,
         preferredFirm: preferredFirm ?? formatProfile.firmHint,
       );
+      onProgress?.call(1.0, 'Done');
+      return res;
     }
     if (testExtractor != null) {
-      return testExtractor!(
+      onProgress?.call(0.5, 'Scanning bill with AI...');
+      final res = await testExtractor!(
         bytes: files.first.bytes,
         fileName: files.first.fileName,
         mimeType: files.first.mimeType,
         preferredFirm: preferredFirm ?? formatProfile.firmHint,
       );
+      onProgress?.call(1.0, 'Done');
+      return res;
     }
 
+    onProgress?.call(0.06, 'Checking Gemini AI Key...');
     String? apiKey = await BillOcrService.getApiKey();
     if (apiKey == null || apiKey.trim().isEmpty) {
       apiKey = await BillOcrService.syncFromCloud();
@@ -364,7 +377,7 @@ class PurchaseBillAiService {
       );
     }
 
-    onProgress?.call('Preparing bill for fast AI scan...');
+    onProgress?.call(0.14, 'Optimizing bill photo for fast Vision AI...');
     // Compress oversized phone/WhatsApp images once & pre-encode outside the model loop.
     final preparedFiles = <AiBillInputFile>[];
     for (final f in files) {
@@ -450,37 +463,55 @@ Include every product line from the bill table (skip column headers, subtotals, 
     ];
 
     final models = const [
-      'gemini-3.6-flash',
-      'gemini-3.5-flash-lite',
       'gemini-2.5-flash',
+      'gemini-3.6-flash',
       'gemini-2.5-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
     ];
 
     final client = httpClient ?? http.Client();
     final ownsClient = httpClient == null;
     final perCallTimeout =
-        Duration(seconds: preparedFiles.length > 1 ? 26 : 16);
-    final totalBudget = Duration(seconds: preparedFiles.length > 1 ? 65 : 42);
+        Duration(seconds: preparedFiles.length > 1 ? 35 : 22);
+    final totalBudget = Duration(seconds: preparedFiles.length > 1 ? 95 : 65);
     final stopwatch = Stopwatch()..start();
     String? lastError;
     var sawOverload = false;
+    var invalidApiKey = false;
+    double liveProgress = 0.24;
+    String liveStageLabel = 'Reading bill with AI...';
+    Timer? progressTicker;
+
+    if (httpClient == null && onProgress != null) {
+      onProgress(liveProgress, liveStageLabel);
+      progressTicker = Timer.periodic(const Duration(milliseconds: 550), (_) {
+        if (liveProgress < 0.88) {
+          liveProgress = math.min(0.88, liveProgress + 0.03);
+          onProgress(liveProgress, liveStageLabel);
+        }
+      });
+    }
 
     try {
       for (var mIdx = 0; mIdx < models.length; mIdx++) {
         if (stopwatch.elapsed >= totalBudget) {
-          lastError ??= 'AI scan timed out after ${totalBudget.inSeconds}s';
+          lastError ??= 'AI request timed out after ${totalBudget.inSeconds}s';
           break;
         }
         final model = models[mIdx];
         final maxAttempts = mIdx == 0 ? 2 : 1;
+        var allowThinkingCfg = true;
+
         for (var attempt = 0; attempt < maxAttempts; attempt++) {
           if (stopwatch.elapsed >= totalBudget) break;
           try {
-            onProgress?.call(
-              mIdx == 0 && attempt == 0
-                  ? 'Reading bill with AI ($model)...'
-                  : 'Retrying with fast AI model ($model)...',
-            );
+            liveStageLabel = mIdx == 0 && attempt == 0
+                ? 'Reading invoice with Vision AI ($model)...'
+                : 'Switching to fast AI model ($model)...';
+            liveProgress = math.max(liveProgress, 0.24 + mIdx * 0.08).clamp(0.24, 0.88);
+            onProgress?.call(liveProgress, liveStageLabel);
+
             final url = Uri.parse(
               'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
             );
@@ -493,7 +524,10 @@ Include every product line from the bill table (skip column headers, subtotals, 
                   ],
                 },
               ],
-              'generationConfig': _generationConfigForModel(model),
+              'generationConfig': _generationConfigForModel(
+                model,
+                includeThinkingConfig: allowThinkingCfg,
+              ),
             };
 
             final response = await client
@@ -506,6 +540,51 @@ Include every product line from the bill table (skip column headers, subtotals, 
 
             if (response.statusCode != 200) {
               lastError = 'Gemini HTTP ${response.statusCode}';
+              final bodyLower = response.body.toLowerCase();
+              if (response.statusCode == 400 || response.statusCode == 403) {
+                if (bodyLower.contains('api key') ||
+                    bodyLower.contains('api_key_invalid')) {
+                  invalidApiKey = true;
+                  break;
+                }
+                // Self-heal if model rejected thinkingConfig: retry cleanly without thinkingConfig
+                if (allowThinkingCfg &&
+                    (bodyLower.contains('thinking') ||
+                        bodyLower.contains('unknown name'))) {
+                  allowThinkingCfg = false;
+                  if (attempt + 1 < maxAttempts) continue;
+                  // Run one extra config-free try even on backup model
+                  final cleanPayload = {
+                    'contents': payload['contents'],
+                    'generationConfig': _generationConfigForModel(
+                      model,
+                      includeThinkingConfig: false,
+                    ),
+                  };
+                  final retryResp = await client
+                      .post(
+                        url,
+                        headers: {'Content-Type': 'application/json'},
+                        body: jsonEncode(cleanPayload),
+                      )
+                      .timeout(perCallTimeout);
+                  if (retryResp.statusCode == 200) {
+                    final rBody =
+                        jsonDecode(retryResp.body) as Map<String, dynamic>;
+                    final rText = _extractResponseText(rBody);
+                    if (rText.isNotEmpty) {
+                      onProgress?.call(0.94, 'Matching items & verifying GST...');
+                      final parsed = parseAndMatchStructuredJson(
+                        rawJsonText: rText,
+                        preferredFirm: preferredFirm ?? formatProfile.firmHint,
+                        formatProfile: formatProfile,
+                      );
+                      onProgress?.call(1.0, 'Done');
+                      return parsed;
+                    }
+                  }
+                }
+              }
               final isTransientOverload =
                   response.statusCode == 503 || response.statusCode == 429;
               if (isTransientOverload) {
@@ -523,23 +602,39 @@ Include every product line from the bill table (skip column headers, subtotals, 
             }
 
             final body = jsonDecode(response.body) as Map<String, dynamic>;
-            final candidates = body['candidates'] as List<dynamic>?;
-            if (candidates == null || candidates.isEmpty) break;
-            final parts = candidates[0]['content']?['parts'] as List<dynamic>?;
-            if (parts == null || parts.isEmpty) break;
-            final rawText = parts[0]['text']?.toString() ?? '';
-            if (rawText.trim().isEmpty) break;
+            final rawText = _extractResponseText(body);
+            if (rawText.trim().isEmpty) {
+              lastError = 'AI returned an empty response on $model.';
+              break;
+            }
 
-            return parseAndMatchStructuredJson(
+            onProgress?.call(0.94, 'Matching catalog SKUs & verifying GST math...');
+            final parsed = parseAndMatchStructuredJson(
               rawJsonText: rawText,
               preferredFirm: preferredFirm ?? formatProfile.firmHint,
               formatProfile: formatProfile,
             );
+            if (parsed.success) {
+              onProgress?.call(1.0, 'Done');
+              return parsed;
+            }
+            lastError = parsed.errorMessage ?? 'Could not parse bill lines ($model).';
+            break;
           } catch (e) {
             lastError = '$e';
             break;
           }
         }
+        if (invalidApiKey) break;
+      }
+
+      if (invalidApiKey) {
+        return const PurchaseBillAiResult(
+          success: false,
+          missingApiKey: true,
+          errorMessage:
+              'Gemini AI Key appears invalid or expired. Tap AI Key to verify or update it.',
+        );
       }
 
       return PurchaseBillAiResult(
@@ -550,8 +645,24 @@ Include every product line from the bill table (skip column headers, subtotals, 
                 'Could not extract purchase items from uploaded file.'),
       );
     } finally {
+      progressTicker?.cancel();
       if (ownsClient) client.close();
     }
+  }
+
+  static String _extractResponseText(Map<String, dynamic> body) {
+    final candidates = body['candidates'] as List<dynamic>?;
+    if (candidates == null || candidates.isEmpty) return '';
+    final parts = candidates[0]['content']?['parts'] as List<dynamic>?;
+    if (parts == null || parts.isEmpty) return '';
+    // Prefer non-thought text part cleanly (Gemini 2.5/3 may include a thought block before JSON)
+    for (final p in parts) {
+      if (p is Map && p['thought'] != true) {
+        final t = p['text']?.toString().trim() ?? '';
+        if (t.isNotEmpty) return t;
+      }
+    }
+    return parts.first['text']?.toString().trim() ?? '';
   }
 
   /// Pure local / deterministic OCR scanner for Purchase Bill photos & PDFs.
@@ -564,7 +675,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
     String customFormatHint = '',
     List<PurchasePartyModel> knownSuppliers = const [],
-    ValueChanged<String>? onProgress,
+    void Function(double progress, String message)? onProgress,
   }) async {
     if (files.isEmpty) {
       return const PurchaseBillAiResult(
@@ -573,31 +684,42 @@ Include every product line from the bill table (skip column headers, subtotals, 
       );
     }
     if (testMultiExtractor != null) {
-      return testMultiExtractor!(
+      onProgress?.call(0.5, 'Scanning attached pages...');
+      final res = await testMultiExtractor!(
         files: files,
         preferredFirm: preferredFirm ?? formatProfile.firmHint,
       );
+      onProgress?.call(1.0, 'Done');
+      return res;
     }
     if (testExtractor != null) {
-      return testExtractor!(
+      onProgress?.call(0.5, 'Scanning bill...');
+      final res = await testExtractor!(
         bytes: files.first.bytes,
         fileName: files.first.fileName,
         mimeType: files.first.mimeType,
         preferredFirm: preferredFirm ?? formatProfile.firmHint,
       );
+      onProgress?.call(1.0, 'Done');
+      return res;
     }
 
     final pageTexts = <String>[];
     for (int i = 0; i < files.length; i++) {
       final f = files[i];
+      final baseStart = i / files.length;
+      final pagePrefix = files.length > 1 ? 'Page ${i + 1}/${files.length} • ' : '';
       onProgress?.call(
-        files.length > 1
-            ? 'Running precision OCR on page ${i + 1}/${files.length} (${f.fileName})...'
-            : 'Running precision OCR on ${f.fileName}...',
+        (baseStart * 0.94).clamp(0.02, 0.94),
+        '${pagePrefix}Starting OCR on ${f.fileName}...',
       );
       final extracted = await OcrBridge.extractPurchaseBillText(
         bytes: f.bytes,
         mimeType: f.mimeType,
+        onProgress: (p, status) {
+          final combined = ((i + p) / files.length) * 0.94;
+          onProgress?.call(combined.clamp(0.02, 0.94), '$pagePrefix$status');
+        },
       );
       if (extracted != null && extracted.fullText.trim().isNotEmpty) {
         pageTexts.add(extracted.fullText.trim());
@@ -612,15 +734,17 @@ Include every product line from the bill table (skip column headers, subtotals, 
       );
     }
 
-    onProgress?.call('Parsing invoice table rows & matching catalog SKUs...');
+    onProgress?.call(0.96, 'Parsing invoice table rows & matching catalog SKUs...');
     final combinedText = pageTexts.join('\n=== PAGE BREAK ===\n');
-    return PurchaseBillOcrParser.parse(
+    final parsed = PurchaseBillOcrParser.parse(
       rawOcrText: combinedText,
       preferredFirm: preferredFirm,
       formatProfile: formatProfile,
       customFormatHint: customFormatHint,
       knownSuppliers: knownSuppliers,
     );
+    onProgress?.call(1.0, 'Completed');
+    return parsed;
   }
 
   /// Normalizes one extracted purchase row (from OCR or structured JSON) against
@@ -841,6 +965,72 @@ Include every product line from the bill table (skip column headers, subtotals, 
     );
   }
 
+  /// Decodes model JSON tolerating prose wrappers, top-level arrays, trailing commas,
+  /// or truncated long multi-page outputs so extracted rows are never lost.
+  static Map<String, dynamic> _decodeStructuredJsonSafely(String rawJsonText) {
+    var clean = rawJsonText.trim();
+    if (clean.startsWith('```json')) clean = clean.substring(7);
+    if (clean.startsWith('```')) clean = clean.substring(3);
+    if (clean.endsWith('```')) clean = clean.substring(0, clean.length - 3);
+    clean = clean.trim();
+
+    dynamic tryDecode(String src) {
+      try {
+        return jsonDecode(src);
+      } catch (_) {
+        // Strip trailing commas before } or ]
+        final noTrailing = src.replaceAllMapped(
+          RegExp(r',\s*([\]}])'),
+          (m) => m.group(1)!,
+        );
+        return jsonDecode(noTrailing);
+      }
+    }
+
+    dynamic decodedAny;
+    try {
+      decodedAny = tryDecode(clean);
+    } catch (_) {
+      final firstBrace = clean.indexOf('{');
+      final lastBrace = clean.lastIndexOf('}');
+      if (firstBrace != -1 && lastBrace > firstBrace) {
+        try {
+          decodedAny = tryDecode(clean.substring(firstBrace, lastBrace + 1));
+        } catch (_) {}
+      }
+      // Recover partial items array if output was truncated mid-stream
+      if (decodedAny == null && firstBrace != -1) {
+        final slice = clean.substring(firstBrace);
+        final itemsKey = slice.indexOf('"items"');
+        if (itemsKey != -1) {
+          final arrStart = slice.indexOf('[', itemsKey);
+          final lastObjEnd = slice.lastIndexOf('}');
+          if (arrStart != -1 && lastObjEnd > arrStart) {
+            final repaired = '${slice.substring(0, lastObjEnd + 1)}]}';
+            try {
+              decodedAny = tryDecode(repaired);
+            } catch (_) {}
+          }
+        }
+      }
+      // Fallback recover list of objects if array was top-level
+      if (decodedAny == null) {
+        final firstArr = clean.indexOf('[');
+        final lastObj = clean.lastIndexOf('}');
+        if (firstArr != -1 && lastObj > firstArr) {
+          try {
+            decodedAny = tryDecode('${clean.substring(firstArr, lastObj + 1)}]');
+          } catch (_) {}
+        }
+      }
+    }
+
+    if (decodedAny is Map<String, dynamic>) return decodedAny;
+    if (decodedAny is Map) return Map<String, dynamic>.from(decodedAny);
+    if (decodedAny is List) return {'items': decodedAny};
+    return <String, dynamic>{};
+  }
+
   /// Parses extracted invoice JSON and classifies every line item against the catalog into:
   /// - [AiPurchaseMatchStatus.matched] (clear single catalog match)
   /// - [AiPurchaseMatchStatus.confusing] (ambiguous/close matches — left for user review)
@@ -850,13 +1040,8 @@ Include every product line from the bill table (skip column headers, subtotals, 
     String? preferredFirm,
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
   }) {
-    var clean = rawJsonText.trim();
-    if (clean.startsWith('```json')) clean = clean.substring(7);
-    if (clean.startsWith('```')) clean = clean.substring(3);
-    if (clean.endsWith('```')) clean = clean.substring(0, clean.length - 3);
-    clean = clean.trim();
-
-    final decoded = jsonDecode(clean) as Map<String, dynamic>;
+    final clean = rawJsonText.trim();
+    final decoded = _decodeStructuredJsonSafely(clean);
     final billNo = decoded['bill_number']?.toString().trim();
     final dateRaw = decoded['bill_date']?.toString().trim() ?? '';
     final parsedDate = dateRaw.isEmpty

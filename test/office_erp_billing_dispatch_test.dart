@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:excel/excel.dart' as xl;
@@ -4389,12 +4390,14 @@ void main() {
               fileName: 'supplier_invoice_dec6.pdf',
               mimeType: 'application/pdf',
             );
+        final scanGate = Completer<void>();
         PurchaseBillAiService.testExtractor = ({
           required Uint8List bytes,
           required String fileName,
           required String mimeType,
           String? preferredFirm,
         }) async {
+          await scanGate.future;
           return PurchaseBillAiService.parseAndMatchStructuredJson(
             preferredFirm: preferredFirm,
             rawJsonText: jsonEncode({
@@ -4461,14 +4464,19 @@ void main() {
         // All 3 Purchase Entry options exist side-by-side
         expect(find.text('Manual Entry'), findsOneWidget);
         expect(find.text('Import Excel'), findsOneWidget);
-        expect(find.text('OCR Bill Scan'), findsOneWidget);
-        expect(find.text('AI Key'), findsNothing);
+        expect(find.text('AI Bill Scan'), findsOneWidget);
 
-        await tester.tap(find.text('OCR Bill Scan'));
+        await tester.tap(find.text('AI Bill Scan'));
         await tester.pumpAndSettle();
 
-        // Upload bill (PDF / Photo) -> triggers AI extraction & split
+        // Upload bill (PDF / Photo) -> shows live percentage + progress bar while scanning!
         await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('purchase_ocr_progress_pct')), findsOneWidget);
+        expect(find.byKey(const ValueKey('purchase_ocr_progress_bar')), findsOneWidget);
+        expect(find.text('50%'), findsOneWidget);
+        expect(find.text('Scanning AI 50%...'), findsOneWidget);
+        scanGate.complete();
         await tester.pumpAndSettle();
 
         // 1 clear item matched automatically, 1 confusing item left for user action, Disc % col visible
@@ -5338,7 +5346,7 @@ void main() {
 
         await tester.tap(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('OCR Bill Scan'));
+        await tester.tap(find.text('AI Bill Scan'));
         await tester.pumpAndSettle();
 
         // Pick 2 bill photos at once
@@ -6388,17 +6396,16 @@ void main() {
         });
         await BillOcrService.saveApiKey('test-gemini-key');
 
-        // Case 1: Primary fast model (gemini-3.6-flash) sends minimal thinkingConfig, returns 503 twice -> backup model succeeds cleanly
+        // Case 1: Primary fast model (gemini-2.5-flash) sends thinkingBudget=0, returns 503 twice -> backup model succeeds cleanly
         var calls = 0;
-        String? primaryThinkingLevel;
+        Object? primaryThinkingBudget;
         final recoveringClient = MockClient((req) async {
           calls++;
           final bodyMap = jsonDecode(req.body) as Map<String, dynamic>;
           final genCfg = bodyMap['generationConfig'] as Map<String, dynamic>?;
-          if (req.url.path.contains('gemini-3.6-flash') && calls <= 2) {
-            primaryThinkingLevel =
-                (genCfg?['thinkingConfig'] as Map<String, dynamic>?)?['thinkingLevel']
-                    ?.toString();
+          if (req.url.path.contains('gemini-2.5-flash') && calls <= 2) {
+            primaryThinkingBudget =
+                (genCfg?['thinkingConfig'] as Map<String, dynamic>?)?['thinkingBudget'];
             return http.Response('{"error":{"message":"overloaded"}}', 503);
           }
           return http.Response(
@@ -6451,7 +6458,7 @@ void main() {
           httpClient: recoveringClient,
         );
         expect(calls, 3);
-        expect(primaryThinkingLevel, 'minimal');
+        expect(primaryThinkingBudget, 0);
         expect(recovered.success, isTrue);
         expect(recovered.billNumber, 'FEN-503');
         expect(recovered.items, isNotEmpty);
@@ -6483,6 +6490,53 @@ void main() {
         expect(failed.errorMessage, contains('503'));
         expect(seen25Budgets, isNotEmpty);
         expect(seen25Budgets, everyElement(0));
+
+        // Case 3: HTTP 400 Unknown thinkingConfig auto-heals, thought part[0] skipped, and truncated JSON recovers items cleanly!
+        var healCalls = 0;
+        final healingClient = MockClient((req) async {
+          healCalls++;
+          final bodyMap = jsonDecode(req.body) as Map<String, dynamic>;
+          final genCfg = bodyMap['generationConfig'] as Map<String, dynamic>?;
+          if (healCalls == 1 && genCfg?['thinkingConfig'] != null) {
+            return http.Response(
+              '{"error":{"message":"Unknown name thinkingConfig"}}',
+              400,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {'thought': true, 'text': 'internal reasoning'},
+                      {
+                        'text':
+                            'Here is bill JSON:\n{"bill_number":"HEAL-99","items":[{"raw_name":"NIP BAR","cases":2,"purchase_rate":450,"rate_basis":"per_case","gst_percent":18,}, {"raw_name":"BROKEN',
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        });
+        final healed =
+            await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
+          files: [
+            (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              mimeType: 'image/jpeg',
+              fileName: 'bill_heal.jpg',
+            ),
+          ],
+          httpClient: healingClient,
+        );
+        expect(healCalls, 2);
+        expect(healed.success, isTrue);
+        expect(healed.billNumber, equals('HEAL-99'));
+        expect(healed.items.length, equals(1));
       },
     );
 

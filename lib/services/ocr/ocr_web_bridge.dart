@@ -69,6 +69,7 @@ class OcrBridge {
   static Future<OcrExtractedText?> extractPurchaseBillText({
     required Uint8List bytes,
     required String mimeType,
+    void Function(double progress, String status)? onProgress,
   }) {
     final completer = Completer<OcrExtractedText?>();
     try {
@@ -103,13 +104,20 @@ class OcrBridge {
           } catch (_) {}
           completer.complete(null);
         },
+        (dynamic progVal, dynamic labelVal) {
+          if (onProgress == null) return;
+          final p = (progVal is num ? progVal.toDouble() : double.tryParse('$progVal') ?? 0.0)
+              .clamp(0.0, 1.0);
+          final msg = labelVal?.toString().trim() ?? 'Scanning...';
+          onProgress(p, msg);
+        },
       ]);
     } catch (_) {
       completer.complete(null);
     }
 
     return completer.future.timeout(
-      const Duration(seconds: 45),
+      const Duration(seconds: 75),
       onTimeout: () => null,
     );
   }
