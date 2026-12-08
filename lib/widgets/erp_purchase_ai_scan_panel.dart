@@ -188,6 +188,7 @@ class _AiReviewRow {
 /// Final verify & Process into F9 Purchase Bill).
 class ErpPurchaseAiScanPanel extends StatefulWidget {
   final String defaultFirm;
+  final ValueNotifier<String>? firmNotifier;
   final AiLoadIntoManualCallback onLoadIntoManual;
   final VoidCallback onSavedToRegister;
 
@@ -202,6 +203,7 @@ class ErpPurchaseAiScanPanel extends StatefulWidget {
   const ErpPurchaseAiScanPanel({
     super.key,
     required this.defaultFirm,
+    this.firmNotifier,
     required this.onLoadIntoManual,
     required this.onSavedToRegister,
   });
@@ -247,11 +249,32 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   @override
   void initState() {
     super.initState();
-    _firm = widget.defaultFirm;
+    _firm = widget.firmNotifier?.value ?? widget.defaultFirm;
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ErpPurchaseAiScanPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+      final nextFirm = widget.firmNotifier?.value;
+      if (nextFirm != null && nextFirm != _firm) {
+        setState(() => _firm = nextFirm);
+      }
+    }
+  }
+
+  void _onExternalFirmChanged() {
+    final nextFirm = widget.firmNotifier?.value;
+    if (!mounted || nextFirm == null || _firm == nextFirm) return;
+    setState(() => _firm = nextFirm);
   }
 
   @override
   void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _billNoCtrl.dispose();
     _dateCtrl.dispose();
     _dateFocus.dispose();
@@ -1634,8 +1657,11 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                   child: Text('Manas Sales', style: TextStyle(fontSize: 12)),
                 ),
               ],
-              onChanged: (v) =>
-                  setState(() => _firm = v ?? OrderCatalogService.purva),
+              onChanged: (v) {
+                final next = v ?? OrderCatalogService.purva;
+                setState(() => _firm = next);
+                widget.firmNotifier?.value = next;
+              },
             ),
           ),
           SizedBox(

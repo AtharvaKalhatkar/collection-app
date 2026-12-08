@@ -13,7 +13,9 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 
 class ErpDeliveryDispatchPanel extends StatefulWidget {
-  const ErpDeliveryDispatchPanel({super.key});
+  final ValueNotifier<String>? firmNotifier;
+
+  const ErpDeliveryDispatchPanel({super.key, this.firmNotifier});
 
   @override
   State<ErpDeliveryDispatchPanel> createState() =>
@@ -36,7 +38,28 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
   bool _dispatching = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ErpDeliveryDispatchPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    }
+  }
+
+  void _onExternalFirmChanged() {
+    if (!mounted) return;
+    setState(() => _selectedBillIds.clear());
+  }
+
+  @override
   void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _searchCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
@@ -86,7 +109,10 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
           !(disp != null && _isSameDay(disp.dispatchDate, _selectedDate))) {
         return false;
       }
-      if (_selectedFirm != 'All' && bill.businessName != _selectedFirm) {
+      final activeFirm = widget.firmNotifier?.value;
+      if (activeFirm != null) {
+        if (bill.businessName != activeFirm) return false;
+      } else if (_selectedFirm != 'All' && bill.businessName != _selectedFirm) {
         return false;
       }
       if (_selectedRouteId != 'All' && bill.routeId != _selectedRouteId) {
@@ -202,28 +228,29 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                         ),
                       ],
                     ),
-                    SizedBox(
-                      width: 185,
-                      child: DropdownButtonFormField<String>(
-                        key: ValueKey('disp_firm_$_selectedFirm'),
-                        initialValue: _selectedFirm,
-                        isExpanded: true,
-                        isDense: true,
-                        decoration: const InputDecoration(
-                            labelText: 'Firm', border: OutlineInputBorder()),
-                        items: const [
-                          DropdownMenuItem(value: 'All', child: Text('All Firms', overflow: TextOverflow.ellipsis)),
-                          DropdownMenuItem(
-                              value: 'Purva Enterprises',
-                              child: Text('Purva Enterprises', overflow: TextOverflow.ellipsis)),
-                          DropdownMenuItem(
-                              value: 'Manas Sales',
-                              child: Text('Manas Sales', overflow: TextOverflow.ellipsis)),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _selectedFirm = v ?? 'All'),
+                    if (widget.firmNotifier == null)
+                      SizedBox(
+                        width: 185,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('disp_firm_$_selectedFirm'),
+                          initialValue: _selectedFirm,
+                          isExpanded: true,
+                          isDense: true,
+                          decoration: const InputDecoration(
+                              labelText: 'Firm', border: OutlineInputBorder()),
+                          items: const [
+                            DropdownMenuItem(value: 'All', child: Text('All Firms', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(
+                                value: 'Purva Enterprises',
+                                child: Text('Purva Enterprises', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(
+                                value: 'Manas Sales',
+                                child: Text('Manas Sales', overflow: TextOverflow.ellipsis)),
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _selectedFirm = v ?? 'All'),
+                        ),
                       ),
-                    ),
                     SizedBox(
                       width: 185,
                       child: DropdownButtonFormField<String>(
@@ -651,8 +678,13 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
               for (final u in auth.users) u.id: u,
             };
 
+            final activeFirm = widget.firmNotifier?.value;
             final dateScoped = provider.deliveryDispatches.where((d) {
               if (d.isPendingReassign) return false;
+              if (activeFirm != null &&
+                  billById[d.pendingBillId]?.businessName != activeFirm) {
+                return false;
+              }
               if (!popupAllDates && !_isSameDay(d.dispatchDate, popupDate)) {
                 return false;
               }

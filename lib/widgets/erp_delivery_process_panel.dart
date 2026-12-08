@@ -16,8 +16,13 @@ import '../utils/theme.dart';
 /// move Pending bills back into Dispatch Assign with a Pending date tag.
 class ErpDeliveryProcessPanel extends StatefulWidget {
   final VoidCallback? onSwitchToAssign;
+  final ValueNotifier<String>? firmNotifier;
 
-  const ErpDeliveryProcessPanel({super.key, this.onSwitchToAssign});
+  const ErpDeliveryProcessPanel({
+    super.key,
+    this.onSwitchToAssign,
+    this.firmNotifier,
+  });
 
   @override
   State<ErpDeliveryProcessPanel> createState() =>
@@ -34,7 +39,27 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ErpDeliveryProcessPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    }
+  }
+
+  void _onExternalFirmChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -51,8 +76,13 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
       for (final b in provider.allPendingBills) b.id: b,
     };
 
-    // 1. Scope dispatches by selected Date + Driver Login
+    // 1. Scope dispatches by active Firm, selected Date + Driver Login
+    final activeFirm = widget.firmNotifier?.value;
     final dateAndDriverScoped = provider.deliveryDispatches.where((d) {
+      if (activeFirm != null &&
+          billById[d.pendingBillId]?.businessName != activeFirm) {
+        return false;
+      }
       if (!_allDates && !_isSameDay(d.dispatchDate, _selectedDate)) {
         return false;
       }

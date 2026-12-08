@@ -55,6 +55,13 @@ import 'package:image/image.dart' as img;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  Future<void> switchErpFirm(WidgetTester tester, String firm) async {
+    await tester.tap(find.byKey(const ValueKey('erp_active_firm_dropdown')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(firm).last);
+    await tester.pumpAndSettle();
+  }
+
   tearDown(() {
     OrderCatalogService.setCustomProducts(const []);
     OrderCatalogService.setReservedOrderStock(const []);
@@ -551,7 +558,8 @@ void main() {
 
       expect(find.byType(NavigationRail), findsOneWidget);
       expect(find.byType(OfficeBillingHubScreen), findsOneWidget);
-      expect(find.text('Purva & Manas • Accounting & Billing ERP'), findsOneWidget);
+      expect(find.text('Accounting & Billing ERP'), findsOneWidget);
+      expect(find.byKey(const ValueKey('erp_active_firm_dropdown')), findsOneWidget);
       expect(find.text('Purchase (0)'), findsOneWidget);
       expect(find.text('Delivery Dispatch (0 Active)'), findsOneWidget);
       expect(find.byKey(const ValueKey('outlet_language_toggle_button')), findsOneWidget);
@@ -646,6 +654,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await switchErpFirm(tester, OrderCatalogService.manas);
 
       // Tab 0: Sales Billing -> Order -> Bill (no per-row Convert Order to Bill; top select-then-convert button)
       expect(find.text('Convert Order to Bill'), findsNothing);
@@ -831,6 +840,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await switchErpFirm(tester, OrderCatalogService.manas);
 
       expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
       await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
@@ -1156,6 +1166,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await switchErpFirm(tester, OrderCatalogService.manas);
 
       // Open Sales Register -> verify Date filter, Edit button, and Delete button
       await tester.tap(find.text('Register (1)'));
@@ -1347,7 +1358,7 @@ void main() {
         PurchaseBillModel(
           id: 'pb_tally_1',
           billNumber: 'PUR-T1',
-          firm: 'Purva Enterprises',
+          firm: OrderCatalogService.manas,
           supplierName: 'Dabur Depot',
           purchaseDate: DateTime(2026, 11, 29),
           items: const [
@@ -1371,7 +1382,7 @@ void main() {
         SalesBillModel(
           id: 'sb_tally_1',
           billNumber: 'PE-T1',
-          firm: 'Purva Enterprises',
+          firm: OrderCatalogService.manas,
           routeId: route.id,
           routeName: route.name,
           shopId: shop.id,
@@ -1398,7 +1409,7 @@ void main() {
       await provider.addCollection(
         CollectionModel(
           id: 'col_tally_1',
-          businessName: 'Purva Enterprises',
+          businessName: OrderCatalogService.manas,
           shopId: shop.id,
           shopName: shop.name,
           routeId: route.id,
@@ -1435,6 +1446,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await switchErpFirm(tester, OrderCatalogService.manas);
 
       // Verify Tally Gateway Key strip & Day Book tab exist cleanly
       expect(find.text('GATEWAY:'), findsOneWidget);
@@ -2487,6 +2499,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await switchErpFirm(tester, OrderCatalogService.manas);
 
       // Verify Select All checkbox in Order -> Bill
       final selectAllFinder =
@@ -2669,6 +2682,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
         // 1. Short labels on Manual Sales Bill
         await tester.tap(find.text('Manual Sales Bill').last);
@@ -3216,6 +3230,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
         // Check Stock & Catalog shows Batches (3) and Batch Manager opens cleanly
         await tester.ensureVisible(find.text('Stock & Catalog'));
@@ -4229,6 +4244,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
         // 1. Switch to F9 Purchase: Invoice Date MUST start completely empty
         await tester.tap(find.text('Purchase (0)'));
@@ -8177,6 +8193,294 @@ Grand Total: 3613.63
         expect(find.text('All Items (1)'), findsOneWidget);
         expect(find.text('NIP DISHWASH BAR 100X4 Rs.30 CL24'), findsNothing);
         expect(find.text('MAHA TEA GOLD Rs.120 CL20'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Top Billing Firm Switcher strictly isolates Purva Enterprises and Manas Sales across all ERP tabs with no All Firms view',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+        final route = RouteModel(id: 'r_sep', name: 'Chakan');
+        final purvaShop = ShopModel(
+          id: 's_purva_sep',
+          name: 'Purva Super Bazar',
+          address: 'Chakan',
+          mobileNumber: '9822001101',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final manasShop = ShopModel(
+          id: 's_manas_sep',
+          name: 'Manas Kirana Agency',
+          address: 'Chakan',
+          mobileNumber: '9822001102',
+          routeId: route.id,
+          routeName: route.name,
+        );
+
+        final purvaOrder = SalesOrderModel(
+          id: 'ord_sep_p1',
+          orderNumber: 'ORD-P-101',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: purvaShop.id,
+          shopName: purvaShop.name,
+          shopMobile: purvaShop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 8),
+          items: [
+            OrderItem(
+              productId: 'purva_fena_detergent_powder_2kg',
+              productName: 'FENA POWDER 2KG (20KG) Rs.130 CL10',
+              company: 'Fena',
+              category: 'Home Care',
+              subcategory: 'Detergents',
+              packing: '₹130 • 2 kg (10/CS)',
+              rate: 100,
+              quantity: 10,
+              cases: 1,
+              units: 0,
+              unitsPerCase: 10,
+              variantLabel: '₹130 • 2 kg (10/CS)',
+            ),
+          ],
+          totalAmount: 1000,
+          totalQuantity: 10,
+        );
+        final manasOrder = SalesOrderModel(
+          id: 'ord_sep_m1',
+          orderNumber: 'ORD-M-201',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: manasShop.id,
+          shopName: manasShop.name,
+          shopMobile: manasShop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 8),
+          items: [
+            OrderItem(
+              productId: 'manas_dabur_dabur_amla_hair_oil',
+              productName: 'AMLA HAIR OIL 30ML CP Rs.10 CL432',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹10 • 30ML (432/CS)',
+              rate: 50,
+              quantity: 10,
+              cases: 0,
+              units: 10,
+              unitsPerCase: 432,
+              variantLabel: '₹10 • 30ML (432/CS)',
+            ),
+          ],
+          totalAmount: 500,
+          totalQuantity: 10,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [
+            jsonEncode(purvaShop.toJson()),
+            jsonEncode(manasShop.toJson()),
+          ],
+          'app_sales_orders_v1': [
+            jsonEncode(purvaOrder.toJson()),
+            jsonEncode(manasOrder.toJson()),
+          ],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pb_sep_p1',
+            billNumber: 'PUR-P-001',
+            firm: OrderCatalogService.purva,
+            supplierName: 'Fena Depot',
+            purchaseDate: DateTime(2026, 12, 7),
+            items: const [
+              ErpBillLineItem(
+                productId: 'purva_fena_detergent_powder_2kg',
+                productName: 'FENA POWDER 2KG (20KG) Rs.130 CL10',
+                company: 'Fena',
+                unitsPerCase: 10,
+                units: 20,
+                rate: 90,
+              ),
+            ],
+            subtotal: 1800,
+            totalGst: 0,
+            grandTotal: 1800,
+          ),
+        );
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pb_sep_m1',
+            billNumber: 'PUR-M-001',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Dabur Agency',
+            purchaseDate: DateTime(2026, 12, 7),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'AMLA HAIR OIL 30ML CP Rs.10 CL432',
+                company: 'Dabur',
+                unitsPerCase: 432,
+                units: 40,
+                rate: 40,
+              ),
+            ],
+            subtotal: 1600,
+            totalGst: 0,
+            grandTotal: 1600,
+          ),
+        );
+
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_sep_p1',
+            billNumber: 'PE-SEP-001',
+            firm: OrderCatalogService.purva,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: purvaShop.id,
+            shopName: purvaShop.name,
+            billDate: DateTime(2026, 12, 8),
+            items: const [
+              ErpBillLineItem(
+                productId: 'purva_fena_detergent_powder_2kg',
+                productName: 'FENA POWDER 2KG (20KG) Rs.130 CL10',
+                company: 'Fena',
+                unitsPerCase: 10,
+                units: 5,
+                rate: 100,
+              ),
+            ],
+            subtotal: 500,
+            totalGst: 0,
+            grandTotal: 500,
+            pendingBillId: 'pend_sep_p1',
+          ),
+          deductStock: false,
+        );
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_sep_m1',
+            billNumber: 'MS-SEP-001',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: manasShop.id,
+            shopName: manasShop.name,
+            billDate: DateTime(2026, 12, 8),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'AMLA HAIR OIL 30ML CP Rs.10 CL432',
+                company: 'Dabur',
+                unitsPerCase: 432,
+                units: 10,
+                rate: 50,
+              ),
+            ],
+            subtotal: 500,
+            totalGst: 0,
+            grandTotal: 500,
+            pendingBillId: 'pend_sep_m1',
+          ),
+          deductStock: false,
+        );
+
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Top Firm dropdown defaults to Purva Enterprises; NO All Firms chip anywhere
+        expect(find.byKey(const ValueKey('erp_active_firm_dropdown')), findsOneWidget);
+        expect(find.text('All Firms'), findsNothing);
+        expect(find.textContaining('Purva Super Bazar'), findsOneWidget);
+        expect(find.textContaining('Manas Kirana Agency'), findsNothing);
+
+        // Purva Sales Register renders TallyPrime List of All Sales Vouchers and only shows PE-SEP-001
+        await tester.tap(find.text('Register (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('All Firms'), findsNothing);
+        expect(find.text('List of All Sales Vouchers'), findsOneWidget);
+        expect(find.text('PURVA ENTERPRISES'), findsOneWidget);
+        expect(find.text('Particulars'), findsOneWidget);
+        expect(find.text('Vch Type'), findsOneWidget);
+        expect(find.text('Vch No.'), findsOneWidget);
+        expect(find.text('Debit Amount'), findsOneWidget);
+        expect(find.text('Total :'), findsOneWidget);
+        expect(find.text('Add Sales (A)'), findsOneWidget);
+        expect(find.byKey(const ValueKey('export_sales_tally_xml_btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('export_sales_excel_btn')), findsOneWidget);
+        expect(find.textContaining('PE-SEP-001'), findsWidgets);
+        expect(find.textContaining('MS-SEP-001'), findsNothing);
+        await tester.tap(find.byTooltip('Peek Items (I)').first);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('FENA POWDER 2KG'), findsWidgets);
+
+        // Purva Delivery Dispatch only shows Purva Super Bazar
+        await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+        await tester.pumpAndSettle();
+        expect(find.text('All Firms'), findsNothing);
+        expect(find.textContaining('Purva Super Bazar'), findsOneWidget);
+        expect(find.textContaining('Manas Kirana Agency'), findsNothing);
+
+        // Purva Day Book only shows Purva Sales/Purchase
+        await tester.tap(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        expect(find.text('All Firms'), findsNothing);
+        expect(find.textContaining('PE-SEP-001'), findsWidgets);
+        expect(find.textContaining('PUR-P-001'), findsWidgets);
+        expect(find.textContaining('MS-SEP-001'), findsNothing);
+        expect(find.textContaining('PUR-M-001'), findsNothing);
+
+        // Switch Top Firm Dropdown to Manas Sales -> all views immediately flip to Manas only!
+        await switchErpFirm(tester, OrderCatalogService.manas);
+        expect(find.textContaining('MS-SEP-001'), findsWidgets);
+        expect(find.textContaining('PUR-M-001'), findsWidgets);
+        expect(find.textContaining('PE-SEP-001'), findsNothing);
+        expect(find.textContaining('PUR-P-001'), findsNothing);
+
+        await tester.tap(find.text('Purchase (1)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Register (1)').last);
+        await tester.pumpAndSettle();
+        expect(find.text('All Firms'), findsNothing);
+        expect(find.textContaining('PUR-M-001'), findsWidgets);
+        expect(find.textContaining('PUR-P-001'), findsNothing);
+
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        expect(find.text('All Firms'), findsNothing);
+        expect(find.textContaining('Stock Summary •'), findsOneWidget);
       },
     );
   });

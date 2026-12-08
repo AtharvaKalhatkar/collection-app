@@ -49,6 +49,7 @@ class _DayBookEntry {
 /// (payment collections remain in F6 Receipt Collection) with keyboard navigation.
 class TallyDayBookPanel extends StatefulWidget {
   final ValueNotifier<DateTime?>? dateFilterNotifier;
+  final ValueNotifier<String>? firmNotifier;
   final VoidCallback? onSwitchToSales;
   final VoidCallback? onSwitchToPurchase;
   final ValueChanged<PurchaseBillModel>? onEditPurchaseBill;
@@ -56,6 +57,7 @@ class TallyDayBookPanel extends StatefulWidget {
   const TallyDayBookPanel({
     super.key,
     this.dateFilterNotifier,
+    this.firmNotifier,
     this.onSwitchToSales,
     this.onSwitchToPurchase,
     this.onEditPurchaseBill,
@@ -91,6 +93,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
   void initState() {
     super.initState();
     widget.dateFilterNotifier?.addListener(_onExternalDateChanged);
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _listFocusNode.requestFocus();
     });
@@ -103,15 +106,26 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
       oldWidget.dateFilterNotifier?.removeListener(_onExternalDateChanged);
       widget.dateFilterNotifier?.addListener(_onExternalDateChanged);
     }
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    }
   }
 
   void _onExternalDateChanged() {
     if (mounted) setState(() {});
   }
 
+  void _onExternalFirmChanged() {
+    if (mounted) {
+      setState(() => _selectedIdx = 0);
+    }
+  }
+
   @override
   void dispose() {
     widget.dateFilterNotifier?.removeListener(_onExternalDateChanged);
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _searchCtrl.dispose();
     _listFocusNode.dispose();
     super.dispose();
@@ -169,12 +183,14 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
 
     entries.sort((a, b) => b.date.compareTo(a.date));
 
+    final activeFirm = widget.firmNotifier?.value;
     final filtered = entries.where((e) {
       if (!allDates && !_isSameDay(e.date, activeDate)) return false;
       if (_typeFilter != DayBookVoucherType.all && e.type != _typeFilter) {
         return false;
       }
-      if (_firmFilter != 'ALL' && e.firm != _firmFilter) return false;
+      final effectiveFirm = activeFirm ?? _firmFilter;
+      if (effectiveFirm != 'ALL' && e.firm != effectiveFirm) return false;
       if (_search.trim().isNotEmpty) {
         final q = _search.trim().toLowerCase();
         return e.voucherNo.toLowerCase().contains(q) ||
@@ -382,26 +398,27 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                         )
                         .toList(),
                   ),
-                  Wrap(
-                    spacing: 5,
-                    children: [
-                      ('ALL', 'All Firms'),
-                      (OrderCatalogService.purva, 'Purva'),
-                      (OrderCatalogService.manas, 'Manas'),
-                    ]
-                        .map(
-                          (f) => ChoiceChip(
-                            label: Text(
-                              f.$2,
-                              style: const TextStyle(fontSize: 11.5),
+                  if (widget.firmNotifier == null)
+                    Wrap(
+                      spacing: 5,
+                      children: [
+                        ('ALL', 'All Firms'),
+                        (OrderCatalogService.purva, 'Purva'),
+                        (OrderCatalogService.manas, 'Manas'),
+                      ]
+                          .map(
+                            (f) => ChoiceChip(
+                              label: Text(
+                                f.$2,
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                              selected: _firmFilter == f.$1,
+                              onSelected: (_) =>
+                                  setState(() => _firmFilter = f.$1),
                             ),
-                            selected: _firmFilter == f.$1,
-                            onSelected: (_) =>
-                                setState(() => _firmFilter = f.$1),
-                          ),
-                        )
-                        .toList(),
-                  ),
+                          )
+                          .toList(),
+                    ),
                   OutlinedButton.icon(
                     key: const ValueKey('daybook_export_excel_btn'),
                     onPressed: (filteredSales.isEmpty && filteredPurchases.isEmpty)

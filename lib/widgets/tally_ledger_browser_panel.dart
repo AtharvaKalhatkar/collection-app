@@ -45,7 +45,9 @@ class _ResolvedLedgerEntry {
 /// (`Sundry Debtors`), and Purchase Suppliers (`Sundry Creditors`) into one searchable
 /// Tally-styled master register with one-tap `Ledger Creation` & `Ledger Alteration`.
 class TallyLedgerBrowserPanel extends StatefulWidget {
-  const TallyLedgerBrowserPanel({super.key});
+  final ValueNotifier<String>? firmNotifier;
+
+  const TallyLedgerBrowserPanel({super.key, this.firmNotifier});
 
   @override
   State<TallyLedgerBrowserPanel> createState() =>
@@ -59,7 +61,27 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
   String _groupFilter = 'All Groups';
 
   @override
+  void initState() {
+    super.initState();
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TallyLedgerBrowserPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    }
+  }
+
+  void _onExternalFirmChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -185,8 +207,9 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
 
     final q = _query.trim().toLowerCase();
     final filtered = allEntries.where((e) {
-      if (_firmFilter != 'All' &&
-          !e.firm.toLowerCase().contains(_firmFilter.toLowerCase()) &&
+      final activeFirm = widget.firmNotifier?.value ?? _firmFilter;
+      if (activeFirm != 'All' &&
+          !e.firm.toLowerCase().contains(activeFirm.toLowerCase()) &&
           !e.firm.contains('Shared')) {
         return false;
       }
@@ -243,23 +266,24 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
                   onChanged: (v) => setState(() => _query = v),
                 ),
               ),
-              DropdownButton<String>(
-                value: _firmFilter,
-                items: const [
-                  DropdownMenuItem(value: 'All', child: Text('All Firms')),
-                  DropdownMenuItem(
-                    value: 'Purva Enterprises',
-                    child: Text('Purva Enterprises'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'Manas Sales',
-                    child: Text('Manas Sales'),
-                  ),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _firmFilter = v);
-                },
-              ),
+              if (widget.firmNotifier == null)
+                DropdownButton<String>(
+                  value: _firmFilter,
+                  items: const [
+                    DropdownMenuItem(value: 'All', child: Text('All Firms')),
+                    DropdownMenuItem(
+                      value: 'Purva Enterprises',
+                      child: Text('Purva Enterprises'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'Manas Sales',
+                      child: Text('Manas Sales'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _firmFilter = v);
+                  },
+                ),
               DropdownButton<String>(
                 value: activeGroups.contains(_groupFilter)
                     ? _groupFilter

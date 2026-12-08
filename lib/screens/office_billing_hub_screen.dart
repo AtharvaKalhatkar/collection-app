@@ -27,6 +27,7 @@ import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/erp_stock_allocation_panel.dart';
 import '../widgets/product_batch_dialog.dart';
+import '../widgets/tally_creation_chrome.dart';
 import '../widgets/tally_day_book_panel.dart';
 import '../widgets/tally_ledger_browser_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
@@ -61,21 +62,40 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     with TickerProviderStateMixin {
   late TabController _tabController;
   _SalesSubMode _salesMode = _SalesSubMode.orderToBill;
+  final ValueNotifier<String> _activeFirmNotifier =
+      ValueNotifier<String>(OrderCatalogService.purva);
+
+  String get _activeFirm => _activeFirmNotifier.value;
+
+  void _setActiveFirm(String nextFirm) {
+    if (_activeFirmNotifier.value == nextFirm) {
+      return;
+    }
+    setState(() {
+      _activeFirmNotifier.value = nextFirm;
+      _selectedOrderIds.clear();
+      _selectedSalesRegIds.clear();
+      _salesRegCursorIdx = 0;
+      _salesRegExpandedId = null;
+    });
+  }
 
   // Orders -> Billing state
   DateTime _orderDate = DateTime.now();
   bool _ordersAllDates = true;
   String _ordersStatus = 'Booked';
-  String _ordersFirm = 'ALL';
   final Set<String> _selectedOrderIds = {};
 
   // Sales Register filter
   final TextEditingController _salesRegSearchCtrl = TextEditingController();
+  final FocusNode _salesRegSearchFocus = FocusNode();
+  final FocusNode _salesRegFocusNode = FocusNode();
   String _salesRegSearch = '';
   bool _salesRegAllDates = true;
   DateTime _salesRegDate = DateTime.now();
-  String _salesRegFirm = 'ALL';
   final Set<String> _selectedSalesRegIds = {};
+  int _salesRegCursorIdx = 0;
+  String? _salesRegExpandedId;
 
   // Tally Day Book (F10) date filter & remote edit handoff notifiers
   final ValueNotifier<DateTime?> _dayBookDateNotifier =
@@ -93,7 +113,6 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   // Stock master state
   final TextEditingController _stockSearchCtrl = TextEditingController();
   String _stockQuery = '';
-  String _stockFirmFilter = 'All';
   String _stockCompanyFilter = 'All Companies';
   String _stockCategoryFilter = 'All Category';
   String _stockSubcategoryFilter = 'All Subcategory';
@@ -109,6 +128,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       initialIndex: _prevTabIndex,
     );
     _tabController.addListener(_onTabChanged);
+    _activeFirmNotifier.addListener(_onActiveFirmChanged);
+  }
+
+  void _onActiveFirmChanged() {
+    if (!mounted) return;
+    setState(() {
+      _selectedOrderIds.clear();
+      _selectedSalesRegIds.clear();
+      _salesRegCursorIdx = 0;
+      _salesRegExpandedId = null;
+    });
   }
 
   void _onTabChanged() {
@@ -148,6 +178,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
   @override
   void dispose() {
+    _activeFirmNotifier.removeListener(_onActiveFirmChanged);
+    _activeFirmNotifier.dispose();
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _dayBookDateNotifier.dispose();
@@ -157,6 +189,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _purchaseModeNotifier.dispose();
     _receiptModeNotifier.dispose();
     _salesRegSearchCtrl.dispose();
+    _salesRegSearchFocus.dispose();
+    _salesRegFocusNode.dispose();
     _stockSearchCtrl.dispose();
     super.dispose();
   }
@@ -287,16 +321,24 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       );
     }
 
-    final bookedCount =
-        provider.salesOrders.where((o) => o.status == 'Booked').length;
-    final salesBills = provider.salesBills;
-    final purchaseBills = provider.purchaseBills;
+    final activeFirm = _activeFirm;
+    final bookedCount = provider.salesOrders
+        .where((o) => o.status == 'Booked' && o.firm == activeFirm)
+        .length;
+    final salesBills =
+        provider.salesBills.where((b) => b.firm == activeFirm).toList();
+    final purchaseBills =
+        provider.purchaseBills.where((b) => b.firm == activeFirm).toList();
+    final pendingById = {
+      for (final b in provider.allPendingBills) b.id: b,
+    };
     final dispatchMap = {
       for (final d in provider.deliveryDispatches) d.pendingBillId: d,
     };
     final readyForDispatchCount = provider.allPendingBills
         .where((b) {
-          if (!provider.isBillForDeliveryDispatch(b) ||
+          if (b.businessName != activeFirm ||
+              !provider.isBillForDeliveryDispatch(b) ||
               b.status == 'paid' ||
               b.isPaid) {
             return false;
@@ -306,15 +348,25 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         })
         .length;
     final activeDispatchCount = provider.deliveryDispatches
-        .where((d) => d.isActiveForDriver)
+        .where(
+          (d) =>
+              d.isActiveForDriver &&
+              pendingById[d.pendingBillId]?.businessName == activeFirm,
+        )
         .length;
 
     final totalSalesVal =
         salesBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
     final totalPurchaseVal =
         purchaseBills.fold<double>(0.0, (s, b) => s + b.grandTotal);
-    final totalPendingCol = provider.pendingBills
-        .where((b) => b.status != 'paid' && !b.isPaid && b.balanceDue > 0.50)
+    final totalPendingCol = provider.allPendingBills
+        .where(
+          (b) =>
+              b.businessName == activeFirm &&
+              b.status != 'paid' &&
+              !b.isPaid &&
+              b.balanceDue > 0.50,
+        )
         .fold<double>(0.0, (s, b) => s + b.balanceDue);
 
     return CallbackShortcuts(
@@ -345,6 +397,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         const SingleActivator(LogicalKeyboardKey.keyP, alt: true): () =>
             AddPartyDialog.show(
               context,
+              initialFirm: _activeFirm,
               initialType: _tabController.index == 1
                   ? PartyCreationType.purchaseSupplier
                   : PartyCreationType.salesOutlet,
@@ -352,7 +405,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         const SingleActivator(LogicalKeyboardKey.keyI, alt: true): () async {
           await showDialog<CatalogProduct>(
             context: context,
-            builder: (_) => const AddProductDialog(
+            builder: (_) => AddProductDialog(
+              initialFirm: _activeFirm,
               enableSchemeAndStock: true,
             ),
           );
@@ -361,6 +415,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         const SingleActivator(LogicalKeyboardKey.keyS, alt: true): () async {
           await TallyStockListDialog.show(
             context,
+            preferredFirm: _activeFirm,
             isSales: _tabController.index != 1,
             pickMode: false,
           );
@@ -391,12 +446,62 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               ),
             ),
             const SizedBox(width: 8),
-            const Expanded(
+            const Flexible(
               child: Text(
-                'Purva & Manas • Accounting & Billing ERP',
+                'Accounting & Billing ERP',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              decoration: BoxDecoration(
+                color: _activeFirm == OrderCatalogService.purva
+                    ? const Color(0xFFEFF6FF)
+                    : const Color(0xFFF0FDFA),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: _activeFirm == OrderCatalogService.purva
+                      ? const Color(0xFF93C5FD)
+                      : const Color(0xFF5EEAD4),
+                  width: 1.2,
+                ),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  key: const ValueKey('erp_active_firm_dropdown'),
+                  value: _activeFirm,
+                  isDense: true,
+                  icon: Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 18,
+                    color: _activeFirm == OrderCatalogService.purva
+                        ? const Color(0xFF1E3A8A)
+                        : const Color(0xFF0F766E),
+                  ),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    color: _activeFirm == OrderCatalogService.purva
+                        ? const Color(0xFF1E3A8A)
+                        : const Color(0xFF0F766E),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: OrderCatalogService.purva,
+                      child: Text('Purva Enterprises'),
+                    ),
+                    DropdownMenuItem(
+                      value: OrderCatalogService.manas,
+                      child: Text('Manas Sales'),
+                    ),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) _setActiveFirm(val);
+                  },
+                ),
               ),
             ),
           ],
@@ -640,6 +745,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   activeColor: const Color(0xFF0F766E),
                   onTap: () => AddPartyDialog.show(
                     context,
+                    initialFirm: _activeFirm,
                     initialType: _tabController.index == 1
                         ? PartyCreationType.purchaseSupplier
                         : PartyCreationType.salesOutlet,
@@ -654,7 +760,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   onTap: () async {
                     await showDialog<CatalogProduct>(
                       context: context,
-                      builder: (_) => const AddProductDialog(
+                      builder: (_) => AddProductDialog(
+                        initialFirm: _activeFirm,
                         enableSchemeAndStock: true,
                       ),
                     );
@@ -670,26 +777,38 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               physics: const NeverScrollableScrollPhysics(),
               children: [
                 _KeepAliveTabSlot(
-                  child: _buildSalesBillingWorkspace(provider, bookedCount),
+                  child: _buildSalesBillingWorkspace(
+                    provider,
+                    bookedCount,
+                    salesBills.length,
+                  ),
                 ),
                 ErpPurchaseBillPanel(
+                  firmNotifier: _activeFirmNotifier,
                   editBillNotifier: _purchaseEditNotifier,
                   focusTriggerNotifier: _purchaseFocusNotifier,
                   modeTriggerNotifier: _purchaseModeNotifier,
                 ),
-                const _KeepAliveTabSlot(child: ErpDeliveryDispatchPanel()),
+                _KeepAliveTabSlot(
+                  child: ErpDeliveryDispatchPanel(
+                    firmNotifier: _activeFirmNotifier,
+                  ),
+                ),
                 _KeepAliveTabSlot(
                   child: ErpDeliveryProcessPanel(
+                    firmNotifier: _activeFirmNotifier,
                     onSwitchToAssign: () => _tabController.animateTo(2),
                   ),
                 ),
                 _KeepAliveTabSlot(
                   child: ErpReceiptCollectionPanel(
+                    firmNotifier: _activeFirmNotifier,
                     modeTriggerNotifier: _receiptModeNotifier,
                   ),
                 ),
                 _KeepAliveTabSlot(
                   child: TallyDayBookPanel(
+                    firmNotifier: _activeFirmNotifier,
                     dateFilterNotifier: _dayBookDateNotifier,
                     onSwitchToSales: () {
                       _tabController.animateTo(0);
@@ -716,6 +835,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   Widget _buildSalesBillingWorkspace(
     CollectionProvider provider,
     int bookedCount,
+    int salesRegisterCount,
   ) {
     return CallbackShortcuts(
       bindings: {
@@ -760,7 +880,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     value: _SalesSubMode.register,
                     icon: const Icon(Icons.list_alt_rounded, size: 15),
                     label: Text(
-                      'Register (${provider.salesBills.length})',
+                      'Register ($salesRegisterCount)',
                       style: const TextStyle(fontSize: 11.5),
                     ),
                   ),
@@ -783,7 +903,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               child: switch (_salesMode) {
                 _SalesSubMode.menu => _SalesInlineMenuChooser(
                     bookedCount: bookedCount,
-                    registerCount: provider.salesBills.length,
+                    registerCount: salesRegisterCount,
                     onPickNewBill: _openManualSalesKeyboard,
                     onPickRegister: () =>
                         setState(() => _salesMode = _SalesSubMode.register),
@@ -792,6 +912,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   ),
                 _SalesSubMode.orderToBill => _buildOrdersToBillingTab(provider),
                 _SalesSubMode.manualBill => ErpSalesInvoiceBuilder(
+                    firmNotifier: _activeFirmNotifier,
                     focusTriggerNotifier: _salesFocusNotifier,
                   ),
                 _SalesSubMode.register => _buildSalesRegisterTab(provider),
@@ -805,9 +926,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
   Widget _buildOrdersToBillingTab(CollectionProvider provider) {
     final orders = provider.salesOrders.where((o) {
+      if (o.firm != _activeFirm) return false;
       if (!_ordersAllDates && !_isSameDay(o.orderDate, _orderDate)) return false;
       if (_ordersStatus != 'ALL' && o.status != _ordersStatus) return false;
-      if (_ordersFirm != 'ALL' && o.firm != _ordersFirm) return false;
       return true;
     }).toList();
 
@@ -881,20 +1002,6 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           label: Text(st),
                           selected: _ordersStatus == st,
                           onSelected: (_) => setState(() => _ordersStatus = st),
-                        ))
-                    .toList(),
-              ),
-              Wrap(
-                spacing: 6,
-                children: [
-                  ('ALL', 'All Firms'),
-                  (OrderCatalogService.purva, 'Purva'),
-                  (OrderCatalogService.manas, 'Manas'),
-                ]
-                    .map((e) => ChoiceChip(
-                          label: Text(e.$2),
-                          selected: _ordersFirm == e.$1,
-                          onSelected: (_) => setState(() => _ordersFirm = e.$1),
                         ))
                     .toList(),
               ),
@@ -1240,12 +1347,135 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     );
   }
 
+  Future<void> _pickSalesRegDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _salesRegDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _salesRegAllDates = false;
+      _salesRegDate = picked;
+      _salesRegCursorIdx = 0;
+    });
+  }
+
+  Future<void> _openSalesBillEditDialog(SalesBillModel sb) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final updated = await ErpSalesInvoiceEditorDialog.show(
+      context,
+      existingBill: sb,
+    );
+    if (updated != null && mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppTheme.success,
+          content: Text(
+            'Sales Bill #${updated.billNumber} updated (${updated.totalUnits} UT, ${CurrencyFormatter.format(updated.grandTotal)})!',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteSingleSalesBill(
+    CollectionProvider provider,
+    SalesBillModel sb,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Delete Sales Bill?'),
+        content: Text(
+          'Delete Sales Bill #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)}), restore ${sb.totalUnits} UT back to stock, and remove linked Dispatch / Pending entries?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.balanceDueColor,
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Delete & Restore Stock'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      await provider.deleteSalesBill(sb.id, restoreStock: true);
+      if (mounted) {
+        setState(() {
+          _selectedSalesRegIds.remove(sb.id);
+          if (_salesRegExpandedId == sb.id) _salesRegExpandedId = null;
+        });
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF15803D),
+            content: Text(
+              'Sales Bill #${sb.billNumber} deleted, stock restored & synced.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _openDivideSalesBillDialog(SalesBillModel sb) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await DivideSalesBillDialog.show(context, bill: sb);
+    if (res != null && mounted) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF15803D),
+          content: Text(
+            'Created New Bill #${res.createdNew.billNumber} (${CurrencyFormatter.format(res.createdNew.grandTotal)}) & updated #${res.updatedOriginal.billNumber} (${CurrencyFormatter.format(res.updatedOriginal.grandTotal)})!',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _exportSalesRegisterXml(List<SalesBillModel> bills) async {
+    await TallyIntegrationService.exportSalesBillsToTallyXml(
+      bills: bills,
+      companyName: _activeFirm,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Exported ${bills.length} Sales vouchers to Accounting XML',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportSalesRegisterExcel(List<SalesBillModel> bills) async {
+    await TallyIntegrationService.exportSalesAndPurchaseRegisterExcel(
+      salesBills: bills,
+      fileNamePrefix: 'Sales_Register',
+      sheetTitle: 'Sales_Register',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Exported ${bills.length} Sales vouchers to Excel',
+        ),
+      ),
+    );
+  }
+
   Widget _buildSalesRegisterTab(CollectionProvider provider) {
     final bills = provider.salesBills.where((sb) {
+      if (sb.firm != _activeFirm) return false;
       if (!_salesRegAllDates && !_isSameDay(sb.billDate, _salesRegDate)) {
-        return false;
-      }
-      if (_salesRegFirm != 'ALL' && sb.firm != _salesRegFirm) {
         return false;
       }
       if (_salesRegSearch.trim().isEmpty) return true;
@@ -1264,477 +1494,1144 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final selectedBills = bills
         .where((b) => _selectedSalesRegIds.contains(b.id))
         .toList();
+    final int cursorIdx =
+        bills.isEmpty ? 0 : _salesRegCursorIdx.clamp(0, bills.length - 1);
+    final SalesBillModel? cursorBill =
+        bills.isEmpty ? null : bills[cursorIdx];
+    final bool allSelected =
+        bills.isNotEmpty && selectedBills.length == bills.length;
+    final bool? selectAllTriState = bills.isEmpty
+        ? false
+        : (selectedBills.isEmpty ? false : (allSelected ? true : null));
 
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.border),
+    void toggleSelectAll(bool selectAll) {
+      setState(() {
+        if (selectAll) {
+          _selectedSalesRegIds
+            ..clear()
+            ..addAll(bills.map((b) => b.id));
+        } else {
+          _selectedSalesRegIds.clear();
+        }
+      });
+    }
+
+    final sideActions = <TallyFKeyAction>[
+      TallyFKeyAction(
+        keyCode: 'F2',
+        label: 'Date',
+        onPressed: _pickSalesRegDate,
       ),
-      child: Column(
+      TallyFKeyAction(
+        keyCode: 'Alt+D',
+        label: 'All Dates',
+        highlighted: _salesRegAllDates,
+        onPressed: () => setState(() {
+          _salesRegAllDates = !_salesRegAllDates;
+          _salesRegCursorIdx = 0;
+        }),
+      ),
+      TallyFKeyAction(
+        keyCode: 'Space',
+        label: 'Select Vch',
+        enabled: cursorBill != null,
+        onPressed: cursorBill == null
+            ? null
+            : () => setState(() {
+                  if (_selectedSalesRegIds.contains(cursorBill.id)) {
+                    _selectedSalesRegIds.remove(cursorBill.id);
+                  } else {
+                    _selectedSalesRegIds.add(cursorBill.id);
+                  }
+                }),
+      ),
+      TallyFKeyAction(
+        keyCode: 'Ctrl+A',
+        label: allSelected ? 'Clear All' : 'Select All',
+        enabled: bills.isNotEmpty,
+        highlighted: selectedBills.isNotEmpty,
+        onPressed: () => toggleSelectAll(!allSelected),
+      ),
+      TallyFKeyAction(
+        keyCode: 'A',
+        label: 'Add Vch',
+        onPressed: _openManualSalesKeyboard,
+      ),
+      TallyFKeyAction(
+        keyCode: 'V',
+        label: 'Preview',
+        enabled: cursorBill != null,
+        onPressed: cursorBill == null
+            ? null
+            : () => SalesInvoicePdfService.showSalesInvoicePreviewDialog(
+                  context,
+                  cursorBill,
+                ),
+      ),
+      TallyFKeyAction(
+        keyCode: 'P',
+        label: selectedBills.length > 1 ? 'Print (${selectedBills.length})' : 'Print',
+        enabled: cursorBill != null || selectedBills.isNotEmpty,
+        onPressed: () {
+          if (selectedBills.isNotEmpty) {
+            SalesInvoicePdfService.printBatchSalesInvoices(context, selectedBills);
+          } else if (cursorBill != null) {
+            SalesInvoicePdfService.printSalesInvoice(context, cursorBill);
+          }
+        },
+      ),
+      TallyFKeyAction(
+        buttonKey: const ValueKey('export_sales_tally_xml_btn'),
+        keyCode: 'E',
+        label: 'Export XML',
+        enabled: bills.isNotEmpty,
+        onPressed: () => _exportSalesRegisterXml(bills),
+      ),
+      TallyFKeyAction(
+        buttonKey: const ValueKey('export_sales_excel_btn'),
+        keyCode: 'X',
+        label: 'Excel',
+        enabled: bills.isNotEmpty,
+        onPressed: () => _exportSalesRegisterExcel(bills),
+      ),
+    ];
+
+    Widget buildRowActions(SalesBillModel sb, int rowIndex, bool compact) {
+      final isExpanded = _salesRegExpandedId == sb.id;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: 260,
-                  child: TextField(
-                    controller: _salesRegSearchCtrl,
-                    onChanged: (v) => setState(() => _salesRegSearch = v),
-                    decoration: InputDecoration(
-                      hintText: 'Search Bill No, Outlet or Route...',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      isDense: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                ),
-                ChoiceChip(
-                  label: const Text('All Dates', style: TextStyle(fontSize: 12)),
-                  selected: _salesRegAllDates,
-                  onSelected: (v) => setState(() => _salesRegAllDates = v),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+          if (!compact)
+            _RegActionIcon(
+              tooltip: isExpanded ? 'Hide Items' : 'Peek Items (I)',
+              icon: isExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+              iconSize: 16,
+              color: TallyPalette.textMuted,
+              onTap: () => setState(() {
+                _salesRegCursorIdx = rowIndex;
+                _salesRegExpandedId = isExpanded ? null : sb.id;
+              }),
+            ),
+          _RegActionIcon(
+            buttonKey: ValueKey('preview_sales_bill_${sb.id}'),
+            tooltip: 'Preview (V)',
+            icon: Icons.visibility_outlined,
+            color: TallyPalette.textDark,
+            onTap: () =>
+                SalesInvoicePdfService.showSalesInvoicePreviewDialog(context, sb),
+          ),
+          _RegActionIcon(
+            buttonKey: ValueKey('print_sales_bill_${sb.id}'),
+            tooltip: 'Print (P)',
+            icon: Icons.print_outlined,
+            color: const Color(0xFF0F766E),
+            onTap: () => SalesInvoicePdfService.printSalesInvoice(context, sb),
+          ),
+          _RegActionIcon(
+            buttonKey: ValueKey('edit_sales_bill_${sb.id}'),
+            tooltip: 'Alter / Edit (Enter)',
+            icon: Icons.edit_outlined,
+            color: TallyPalette.navyHeader,
+            onTap: () => _openSalesBillEditDialog(sb),
+          ),
+          _RegActionIcon(
+            buttonKey: ValueKey('delete_sales_bill_${sb.id}'),
+            tooltip: 'Delete (D)',
+            icon: Icons.delete_outline,
+            color: AppTheme.balanceDueColor,
+            onTap: () => _confirmDeleteSingleSalesBill(provider, sb),
+          ),
+          PopupMenuButton<String>(
+            key: ValueKey('more_sales_bill_${sb.id}'),
+            tooltip: 'Divide Bill (By Company)',
+            padding: EdgeInsets.zero,
+            onSelected: (action) {
+              if (action == 'divide') {
+                _openDivideSalesBillDialog(sb);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                key: ValueKey('divide_sales_bill_${sb.id}'),
+                value: 'divide',
+                child: const Row(
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.chevron_left, size: 19),
-                      tooltip: 'Previous Date',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => setState(() {
-                        _salesRegAllDates = false;
-                        _salesRegDate = _salesRegDate.subtract(const Duration(days: 1));
-                      }),
-                    ),
-                    InkWell(
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: _salesRegDate,
-                          firstDate: DateTime(2020),
-                          lastDate: DateTime(2035),
-                        );
-                        if (picked != null) {
-                          setState(() {
-                            _salesRegAllDates = false;
-                            _salesRegDate = picked;
-                          });
-                        }
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: _salesRegAllDates ? const Color(0xFFF1F5F9) : AppTheme.purvaLight,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppTheme.purvaBorder),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.purvaPrimary),
-                            const SizedBox(width: 5),
-                            Text(
-                              _salesRegAllDates
-                                  ? 'Pick Date'
-                                  : DateFormat('dd MMM yyyy').format(_salesRegDate),
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                            ),
-                          ],
-                        ),
+                    Icon(Icons.call_split_rounded, size: 16, color: Color(0xFF0F766E)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Divide Bill (By Company)',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.chevron_right, size: 19),
-                      tooltip: 'Next Date',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => setState(() {
-                        _salesRegAllDates = false;
-                        _salesRegDate = _salesRegDate.add(const Duration(days: 1));
-                      }),
                     ),
                   ],
                 ),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    ('ALL', 'All Firms'),
-                    (OrderCatalogService.purva, 'Purva'),
-                    (OrderCatalogService.manas, 'Manas'),
-                  ]
-                      .map((f) => ChoiceChip(
-                            label: Text(f.$2, style: const TextStyle(fontSize: 11.5)),
-                            selected: _salesRegFirm == f.$1,
-                            onSelected: (_) => setState(() => _salesRegFirm = f.$1),
-                          ))
-                      .toList(),
+              ),
+            ],
+            child: const SizedBox(
+              width: 24,
+              height: 26,
+              child: Center(
+                child: Icon(
+                  Icons.more_vert,
+                  size: 15,
+                  color: TallyPalette.textMuted,
                 ),
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: const Color(0xFFF0FDF4),
-                  label: Text(
-                    '${bills.length} Bills • $filteredTotalUnits UT • ${CurrencyFormatter.format(filteredTotalAmount)}',
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF15803D)),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('export_sales_tally_xml_btn'),
-                  onPressed: bills.isEmpty
-                      ? null
-                      : () async {
-                          final firmLabel = _salesRegFirm == 'ALL'
-                              ? 'Purva_Manas'
-                              : _salesRegFirm;
-                          await TallyIntegrationService.exportSalesBillsToTallyXml(
-                            bills: bills,
-                            companyName: firmLabel,
-                          );
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Exported ${bills.length} Sales vouchers to Accounting XML',
-                              ),
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.code_rounded, size: 15),
-                  label: const Text('Export Accounting XML', style: TextStyle(fontSize: 11.5)),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    foregroundColor: const Color(0xFF0F766E),
-                    side: const BorderSide(color: Color(0xFF5EEAD4)),
-                  ),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('export_sales_excel_btn'),
-                  onPressed: bills.isEmpty
-                      ? null
-                      : () async {
-                          await TallyIntegrationService
-                              .exportSalesAndPurchaseRegisterExcel(
-                            salesBills: bills,
-                            fileNamePrefix: 'Sales_Register',
-                            sheetTitle: 'Sales_Register',
-                          );
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Exported ${bills.length} Sales vouchers to Excel',
-                              ),
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.table_view_outlined, size: 15),
-                  label: const Text('Export Excel', style: TextStyle(fontSize: 11.5)),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    foregroundColor: const Color(0xFF15803D),
-                    side: const BorderSide(color: Color(0xFF86EFAC)),
-                  ),
-                ),
-                FilledButton.icon(
-                  onPressed: () =>
-                      setState(() => _salesMode = _SalesSubMode.manualBill),
-                  icon: const Icon(Icons.add_rounded, size: 17),
-                  label: const Text('New Manual Sales Bill'),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          if (bills.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-              child: TallyRegisterBatchBar(
-                totalCount: bills.length,
-                selectedCount: selectedBills.length,
-                selectAllKey: const ValueKey('sales_reg_select_all_checkbox'),
-                downloadKey: const ValueKey('sales_reg_bulk_download_btn'),
-                printKey: const ValueKey('sales_reg_bulk_print_btn'),
-                deleteKey: const ValueKey('sales_reg_bulk_delete_btn'),
-                onToggleAll: (selectAll) {
-                  setState(() {
-                    if (selectAll) {
-                      _selectedSalesRegIds
-                        ..clear()
-                        ..addAll(bills.map((b) => b.id));
-                    } else {
-                      _selectedSalesRegIds.clear();
-                    }
-                  });
-                },
-                onDownload: () => SalesInvoicePdfService.downloadBatchSalesInvoices(
-                  context,
-                  selectedBills,
-                ),
-                onPrint: () => SalesInvoicePdfService.printBatchSalesInvoices(
-                  context,
-                  selectedBills,
-                ),
-                onDelete: () =>
-                    _confirmBatchDeleteSalesBills(context, provider, selectedBills),
               ),
             ),
-          Expanded(
-            child: bills.isEmpty
-                ? Center(
-                    child: Text(
-                      _salesRegAllDates
-                          ? 'No Sales Bills created yet.\nConvert a Booked Order or create a Manual Sales Bill.'
-                          : 'No Sales Bills found for ${DateFormat('dd MMM yyyy').format(_salesRegDate)}.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Color(0xFF64748B)),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: bills.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (ctx, i) {
-                      final sb = bills[i];
-                      final disp = provider.getDispatchForBill(sb.pendingBillId);
-                      final isSelected = _selectedSalesRegIds.contains(sb.id);
-                      return Material(
-                        color: isSelected
-                            ? const Color(0xFFECFDF5)
-                            : const Color(0xFFF8FAFC),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(
-                            color: isSelected
-                                ? const Color(0xFF10B981)
-                                : AppTheme.border,
+          ),
+        ],
+      );
+    }
+
+    return Focus(
+      focusNode: _salesRegFocusNode,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+          return KeyEventResult.ignored;
+        }
+        final k = event.logicalKey;
+        if (_salesRegSearchFocus.hasFocus) {
+          if (k == LogicalKeyboardKey.escape || k == LogicalKeyboardKey.arrowDown) {
+            _salesRegFocusNode.requestFocus();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        }
+        if (k == LogicalKeyboardKey.f2) {
+          _pickSalesRegDate();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyD && HardwareKeyboard.instance.isAltPressed) {
+          setState(() {
+            _salesRegAllDates = !_salesRegAllDates;
+            _salesRegCursorIdx = 0;
+          });
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyA &&
+            HardwareKeyboard.instance.isControlPressed &&
+            bills.isNotEmpty) {
+          toggleSelectAll(!allSelected);
+          return KeyEventResult.handled;
+        }
+        if (bills.isEmpty) {
+          if (k == LogicalKeyboardKey.keyA) {
+            _openManualSalesKeyboard();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        }
+        final activeBill = bills[cursorIdx];
+        if (k == LogicalKeyboardKey.arrowDown) {
+          setState(() => _salesRegCursorIdx = (cursorIdx + 1) % bills.length);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp) {
+          setState(() => _salesRegCursorIdx =
+              (cursorIdx - 1 + bills.length) % bills.length);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.space) {
+          setState(() {
+            if (_selectedSalesRegIds.contains(activeBill.id)) {
+              _selectedSalesRegIds.remove(activeBill.id);
+            } else {
+              _selectedSalesRegIds.add(activeBill.id);
+            }
+          });
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.numpadEnter) {
+          _openSalesBillEditDialog(activeBill);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyV) {
+          SalesInvoicePdfService.showSalesInvoicePreviewDialog(
+            context,
+            activeBill,
+          );
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyP) {
+          if (selectedBills.isNotEmpty) {
+            SalesInvoicePdfService.printBatchSalesInvoices(context, selectedBills);
+          } else {
+            SalesInvoicePdfService.printSalesInvoice(context, activeBill);
+          }
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyA) {
+          _openManualSalesKeyboard();
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyI) {
+          setState(() => _salesRegExpandedId =
+              _salesRegExpandedId == activeBill.id ? null : activeBill.id);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyD || k == LogicalKeyboardKey.delete) {
+          if (selectedBills.isNotEmpty) {
+            _confirmBatchDeleteSalesBills(context, provider, selectedBills);
+          } else {
+            _confirmDeleteSingleSalesBill(provider, activeBill);
+          }
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyE) {
+          _exportSalesRegisterXml(bills);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.keyX) {
+          _exportSalesRegisterExcel(bills);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 820;
+          final isTabular = constraints.maxWidth >= 660;
+          return Container(
+            decoration: BoxDecoration(
+              color: TallyPalette.paperBg,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: TallyPalette.borderSlate),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                // Classic Tally SubHeader Strip: Report Title + Centered Active Company + Date Period
+                Container(
+                  color: TallyPalette.subHeaderIce,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: Row(
+                    children: [
+                      const Text(
+                        'List of All Sales Vouchers',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: TallyPalette.textDark,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (isWide)
+                        Expanded(
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: TallyPalette.navyHeader,
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: Text(
+                                _activeFirm.toUpperCase(),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  letterSpacing: 0.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      InkWell(
+                        onTap: _pickSalesRegDate,
+                        child: Text(
+                          _salesRegAllDates
+                              ? 'All Dates'
+                              : DateFormat('d-MMM-yy').format(_salesRegDate),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: TallyPalette.navyHeader,
                           ),
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: ExpansionTile(
-                          leading: Checkbox(
-                            key: ValueKey('sales_reg_select_${sb.id}'),
-                            value: isSelected,
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Smart Compact Utility Bar: Search + Date Steppers + Selected Batch Actions
+                Container(
+                  color: const Color(0xFFF8FAFC),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: isWide ? 235 : 175,
+                        height: 30,
+                        child: TextField(
+                          controller: _salesRegSearchCtrl,
+                          focusNode: _salesRegSearchFocus,
+                          onChanged: (v) => setState(() {
+                            _salesRegSearch = v;
+                            _salesRegCursorIdx = 0;
+                          }),
+                          style: const TextStyle(fontSize: 12),
+                          decoration: const InputDecoration(
+                            hintText: 'Search Bill No, Outlet or Route...',
+                            prefixIcon: Icon(Icons.search, size: 15),
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            filled: true,
+                            fillColor: Colors.white,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      ChoiceChip(
+                        label: const Text('All Dates', style: TextStyle(fontSize: 11)),
+                        selected: _salesRegAllDates,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (v) => setState(() {
+                          _salesRegAllDates = v;
+                          _salesRegCursorIdx = 0;
+                        }),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.chevron_left, size: 17),
+                            tooltip: 'Previous Date',
                             visualDensity: VisualDensity.compact,
-                            onChanged: (v) {
-                              setState(() {
-                                if (v == true) {
-                                  _selectedSalesRegIds.add(sb.id);
-                                } else {
-                                  _selectedSalesRegIds.remove(sb.id);
-                                }
-                              });
-                            },
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            padding: EdgeInsets.zero,
+                            onPressed: () => setState(() {
+                              _salesRegAllDates = false;
+                              _salesRegDate = _salesRegDate.subtract(const Duration(days: 1));
+                              _salesRegCursorIdx = 0;
+                            }),
                           ),
-                          title: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${provider.formatBillingDisplay(sb.shopName)} • #${sb.billNumber}',
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w800, fontSize: 13.5),
+                          InkWell(
+                            onTap: _pickSalesRegDate,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: _salesRegAllDates
+                                    ? const Color(0xFFF1F5F9)
+                                    : TallyPalette.focusGoldSoft,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: _salesRegAllDates
+                                      ? TallyPalette.borderSlate
+                                      : const Color(0xFFD97706),
                                 ),
                               ),
-                              Text(
-                                CurrencyFormatter.format(sb.grandTotal),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF15803D),
-                                ),
-                              ),
-                            ],
-                          ),
-                          subtitle: Text(
-                            '${sb.firm} • ${DateFormat('dd MMM yyyy').format(sb.billDate)} • Route: ${provider.formatBillingDisplay(sb.routeName)} • ${sb.items.length} items (${sb.totalUnits} UT)${disp != null ? " • Driver: ${provider.formatBillingDisplay(disp.driverName)}" : " • Ready for Dispatch"}',
-                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                          ),
-                          trailing: Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              OutlinedButton.icon(
-                                key: ValueKey('preview_sales_bill_${sb.id}'),
-                                onPressed: () => SalesInvoicePdfService
-                                    .showSalesInvoicePreviewDialog(context, sb),
-                                icon: const Icon(Icons.visibility_outlined, size: 15),
-                                label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
-                                style: OutlinedButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                key: ValueKey('print_sales_bill_${sb.id}'),
-                                onPressed: () => SalesInvoicePdfService
-                                    .printSalesInvoice(context, sb),
-                                icon: const Icon(Icons.print_outlined, size: 15),
-                                label: const Text('Print', style: TextStyle(fontSize: 11.5)),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFF0F766E),
-                                  side: const BorderSide(color: Color(0xFF5EEAD4)),
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                key: ValueKey('edit_sales_bill_${sb.id}'),
-                                onPressed: () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  final updated = await ErpSalesInvoiceEditorDialog.show(
-                                    context,
-                                    existingBill: sb,
-                                  );
-                                  if (updated != null && mounted) {
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        backgroundColor: AppTheme.success,
-                                        content: Text(
-                                          'Sales Bill #${updated.billNumber} updated (${updated.totalUnits} UT, ${CurrencyFormatter.format(updated.grandTotal)})!',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(Icons.edit_outlined, size: 15),
-                                label: const Text('Edit', style: TextStyle(fontSize: 11.5)),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppTheme.purvaPrimary,
-                                  side: const BorderSide(color: Color(0xFF93C5FD)),
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                key: ValueKey('delete_sales_bill_${sb.id}'),
-                                onPressed: () async {
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  final confirm = await showDialog<bool>(
-                                    context: context,
-                                    builder: (dlgCtx) => AlertDialog(
-                                      title: const Text('Delete Sales Bill?'),
-                                      content: Text(
-                                        'Delete Sales Bill #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)}), restore ${sb.totalUnits} UT back to stock, and remove linked Dispatch / Pending entries?',
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () => Navigator.pop(dlgCtx, false),
-                                          child: const Text('Cancel'),
-                                        ),
-                                        FilledButton(
-                                          style: FilledButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
-                                          onPressed: () => Navigator.pop(dlgCtx, true),
-                                          child: const Text('Delete & Restore Stock'),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                  if (confirm == true) {
-                                    await provider.deleteSalesBill(sb.id, restoreStock: true);
-                                    if (mounted) {
-                                      setState(() => _selectedSalesRegIds.remove(sb.id));
-                                      messenger.showSnackBar(
-                                        SnackBar(
-                                          backgroundColor: const Color(0xFF15803D),
-                                          content: Text(
-                                            'Sales Bill #${sb.billNumber} deleted, stock restored & synced.',
-                                          ),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
-                                icon: const Icon(Icons.delete_outline, size: 15),
-                                label: const Text('Delete', style: TextStyle(fontSize: 11.5)),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppTheme.balanceDueColor,
-                                  side: const BorderSide(color: Color(0xFFFCA5A5)),
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                                ),
-                              ),
-                              PopupMenuButton<String>(
-                                key: ValueKey('more_sales_bill_${sb.id}'),
-                                tooltip: 'More Options (Divide Bill)',
-                                icon: const Icon(Icons.more_vert, size: 18, color: Color(0xFF475569)),
-                                padding: EdgeInsets.zero,
-                                onSelected: (action) async {
-                                  if (action != 'divide') return;
-                                  final messenger = ScaffoldMessenger.of(context);
-                                  final res = await DivideSalesBillDialog.show(
-                                    context,
-                                    bill: sb,
-                                  );
-                                  if (res != null && mounted) {
-                                    messenger.showSnackBar(
-                                      SnackBar(
-                                        backgroundColor: const Color(0xFF15803D),
-                                        content: Text(
-                                          'Created New Bill #${res.createdNew.billNumber} (${CurrencyFormatter.format(res.createdNew.grandTotal)}) & updated #${res.updatedOriginal.billNumber} (${CurrencyFormatter.format(res.updatedOriginal.grandTotal)})!',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
-                                itemBuilder: (_) => [
-                                  PopupMenuItem<String>(
-                                    key: ValueKey('divide_sales_bill_${sb.id}'),
-                                    value: 'divide',
-                                    child: const Row(
-                                      children: [
-                                        Icon(Icons.call_split_rounded, size: 16, color: Color(0xFF0F766E)),
-                                        SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            'Divide Bill (By Company)',
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                                          ),
-                                        ),
-                                      ],
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.calendar_today_outlined,
+                                    size: 12,
+                                    color: TallyPalette.navyHeader,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _salesRegAllDates
+                                        ? 'Pick Date'
+                                        : DateFormat('dd MMM yyyy').format(_salesRegDate),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                 ],
                               ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.chevron_right, size: 17),
+                            tooltip: 'Next Date',
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            padding: EdgeInsets.zero,
+                            onPressed: () => setState(() {
+                              _salesRegAllDates = false;
+                              _salesRegDate = _salesRegDate.add(const Duration(days: 1));
+                              _salesRegCursorIdx = 0;
+                            }),
+                          ),
+                        ],
+                      ),
+                      if (selectedBills.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: const Color(0xFF10B981)),
+                          ),
+                          child: Wrap(
+                            spacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '${selectedBills.length} Selected',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF065F46),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('sales_reg_bulk_download_btn'),
+                                onPressed: () =>
+                                    SalesInvoicePdfService.downloadBatchSalesInvoices(
+                                      context,
+                                      selectedBills,
+                                    ),
+                                icon: const Icon(Icons.download_outlined, size: 13),
+                                label: Text(
+                                  'Download (${selectedBills.length})',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('sales_reg_bulk_print_btn'),
+                                onPressed: () =>
+                                    SalesInvoicePdfService.printBatchSalesInvoices(
+                                      context,
+                                      selectedBills,
+                                    ),
+                                icon: const Icon(Icons.print_outlined, size: 13),
+                                label: Text(
+                                  'Print (${selectedBills.length})',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: const Color(0xFF0F766E),
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('sales_reg_bulk_delete_btn'),
+                                onPressed: () => _confirmBatchDeleteSalesBills(
+                                  context,
+                                  provider,
+                                  selectedBills,
+                                ),
+                                icon: const Icon(Icons.delete_outline, size: 13),
+                                label: Text(
+                                  'Delete (${selectedBills.length})',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: AppTheme.balanceDueColor,
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                ),
+                              ),
                             ],
                           ),
-                          children: [
+                        ),
+                      ] else ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF0FDF4),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: const Color(0xFFBBF7D0)),
+                          ),
+                          child: Text(
+                            '${bills.length} Vch • $filteredTotalUnits PCS • ${CurrencyFormatter.format(filteredTotalAmount)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF15803D),
+                            ),
+                          ),
+                        ),
+                        FilledButton.icon(
+                          onPressed: _openManualSalesKeyboard,
+                          icon: const Icon(Icons.add_rounded, size: 15),
+                          label: const Text(
+                            'Add Sales (A)',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: TallyPalette.navyHeader,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (!isWide)
+                  Container(
+                    width: double.infinity,
+                    color: TallyPalette.fKeyPanelBg,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final a in sideActions)
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                              padding: const EdgeInsets.only(right: 6),
+                              child: OutlinedButton(
+                                key: a.buttonKey,
+                                onPressed: a.enabled ? a.onPressed : null,
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  backgroundColor: a.highlighted
+                                      ? TallyPalette.focusGold
+                                      : Colors.white,
+                                ),
+                                child: Text(
+                                  '${a.keyCode}: ${a.label}',
+                                  style: const TextStyle(fontSize: 10.5),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const Divider(height: 1, color: TallyPalette.borderSlate),
+
+                // Main Spreadsheet Area + Right Tally F-Key Rail
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          children: [
+                            // Tally Voucher Column Header Row
+                            Container(
+                              height: 30,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFF1F5F9),
+                                border: Border(
+                                  bottom: BorderSide(color: Color(0xFF94A3B8), width: 1),
+                                ),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              child: Row(
                                 children: [
-                                  const Divider(),
-                                  for (final it in sb.items)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 2),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              '${it.tallyBillDisplayName} (${it.cases}C ${it.units}U = ${it.totalUnits} ${it.unit})',
-                                              style: const TextStyle(fontSize: 12),
-                                            ),
-                                          ),
-                                          Text(
-                                            'Rate ${it.rate.toStringAsFixed(2)} • GST ${it.gstPercent.toInt()}% • ${CurrencyFormatter.format(it.lineTotal)}',
-                                            style: const TextStyle(
-                                                fontSize: 12, fontWeight: FontWeight.w600),
-                                          ),
-                                        ],
+                                  SizedBox(
+                                    width: 30,
+                                    child: Tooltip(
+                                      message: 'Select All / Clear All (Ctrl+A)',
+                                      child: Checkbox(
+                                        key: const ValueKey('sales_reg_select_all_checkbox'),
+                                        tristate: true,
+                                        value: selectAllTriState,
+                                        visualDensity: VisualDensity.compact,
+                                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        onChanged: bills.isEmpty
+                                            ? null
+                                            : (_) => toggleSelectAll(!allSelected),
+                                      ),
+                                    ),
+                                  ),
+                                  if (isTabular)
+                                    const SizedBox(
+                                      width: 72,
+                                      child: Text(
+                                        'Date',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: TallyPalette.textDark,
+                                        ),
+                                      ),
+                                    ),
+                                  const Expanded(
+                                    child: Text(
+                                      'Particulars',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: TallyPalette.textDark,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isTabular) ...[
+                                    const SizedBox(
+                                      width: 52,
+                                      child: Text(
+                                        'Vch Type',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: TallyPalette.textDark,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(
+                                      width: 106,
+                                      child: Text(
+                                        'Vch No.',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: TallyPalette.textDark,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(
+                                    width: 86,
+                                    child: Text(
+                                      'Debit Amount',
+                                      textAlign: TextAlign.right,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: TallyPalette.textDark,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isTabular)
+                                    const SizedBox(
+                                      width: 156,
+                                      child: Text(
+                                        'Actions',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: TallyPalette.textMuted,
+                                        ),
                                       ),
                                     ),
                                 ],
                               ),
                             ),
+
+                            // Spreadsheet Voucher Rows
+                            Expanded(
+                              child: bills.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                        _salesRegAllDates
+                                            ? 'No Sales Bills recorded for $_activeFirm yet.\nConvert a Booked Order or press A / Add Sales to create a voucher.'
+                                            : 'No Sales Bills found for $_activeFirm on ${DateFormat('dd MMM yyyy').format(_salesRegDate)}.',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(color: TallyPalette.textMuted),
+                                      ),
+                                    )
+                                  : ListView.builder(
+                                      itemCount: bills.length,
+                                      itemBuilder: (ctx, i) {
+                                        final sb = bills[i];
+                                        final disp = provider.getDispatchForBill(sb.pendingBillId);
+                                        final isSelected = _selectedSalesRegIds.contains(sb.id);
+                                        final isCursor = i == cursorIdx;
+                                        final isExpanded = _salesRegExpandedId == sb.id;
+                                        final rowBg = isCursor
+                                            ? TallyPalette.focusGold
+                                            : (isSelected
+                                                ? const Color(0xFFECFDF5)
+                                                : (i.isEven
+                                                    ? Colors.white
+                                                    : const Color(0xFFF8FAFC)));
+                                        return Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: rowBg,
+                                                border: isCursor
+                                                    ? null
+                                                    : const Border(
+                                                        bottom: BorderSide(
+                                                          color: Color(0xFFE2E8F0),
+                                                          width: 0.6,
+                                                        ),
+                                                      ),
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  SizedBox(
+                                                    width: 30,
+                                                    child: Checkbox(
+                                                      key: ValueKey('sales_reg_select_${sb.id}'),
+                                                      value: isSelected,
+                                                      visualDensity: VisualDensity.compact,
+                                                      materialTapTargetSize:
+                                                          MaterialTapTargetSize.shrinkWrap,
+                                                      onChanged: (v) {
+                                                        setState(() {
+                                                          _salesRegCursorIdx = i;
+                                                          if (v == true) {
+                                                            _selectedSalesRegIds.add(sb.id);
+                                                          } else {
+                                                            _selectedSalesRegIds.remove(sb.id);
+                                                          }
+                                                        });
+                                                      },
+                                                    ),
+                                                  ),
+                                                  Expanded(
+                                                    child: GestureDetector(
+                                                      behavior: HitTestBehavior.opaque,
+                                                      onTap: () {
+                                                        setState(() => _salesRegCursorIdx = i);
+                                                        _salesRegFocusNode.requestFocus();
+                                                      },
+                                                      onDoubleTap: () =>
+                                                          _openSalesBillEditDialog(sb),
+                                                      child: Row(
+                                                        children: [
+                                                          if (isTabular)
+                                                            SizedBox(
+                                                              width: 72,
+                                                              child: Text(
+                                                                DateFormat('d-MMM-yy')
+                                                                    .format(sb.billDate),
+                                                                style: TextStyle(
+                                                                  fontSize: 11.5,
+                                                                  fontWeight: isCursor
+                                                                      ? FontWeight.w700
+                                                                      : FontWeight.w500,
+                                                                  color: TallyPalette.textDark,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          Expanded(
+                                                            child: Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment.start,
+                                                              mainAxisSize: MainAxisSize.min,
+                                                              children: [
+                                                                Text(
+                                                                  provider.formatBillingDisplay(
+                                                                    sb.shopName,
+                                                                  ),
+                                                                  maxLines: 1,
+                                                                  overflow: TextOverflow.ellipsis,
+                                                                  style: TextStyle(
+                                                                    fontSize: 12,
+                                                                    fontWeight: isCursor
+                                                                        ? FontWeight.w900
+                                                                        : FontWeight.w700,
+                                                                    color: TallyPalette.textDark,
+                                                                  ),
+                                                                ),
+                                                                Text(
+                                                                  isTabular
+                                                                      ? '${provider.formatBillingDisplay(sb.routeName)} • ${sb.items.length} items (${sb.totalUnits} UT) • ${disp != null ? "Driver: ${provider.formatBillingDisplay(disp.driverName)}" : "Ready"}'
+                                                                      : '${DateFormat('d-MMM').format(sb.billDate)} • #${sb.billNumber} • ${sb.totalUnits} UT',
+                                                                  maxLines: 1,
+                                                                  overflow: TextOverflow.ellipsis,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10,
+                                                                    color: isCursor
+                                                                        ? TallyPalette.textDark
+                                                                            .withValues(alpha: 0.78)
+                                                                        : TallyPalette.textMuted,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                          if (isTabular) ...[
+                                                            SizedBox(
+                                                              width: 52,
+                                                              child: Text(
+                                                                'Sales',
+                                                                textAlign: TextAlign.center,
+                                                                style: TextStyle(
+                                                                  fontSize: 11,
+                                                                  fontWeight: isCursor
+                                                                      ? FontWeight.w700
+                                                                      : FontWeight.w500,
+                                                                  color: TallyPalette.textDark,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            SizedBox(
+                                                              width: 106,
+                                                              child: Text(
+                                                                sb.billNumber,
+                                                                maxLines: 1,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: TextStyle(
+                                                                  fontSize: 11.5,
+                                                                  fontWeight: isCursor
+                                                                      ? FontWeight.w800
+                                                                      : FontWeight.w600,
+                                                                  color: TallyPalette.textDark,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ],
+                                                          SizedBox(
+                                                            width: 86,
+                                                            child: Text(
+                                                              CurrencyFormatter.format(
+                                                                sb.grandTotal,
+                                                              ),
+                                                              textAlign: TextAlign.right,
+                                                              style: TextStyle(
+                                                                fontSize: 12,
+                                                                fontWeight: FontWeight.w800,
+                                                                fontFeatures: const [
+                                                                  FontFeature.tabularFigures(),
+                                                                ],
+                                                                color: isCursor
+                                                                    ? TallyPalette.textDark
+                                                                    : const Color(0xFF15803D),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (isTabular)
+                                                    SizedBox(
+                                                      width: 156,
+                                                      child: buildRowActions(sb, i, false),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                            if (!isTabular)
+                                              Container(
+                                                width: double.infinity,
+                                                color: rowBg,
+                                                padding: const EdgeInsets.fromLTRB(
+                                                  38,
+                                                  0,
+                                                  8,
+                                                  4,
+                                                ),
+                                                child: buildRowActions(sb, i, true),
+                                              ),
+                                            if (isExpanded)
+                                              Container(
+                                                width: double.infinity,
+                                                color: TallyPalette.focusGoldSoft
+                                                    .withValues(alpha: 0.45),
+                                                padding: const EdgeInsets.fromLTRB(
+                                                  36,
+                                                  6,
+                                                  14,
+                                                  8,
+                                                ),
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    for (final it in sb.items)
+                                                      Padding(
+                                                        padding: const EdgeInsets.symmetric(
+                                                          vertical: 1.5,
+                                                        ),
+                                                        child: Row(
+                                                          children: [
+                                                            Expanded(
+                                                              child: Text(
+                                                                '• ${it.tallyBillDisplayName} (${it.cases}C ${it.units}U = ${it.totalUnits} ${it.unit})',
+                                                                style: const TextStyle(
+                                                                  fontSize: 11,
+                                                                  color: TallyPalette.textDark,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            Text(
+                                                              'Rate ${it.rate.toStringAsFixed(2)} • GST ${it.gstPercent.toInt()}% • ${CurrencyFormatter.format(it.lineTotal)}',
+                                                              style: const TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight: FontWeight.w700,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                            ),
+
+                            // Anchored Bottom Grand Total Strip (Tally Style)
+                            Container(
+                              height: 28,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFF8FAFC),
+                                border: Border(
+                                  top: BorderSide(color: Color(0xFF94A3B8), width: 1),
+                                ),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Row(
+                                children: [
+                                  const Text(
+                                    'Total :',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: TallyPalette.textDark,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${bills.length} Vouchers • $filteredTotalUnits PCS',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: TallyPalette.textMuted,
+                                      ),
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 100,
+                                    child: Text(
+                                      CurrencyFormatter.format(filteredTotalAmount),
+                                      textAlign: TextAlign.right,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w900,
+                                        fontFeatures: [FontFeature.tabularFigures()],
+                                        color: TallyPalette.textDark,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isTabular) const SizedBox(width: 156),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
-                      );
-                    },
+                      ),
+                      if (isWide)
+                        TallyFKeyRailPane(
+                          sideActions: sideActions,
+                          width: 124,
+                        ),
+                    ],
                   ),
-          ),
-        ],
+                ),
+
+                // Classic Tally Bottom Function Keycap Strip
+                Container(
+                  height: 28,
+                  width: double.infinity,
+                  decoration: const BoxDecoration(
+                    color: TallyPalette.listPanelBg,
+                    border: Border(
+                      top: BorderSide(color: Color(0xFF94A3B8), width: 1),
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _SalesRegKeycap(
+                          keyCode: 'Q',
+                          label: 'Back',
+                          onTap: () => setState(() => _salesMode = _SalesSubMode.menu),
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'Enter',
+                          label: 'Alter',
+                          onTap: cursorBill == null
+                              ? null
+                              : () => _openSalesBillEditDialog(cursorBill),
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'Space',
+                          label: 'Select',
+                          onTap: cursorBill == null
+                              ? null
+                              : () => setState(() {
+                                    if (_selectedSalesRegIds.contains(cursorBill.id)) {
+                                      _selectedSalesRegIds.remove(cursorBill.id);
+                                    } else {
+                                      _selectedSalesRegIds.add(cursorBill.id);
+                                    }
+                                  }),
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'A',
+                          label: 'Add Vch',
+                          onTap: _openManualSalesKeyboard,
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'V',
+                          label: 'Preview',
+                          onTap: cursorBill == null
+                              ? null
+                              : () => SalesInvoicePdfService.showSalesInvoicePreviewDialog(
+                                    context,
+                                    cursorBill,
+                                  ),
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'P',
+                          label: 'Print',
+                          onTap: cursorBill == null
+                              ? null
+                              : () => SalesInvoicePdfService.printSalesInvoice(
+                                    context,
+                                    cursorBill,
+                                  ),
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'I',
+                          label: 'Items',
+                          onTap: cursorBill == null
+                              ? null
+                              : () => setState(() => _salesRegExpandedId =
+                                    _salesRegExpandedId == cursorBill.id
+                                        ? null
+                                        : cursorBill.id),
+                        ),
+                        _SalesRegKeycap(
+                          keyCode: 'D',
+                          label: 'Delete',
+                          onTap: cursorBill == null
+                              ? null
+                              : () => _confirmDeleteSingleSalesBill(provider, cursorBill),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1787,7 +2684,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Widget _buildStockMasterTab(CollectionProvider provider) {
-    final effectiveFirm = _stockFirmFilter == 'All' ? null : _stockFirmFilter;
+    final effectiveFirm = _activeFirm;
     final companies = ['All Companies', ...OrderCatalogService.getCompanies(effectiveFirm)];
     if (!companies.contains(_stockCompanyFilter)) {
       _stockCompanyFilter = 'All Companies';
@@ -1818,6 +2715,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     // Aggregate Tally Stock Summary Inward (Purchase) & Outward (Sales) per SKU+pack
     final inwardByKey = <String, int>{};
     for (final pb in provider.purchaseBills) {
+      if (pb.firm != effectiveFirm) continue;
       for (final it in pb.items) {
         final baseKey = OrderItem.cartKeyFor(it.productId, it.variantLabel);
         inwardByKey[baseKey] = (inwardByKey[baseKey] ?? 0) + it.totalUnits;
@@ -1825,6 +2723,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     }
     final outwardByKey = <String, int>{};
     for (final sb in provider.salesBills) {
+      if (sb.firm != effectiveFirm) continue;
       for (final it in sb.items) {
         final baseKey = OrderItem.cartKeyFor(it.productId, it.variantLabel);
         outwardByKey[baseKey] = (outwardByKey[baseKey] ?? 0) + it.totalUnits;
@@ -1975,9 +2874,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           ),
           const SizedBox(height: 10),
           if (_stockMasterView == _StockMasterView.hierarchy)
-            const Expanded(child: ErpCatalogHierarchyPanel())
+            Expanded(
+              child: ErpCatalogHierarchyPanel(
+                firmNotifier: _activeFirmNotifier,
+              ),
+            )
           else if (_stockMasterView == _StockMasterView.ledgers)
-            const Expanded(child: TallyLedgerBrowserPanel())
+            Expanded(
+              child: TallyLedgerBrowserPanel(
+                firmNotifier: _activeFirmNotifier,
+              ),
+            )
           else ...[
           Container(
             padding: const EdgeInsets.all(12),
@@ -2063,13 +2970,6 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         setState(() => _stockSubcategoryFilter = v ?? 'All Subcategory'),
                   ),
                 ),
-                ...['All', OrderCatalogService.purva, OrderCatalogService.manas].map(
-                  (f) => ChoiceChip(
-                    label: Text(f == 'All' ? 'All Firms' : f),
-                    selected: _stockFirmFilter == f,
-                    onSelected: (_) => setState(() => _stockFirmFilter = f),
-                  ),
-                ),
                 Chip(
                   visualDensity: VisualDensity.compact,
                   backgroundColor: const Color(0xFFF0FDFA),
@@ -2088,9 +2988,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     await showDialog<CatalogProduct>(
                       context: context,
                       builder: (_) => AddProductDialog(
-                        initialFirm: _stockFirmFilter == 'All'
-                            ? OrderCatalogService.purva
-                            : _stockFirmFilter,
+                        initialFirm: _activeFirm,
                         enableSchemeAndStock: true,
                       ),
                     );
@@ -2821,5 +3719,91 @@ class _KeepAliveTabSlotState extends State<_KeepAliveTabSlot>
   Widget build(BuildContext context) {
     super.build(context);
     return widget.child;
+  }
+}
+
+class _SalesRegKeycap extends StatelessWidget {
+  final String keyCode;
+  final String label;
+  final VoidCallback? onTap;
+
+  const _SalesRegKeycap({
+    required this.keyCode,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Padding(
+      padding: const EdgeInsets.only(right: 10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(2),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$keyCode:',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w900,
+                  color: enabled ? TallyPalette.navyHeader : TallyPalette.textMuted,
+                ),
+              ),
+              const SizedBox(width: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: enabled ? TallyPalette.textDark : TallyPalette.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RegActionIcon extends StatelessWidget {
+  final Key? buttonKey;
+  final String tooltip;
+  final IconData icon;
+  final double iconSize;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _RegActionIcon({
+    this.buttonKey,
+    required this.tooltip,
+    required this.icon,
+    this.iconSize = 15,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: buttonKey,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(3),
+        child: SizedBox(
+          width: 26,
+          height: 26,
+          child: Center(
+            child: Icon(icon, size: iconSize, color: color),
+          ),
+        ),
+      ),
+    );
   }
 }

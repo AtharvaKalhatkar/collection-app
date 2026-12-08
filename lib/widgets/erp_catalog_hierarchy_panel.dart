@@ -14,7 +14,9 @@ import 'product_batch_dialog.dart';
 /// Admin to browse, add, rename/edit, and delete Companies -> Categories ->
 /// Subcategories -> Products with full cross-login persistence & cloud sync.
 class ErpCatalogHierarchyPanel extends StatefulWidget {
-  const ErpCatalogHierarchyPanel({super.key});
+  final ValueNotifier<String>? firmNotifier;
+
+  const ErpCatalogHierarchyPanel({super.key, this.firmNotifier});
 
   @override
   State<ErpCatalogHierarchyPanel> createState() =>
@@ -27,7 +29,40 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   String? _selectedCategory;
   String? _selectedSubcategory;
 
-  String? get _effectiveFirm => _firm == 'All' ? null : _firm;
+  String get _effectiveActiveFirm => widget.firmNotifier?.value ?? _firm;
+
+  String? get _effectiveFirm =>
+      _effectiveActiveFirm == 'All' ? null : _effectiveActiveFirm;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ErpCatalogHierarchyPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
+    super.dispose();
+  }
+
+  void _onExternalFirmChanged() {
+    if (!mounted) return;
+    setState(() {
+      _selectedCompany = null;
+      _selectedCategory = null;
+      _selectedSubcategory = null;
+    });
+  }
 
   Future<String?> _promptTextDialog({
     required String title,
@@ -149,24 +184,26 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                 'Company -> Category -> Subcategory -> Product Master',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
               ),
-              const SizedBox(width: 8),
-              ...['All', OrderCatalogService.purva, OrderCatalogService.manas]
-                  .map(
-                    (f) => ChoiceChip(
-                      label: Text(
-                        f == 'All' ? 'All Firms' : f,
-                        style: const TextStyle(fontSize: 11.5),
+              if (widget.firmNotifier == null) ...[
+                const SizedBox(width: 8),
+                ...['All', OrderCatalogService.purva, OrderCatalogService.manas]
+                    .map(
+                      (f) => ChoiceChip(
+                        label: Text(
+                          f == 'All' ? 'All Firms' : f,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        selected: _firm == f,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setState(() {
+                          _firm = f;
+                          _selectedCompany = null;
+                          _selectedCategory = null;
+                          _selectedSubcategory = null;
+                        }),
                       ),
-                      selected: _firm == f,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(() {
-                        _firm = f;
-                        _selectedCompany = null;
-                        _selectedCategory = null;
-                        _selectedSubcategory = null;
-                      }),
                     ),
-                  ),
+              ],
             ],
           ),
         ),

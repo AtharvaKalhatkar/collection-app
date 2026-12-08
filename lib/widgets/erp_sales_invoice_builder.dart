@@ -28,6 +28,7 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
   final ValueChanged<SalesBillModel>? onBillSaved;
   final VoidCallback? onClose;
   final ValueNotifier<int>? focusTriggerNotifier;
+  final ValueNotifier<String>? firmNotifier;
 
   const ErpSalesInvoiceBuilder({
     super.key,
@@ -37,6 +38,7 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
     this.onBillSaved,
     this.onClose,
     this.focusTriggerNotifier,
+    this.firmNotifier,
   });
 
   @override
@@ -85,7 +87,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final provider = context.read<CollectionProvider>();
     final order = widget.sourceOrder;
     final existing = widget.existingBill;
-    _firm = existing?.firm ?? order?.firm ?? OrderCatalogService.purva;
+    _firm = existing?.firm ??
+        order?.firm ??
+        widget.firmNotifier?.value ??
+        OrderCatalogService.purva;
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
     if (existing != null) {
       _billNoCtrl.text = existing.billNumber;
       _billNoManuallyEdited = true;
@@ -128,6 +134,34 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     });
   }
 
+  void _onExternalFirmChanged() {
+    final nextFirm = widget.firmNotifier?.value;
+    if (!mounted ||
+        nextFirm == null ||
+        widget.sourceOrder != null ||
+        widget.existingBill != null ||
+        _firm == nextFirm) {
+      return;
+    }
+    final provider = context.read<CollectionProvider>();
+    setState(() {
+      _firm = nextFirm;
+      if (!_billNoManuallyEdited) {
+        _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ErpSalesInvoiceBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+      _onExternalFirmChanged();
+    }
+  }
+
   void _onFocusTriggered() {
     if (!mounted) return;
     _externalFocusHandled = true;
@@ -142,6 +176,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
   @override
   void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     widget.focusTriggerNotifier?.removeListener(_onFocusTriggered);
     _billNoCtrl.dispose();
     _billDateCtrl.dispose();
@@ -259,6 +294,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             if (widget.sourceOrder != null) return;
             setState(() {
               _firm = val;
+              widget.firmNotifier?.value = val;
               if (!_billNoManuallyEdited) {
                 _billNoCtrl.text =
                     provider.generateNextSalesInvoiceNumber(_firm);
@@ -370,6 +406,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 _firm = _firm == OrderCatalogService.purva
                     ? OrderCatalogService.manas
                     : OrderCatalogService.purva;
+                widget.firmNotifier?.value = _firm;
                 if (!_billNoManuallyEdited) {
                   _billNoCtrl.text =
                       provider.generateNextSalesInvoiceNumber(_firm);
@@ -1055,6 +1092,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               _firm = _firm == OrderCatalogService.purva
                   ? OrderCatalogService.manas
                   : OrderCatalogService.purva;
+              widget.firmNotifier?.value = _firm;
               if (!_billNoManuallyEdited) {
                 _billNoCtrl.text =
                     provider.generateNextSalesInvoiceNumber(_firm);
@@ -1067,6 +1105,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               _firm = _firm == OrderCatalogService.purva
                   ? OrderCatalogService.manas
                   : OrderCatalogService.purva;
+              widget.firmNotifier?.value = _firm;
               if (!_billNoManuallyEdited) {
                 _billNoCtrl.text =
                     provider.generateNextSalesInvoiceNumber(_firm);
@@ -1367,6 +1406,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                         onChanged: (v) {
                           setState(() {
                             _firm = v;
+                            widget.firmNotifier?.value = v;
                             if (!_billNoManuallyEdited) {
                               _billNoCtrl.text = provider
                                   .generateNextSalesInvoiceNumber(_firm);

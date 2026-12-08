@@ -22,10 +22,12 @@ import 'tally_voucher_widgets.dart';
 /// review live Cash/Online breakdown & recorded receipts register on the right.
 class ErpReceiptCollectionPanel extends StatefulWidget {
   final ValueNotifier<String?>? modeTriggerNotifier;
+  final ValueNotifier<String>? firmNotifier;
 
   const ErpReceiptCollectionPanel({
     super.key,
     this.modeTriggerNotifier,
+    this.firmNotifier,
   });
 
   @override
@@ -49,6 +51,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
   @override
   void initState() {
     super.initState();
+    widget.firmNotifier?.addListener(_onExternalFirmChanged);
     widget.modeTriggerNotifier?.addListener(_onModeTrigger);
     if (widget.modeTriggerNotifier?.value != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -57,9 +60,18 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     }
   }
 
+  void _onExternalFirmChanged() {
+    if (!mounted) return;
+    setState(() => _selectedPendingBillId = null);
+  }
+
   @override
   void didUpdateWidget(covariant ErpReceiptCollectionPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.firmNotifier != widget.firmNotifier) {
+      oldWidget.firmNotifier?.removeListener(_onExternalFirmChanged);
+      widget.firmNotifier?.addListener(_onExternalFirmChanged);
+    }
     if (oldWidget.modeTriggerNotifier != widget.modeTriggerNotifier) {
       oldWidget.modeTriggerNotifier?.removeListener(_onModeTrigger);
       widget.modeTriggerNotifier?.addListener(_onModeTrigger);
@@ -90,6 +102,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 
   @override
   void dispose() {
+    widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     widget.modeTriggerNotifier?.removeListener(_onModeTrigger);
     _queueFocus.dispose();
     _searchCtrl.dispose();
@@ -97,11 +110,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
   }
 
   Future<void> _openStatementDialog() {
+    final activeFirm = widget.firmNotifier?.value;
     return ErpReceiptStatementDialog.show(
       context,
-      initialFirm: _firmFilter == 'ALL'
-          ? OrderCatalogService.purva
-          : _firmFilter,
+      initialFirm: activeFirm ??
+          (_firmFilter == 'ALL' ? OrderCatalogService.purva : _firmFilter),
       initialDate: _receiptDate,
     );
   }
@@ -109,8 +122,10 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
   Future<void> _openKeyboardReceiptWizard([PendingBillModel? initialBill]) async {
     final provider = context.read<CollectionProvider>();
     final auth = context.read<AuthProvider>();
+    final activeFirm = widget.firmNotifier?.value;
     final readyBills = provider.allPendingBills
         .where((b) =>
+            (activeFirm == null || b.businessName == activeFirm) &&
             !provider.isBillAwaitingDelivery(b) &&
             !b.isPaid &&
             b.balanceDue > 0.50)
@@ -195,11 +210,16 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     final provider = context.watch<CollectionProvider>();
     final auth = context.watch<AuthProvider>();
 
-    // Pending & Partial collection bills across firms/routes (excluding undelivered dispatch queue)
+    // Pending & Partial collection bills across routes (strictly scoped by active firm)
+    final activeFirm = widget.firmNotifier?.value;
     final pendingQueue = provider.allPendingBills.where((b) {
       if (provider.isBillAwaitingDelivery(b)) return false;
       if (b.isPaid || b.balanceDue <= 0.50) return false;
-      if (_firmFilter != 'ALL' && b.businessName != _firmFilter) return false;
+      if (activeFirm != null) {
+        if (b.businessName != activeFirm) return false;
+      } else if (_firmFilter != 'ALL' && b.businessName != _firmFilter) {
+        return false;
+      }
       if (_routeFilter != 'ALL' && b.routeId != _routeFilter) return false;
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
@@ -238,7 +258,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
       if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
         return false;
       }
-      if (_firmFilter != 'ALL' && c.businessName != _firmFilter) return false;
+      if (activeFirm != null) {
+        if (c.businessName != activeFirm) return false;
+      } else if (_firmFilter != 'ALL' && c.businessName != _firmFilter) {
+        return false;
+      }
       if (_routeFilter != 'ALL') {
         final effectiveRoute =
             c.routeId.isNotEmpty ? c.routeId : (shopRouteMap[c.shopId] ?? '');
@@ -309,27 +333,28 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                         onChanged: (v) => setState(() => _searchQuery = v),
                       ),
                     ),
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        ('ALL', 'All Firms'),
-                        ('Purva Enterprises', 'Purva'),
-                        ('Manas Sales', 'Manas'),
-                      ]
-                          .map(
-                            (f) => ChoiceChip(
-                              label: Text(
-                                f.$2,
-                                style: const TextStyle(fontSize: 11.5),
+                    if (widget.firmNotifier == null)
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          ('ALL', 'All Firms'),
+                          ('Purva Enterprises', 'Purva'),
+                          ('Manas Sales', 'Manas'),
+                        ]
+                            .map(
+                              (f) => ChoiceChip(
+                                label: Text(
+                                  f.$2,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                selected: _firmFilter == f.$1,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) =>
+                                    setState(() => _firmFilter = f.$1),
                               ),
-                              selected: _firmFilter == f.$1,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (_) =>
-                                  setState(() => _firmFilter = f.$1),
-                            ),
-                          )
-                          .toList(),
-                    ),
+                            )
+                            .toList(),
+                      ),
                     SizedBox(
                       width: 170,
                       child: DropdownButtonFormField<String>(
