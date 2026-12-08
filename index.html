@@ -126,6 +126,14 @@
   </style>
   <!-- In-browser Fast OCR Engine (Preloaded for instant bill scanning) -->
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- PDF.js for exact native GST PDF text + canvas rendering when scanned PDF -->
+  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+  <script>
+    if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    }
+  </script>
 </head>
 <body style="margin:0; background:#0F172A;">
 
@@ -356,6 +364,236 @@
       } catch (err) {
         console.error('OCR processing error:', err);
         if (callback) callback(JSON.stringify({ error: err ? err.toString() : 'Unknown OCR error' }));
+      }
+    };
+
+    // High-accuracy row-aligned OCR extractor for GST Purchase Bills (Images & Digital/Scanned PDFs).
+    // Reconstructs visual table rows using exact X/Y word bounding boxes so columns never scramble.
+    function _reconstructAlignedRowsFromWords(words) {
+      if (!words || !words.length) return '';
+      const valid = words
+        .filter(w => w && w.text && String(w.text).trim().length > 0 && w.bbox)
+        .map(w => ({
+          text: String(w.text).trim(),
+          x0: Number(w.bbox.x0) || 0,
+          x1: Number(w.bbox.x1) || 0,
+          yMid: ((Number(w.bbox.y0) || 0) + (Number(w.bbox.y1) || 0)) / 2,
+          h: Math.max(8, (Number(w.bbox.y1) || 0) - (Number(w.bbox.y0) || 0)),
+        }));
+      if (!valid.length) return '';
+
+      const heights = valid.map(v => v.h).sort((a, b) => a - b);
+      const medH = heights[Math.floor(heights.length / 2)] || 14;
+      const yTol = Math.max(6, medH * 0.55);
+
+      valid.sort((a, b) => a.yMid - b.yMid || a.x0 - b.x0);
+
+      const rows = [];
+      for (const w of valid) {
+        const lastRow = rows[rows.length - 1];
+        if (lastRow && Math.abs(lastRow.y - w.yMid) <= yTol) {
+          lastRow.items.push(w);
+          lastRow.y =
+            (lastRow.y * (lastRow.items.length - 1) + w.yMid) /
+            lastRow.items.length;
+        } else {
+          rows.push({ y: w.yMid, items: [w] });
+        }
+      }
+
+      return rows
+        .map(r => {
+          r.items.sort((a, b) => a.x0 - b.x0);
+          let line = '';
+          let prevEnd = null;
+          for (const it of r.items) {
+            if (prevEnd !== null) {
+              const gap = it.x0 - prevEnd;
+              line += gap > medH * 1.45 ? '  |  ' : ' ';
+            }
+            line += it.text;
+            prevEnd = Math.max(prevEnd ?? 0, it.x1);
+          }
+          return line.trim();
+        })
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    function _reconstructAlignedRowsFromPdfItems(items) {
+      if (!items || !items.length) return '';
+      const chunks = items
+        .filter(it => it && typeof it.str === 'string' && it.str.trim().length > 0 && Array.isArray(it.transform))
+        .map(it => ({
+          text: it.str.trim(),
+          x: Number(it.transform[4]) || 0,
+          y: Number(it.transform[5]) || 0,
+          w: Math.max(2, Number(it.width) || 0),
+        }));
+      if (!chunks.length) return '';
+
+      // PDF coordinates have Y increasing bottom-to-top -> sort descending Y!
+      chunks.sort((a, b) => b.y - a.y || a.x - b.x);
+      const rows = [];
+      for (const c of chunks) {
+        const lastRow = rows[rows.length - 1];
+        if (lastRow && Math.abs(lastRow.y - c.y) <= 3.5) {
+          lastRow.items.push(c);
+        } else {
+          rows.push({ y: c.y, items: [c] });
+        }
+      }
+
+      return rows
+        .map(r => {
+          r.items.sort((a, b) => a.x - b.x);
+          let line = '';
+          let prevEnd = null;
+          for (const it of r.items) {
+            if (prevEnd !== null) {
+              const gap = it.x - prevEnd;
+              line += gap > 12 ? '  |  ' : ' ';
+            }
+            line += it.text;
+            prevEnd = it.x + it.w;
+          }
+          return line.trim();
+        })
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    async function _runTabularImageOcr(canvasOrSrc, worker) {
+      let canvas;
+      if (typeof canvasOrSrc === 'string') {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = () => reject(new Error('Failed to load bill image'));
+          img.src = canvasOrSrc;
+        });
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        const maxDim = 2100;
+        const minDim = 1500;
+        const longest = Math.max(w, h);
+        if (longest > maxDim) {
+          const s = maxDim / longest;
+          w = Math.round(w * s);
+          h = Math.round(h * s);
+        } else if (longest < minDim && longest > 0) {
+          const s = Math.min(2.0, minDim / longest);
+          w = Math.round(w * s);
+          h = Math.round(h * s);
+        }
+        const pad = 24;
+        canvas = document.createElement('canvas');
+        canvas.width = w + pad * 2;
+        canvas.height = h + pad * 2;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, pad, pad, w, h);
+
+        // Adaptive grayscale contrast stretch for sharp invoice numerals
+        try {
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const d = imgData.data;
+          for (let i = 0; i < d.length; i += 4) {
+            let gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            gray = (gray - 128) * 1.45 + 128;
+            if (gray < 0) gray = 0;
+            if (gray > 255) gray = 255;
+            d[i] = gray;
+            d[i + 1] = gray;
+            d[i + 2] = gray;
+          }
+          ctx.putImageData(imgData, 0, 0);
+        } catch (_) {}
+      } else {
+        canvas = canvasOrSrc;
+      }
+
+      if (worker) {
+        try {
+          await worker.setParameters({
+            preserve_interword_spaces: '1',
+          });
+        } catch (_) {}
+        const res = await worker.recognize(canvas);
+        const rawText = res?.data?.text || '';
+        const aligned = _reconstructAlignedRowsFromWords(res?.data?.words) || rawText;
+        return aligned;
+      }
+      if (typeof Tesseract !== 'undefined') {
+        const res = await Tesseract.recognize(canvas, 'eng');
+        return _reconstructAlignedRowsFromWords(res?.data?.words) || (res?.data?.text || '');
+      }
+      return '';
+    }
+
+    window.extractPurchaseBillOcrFromBase64 = async function(base64Data, mimeType, callback) {
+      try {
+        const lowerMime = String(mimeType || 'image/jpeg').toLowerCase();
+        const worker = await initTesseractWorker();
+
+        if (lowerMime.includes('pdf')) {
+          if (!window.pdfjsLib) {
+            throw new Error('PDF reader library did not load in browser.');
+          }
+          const rawStr = atob(base64Data);
+          const bytes = new Uint8Array(rawStr.length);
+          for (let i = 0; i < rawStr.length; i++) bytes[i] = rawStr.charCodeAt(i);
+
+          const pdfDoc = await window.pdfjsLib.getDocument({ data: bytes }).promise;
+          const pageTexts = [];
+          for (let p = 1; p <= pdfDoc.numPages; p++) {
+            const page = await pdfDoc.getPage(p);
+            const content = await page.getTextContent();
+            const nativeAligned = _reconstructAlignedRowsFromPdfItems(content?.items || []);
+            if (nativeAligned.replace(/\s+/g, '').length >= 35) {
+              pageTexts.push(nativeAligned);
+            } else {
+              // Scanned image-only PDF page -> rasterize at 2x and run tabular OCR
+              const viewport = page.getViewport({ scale: 2.0 });
+              const pCanvas = document.createElement('canvas');
+              pCanvas.width = viewport.width;
+              pCanvas.height = viewport.height;
+              const pCtx = pCanvas.getContext('2d');
+              await page.render({ canvasContext: pCtx, viewport: viewport }).promise;
+              const ocrText = await _runTabularImageOcr(pCanvas, worker);
+              if (ocrText) pageTexts.push(ocrText);
+            }
+          }
+          if (callback) {
+            callback(JSON.stringify({
+              text: pageTexts.join('\n=== PAGE BREAK ===\n'),
+              pageCount: pdfDoc.numPages,
+              mode: 'pdf_ocr',
+            }));
+          }
+          return;
+        }
+
+        let src = base64Data;
+        if (!src.startsWith('data:')) {
+          src = 'data:' + lowerMime + ';base64,' + base64Data;
+        }
+        const alignedText = await _runTabularImageOcr(src, worker);
+        if (callback) {
+          callback(JSON.stringify({
+            text: alignedText,
+            pageCount: 1,
+            mode: 'image_ocr',
+          }));
+        }
+      } catch (err) {
+        console.error('Purchase OCR processing error:', err);
+        if (callback) {
+          callback(JSON.stringify({
+            error: err ? err.toString() : 'Unknown Purchase OCR error',
+          }));
+        }
       }
     };
   </script>
