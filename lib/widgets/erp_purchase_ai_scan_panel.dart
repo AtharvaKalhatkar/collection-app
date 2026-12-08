@@ -9,7 +9,6 @@ import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
-import '../services/bill_ocr_service.dart';
 import '../services/order_catalog_service.dart';
 import '../services/purchase_bill_ai_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
@@ -231,10 +230,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   bool _scanning = false;
   int _scanEpoch = 0;
   bool _saving = false;
-  bool _missingApiKey = false;
   String? _statusMessage;
   String? _detectedFormatBanner;
   String? _errorMessage;
+  String _rawOcrText = '';
   String? _pickedFileName;
   final List<AiBillInputFile> _selectedFiles = [];
   int _activePreviewIndex = 0;
@@ -279,6 +278,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     _statusMessage = null;
     _detectedFormatBanner = null;
     _errorMessage = null;
+    _rawOcrText = '';
     setState(() {});
   }
 
@@ -348,21 +348,23 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     final summary = _summarizeSelectedFiles(_selectedFiles);
     setState(() {
       _scanning = true;
-      _missingApiKey = false;
       _errorMessage = null;
+      _rawOcrText = '';
       _pickedFileName = summary;
       _statusMessage = _selectedFiles.length > 1
-          ? 'Preparing ${_selectedFiles.length} bill pages for fast AI scan...'
-          : 'Preparing ${_selectedFiles.first.fileName} for fast AI scan...';
+          ? 'Preparing ${_selectedFiles.length} bill pages for precision OCR...'
+          : 'Preparing ${_selectedFiles.first.fileName} for precision OCR...';
     });
 
     try {
-      final aiResult =
-          await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
+      final knownSuppliers =
+          context.read<CollectionProvider>().allKnownPurchaseParties;
+      final aiResult = await PurchaseBillAiService.scanPurchaseBillWithOcr(
         files: List<AiBillInputFile>.from(_selectedFiles),
         preferredFirm: _firm,
         formatProfile: _selectedFormat,
         customFormatHint: _formatHintCtrl.text.trim(),
+        knownSuppliers: knownSuppliers,
         onProgress: (msg) {
           if (!mounted || epoch != _scanEpoch) return;
           setState(() => _statusMessage = msg);
@@ -370,18 +372,18 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       );
 
       if (!mounted || epoch != _scanEpoch) return;
-      final knownSuppliers =
-          context.read<CollectionProvider>().allKnownPurchaseParties;
 
       if (!aiResult.success) {
         setState(() {
           _scanning = false;
-          _missingApiKey = aiResult.missingApiKey;
-          _errorMessage = aiResult.errorMessage ?? 'Could not scan bill.';
+          _rawOcrText = aiResult.rawResponseText;
+          _errorMessage = aiResult.errorMessage ?? 'Could not scan bill via OCR.';
           _statusMessage = null;
         });
         return;
       }
+
+      _rawOcrText = aiResult.rawResponseText;
 
       for (final r in _rows) {
         r.dispose();
@@ -454,62 +456,47 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
         _detectedFormatBanner =
             bannerParts.isEmpty ? null : bannerParts.join(' • ');
         _statusMessage =
-            'AI read ${_rows.length} items: ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
+            'OCR read ${_rows.length} items: ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
       });
     } catch (e) {
       if (!mounted || epoch != _scanEpoch) return;
       setState(() {
         _scanning = false;
-        _errorMessage = 'AI scan failed: $e';
+        _errorMessage = 'OCR scan failed: $e';
         _statusMessage = null;
       });
     }
   }
 
-  Future<void> _showGeminiKeyDialog() async {
-    final existing = await BillOcrService.getApiKey() ?? '';
-    final ctrl = TextEditingController(text: existing);
-    if (!mounted) return;
-    final saved = await showDialog<bool>(
+  void _showRawOcrDialog() {
+    showDialog<void>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
-        title: const Text('Gemini AI Key (Purchase Bill Scanner)'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(
-            labelText: 'Gemini API Key',
-            hintText: 'AIzaSy...',
-            border: OutlineInputBorder(),
+        title: const Text('Extracted OCR Text (Table View)'),
+        content: SizedBox(
+          width: 680,
+          height: 420,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              _rawOcrText.trim().isEmpty
+                  ? 'No raw OCR text captured.'
+                  : _rawOcrText,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11.5,
+                height: 1.4,
+              ),
+            ),
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () async {
-              final cloud = await BillOcrService.syncFromCloud();
-              if (cloud != null && cloud.isNotEmpty) ctrl.text = cloud;
-            },
-            child: const Text('Pull Cloud Key'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              await BillOcrService.saveApiKey(ctrl.text.trim());
-              if (dlgCtx.mounted) Navigator.pop(dlgCtx, true);
-            },
-            child: const Text('Save Key'),
+            onPressed: () => Navigator.pop(dlgCtx),
+            child: const Text('Close'),
           ),
         ],
       ),
     );
-    if (saved == true && mounted) {
-      setState(() => _missingApiKey = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Gemini AI Key saved cleanly.')),
-      );
-    }
   }
 
   void _showAttachedPagesDialog() {
@@ -870,7 +857,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
           totalGst: exactGst,
           roundOff: roundOff,
           grandTotal: grand,
-          notes: 'Scanned via AI Bill Scan (${_pickedFileName ?? "bill"})',
+          notes: 'Scanned via OCR Bill Scan (${_pickedFileName ?? "bill"})',
           createdBy: auth.currentUser?.plainName ?? 'Office Staff',
           stockPosted: true,
         ),
@@ -960,10 +947,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             color: Colors.white,
                           ),
                         )
-                      : const Icon(Icons.auto_awesome_rounded, size: 17),
+                      : const Icon(Icons.document_scanner_outlined, size: 17),
                   label: Text(
                     _scanning
-                        ? 'Scanning Bill with AI...'
+                        ? 'Scanning Bill with OCR...'
                         : (_rows.isEmpty
                             ? 'Upload Bill Photos / PDFs'
                             : 'Scan Another Bill'),
@@ -992,12 +979,13 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                     ),
                     label: const Text('+ Add Photos'),
                   ),
-                OutlinedButton.icon(
-                  key: const ValueKey('purchase_ai_key_btn'),
-                  onPressed: _showGeminiKeyDialog,
-                  icon: const Icon(Icons.vpn_key_outlined, size: 15),
-                  label: const Text('AI Key'),
-                ),
+                if (_rawOcrText.trim().isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const ValueKey('purchase_ocr_raw_text_btn'),
+                    onPressed: _showRawOcrDialog,
+                    icon: const Icon(Icons.text_snippet_outlined, size: 15),
+                    label: const Text('OCR Text'),
+                  ),
                 SizedBox(
                   width: 235,
                   child: DropdownButtonFormField<AiCompanyBillFormat>(
@@ -1127,7 +1115,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             ),
           ),
 
-          if (_missingApiKey || _errorMessage != null)
+          if (_errorMessage != null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               color: const Color(0xFFFEF2F2),
@@ -1141,8 +1129,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _errorMessage ??
-                          'Configure your Gemini API Key to enable AI Bill Scan.',
+                      _errorMessage!,
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -1150,10 +1137,10 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                       ),
                     ),
                   ),
-                  if (_missingApiKey)
+                  if (_rawOcrText.trim().isNotEmpty)
                     TextButton(
-                      onPressed: _showGeminiKeyDialog,
-                      child: const Text('Configure Key'),
+                      onPressed: _showRawOcrDialog,
+                      child: const Text('Inspect OCR Text'),
                     ),
                 ],
               ),
@@ -1212,7 +1199,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                           ),
                           const SizedBox(height: 12),
                           const Text(
-                            'AI Smart Purchase Entry (Photo & PDF)',
+                            'OCR Precision Purchase Entry (Photo & PDF)',
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
@@ -1221,8 +1208,8 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            '1. Select 1 or multiple supplier bill photos (multi-page bills) or a PDF.\n'
-                            '2. Clear catalog SKUs auto-fill rates, Disc% & GST.\n'
+                            '1. Select 1 or multiple supplier bill photos or a vendor PDF (runs offline without AI).\n'
+                            '2. Extracts exact printed Qty, Rate, Disc%, HSN & GST% directly from the bill table.\n'
                             '3. Confusing items stay highlighted for your one-tap choice.\n'
                             '4. Check all details once, then proceed to save & post stock.',
                             textAlign: TextAlign.center,

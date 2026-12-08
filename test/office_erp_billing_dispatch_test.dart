@@ -33,6 +33,7 @@ import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/bill_ocr_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
+import 'package:daily_collection_app/services/purchase_bill_ocr_parser.dart';
 import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/utils/marathi_search_helper.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
@@ -4460,9 +4461,10 @@ void main() {
         // All 3 Purchase Entry options exist side-by-side
         expect(find.text('Manual Entry'), findsOneWidget);
         expect(find.text('Import Excel'), findsOneWidget);
-        expect(find.text('AI Bill Scan'), findsOneWidget);
+        expect(find.text('OCR Bill Scan'), findsOneWidget);
+        expect(find.text('AI Key'), findsNothing);
 
-        await tester.tap(find.text('AI Bill Scan'));
+        await tester.tap(find.text('OCR Bill Scan'));
         await tester.pumpAndSettle();
 
         // Upload bill (PDF / Photo) -> triggers AI extraction & split
@@ -5336,7 +5338,7 @@ void main() {
 
         await tester.tap(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('AI Bill Scan'));
+        await tester.tap(find.text('OCR Bill Scan'));
         await tester.pumpAndSettle();
 
         // Pick 2 bill photos at once
@@ -7605,6 +7607,97 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsOneWidget);
         expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsNothing);
+      },
+    );
+
+    test(
+      'PurchaseBillOcrParser extracts exact invoice header, Dabur 3-18 Box + stacked Free, Case rate, Disc%, CGST/SGST & HSN GST without AI',
+      () async {
+        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        const daburOil = CatalogProduct(
+          id: 'ocr_dabur_amla',
+          name: 'Dabur Amla Hair Oil 100ml',
+          company: 'Dabur',
+          category: 'Hair Care',
+          subcategory: 'Hair Oil',
+          packing: '100 ml',
+          mrp: 52,
+          rate: 42,
+          purchaseRate: 34,
+          gstPercent: 18,
+          unitsPerCase: 48,
+          hsnCode: '3305',
+          stock: 0,
+        );
+        const fenaBar = CatalogProduct(
+          id: 'ocr_fena_bar',
+          name: 'Fena Detergent Bar 250g',
+          company: 'Fena',
+          category: 'Detergent',
+          subcategory: 'Bars',
+          packing: '250 g',
+          mrp: 20,
+          rate: 16,
+          purchaseRate: 14,
+          gstPercent: 18,
+          unitsPerCase: 60,
+          hsnCode: '3402',
+          stock: 0,
+        );
+        await provider.addCustomProduct(daburOil);
+        await provider.addCustomProduct(fenaBar);
+
+        const daburOcrText = '''
+SHREE BALAJI DISTRIBUTORS PVT LTD
+GSTIN: 27AAACB1234D1Z5
+Tax Invoice
+Invoice No: DAB/26-27/0841  |  Dated: 05-Dec-2026
+Buyer: M/s Manas Sales  |  GSTIN: 27AAAAM9999M1Z1
+Sr | Description of Goods | HSN | Qty | Rate | Disc% | CGST | SGST | Taxable | Amount
+1 | DBR AMLA HR OIL 100ML | 3305 | 1-0 Box | 34.00 | 5.0% | 9% | 9% | 1550.40 | 1829.47
+2-0 Box
+=== PAGE BREAK ===
+2 | FNA DTG BAR 250G | 3402 | 2 CS | 840.00 | 10% | | | 1512.00 | 1784.16
+HSN Summary: 3402  1512.00  9%  136.08  9%  136.08
+Grand Total: 3613.63
+''';
+
+        final result = PurchaseBillOcrParser.parse(
+          rawOcrText: daburOcrText,
+          formatProfile: AiCompanyBillFormat.autoDetect,
+        );
+
+        expect(result.success, isTrue);
+        expect(result.billNumber, equals('DAB/26-27/0841'));
+        expect(result.billDate, equals(DateTime(2026, 12, 5)));
+        expect(result.supplierGstin, equals('27AAACB1234D1Z5'));
+        expect(result.supplierName, contains('BALAJI DISTRIBUTORS'));
+        expect(result.firmHint, equals(OrderCatalogService.manas));
+        expect(result.printedGrandTotal, closeTo(3613.63, 0.01));
+        expect(result.items.length, equals(2));
+
+        // Item 1: 1-0 Box paid + 2-0 Box actual = 48 paid + 48 free = 96 units (2 CS 0 UT), GST 18%, Disc 5%
+        final item1 = result.items[0];
+        expect(item1.bestMatch?.product.id, equals('ocr_dabur_amla'));
+        expect(item1.freeUnits, equals(48));
+        expect(item1.totalUnits, equals(96));
+        expect(item1.cases, equals(2));
+        expect(item1.looseUnits, equals(0));
+        expect(item1.discountPercent, closeTo(5.0, 0.01));
+        expect(item1.gstPercent, equals(18.0));
+
+        // Item 2: Fena 2 CS (2*60=120 UT) @ ₹840/CS -10% disc, HSN 3402 GST 18% from summary -> net 1512/120 = 12.60/UT
+        final item2 = result.items[1];
+        expect(item2.bestMatch?.product.id, equals('ocr_fena_bar'));
+        expect(item2.cases, equals(2));
+        expect(item2.totalUnits, equals(120));
+        expect(item2.rateBasis, equals('per_case'));
+        expect(item2.gstPercent, equals(18.0));
+        expect(item2.purchaseRate, closeTo(12.60, 0.01));
       },
     );
   });

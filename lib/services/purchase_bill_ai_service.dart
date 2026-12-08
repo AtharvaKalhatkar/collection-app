@@ -9,6 +9,9 @@ import '../models/order_model.dart';
 import '../widgets/tally_voucher_widgets.dart';
 import 'bill_ocr_service.dart';
 import 'order_catalog_service.dart';
+import 'purchase_bill_ocr_parser.dart';
+import 'ocr/ocr_stub_bridge.dart'
+    if (dart.library.html) 'ocr/ocr_web_bridge.dart';
 
 enum AiPurchaseMatchStatus { matched, confusing, unmatched }
 
@@ -551,6 +554,293 @@ Include every product line from the bill table (skip column headers, subtotals, 
     }
   }
 
+  /// Pure local / deterministic OCR scanner for Purchase Bill photos & PDFs.
+  /// Never calls Cloud AI — uses PDF.js native text extraction (digital PDFs)
+  /// or high-resolution Tesseract row-aligned OCR (photos & scanned PDFs),
+  /// then parses tables & cross-checks arithmetic + SKU catalog deterministically.
+  static Future<PurchaseBillAiResult> scanPurchaseBillWithOcr({
+    required List<AiBillInputFile> files,
+    String? preferredFirm,
+    AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
+    String customFormatHint = '',
+    List<PurchasePartyModel> knownSuppliers = const [],
+    ValueChanged<String>? onProgress,
+  }) async {
+    if (files.isEmpty) {
+      return const PurchaseBillAiResult(
+        success: false,
+        errorMessage: 'Select at least 1 bill photo or PDF.',
+      );
+    }
+    if (testMultiExtractor != null) {
+      return testMultiExtractor!(
+        files: files,
+        preferredFirm: preferredFirm ?? formatProfile.firmHint,
+      );
+    }
+    if (testExtractor != null) {
+      return testExtractor!(
+        bytes: files.first.bytes,
+        fileName: files.first.fileName,
+        mimeType: files.first.mimeType,
+        preferredFirm: preferredFirm ?? formatProfile.firmHint,
+      );
+    }
+
+    final pageTexts = <String>[];
+    for (int i = 0; i < files.length; i++) {
+      final f = files[i];
+      onProgress?.call(
+        files.length > 1
+            ? 'Running precision OCR on page ${i + 1}/${files.length} (${f.fileName})...'
+            : 'Running precision OCR on ${f.fileName}...',
+      );
+      final extracted = await OcrBridge.extractPurchaseBillText(
+        bytes: f.bytes,
+        mimeType: f.mimeType,
+      );
+      if (extracted != null && extracted.fullText.trim().isNotEmpty) {
+        pageTexts.add(extracted.fullText.trim());
+      }
+    }
+
+    if (pageTexts.isEmpty) {
+      return const PurchaseBillAiResult(
+        success: false,
+        errorMessage:
+            'Could not read printed text from the selected photo/PDF. Ensure the bill is sharp and upright (or use digital PDF / CSV Import).',
+      );
+    }
+
+    onProgress?.call('Parsing invoice table rows & matching catalog SKUs...');
+    final combinedText = pageTexts.join('\n=== PAGE BREAK ===\n');
+    return PurchaseBillOcrParser.parse(
+      rawOcrText: combinedText,
+      preferredFirm: preferredFirm,
+      formatProfile: formatProfile,
+      customFormatHint: customFormatHint,
+      knownSuppliers: knownSuppliers,
+    );
+  }
+
+  /// Normalizes one extracted purchase row (from OCR or structured JSON) against
+  /// the SKU catalog into ERP CS/UT, Net Excl-GST rate, Disc%, and GST%.
+  static AiExtractedPurchaseItem buildNormalizedItem({
+    required int index,
+    required String rawName,
+    String catalogHint = '',
+    String brandHint = '',
+    String hsnCode = '',
+    int cases = 0,
+    int looseUnits = 0,
+    int freeUnits = 0,
+    int totalUnits = 0,
+    int packUnitsHint = 0,
+    String billedUnitType = '',
+    double rawRate = 0.0,
+    String rateBasis = 'per_unit',
+    bool rateIncludesGst = false,
+    double discountPercent = 0.0,
+    double discountAmount = 0.0,
+    double taxableAmount = 0.0,
+    double cgstPercent = 0.0,
+    double sgstPercent = 0.0,
+    double igstPercent = 0.0,
+    double gstPercent = 0.0,
+    double mrp = 0.0,
+    double suggestedSaleRate = 0.0,
+    double lineTotal = 0.0,
+    String? preferredFirm,
+  }) {
+    final rateBasisRaw = rateBasis.trim().toLowerCase();
+    final bool rateIsPerCase = rateBasisRaw == 'per_case' ||
+        rateBasisRaw == 'case' ||
+        rateBasisRaw == 'box' ||
+        rateBasisRaw == 'cs';
+    final bool rateIsPerDozen =
+        rateBasisRaw == 'per_dozen' || rateBasisRaw == 'doz';
+
+    final matchRes = matchLineToCatalog(
+      rawName: rawName,
+      catalogHint: catalogHint,
+      brandHint: brandHint,
+      hsnCode: hsnCode,
+      mrp: mrp,
+      preferredFirm: preferredFirm,
+    );
+
+    final matchedUpc = matchRes.bestMatch?.resolvedProduct.unitsPerCase ?? 0;
+    final refUpc = matchedUpc > 0
+        ? matchedUpc
+        : (packUnitsHint > 0 ? packUnitsHint : 24);
+
+    double gst = gstPercent;
+    if (gst <= 0) {
+      if (cgstPercent > 0 || sgstPercent > 0) {
+        gst = cgstPercent + sgstPercent;
+      } else if (igstPercent > 0) {
+        gst = igstPercent;
+      }
+    }
+    if ((gst == 2.5 || gst == 6.0 || gst == 9.0 || gst == 14.0) &&
+        taxableAmount > 0 &&
+        lineTotal > taxableAmount) {
+      final actualTaxPct = ((lineTotal - taxableAmount) / taxableAmount) * 100.0;
+      if ((actualTaxPct - (gst * 2.0)).abs() <= 2.0) {
+        gst = gst * 2.0;
+      }
+    }
+    if (gst <= 0 &&
+        matchRes.bestMatch != null &&
+        matchRes.bestMatch!.resolvedProduct.gstPercent > 0) {
+      gst = matchRes.bestMatch!.resolvedProduct.gstPercent;
+    }
+
+    int paidUnits;
+    int effCases = cases;
+    int effLoose = looseUnits;
+    int effTotal = totalUnits;
+    final cleanUnitType = billedUnitType.trim().toLowerCase();
+
+    if (effTotal > 0) {
+      paidUnits = math.max(1, effTotal - math.max(0, freeUnits));
+    } else if (cleanUnitType == 'doz' && (effCases > 0 || effLoose > 0)) {
+      final dozQty = effCases > 0 ? effCases : effLoose;
+      paidUnits = dozQty * 12;
+      effTotal = paidUnits + math.max(0, freeUnits);
+      effCases = 0;
+      effLoose = 0;
+    } else {
+      paidUnits = (effCases * refUpc) + effLoose;
+      if (paidUnits <= 0 && freeUnits <= 0 && effCases == 0 && effLoose == 0) {
+        effLoose = 1;
+        paidUnits = 1;
+      }
+      effTotal = paidUnits + math.max(0, freeUnits);
+    }
+
+    final int paidCasesBeforeFree = effCases;
+    if (freeUnits > 0 ||
+        cleanUnitType == 'doz' ||
+        (effCases == 0 &&
+            effTotal >= refUpc &&
+            refUpc > 1 &&
+            matchRes.bestMatch != null)) {
+      effCases = effTotal ~/ refUpc;
+      effLoose = effTotal % refUpc;
+    } else if (effCases == 0 && effLoose == 0) {
+      effLoose = effTotal;
+    }
+
+    double unitRate = rawRate;
+    String detectedRateBasis = rateIsPerCase
+        ? 'per_case'
+        : (rateIsPerDozen ? 'per_dozen' : 'per_unit');
+
+    if (taxableAmount > 0 && effTotal > 0) {
+      unitRate = taxableAmount / effTotal;
+      if (rateIsPerCase) {
+        detectedRateBasis = 'per_case';
+      } else if (rateIsPerDozen) {
+        detectedRateBasis = 'per_dozen';
+      }
+    } else if (rawRate > 0) {
+      final paidCheckUnits = math.max(1, paidUnits);
+      final compareTotal = taxableAmount > 0 ? taxableAmount : lineTotal;
+
+      if (rateIsPerCase && refUpc > 1) {
+        unitRate = rawRate / refUpc;
+        detectedRateBasis = 'per_case';
+      } else if (rateIsPerDozen || cleanUnitType == 'doz') {
+        unitRate = rawRate / 12.0;
+        detectedRateBasis = 'per_dozen';
+      } else if (paidCasesBeforeFree > 0 &&
+          paidCheckUnits > paidCasesBeforeFree &&
+          compareTotal > 0 &&
+          (rawRate * paidCasesBeforeFree - compareTotal).abs() <=
+              compareTotal * 0.25 &&
+          (rawRate * paidCheckUnits - compareTotal).abs() >
+              compareTotal * 0.45) {
+        unitRate = rawRate / (paidCheckUnits / paidCasesBeforeFree);
+        detectedRateBasis = 'per_case';
+      }
+
+      if (discountPercent > 0 && discountPercent < 100) {
+        unitRate = unitRate * (1.0 - (discountPercent / 100.0));
+      } else if (discountAmount > 0 && paidCheckUnits > 0) {
+        unitRate = math.max(0.0, unitRate - (discountAmount / paidCheckUnits));
+      }
+
+      if (freeUnits > 0 && paidUnits > 0 && effTotal > paidUnits) {
+        unitRate = (unitRate * paidUnits) / effTotal;
+      }
+
+      if (rateIncludesGst && gst > 0) {
+        unitRate = unitRate / (1.0 + (gst / 100.0));
+      }
+
+      unitRate = double.parse(unitRate.toStringAsFixed(2));
+    }
+
+    final double grossUnitRate =
+        (discountPercent > 0 && discountPercent < 100 && unitRate > 0)
+            ? double.parse(
+                (unitRate / (1.0 - (discountPercent / 100.0)))
+                    .toStringAsFixed(2),
+              )
+            : double.parse(unitRate.toStringAsFixed(2));
+    unitRate = double.parse(unitRate.toStringAsFixed(2));
+
+    final billParts = <String>[];
+    if (effCases > 0 || cleanUnitType == 'cs') {
+      billParts.add('${effCases}CS${effLoose > 0 ? "+$effLoose" : ""}');
+    } else if (cleanUnitType == 'doz') {
+      billParts.add('${(paidUnits / 12).toStringAsFixed(0)} Doz');
+    } else {
+      billParts.add('$paidUnits UT');
+    }
+    if (freeUnits > 0) billParts.add('+$freeUnits Free');
+    if (rawRate > 0) {
+      final basisTag = detectedRateBasis == 'per_case'
+          ? '/CS'
+          : (detectedRateBasis == 'per_dozen' ? '/Doz' : '/UT');
+      billParts.add('@ ₹${rawRate.toStringAsFixed(2)}$basisTag');
+    }
+    if (discountPercent > 0) {
+      billParts.add(
+        '-${discountPercent.toStringAsFixed(discountPercent == discountPercent.roundToDouble() ? 0 : 2)}%',
+      );
+    }
+    if (rateIncludesGst) billParts.add('Incl.GST');
+    final conversionNote =
+        'Bill: ${billParts.join(' ')} → ERP: $effCases CS + $effLoose UT @ ₹${unitRate.toStringAsFixed(2)}/UT (GST ${gst.toInt()}%)';
+
+    return AiExtractedPurchaseItem(
+      id: 'ocr_item_${index}_${rawName.hashCode.abs()}',
+      rawName: rawName,
+      hsnCode: hsnCode,
+      cases: effCases,
+      looseUnits: effLoose,
+      freeUnits: freeUnits,
+      totalUnits: effTotal,
+      purchaseRate: unitRate,
+      grossUnitRate: grossUnitRate,
+      rateBasis: detectedRateBasis,
+      discountPercent: discountPercent,
+      taxableAmount: taxableAmount > 0
+          ? taxableAmount
+          : double.parse((unitRate * effTotal).toStringAsFixed(2)),
+      mrp: mrp,
+      suggestedSaleRate: suggestedSaleRate,
+      gstPercent: gst,
+      lineTotal: lineTotal,
+      conversionNote: conversionNote,
+      status: matchRes.status,
+      bestMatch: matchRes.bestMatch,
+      candidates: matchRes.candidates,
+    );
+  }
+
   /// Parses extracted invoice JSON and classifies every line item against the catalog into:
   /// - [AiPurchaseMatchStatus.matched] (clear single catalog match)
   /// - [AiPurchaseMatchStatus.confusing] (ambiguous/close matches — left for user review)
@@ -602,204 +892,41 @@ Include every product line from the bill table (skip column headers, subtotals, 
           (itemMap['brand_hint']?.toString().trim().isNotEmpty == true)
               ? itemMap['brand_hint']!.toString().trim()
               : (formatProfile.companyKey ?? '');
-      final hsn = itemMap['hsn_code']?.toString().trim() ?? '';
-      int cases = _toDouble(itemMap['cases']).round();
-      int loose = _toDouble(itemMap['loose_units']).round();
-      int freeUnits = _toDouble(itemMap['free_units']).round();
-      int totalUnits = _toDouble(itemMap['total_units']).round();
-      final packUnitsHint = _toDouble(itemMap['pack_units_hint']).round();
-      final billedUnitType =
-          (itemMap['billed_unit_type']?.toString().trim().toLowerCase() ?? '');
-      double rawRate = _toDouble(itemMap['purchase_rate']);
       final rateBasisRaw =
           (itemMap['rate_basis']?.toString().trim().toLowerCase() ?? '');
-      final bool rateIsPerCase = itemMap['rate_is_per_case'] == true ||
-          rateBasisRaw == 'per_case' ||
-          rateBasisRaw == 'case' ||
-          rateBasisRaw == 'box' ||
-          rateBasisRaw == 'cs';
-      final bool rateIsPerDozen =
-          rateBasisRaw == 'per_dozen' || rateBasisRaw == 'doz';
-      final bool rateIncludesGst = itemMap['rate_includes_gst'] == true;
-      final discPct = _toDouble(itemMap['discount_percent']);
-      final discAmt = _toDouble(itemMap['discount_amount']);
-      final taxableAmt = _toDouble(itemMap['taxable_amount']);
-      final cgstPct = _toDouble(itemMap['cgst_percent']);
-      final sgstPct = _toDouble(itemMap['sgst_percent']);
-      final igstPct = _toDouble(itemMap['igst_percent']);
-      double gst = _toDouble(itemMap['gst_percent']);
-      final mrp = _toDouble(itemMap['mrp']);
-      final suggestedSaleRate = _toDouble(itemMap['suggested_sale_rate']);
-      final lineTotal = _toDouble(itemMap['line_total']);
-
-      final matchRes = matchLineToCatalog(
-        rawName: rawName,
-        catalogHint: catalogMatchHint,
-        brandHint: brandHint,
-        hsnCode: hsn,
-        mrp: mrp,
-        preferredFirm: firmHint,
-      );
-
-      final matchedUpc = matchRes.bestMatch?.resolvedProduct.unitsPerCase ?? 0;
-      final refUpc = matchedUpc > 0
-          ? matchedUpc
-          : (packUnitsHint > 0 ? packUnitsHint : 24);
-
-      // Normalize GST%: sum CGST+SGST or IGST when combined GST is missing,
-      // and catch single-half CGST/SGST slips (e.g., 9% instead of 18%).
-      if (gst <= 0) {
-        if (cgstPct > 0 || sgstPct > 0) {
-          gst = cgstPct + sgstPct;
-        } else if (igstPct > 0) {
-          gst = igstPct;
-        }
-      }
-      if ((gst == 2.5 || gst == 6.0 || gst == 9.0 || gst == 14.0) &&
-          taxableAmt > 0 &&
-          lineTotal > taxableAmt) {
-        final actualTaxPct = ((lineTotal - taxableAmt) / taxableAmt) * 100.0;
-        if ((actualTaxPct - (gst * 2.0)).abs() <= 2.0) {
-          gst = gst * 2.0;
-        }
-      }
-      if (gst <= 0 &&
-          matchRes.bestMatch != null &&
-          matchRes.bestMatch!.resolvedProduct.gstPercent > 0) {
-        gst = matchRes.bestMatch!.resolvedProduct.gstPercent;
-      }
-
-      // Normalize total physical units (paid + free), handling dozen / case / pcs billing
-      int paidUnits;
-      if (totalUnits > 0) {
-        paidUnits = math.max(1, totalUnits - math.max(0, freeUnits));
-      } else if (billedUnitType == 'doz' && (cases > 0 || loose > 0)) {
-        final dozQty = cases > 0 ? cases : loose;
-        paidUnits = dozQty * 12;
-        totalUnits = paidUnits + math.max(0, freeUnits);
-        cases = 0;
-        loose = 0;
-      } else {
-        paidUnits = (cases * refUpc) + loose;
-        if (paidUnits <= 0 && freeUnits <= 0 && cases == 0 && loose == 0) {
-          loose = 1;
-          paidUnits = 1;
-        }
-        totalUnits = paidUnits + math.max(0, freeUnits);
-      }
-
-      // Express totalUnits cleanly as cases + looseUnits in our ERP's unitsPerCase
-      final int paidCasesBeforeFree = cases;
-      if (freeUnits > 0 ||
-          billedUnitType == 'doz' ||
-          (cases == 0 && totalUnits >= refUpc && refUpc > 1 && matchRes.bestMatch != null)) {
-        cases = totalUnits ~/ refUpc;
-        loose = totalUnits % refUpc;
-      } else if (cases == 0 && loose == 0) {
-        loose = totalUnits;
-      }
-
-      // Compute exact unit purchase rate (Excl. GST per 1 UT) regardless of vendor rate format
-      double unitRate = rawRate;
-      String detectedRateBasis = rateIsPerCase
+      final normalizedBasis = itemMap['rate_is_per_case'] == true
           ? 'per_case'
-          : (rateIsPerDozen ? 'per_dozen' : 'per_unit');
-
-      if (taxableAmt > 0 && totalUnits > 0) {
-        unitRate = taxableAmt / totalUnits;
-        if (rateIsPerCase) {
-          detectedRateBasis = 'per_case';
-        } else if (rateIsPerDozen) {
-          detectedRateBasis = 'per_dozen';
-        }
-      } else if (rawRate > 0) {
-        final paidCheckUnits = math.max(1, paidUnits);
-        final compareTotal = taxableAmt > 0 ? taxableAmt : lineTotal;
-
-        if (rateIsPerCase && refUpc > 1) {
-          unitRate = rawRate / refUpc;
-          detectedRateBasis = 'per_case';
-        } else if (rateIsPerDozen || billedUnitType == 'doz') {
-          unitRate = rawRate / 12.0;
-          detectedRateBasis = 'per_dozen';
-        } else if (paidCasesBeforeFree > 0 &&
-            paidCheckUnits > paidCasesBeforeFree &&
-            compareTotal > 0 &&
-            (rawRate * paidCasesBeforeFree - compareTotal).abs() <= compareTotal * 0.25 &&
-            (rawRate * paidCheckUnits - compareTotal).abs() > compareTotal * 0.45) {
-          unitRate = rawRate / (paidCheckUnits / paidCasesBeforeFree);
-          detectedRateBasis = 'per_case';
-        }
-
-        if (discPct > 0 && discPct < 100) {
-          unitRate = unitRate * (1.0 - (discPct / 100.0));
-        } else if (discAmt > 0 && paidCheckUnits > 0) {
-          unitRate = math.max(0.0, unitRate - (discAmt / paidCheckUnits));
-        }
-
-        if (freeUnits > 0 && paidUnits > 0 && totalUnits > paidUnits) {
-          // Dilute effective cost across paid + free stock received
-          unitRate = (unitRate * paidUnits) / totalUnits;
-        }
-
-        if (rateIncludesGst && gst > 0) {
-          unitRate = unitRate / (1.0 + (gst / 100.0));
-        }
-
-        unitRate = double.parse(unitRate.toStringAsFixed(2));
-      }
-
-      // Compute pre-discount unit rate (Excl. GST per 1 UT) so editable Pur Rate ₹ + Disc % match the printed bill without double-discounting
-      final double grossUnitRate = (discPct > 0 && discPct < 100 && unitRate > 0)
-          ? double.parse((unitRate / (1.0 - (discPct / 100.0))).toStringAsFixed(2))
-          : double.parse(unitRate.toStringAsFixed(2));
-      unitRate = double.parse(unitRate.toStringAsFixed(2));
-
-      // Build readable conversion transparency badge for user verification
-      final billParts = <String>[];
-      if (cases > 0 || billedUnitType == 'cs') {
-        billParts.add('${cases}CS${loose > 0 ? "+$loose" : ""}');
-      } else if (billedUnitType == 'doz') {
-        billParts.add('${(paidUnits / 12).toStringAsFixed(0)} Doz');
-      } else {
-        billParts.add('$paidUnits UT');
-      }
-      if (freeUnits > 0) billParts.add('+$freeUnits Free');
-      if (rawRate > 0) {
-        final basisTag = detectedRateBasis == 'per_case'
-            ? '/CS'
-            : (detectedRateBasis == 'per_dozen' ? '/Doz' : '/UT');
-        billParts.add('@ ₹${rawRate.toStringAsFixed(2)}$basisTag');
-      }
-      if (discPct > 0) billParts.add('-${discPct.toStringAsFixed(discPct == discPct.roundToDouble() ? 0 : 2)}%');
-      if (rateIncludesGst) billParts.add('Incl.GST');
-      final conversionNote =
-          'Bill: ${billParts.join(' ')} → ERP: $cases CS + $loose UT @ ₹${unitRate.toStringAsFixed(2)}/UT (GST ${gst.toInt()}%)';
+          : (rateBasisRaw.isEmpty ? 'per_unit' : rateBasisRaw);
 
       matchedItems.add(
-        AiExtractedPurchaseItem(
-          id: 'ai_item_${i}_${rawName.hashCode.abs()}',
+        buildNormalizedItem(
+          index: i,
           rawName: rawName,
-          hsnCode: hsn,
-          cases: cases,
-          looseUnits: loose,
-          freeUnits: freeUnits,
-          totalUnits: totalUnits,
-          purchaseRate: unitRate,
-          grossUnitRate: grossUnitRate,
-          rateBasis: detectedRateBasis,
-          discountPercent: discPct,
-          taxableAmount: taxableAmt > 0
-              ? taxableAmt
-              : double.parse((unitRate * totalUnits).toStringAsFixed(2)),
-          mrp: mrp,
-          suggestedSaleRate: suggestedSaleRate,
-          gstPercent: gst,
-          lineTotal: lineTotal,
-          conversionNote: conversionNote,
-          status: matchRes.status,
-          bestMatch: matchRes.bestMatch,
-          candidates: matchRes.candidates,
+          catalogHint: catalogMatchHint,
+          brandHint: brandHint,
+          hsnCode: itemMap['hsn_code']?.toString().trim() ?? '',
+          cases: _toDouble(itemMap['cases']).round(),
+          looseUnits: _toDouble(itemMap['loose_units']).round(),
+          freeUnits: _toDouble(itemMap['free_units']).round(),
+          totalUnits: _toDouble(itemMap['total_units']).round(),
+          packUnitsHint: _toDouble(itemMap['pack_units_hint']).round(),
+          billedUnitType:
+              (itemMap['billed_unit_type']?.toString().trim().toLowerCase() ??
+                  ''),
+          rawRate: _toDouble(itemMap['purchase_rate']),
+          rateBasis: normalizedBasis,
+          rateIncludesGst: itemMap['rate_includes_gst'] == true,
+          discountPercent: _toDouble(itemMap['discount_percent']),
+          discountAmount: _toDouble(itemMap['discount_amount']),
+          taxableAmount: _toDouble(itemMap['taxable_amount']),
+          cgstPercent: _toDouble(itemMap['cgst_percent']),
+          sgstPercent: _toDouble(itemMap['sgst_percent']),
+          igstPercent: _toDouble(itemMap['igst_percent']),
+          gstPercent: _toDouble(itemMap['gst_percent']),
+          mrp: _toDouble(itemMap['mrp']),
+          suggestedSaleRate: _toDouble(itemMap['suggested_sale_rate']),
+          lineTotal: _toDouble(itemMap['line_total']),
+          preferredFirm: firmHint,
         ),
       );
     }

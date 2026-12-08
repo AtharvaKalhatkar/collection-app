@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class OcrExtractedText {
   final String fullText;
   final String headerText;
@@ -17,6 +19,13 @@ class OcrExtractedText {
 
 class OcrBridge {
   static Future<OcrExtractedText?> extractTextFromBase64(String base64Image) async {
+    return null;
+  }
+
+  static Future<OcrExtractedText?> extractPurchaseBillText({
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
     return null;
   }
 }
