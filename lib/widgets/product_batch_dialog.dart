@@ -215,7 +215,7 @@ class _ProductBatchManagerDialogState extends State<ProductBatchManagerDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          prod.name,
+                          prod.tallyDisplayName(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

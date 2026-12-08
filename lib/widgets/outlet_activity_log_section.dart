@@ -375,11 +375,7 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
               rows: [
                 for (final it in ord.items)
                   (
-                    name: (it.variantLabel != null &&
-                            it.variantLabel!.trim().isNotEmpty &&
-                            !it.productName.contains(it.variantLabel!.trim()))
-                        ? '${it.productName} (${it.variantLabel!.trim()})'
-                        : it.productName,
+                    name: it.displayName,
                     rate: it.rate,
                     cases: it.cases,
                     units: it.units,
@@ -438,11 +434,7 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
               rows: [
                 for (final it in sb.items)
                   (
-                    name: (it.variantLabel != null &&
-                            it.variantLabel!.trim().isNotEmpty &&
-                            !it.productName.contains(it.variantLabel!.trim()))
-                        ? '${it.productName} (${it.variantLabel!.trim()})'
-                        : it.productName,
+                    name: it.displayName,
                     rate: it.rate,
                     cases: it.cases,
                     units: it.units,

@@ -291,7 +291,7 @@ class TallyIntegrationService {
 
       // Inventory entries
       for (final it in ord.items) {
-        final itemName = xmlEscape(it.productName.trim());
+        final itemName = xmlEscape(it.displayName.trim());
         final itemRate = it.rate.toStringAsFixed(2);
         final itemSubtotal = it.subtotal.toStringAsFixed(2);
         final qtyStr = it.cases > 0

@@ -193,9 +193,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     for (int i = 0; i < order.items.length; i++) {
       final it = order.items[i];
       if (it.subtotal > 0) {
-        buf.writeln('${i + 1}. ${it.productName} - ${it.cases} CS, ${it.units} UT (${CurrencyFormatter.format(it.subtotal)})');
+        buf.writeln('${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT (${CurrencyFormatter.format(it.subtotal)})');
       } else {
-        buf.writeln('${i + 1}. ${it.productName} - ${it.cases} CS, ${it.units} UT');
+        buf.writeln('${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT');
       }
     }
     buf.writeln(
@@ -1930,8 +1930,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               flex: 5,
                               child: Text(
                                 it.discountPercent > 0
-                                    ? '${it.productName} (${OrderItem.formatDiscountPercent(it.discountPercent)} Sch)'
-                                    : it.productName,
+                                    ? '${it.displayName} (${OrderItem.formatDiscountPercent(it.discountPercent)} Sch)'
+                                    : it.displayName,
                                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                               ),
                             ),

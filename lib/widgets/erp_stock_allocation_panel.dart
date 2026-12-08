@@ -154,6 +154,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
             productId: it.productId,
             productName: it.productName,
             variantLabel: it.variantLabel,
+            packing: it.packing,
             company: it.company,
             unit: it.unit,
             unitsPerCase: it.unitsPerCase,
@@ -172,7 +173,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
       final aPrio = a.liveStock <= 0 ? 0 : (a.totalOrderedUnits > a.liveStock ? 1 : 2);
       final bPrio = b.liveStock <= 0 ? 0 : (b.totalOrderedUnits > b.liveStock ? 1 : 2);
       if (aPrio != bPrio) return aPrio.compareTo(bPrio);
-      return a.productName.compareTo(b.productName);
+      return a.displayName.compareTo(b.displayName);
     });
     return list;
   }
@@ -347,7 +348,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                                 SnackBar(
                                   backgroundColor: const Color(0xFFDC2626),
                                   content: Text(
-                                    'Over-allocated: ${overSkus.first.productName} exceeds available live stock (${overSkus.length} SKU(s)). Reduce Give Qty or click Auto Split Pro-Rata.',
+                                    'Over-allocated: ${overSkus.first.displayName} exceeds available live stock (${overSkus.length} SKU(s)). Reduce Give Qty or click Auto Split Pro-Rata.',
                                   ),
                                 ),
                               );
@@ -436,7 +437,7 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    sku.productName,
+                    sku.displayName,
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                   ),
                   const SizedBox(width: 8),
@@ -582,6 +583,7 @@ class _SkuDemand {
   final String productId;
   final String productName;
   final String? variantLabel;
+  final String packing;
   final String company;
   final String unit;
   final int unitsPerCase;
@@ -593,11 +595,20 @@ class _SkuDemand {
     required this.productId,
     required this.productName,
     this.variantLabel,
+    this.packing = '',
     required this.company,
     required this.unit,
     required this.unitsPerCase,
     required this.liveStock,
   });
+
+  String get displayName => ErpBillLineItem.formatTallyStockItemName(
+        productId: productId,
+        productName: productName,
+        variantLabel: variantLabel,
+        packing: packing,
+        unitsPerCase: unitsPerCase,
+      );
 
   int get totalOrderedUnits =>
       orderLines.fold<int>(0, (s, l) => s + l.orderedUnits);

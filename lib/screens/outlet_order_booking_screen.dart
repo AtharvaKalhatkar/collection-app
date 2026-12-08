@@ -825,7 +825,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            prod.name,
+                            baseProd.tallyDisplayName(activeVariant),
                             textAlign: TextAlign.center,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -896,7 +896,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               return DropdownMenuItem<String>(
                                 value: v.label,
                                 child: Text(
-                                  '${v.dropdownDisplayLabel(includeMargin: false)}${inCart != null ? "  ✓" : ""}',
+                                  '${baseProd.tallyDisplayName(v)}${inCart != null ? "  ✓" : ""}',
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 12.5,
@@ -1899,7 +1899,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     InkWell(
                                       onTap: () => _showProductDetailSheet(products, index),
                                       child: Text(
-                                        product.name,
+                                        baseProduct.tallyDisplayName(activeVariant),
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 13.5,
@@ -1936,7 +1936,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                   return Align(
                                                     alignment: Alignment.centerLeft,
                                                     child: Text(
-                                                      v.dropdownDisplayLabel(includeMargin: false),
+                                                      baseProduct.tallyDisplayName(v),
                                                       maxLines: 1,
                                                       overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(
@@ -1957,7 +1957,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                     children: [
                                                       Expanded(
                                                         child: Text(
-                                                          v.dropdownDisplayLabel(includeMargin: false),
+                                                          baseProduct.tallyDisplayName(v),
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
                                                           style: TextStyle(
@@ -2583,7 +2583,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         children: [
                           Expanded(
                             child: Text(
-                              item.productName,
+                              item.displayName,
                               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Color(0xFF0F172A)),
                             ),
                           ),
@@ -2817,7 +2817,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         builder: (stCtx, setDlgState) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           title: Text(
-            item.productName,
+            item.displayName,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),

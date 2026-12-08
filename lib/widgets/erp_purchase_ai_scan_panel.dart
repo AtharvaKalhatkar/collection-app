@@ -123,10 +123,7 @@ class _AiReviewRow {
 
   String get displayResolvedName {
     if (resolvedProduct == null) return 'Not Mapped Yet';
-    final label = resolvedVariant?.label.trim() ?? '';
-    return label.isNotEmpty
-        ? '${resolvedProduct!.name} ($label)'
-        : resolvedProduct!.name;
+    return resolvedProduct!.tallyDisplayName(resolvedVariant);
   }
 
   void applyCatalogSelection(

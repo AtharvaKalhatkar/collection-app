@@ -579,7 +579,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         SnackBar(
           backgroundColor: AppTheme.balanceDueColor,
           content: Text(
-            'Cannot bill Out of Stock (0 UT) items: ${zeroRows.map((r) => r.productName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
+            'Cannot bill Out of Stock (0 UT) items: ${zeroRows.map((r) => r.displayName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
           ),
         ),
       );
@@ -830,7 +830,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         SnackBar(
           backgroundColor: AppTheme.balanceDueColor,
           content: Text(
-            'Cannot save Sales Bill with Out of Stock (0 UT) items: ${zeroRows.map((r) => r.productName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
+            'Cannot save Sales Bill with Out of Stock (0 UT) items: ${zeroRows.map((r) => r.displayName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
           ),
         ),
       );
@@ -2430,12 +2430,14 @@ class _SalesDraftRow {
       );
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
-  String get displayName =>
-      (variantLabel != null &&
-              variantLabel!.trim().isNotEmpty &&
-              !productName.contains('(${variantLabel!.trim()})'))
-          ? '$productName ($variantLabel)'
-          : productName;
+  String get displayName => ErpBillLineItem.formatTallyStockItemName(
+        productId: productId,
+        productName: productName,
+        variantLabel: variantLabel,
+        packing: packing,
+        mrp: mrp,
+        unitsPerCase: unitsPerCase,
+      );
 
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;

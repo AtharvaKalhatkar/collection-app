@@ -121,10 +121,7 @@ class AiSkuMatchCandidate {
     required this.reason,
   });
 
-  String get displayName =>
-      variant != null && variant!.label.trim().isNotEmpty
-          ? '${product.name} (${variant!.label.trim()})'
-          : product.name;
+  String get displayName => product.tallyDisplayName(variant);
 
   String get itemKey => OrderItem.cartKeyFor(product.id, variant?.label);
 

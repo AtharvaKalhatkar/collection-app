@@ -650,7 +650,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          item.productName,
+                                          item.displayName,
                                           style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                                         ),
                                         Text(
@@ -932,7 +932,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     buffer.writeln('📋 *ITEMS TO BILL & DISPATCH:*');
     for (int i = 0; i < order.items.length; i++) {
       final it = order.items[i];
-      buffer.writeln('${i + 1}. *${it.productName}* (${it.packing})');
+      buffer.writeln('${i + 1}. *${it.displayName}* (${it.packing})');
       if (it.rate > 0) {
         buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}* @ ${CurrencyFormatter.format(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate)} = ${CurrencyFormatter.format(it.subtotal)}');
       } else {
@@ -1589,7 +1589,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        past.items.map((i) => '${i.productName} (${i.quantity} ${i.unit})').join(', '),
+                        past.items.map((i) => '${i.displayName} (${i.quantity} ${i.unit})').join(', '),
                         style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade700),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -2219,7 +2219,7 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
 
                       // Items preview
                       Text(
-                        '${order.items.map((i) => "${i.productName} (${i.quantity} ${i.unit})").take(3).join(', ')}${order.items.length > 3 ? " +${order.items.length - 3} more" : ""}',
+                        '${order.items.map((i) => "${i.displayName} (${i.quantity} ${i.unit})").take(3).join(', ')}${order.items.length > 3 ? " +${order.items.length - 3} more" : ""}',
                         style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade800),
                       ),
                       const SizedBox(height: 8),

@@ -2899,12 +2899,14 @@ class _PurchaseDraftRow {
             text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '0');
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
-  String get displayName =>
-      (variantLabel != null &&
-              variantLabel!.trim().isNotEmpty &&
-              !productName.contains('(${variantLabel!.trim()})'))
-          ? '$productName ($variantLabel)'
-          : productName;
+  String get displayName => ErpBillLineItem.formatTallyStockItemName(
+        productId: productId,
+        productName: productName,
+        variantLabel: variantLabel,
+        packing: packing,
+        mrp: mrp,
+        unitsPerCase: unitsPerCase,
+      );
 
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;

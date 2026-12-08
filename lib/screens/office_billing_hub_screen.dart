@@ -1903,21 +1903,27 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     final customIds = OrderCatalogService.customProducts.map((c) => c.id).toSet();
     int priorityFor(dynamic row) {
-      final hasMovement = row.inwardUnits > 0 ||
-          row.outwardUnits > 0 ||
-          row.product.batches.isNotEmpty ||
+      if (row.inwardUnits > 0 || row.outwardUnits > 0) return 0;
+      final hasVariantBatch = (row.product as CatalogProduct)
+          .batchesForVariant((row.variant as ProductPackVariant?)?.label)
+          .isNotEmpty;
+      if (hasVariantBatch ||
           customIds.contains(row.product.id) ||
-          !OrderCatalogService.isBuiltInProduct(row.product.id);
-      if (hasMovement) return 0;
-      if (row.stock > 0) return 1;
-      return 2;
+          !OrderCatalogService.isBuiltInProduct(row.product.id)) {
+        return 1;
+      }
+      if (row.stock > 0) return 2;
+      return 3;
     }
 
     flatRows.sort((a, b) {
       final pa = priorityFor(a);
       final pb = priorityFor(b);
       if (pa != pb) return pa.compareTo(pb);
-      return a.product.name.toLowerCase().compareTo(b.product.name.toLowerCase());
+      return a.product
+          .tallyDisplayName(a.variant)
+          .toLowerCase()
+          .compareTo(b.product.tallyDisplayName(b.variant).toLowerCase());
     });
 
     final displayRows = flatRows;
@@ -2107,9 +2113,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               separatorBuilder: (_, _) => const SizedBox(height: 6),
               itemBuilder: (ctx, i) {
                 final item = displayRows[i];
-                final label = item.variant != null
-                    ? '${item.product.name} (${item.variant!.label})'
-                    : item.product.name;
+                final label = item.product.tallyDisplayName(item.variant);
                 final hasStk = item.stock > 0;
                 return Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -2365,7 +2369,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
           return AlertDialog(
             title: Text(
-              variant != null ? '${product.name} (${variant.label})' : product.name,
+              product.tallyDisplayName(variant),
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
             ),
             content: SizedBox(

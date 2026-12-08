@@ -476,7 +476,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    product.name,
+                                    product.tallyDisplayName(selectedVariant),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -527,7 +527,7 @@ class _ErpCatalogBrowserPaneState extends State<ErpCatalogBrowserPane> {
                                                       (v) => DropdownMenuItem(
                                                         value: v.label,
                                                         child: Text(
-                                                          '${v.dropdownDisplayLabel(includeCaseTag: false, includeMargin: false)} (Stk: ${OrderCatalogService.getLiveStock(product.id, variantLabel: v.label).toInt()})',
+                                                          '${product.tallyDisplayName(v)} (Stk: ${OrderCatalogService.getLiveStock(product.id, variantLabel: v.label).toInt()})',
                                                           maxLines: 1,
                                                           overflow: TextOverflow.ellipsis,
                                                           style: const TextStyle(fontSize: 10.5),

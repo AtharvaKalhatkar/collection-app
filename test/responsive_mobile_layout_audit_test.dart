@@ -247,7 +247,7 @@ void main() {
       // Integrated Cart/Review CTA lives inside bottom bar cleanly
       expect(find.byIcon(Icons.shopping_cart_outlined), findsOneWidget);
 
-      final cardFinder = find.text('Santoor White Soap 100g Family Pack');
+      final cardFinder = find.text('SANTOOR WHITE SOAP 100G FAMILY PACK CL24');
       final cartBtnFinder = find.byIcon(Icons.shopping_cart_outlined);
       expect(cardFinder, findsOneWidget);
       final cardRect = tester.getRect(cardFinder);

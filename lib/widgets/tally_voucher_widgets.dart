@@ -64,23 +64,12 @@ class TallyStockItemOption {
     this.variant,
   });
 
-  String get displayName => variant != null && variant!.label.trim().isNotEmpty
-      ? '${product.name} (${variant!.label.trim()})'
-      : product.name;
+  String get displayName => product.tallyDisplayName(variant);
 
   String get searchIndex => [
         product.name,
         variant?.label ?? '',
-        ErpBillLineItem.formatTallyStockItemName(
-          productId: product.id,
-          productName: product.name,
-          variantLabel: variant?.label,
-          packing: product.packing,
-          mrp: mrp,
-          unitsPerCase: (variant != null && variant!.unitsPerCase > 0)
-              ? variant!.unitsPerCase
-              : product.unitsPerCase,
-        ),
+        displayName,
         product.company,
         product.category,
         product.subcategory,
@@ -116,11 +105,19 @@ class TallyStockItemOption {
     Set<String>? customIds,
   }) {
     final nameLower = opt.product.name.trim().toLowerCase();
+    final tallyLower = opt.displayName.trim().toLowerCase();
     final isCustom = customIds != null && customIds.contains(opt.product.id);
-    if (nameLower == queryLower) return 0;
-    if (nameLower.startsWith(queryLower)) return isCustom ? 1 : 2;
-    if (nameLower.contains(' $queryLower')) return isCustom ? 3 : 4;
-    if (nameLower.contains(queryLower)) return isCustom ? 5 : 6;
+    if (nameLower == queryLower || tallyLower == queryLower) return 0;
+    if (nameLower.startsWith(queryLower) || tallyLower.startsWith(queryLower)) {
+      return isCustom ? 1 : 2;
+    }
+    if (nameLower.contains(' $queryLower') ||
+        tallyLower.contains(' $queryLower')) {
+      return isCustom ? 3 : 4;
+    }
+    if (nameLower.contains(queryLower) || tallyLower.contains(queryLower)) {
+      return isCustom ? 5 : 6;
+    }
     return isCustom ? 7 : 8;
   }
 
@@ -4975,7 +4972,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        widget.product.name,
+                        widget.product.tallyDisplayName(_variant),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -5045,7 +5042,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                                 items: widget.product.variants,
                                 labelText: 'Pack Variant',
                                 compactAccountingStyle: true,
-                                itemLabel: (v) => v.label,
+                                itemLabel: (v) =>
+                                    widget.product.tallyDisplayName(v),
                                 onChanged: (v) {
                                   setState(() {
                                     _variant = v;

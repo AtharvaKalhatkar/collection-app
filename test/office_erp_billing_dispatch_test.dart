@@ -1453,7 +1453,7 @@ void main() {
         'Dabur Amla Hair Oil 30ML',
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
+      await tester.tap(find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last);
       await tester.pumpAndSettle();
 
       // Confirm Allocation Popup cleanly via entering CS (> 0) + confirm button
@@ -2015,7 +2015,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
-      expect(find.textContaining('Dabur Amla'), findsWidgets);
+      expect(find.textContaining('AMLA HAIR OIL'), findsWidgets);
       await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
       await tester.pumpAndSettle();
 
@@ -2758,7 +2758,7 @@ void main() {
         // Inline sheet displays full itemized bill right in the screen
         expect(find.text('Items (1 SKUs • 48 UT)'), findsOneWidget);
         expect(
-          find.textContaining('Dabur Amla Hair Oil'),
+          find.textContaining('DABUR AMLA HAIR OIL 100ML Rs.50 CL24'),
           findsWidgets,
         );
         expect(find.text('Taxable Subtotal'), findsOneWidget);
@@ -3243,7 +3243,9 @@ void main() {
           'Cadbury Dairy Milk 10 Rs',
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.textContaining('Cadbury Dairy Milk 10 Rs').last);
+        await tester.tap(
+          find.textContaining('CADBURY DAIRY MILK 10 RS Rs.10 CL24').last,
+        );
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
         await tester.pumpAndSettle();
@@ -4244,7 +4246,7 @@ void main() {
           'Dabur Amla Hair Oil 30ML',
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
+        await tester.tap(find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
@@ -4487,7 +4489,7 @@ void main() {
         expect(find.text('Verified (1)'), findsOneWidget);
         expect(find.byKey(const ValueKey('ai_purchase_accept_all_btn')), findsOneWidget);
         expect(find.text('Disc %'), findsOneWidget);
-        expect(find.text('Nip Dishwash Bar 100x4'), findsOneWidget);
+        expect(find.text('NIP DISHWASH BAR 100X4 Rs.30 CL24'), findsOneWidget);
         expect(find.text('Santoor Soap Special Offer'), findsOneWidget);
 
         // Premature Process click while confusing item remains must block save
@@ -4500,7 +4502,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // User picks candidate chip to resolve confusing SKU
-        final candChip = find.textContaining('Use: Santoor Soap Classic');
+        final candChip = find.textContaining('Use: SANTOOR SOAP CLASSIC Rs.36 CL24');
         await tester.ensureVisible(candChip);
         await tester.pumpAndSettle();
         await tester.tap(candChip);
@@ -5382,7 +5384,7 @@ void main() {
         await tester.tap(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
         expect(find.text('3 files (bill_page_1.jpg +2)'), findsOneWidget);
-        expect(find.text('Nip Dishwash Bar 100x4'), findsOneWidget);
+        expect(find.text('NIP DISHWASH BAR 100X4 100G X 4 Rs.30 CL24'), findsOneWidget);
 
         // Toggle Manual Entry -> add item -> switch to Stock & Catalog -> return -> Manual draft stays intact too!
         await tester.tap(find.text('Manual Entry'));
@@ -5403,7 +5405,10 @@ void main() {
         await tester.tap(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
         expect(find.text('Disc %'), findsOneWidget);
-        expect(find.textContaining('Nip Dishwash Bar 100x4'), findsWidgets);
+        expect(
+          find.textContaining('NIP DISHWASH BAR 100X4 100G X 4 Rs.30 CL24'),
+          findsWidgets,
+        );
       },
     );
 
@@ -5757,7 +5762,7 @@ void main() {
         final searchField = find.byType(TextField).first;
         await tester.enterText(searchField, 'Sync Chandrika Soap Test');
         await tester.pumpAndSettle();
-        expect(find.text('Sync Chandrika Soap Test'), findsWidgets);
+        expect(find.text('SYNC CHANDRIKA SOAP TEST 75G Rs.40 CL24'), findsWidgets);
         expect(find.text('Stock: 0'), findsWidgets);
 
         // Cancel manual bill via markDeliveryCancelled -> restores 20 units & removes uncollected awaiting_delivery pending bill!
@@ -5865,8 +5870,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsOneWidget);
-        expect(find.text('AltS Active Soap'), findsOneWidget);
-        expect(find.text('AltS Dry Balm'), findsOneWidget);
+        expect(find.text('ALTS ACTIVE SOAP 100G Rs.35 CL24'), findsOneWidget);
+        expect(find.text('ALTS DRY BALM 10G Rs.45 CL12'), findsOneWidget);
 
         // Verify Out of Stock row has red 'OUT OF STOCK (0)' badge with #DC2626 color & #FEF2F2 container
         final outBadge = find.text('OUT OF STOCK (0)');
@@ -5889,7 +5894,7 @@ void main() {
 
         // Dialog dismissed & item added to Sales Voucher grid
         expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsNothing);
-        expect(find.textContaining('AltS Active Soap'), findsWidgets);
+        expect(find.textContaining('ALTS ACTIVE SOAP 100G Rs.35 CL24'), findsWidgets);
 
         // Switch to F9 Purchase Voucher & press Alt+S -> opens Purchase stock list (Pur Rate column) & picks Out-of-Stock SKU for inward
         await tester.sendKeyEvent(LogicalKeyboardKey.f9);
@@ -5912,7 +5917,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('AltS Dry Balm'), findsWidgets);
+        expect(find.textContaining('ALTS DRY BALM 10G Rs.45 CL12'), findsWidgets);
       },
     );
 
@@ -6226,10 +6231,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.textContaining('Lizol Disinfectant Surface Cleaner Citrus'),
+          find.textContaining('LYS DFC CITRUS 500ML Rs.129 CL24'),
           findsWidgets,
         );
-        expect(find.textContaining('₹129 • 500ML'), findsWidgets);
 
         // Verify TallyStockListDialog (Alt+S) filters identically for full mixed query
         await tester.pumpWidget(
@@ -6260,10 +6264,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.textContaining('Lizol Disinfectant Surface Cleaner Citrus'),
+          find.textContaining('LYS DFC CITRUS 500ML Rs.129 CL24'),
           findsWidgets,
         );
-        expect(find.textContaining('₹129 • 500ML (24/CS)'), findsWidgets);
         expect(find.textContaining('5LTR'), findsNothing);
       },
     );
@@ -6849,7 +6852,7 @@ void main() {
           await tester.pumpAndSettle();
         }
         expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
-        expect(find.textContaining('Menu Flow Biscuit'), findsWidgets);
+        expect(find.textContaining('MENU FLOW BISCUIT Rs.25 CL10'), findsWidgets);
 
         // Empty Enter opens Accept Sales Voucher with Save & Save & Print
         await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -8172,8 +8175,8 @@ Grand Total: 3613.63
 
         expect(find.text('Verified (1)'), findsOneWidget);
         expect(find.text('All Items (1)'), findsOneWidget);
-        expect(find.text('Nip Dishwash Bar 100x4'), findsNothing);
-        expect(find.text('Maha Tea Gold'), findsOneWidget);
+        expect(find.text('NIP DISHWASH BAR 100X4 Rs.30 CL24'), findsNothing);
+        expect(find.text('MAHA TEA GOLD Rs.120 CL20'), findsOneWidget);
       },
     );
   });

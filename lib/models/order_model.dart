@@ -1,3 +1,5 @@
+import '../data/tally_stock_names_data.dart';
+
 class ProductBatch {
   final String id;
   final String batchNo;
@@ -334,6 +336,18 @@ class CatalogProduct {
 
   bool get hasVariants => variants.isNotEmpty;
   bool get hasBatches => batches.isNotEmpty;
+
+  String tallyDisplayName([ProductPackVariant? variant]) =>
+      formatOfficialTallyStockItemName(
+        productId: id,
+        productName: name,
+        variantLabel: variant?.label,
+        packing: packing,
+        mrp: (variant != null && variant.mrp > 0) ? variant.mrp : mrp,
+        unitsPerCase: (variant != null && variant.unitsPerCase > 0)
+            ? variant.unitsPerCase
+            : unitsPerCase,
+      );
 
   List<ProductBatch> batchesForVariant(String? variantLabel) {
     if (batches.isEmpty) return const [];
@@ -704,6 +718,14 @@ class OrderItem {
   }
 
   String get cartKey => cartKeyFor(productId, variantLabel);
+
+  String get displayName => formatOfficialTallyStockItemName(
+        productId: productId,
+        productName: productName,
+        variantLabel: variantLabel,
+        packing: packing,
+        unitsPerCase: unitsPerCase,
+      );
 
   OrderItem withoutPhotoBase64() =>
       (photoBase64 == null || photoBase64!.isEmpty)

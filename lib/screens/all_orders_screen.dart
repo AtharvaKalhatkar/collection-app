@@ -106,7 +106,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     buffer.writeln('*ORDERED ITEMS:*');
     for (int i = 0; i < order.items.length; i++) {
       final it = order.items[i];
-      buffer.writeln('${i + 1}. ${it.productName} [${it.subcategory}]');
+      buffer.writeln('${i + 1}. ${it.displayName} [${it.subcategory}]');
       if (it.rate > 0) {
         buffer.writeln('   Qty: ${it.cases} CS + ${it.units} UT @ ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.subtotal)}');
       } else {
@@ -914,7 +914,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          it.productName,
+                          it.displayName,
                           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
                         ),
                         Text(

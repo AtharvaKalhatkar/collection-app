@@ -37,7 +37,7 @@ class GodownBillingPdfService {
     final Map<String, _ConsolidatedPickingItem> pickingMap = {};
     for (final order in orders) {
       for (final item in order.items) {
-        final key = '${item.productId}_${item.unit}';
+        final key = '${item.cartKey}_${item.unit}';
         if (pickingMap.containsKey(key)) {
           pickingMap[key]!.totalQuantity += item.quantity;
           pickingMap[key]!.totalAmount += item.subtotal;
@@ -47,7 +47,7 @@ class GodownBillingPdfService {
         } else {
           pickingMap[key] = _ConsolidatedPickingItem(
             productId: item.productId,
-            productName: item.productName,
+            productName: item.displayName,
             company: item.company,
             category: item.category,
             packing: item.packing,
@@ -332,7 +332,7 @@ class GodownBillingPdfService {
                                 : '-';
                             return [
                               '${iIdx + 1}',
-                              item.productName,
+                              item.displayName,
                               item.packing,
                               '${item.quantity}',
                               item.unit,
