@@ -45,6 +45,7 @@ class _AiReviewRow {
   final TextEditingController discCtrl;
   final TextEditingController mrpCtrl;
   final TextEditingController saleRateCtrl;
+  final int _fallbackUpc;
   double gstPercent;
 
   _AiReviewRow({
@@ -56,12 +57,14 @@ class _AiReviewRow {
     this.resolvedVariant,
     required int cases,
     required int units,
+    int fallbackUpc = 24,
     required double purchaseRate,
     double discountPercent = 0.0,
     required double mrp,
     required double saleRate,
     required this.gstPercent,
-  })  : csCtrl = TextEditingController(text: '$cases'),
+  })  : _fallbackUpc = fallbackUpc > 0 ? fallbackUpc : 24,
+        csCtrl = TextEditingController(text: '$cases'),
         utCtrl = TextEditingController(text: '$units'),
         pRateCtrl = TextEditingController(
           text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : '',
@@ -89,12 +92,11 @@ class _AiReviewRow {
     saleRateCtrl.dispose();
   }
 
-  int get unitsPerCase =>
-      (resolvedVariant?.unitsPerCase ?? resolvedProduct?.unitsPerCase ?? 24) > 0
-          ? (resolvedVariant?.unitsPerCase ??
-              resolvedProduct?.unitsPerCase ??
-              24)
-          : 24;
+  int get unitsPerCase {
+    final upc = resolvedVariant?.unitsPerCase ?? resolvedProduct?.unitsPerCase;
+    if (upc != null && upc > 0) return upc;
+    return _fallbackUpc;
+  }
 
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get looseUnits => int.tryParse(utCtrl.text.trim()) ?? 0;
@@ -127,20 +129,18 @@ class _AiReviewRow {
     CatalogProduct prod,
     ProductPackVariant? variant,
   ) {
+    final prevTotal = source.totalUnits > 0 ? source.totalUnits : totalUnits;
     final effVar = variant ?? (prod.hasVariants ? prod.variants.first : null);
     final effective = effVar != null ? prod.resolveVariant(effVar) : prod;
     resolvedProduct = prod;
     resolvedVariant = effVar;
     userConfirmed = true;
     final upc = effective.unitsPerCase > 0 ? effective.unitsPerCase : 24;
-    // Re-split total units cleanly by matched SKU's actual unitsPerCase
-    final currentTotal = source.totalUnits > 0 ? source.totalUnits : totalUnits;
-    if (currentTotal >= upc && upc > 1 && source.cases == 0) {
-      csCtrl.text = '${currentTotal ~/ upc}';
-      utCtrl.text = '${currentTotal % upc}';
-    } else if (currentTotal > 0 && upc > 1 && totalUnits != currentTotal) {
-      csCtrl.text = '${currentTotal ~/ upc}';
-      utCtrl.text = '${currentTotal % upc}';
+    // Always preserve extracted total physical units when mapping to a SKU with
+    // a different pack size so totalUnits is never accidentally inflated.
+    if (prevTotal > 0 && ((cases * upc) + looseUnits) != prevTotal) {
+      csCtrl.text = upc > 1 ? '${prevTotal ~/ upc}' : '0';
+      utCtrl.text = upc > 1 ? '${prevTotal % upc}' : '$prevTotal';
     }
     if ((double.tryParse(mrpCtrl.text.trim()) ?? 0) <= 0 &&
         effective.mrp > 0) {
@@ -240,6 +240,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   final List<AiBillInputFile> _selectedFiles = [];
   int _activePreviewIndex = 0;
   double _printedGrandTotal = 0.0;
+  int _reviewFilterIndex = 0; // 0 = All, 1 = Action Needed, 2 = Verified
   final List<_AiReviewRow> _rows = [];
 
   @override
@@ -415,6 +416,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
           aiResult.supplierGstin ?? (matchedSupplier?.gstin ?? '');
       _printedGrandTotal = aiResult.printedGrandTotal;
 
+      _reviewFilterIndex = 0;
       for (final item in aiResult.items) {
         final isClear = item.status == AiPurchaseMatchStatus.matched &&
             item.bestMatch != null;
@@ -425,6 +427,22 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 ? matchedProd.resolveVariant(matchedVar)
                 : matchedProd)
             : null;
+        final fallbackUpc = (item.cases > 0 &&
+                item.totalUnits > item.cases &&
+                item.totalUnits % item.cases == 0 &&
+                (item.totalUnits ~/ item.cases) >= 6)
+            ? (item.totalUnits ~/ item.cases)
+            : 24;
+        final rowUpc = effective != null && effective.unitsPerCase > 0
+            ? effective.unitsPerCase
+            : fallbackUpc;
+        var initCs = item.cases;
+        var initUt = item.looseUnits;
+        if (item.totalUnits > 0 &&
+            (initCs * rowUpc + initUt) != item.totalUnits) {
+          initCs = rowUpc > 1 ? (item.totalUnits ~/ rowUpc) : 0;
+          initUt = rowUpc > 1 ? (item.totalUnits % rowUpc) : item.totalUnits;
+        }
 
         _rows.add(
           _AiReviewRow(
@@ -434,8 +452,9 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
             userConfirmed: isClear,
             resolvedProduct: matchedProd,
             resolvedVariant: matchedVar,
-            cases: item.cases,
-            units: item.looseUnits,
+            cases: initCs,
+            units: initUt,
+            fallbackUpc: fallbackUpc,
             purchaseRate: item.grossUnitRate > 0
                 ? item.grossUnitRate
                 : item.purchaseRate,
@@ -1133,6 +1152,53 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                       ),
                     ),
                   ),
+                  if (_detectedFormatBanner != null)
+                    Tooltip(
+                      message: _detectedFormatBanner!,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(_detectedFormatBanner!),
+                              duration: const Duration(seconds: 4),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFFBFDBFE),
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 14,
+                                color: Color(0xFF1E3A8A),
+                              ),
+                              SizedBox(width: 4),
+                              Text(
+                                'Format Info',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1E3A8A),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ],
             ),
@@ -1170,7 +1236,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
               ),
             ),
 
-          if (_statusMessage != null && _errorMessage == null)
+          if (_scanning && _statusMessage != null && _errorMessage == null)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               color: const Color(0xFFEFF6FF),
@@ -1180,28 +1246,26 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                 children: [
                   Row(
                     children: [
-                      if (_scanning) ...[
-                        Container(
-                          key: const ValueKey('purchase_ocr_progress_pct'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1E3A8A),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${(_scanProgress * 100).round().clamp(0, 100)}%',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.white,
-                            ),
+                      Container(
+                        key: const ValueKey('purchase_ocr_progress_pct'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E3A8A),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${(_scanProgress * 100).round().clamp(0, 100)}%',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           _statusMessage!,
@@ -1214,32 +1278,19 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                       ),
                     ],
                   ),
-                  if (_scanning) ...[
-                    const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        key: const ValueKey('purchase_ocr_progress_bar'),
-                        value: _scanProgress.clamp(0.0, 1.0),
-                        minHeight: 5,
-                        backgroundColor: const Color(0xFFDBEAFE),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          Color(0xFF1E3A8A),
-                        ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      key: const ValueKey('purchase_ocr_progress_bar'),
+                      value: _scanProgress.clamp(0.0, 1.0),
+                      minHeight: 5,
+                      backgroundColor: const Color(0xFFDBEAFE),
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        Color(0xFF1E3A8A),
                       ),
                     ),
-                  ],
-                  if (_detectedFormatBanner != null) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      _detectedFormatBanner!,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF0369A1),
-                      ),
-                    ),
-                  ],
+                  ),
                 ],
               ),
             ),
@@ -1277,7 +1328,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                           Text(
                             '1. Select 1 or multiple supplier bill photos (multi-page bills) or a PDF.\n'
                             '2. Clear catalog SKUs auto-fill rates, Disc% & GST.\n'
-                            '3. Confusing items stay highlighted for your one-tap choice.\n'
+                            '3. Items needing review give clean one-tap SKU suggestions.\n'
                             '4. Check all details once, then proceed to save & post stock.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -1290,563 +1341,81 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                       ),
                     ),
                   )
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Editable Scanned Header Strip
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFFCBD5E1)),
-                          ),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (_selectedFiles
-                                  .any((f) => f.mimeType.startsWith('image/')))
-                                InkWell(
-                                  onTap: _showAttachedPagesDialog,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      for (int i = 0;
-                                          i < _selectedFiles.length && i < 3;
-                                          i++)
-                                        if (_selectedFiles[i]
-                                            .mimeType
-                                            .startsWith('image/'))
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              right: 4,
-                                            ),
-                                            child: Stack(
-                                              alignment: Alignment.bottomRight,
-                                              children: [
-                                                ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(6),
-                                                  child: Image.memory(
-                                                    _selectedFiles[i].bytes,
-                                                    width: 44,
-                                                    height: 44,
-                                                    fit: BoxFit.cover,
-                                                    errorBuilder: (_, _, _) =>
-                                                        Container(
-                                                      width: 44,
-                                                      height: 44,
-                                                      color: const Color(
-                                                          0xFFE2E8F0),
-                                                      alignment:
-                                                          Alignment.center,
-                                                      child: Text(
-                                                        'P${i + 1}',
-                                                        style: const TextStyle(
-                                                          fontSize: 10,
-                                                          fontWeight:
-                                                              FontWeight.w700,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                if (_selectedFiles.length > 1)
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 3,
-                                                      vertical: 1,
-                                                    ),
-                                                    color: Colors.black54,
-                                                    child: Text(
-                                                      'P${i + 1}',
-                                                      style: const TextStyle(
-                                                        fontSize: 8.5,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: Colors.white,
-                                                      ),
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                          ),
-                                      if (_selectedFiles.length > 3)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFE0E7FF),
-                                            borderRadius:
-                                                BorderRadius.circular(6),
-                                          ),
-                                          child: Text(
-                                            '+${_selectedFiles.length - 3}',
-                                            style: const TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: Color(0xFF1E3A8A),
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              SizedBox(
-                                width: 155,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _firm,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Billing Firm',
-                                    isDense: true,
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(),
-                                  ),
-                                  items: const [
-                                    DropdownMenuItem(
-                                      value: 'Purva Enterprises',
-                                      child: Text(
-                                        'Purva Enterprises',
-                                        style: TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                    DropdownMenuItem(
-                                      value: 'Manas Sales',
-                                      child: Text(
-                                        'Manas Sales',
-                                        style: TextStyle(fontSize: 12),
-                                      ),
-                                    ),
-                                  ],
-                                  onChanged: (v) => setState(
-                                    () => _firm = v ?? OrderCatalogService.purva,
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 140,
-                                child: TextField(
-                                  key: const ValueKey('ai_pur_bill_no'),
-                                  controller: _billNoCtrl,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Invoice No',
-                                    isDense: true,
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 148,
-                                child: TallyKeyboardDateField(
-                                  fieldKey: const ValueKey('ai_pur_date_field'),
-                                  controller: _dateCtrl,
-                                  focusNode: _dateFocus,
-                                  labelText: 'Invoice Date *',
-                                  hintText: 'DD-MM-YYYY',
-                                  allowEmpty: false,
-                                  pickerInitialDate:
-                                      _invoiceDate ?? DateTime.now(),
-                                  onDateChanged: (d) =>
-                                      setState(() => _invoiceDate = d),
-                                  onSubmittedFocus: () =>
-                                      _supplierFocus.requestFocus(),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 215,
-                                child: TallyAutoDropdownAutocomplete<
-                                    PurchasePartyModel>(
-                                  controller: _supplierCtrl,
-                                  focusNode: _supplierFocus,
-                                  labelText: 'Supplier Party',
-                                  displayStringForOption: (p) => p.name,
-                                  optionsBuilder: (q) {
-                                    final query = q.trim().toLowerCase();
-                                    if (query.isEmpty) {
-                                      return knownSuppliers.take(25).toList();
-                                    }
-                                    return knownSuppliers
-                                        .where(
-                                          (p) => p.name
-                                              .toLowerCase()
-                                              .contains(query),
-                                        )
-                                        .take(25)
-                                        .toList();
-                                  },
-                                  onSelected: (p) {
-                                    _supplierCtrl.text = p.name;
-                                    if (p.gstin.isNotEmpty) {
-                                      _gstinCtrl.text = p.gstin;
-                                    }
-                                    setState(() {});
-                                  },
-                                  itemBuilder: (_, p, _) => Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 6,
-                                    ),
-                                    child: Text(
-                                      p.name,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 150,
-                                child: TextField(
-                                  controller: _gstinCtrl,
-                                  style: const TextStyle(fontSize: 12),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Supplier GSTIN',
-                                    isDense: true,
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: 165,
-                                child: DropdownButtonFormField<String>(
-                                  initialValue: _purchaseLedger,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Purchase Ledger',
-                                    isDense: true,
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(),
-                                  ),
-                                  items: TallyLedgerCatalog.purchaseLedgers
-                                      .map(
-                                        (l) => DropdownMenuItem(
-                                          value: l,
-                                          child: Text(
-                                            l,
-                                            style: const TextStyle(fontSize: 11.5),
-                                          ),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (val) {
-                                    if (val == null) return;
-                                    setState(() {
-                                      _purchaseLedger = val;
-                                      final fixed =
-                                          TallyLedgerCatalog.fixedGstForLedger(
-                                        val,
-                                      );
-                                      if (fixed != null) {
-                                        for (final r in _rows) {
-                                          r.gstPercent = fixed;
-                                        }
-                                      }
-                                    });
-                                  },
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // SECTION 1: Confusing / Ambiguous / Unmatched items
-                        if (actionRows.isNotEmpty) ...[
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFFBEB),
-                              borderRadius: BorderRadius.circular(10),
-                              border:
-                                  Border.all(color: const Color(0xFFF59E0B)),
+                : LayoutBuilder(
+                    builder: (ctx, box) {
+                      final pinHeader = box.maxHeight >= 340;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (pinHeader)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                              child: _buildInvoiceHeaderStrip(knownSuppliers),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.help_outline_rounded,
-                                      color: Color(0xFFB45309),
-                                      size: 18,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        'Confusing / Action Needed (${actionRows.length}) — Pick the exact Catalog SKU, create a new one, or uncheck to skip',
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF92400E),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                for (final row in actionRows)
-                                  _buildActionItemCard(row),
-                              ],
-                            ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                            child: _buildReviewFilterBar(actionRows, readyRows),
                           ),
-                          const SizedBox(height: 12),
-                        ],
-
-                        // SECTION 2: Auto-Matched & Verified Rows
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFFCBD5E1)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
+                          Expanded(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  const Icon(
-                                    Icons.verified_rounded,
-                                    color: Color(0xFF15803D),
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    'Verified / Auto-Matched Items (${readyRows.length}) — Double-check rates & qty before processing',
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F172A),
+                                  if (!pinHeader) ...[
+                                    _buildInvoiceHeaderStrip(knownSuppliers),
+                                    const SizedBox(height: 10),
+                                  ],
+                                  if (_reviewFilterIndex != 2 &&
+                                      actionRows.isNotEmpty) ...[
+                                    for (final row in actionRows)
+                                      _buildActionItemCard(row),
+                                    const SizedBox(height: 6),
+                                  ],
+                                  if (_reviewFilterIndex != 1)
+                                    _buildVerifiedTableCard(
+                                      readyRows,
+                                      actionCount: actionRows.length,
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              if (readyRows.isEmpty)
-                                const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: Text(
-                                    'Resolve confusing items above and they will appear here ready for processing.',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: AppTheme.textSecondary,
-                                    ),
-                                  ),
-                                )
-                              else
-                                SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: DataTable(
-                                    headingRowHeight: 34,
-                                    dataRowMinHeight: 48,
-                                    dataRowMaxHeight: 68,
-                                    columnSpacing: 12,
-                                    headingRowColor: WidgetStateProperty.all(
-                                      const Color(0xFFF1F5F9),
-                                    ),
-                                    columns: const [
-                                      DataColumn(label: Text('Use')),
-                                      DataColumn(label: Text('Bill Item -> Matched SKU')),
-                                      DataColumn(label: Text('CS')),
-                                      DataColumn(label: Text('UT')),
-                                      DataColumn(label: Text('Tot UT')),
-                                      DataColumn(label: Text('Pur Rate ₹')),
-                                      DataColumn(label: Text('Disc %')),
-                                      DataColumn(label: Text('MRP ₹')),
-                                      DataColumn(label: Text('Sale Rate ₹')),
-                                      DataColumn(label: Text('GST%')),
-                                      DataColumn(label: Text('Total')),
-                                    ],
-                                    rows: readyRows.map((row) {
-                                      return DataRow(
-                                        cells: [
-                                          DataCell(
-                                            Checkbox(
-                                              value: row.included,
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              onChanged: (v) => setState(
-                                                () => row.included = v ?? true,
-                                              ),
-                                            ),
+                                  if (_reviewFilterIndex == 1 &&
+                                      actionRows.isEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.all(20),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF0FDF4),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: const Color(0xFFBBF7D0),
+                                        ),
+                                      ),
+                                      child: const Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            Icons.check_circle_rounded,
+                                            color: Color(0xFF15803D),
+                                            size: 18,
                                           ),
-                                          DataCell(
-                                            SizedBox(
-                                              width: 230,
-                                              child: Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Column(
-                                                      mainAxisAlignment:
-                                                          MainAxisAlignment
-                                                              .center,
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                          row.displayResolvedName,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: const TextStyle(
-                                                            fontWeight:
-                                                                FontWeight.w800,
-                                                            fontSize: 12,
-                                                          ),
-                                                        ),
-                                                         Text(
-                                                          row.source.conversionNote.isNotEmpty
-                                                              ? '${row.source.rawName} • ${row.source.conversionNote}'
-                                                              : 'Bill: "${row.source.rawName}"',
-                                                          maxLines: 2,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style:
-                                                              const TextStyle(
-                                                            fontSize: 9.8,
-                                                            color: AppTheme
-                                                                .textSecondary,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip: 'Change SKU',
-                                                    icon: const Icon(
-                                                      Icons.swap_horiz_rounded,
-                                                      size: 16,
-                                                    ),
-                                                    visualDensity:
-                                                        VisualDensity.compact,
-                                                    onPressed: () =>
-                                                        _pickCatalogSkuForRow(
-                                                      row,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          DataCell(_compactNumInput(row.csCtrl, 48)),
-                                          DataCell(_compactNumInput(row.utCtrl, 48)),
-                                          DataCell(
-                                            Text(
-                                              '${row.totalUnits}',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 12,
-                                              ),
-                                            ),
-                                          ),
-                                          DataCell(
-                                            _compactNumInput(
-                                              row.pRateCtrl,
-                                              64,
-                                              decimal: true,
-                                            ),
-                                          ),
-                                          DataCell(
-                                            _compactNumInput(
-                                              row.discCtrl,
-                                              52,
-                                              decimal: true,
-                                            ),
-                                          ),
-                                          DataCell(
-                                            _compactNumInput(
-                                              row.mrpCtrl,
-                                              60,
-                                              decimal: true,
-                                            ),
-                                          ),
-                                          DataCell(
-                                            _compactNumInput(
-                                              row.saleRateCtrl,
-                                              64,
-                                              decimal: true,
-                                            ),
-                                          ),
-                                          DataCell(
-                                            DropdownButton<double>(
-                                              value: const [
-                                                0.0,
-                                                5.0,
-                                                12.0,
-                                                18.0,
-                                                28.0,
-                                              ].contains(row.gstPercent)
-                                                  ? row.gstPercent
-                                                  : 0.0,
-                                              isDense: true,
-                                              underline:
-                                                  const SizedBox.shrink(),
-                                              items: const [
-                                                0.0,
-                                                5.0,
-                                                12.0,
-                                                18.0,
-                                                28.0,
-                                              ]
-                                                  .map(
-                                                    (g) => DropdownMenuItem(
-                                                      value: g,
-                                                      child: Text(
-                                                        '${g.toInt()}%',
-                                                        style: const TextStyle(
-                                                          fontSize: 11.5,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  )
-                                                  .toList(),
-                                              onChanged: (g) => setState(
-                                                () => row.gstPercent = g ?? 0.0,
-                                              ),
-                                            ),
-                                          ),
-                                          DataCell(
-                                            Text(
-                                              CurrencyFormatter.format(
-                                                row.lineTotal,
-                                              ),
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
-                                                fontSize: 12,
-                                              ),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            'All items mapped! Ready to Verify & Process Bill.',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF166534),
                                             ),
                                           ),
                                         ],
-                                      );
-                                    }).toList(),
-                                  ),
-                                ),
-                            ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      );
+                    },
                   ),
           ),
 
@@ -1946,122 +1515,726 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     );
   }
 
-  Widget _buildActionItemCard(_AiReviewRow row) {
-    final s = row.source;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      elevation: 0,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: Color(0xFFFCD34D)),
+  Widget _buildInvoiceHeaderStrip(List<PurchasePartyModel> knownSuppliers) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Checkbox(
-                  value: row.included,
-                  visualDensity: VisualDensity.compact,
-                  onChanged: (v) => setState(() => row.included = v ?? true),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        s.rawName,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                      Text(
-                        '${row.totalUnits} UT (${row.cases} CS + ${row.looseUnits} UT'
-                        '${s.freeUnits > 0 ? " incl. ${s.freeUnits} Free" : ""}'
-                        ') • Pur Rate: ₹${row.purchaseRate.toStringAsFixed(2)}'
-                        '${s.mrp > 0 ? " • MRP ₹${s.mrp.toStringAsFixed(0)}" : ""}'
-                        '${s.hsnCode.isNotEmpty ? " • HSN ${s.hsnCode}" : ""}',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      if (s.conversionNote.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            s.conversionNote,
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF0369A1),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _pickCatalogSkuForRow(row),
-                  icon: const Icon(Icons.search_rounded, size: 15),
-                  label: const Text('Pick SKU'),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => _createNewSkuForRow(row),
-                  icon: const Icon(Icons.add_rounded, size: 15),
-                  label: const Text('+ New SKU'),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ],
-            ),
-            if (s.candidates.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (_selectedFiles.any((f) => f.mimeType.startsWith('image/')))
+            InkWell(
+              onTap: _showAttachedPagesDialog,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Text(
-                      'Suggested matches:',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFB45309),
-                      ),
-                    ),
-                  ),
-                  for (final cand in s.candidates.take(4))
-                    ActionChip(
-                      backgroundColor: const Color(0xFFFEF3C7),
-                      side: const BorderSide(color: Color(0xFFF59E0B)),
-                      visualDensity: VisualDensity.compact,
-                      label: Text(
-                        'Use: ${cand.displayName} (${(cand.score * 100).round()}%)',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF78350F),
+                  for (int i = 0; i < _selectedFiles.length && i < 3; i++)
+                    if (_selectedFiles[i].mimeType.startsWith('image/'))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Stack(
+                          alignment: Alignment.bottomRight,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Image.memory(
+                                _selectedFiles[i].bytes,
+                                width: 40,
+                                height: 40,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 40,
+                                  height: 40,
+                                  color: const Color(0xFFE2E8F0),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    'P${i + 1}',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (_selectedFiles.length > 1)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                  vertical: 1,
+                                ),
+                                color: Colors.black54,
+                                child: Text(
+                                  'P${i + 1}',
+                                  style: const TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      onPressed: () => setState(() {
-                        row.applyCatalogSelection(cand.product, cand.variant);
-                      }),
+                  if (_selectedFiles.length > 3)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0E7FF),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '+${_selectedFiles.length - 3}',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF1E3A8A),
+                        ),
+                      ),
                     ),
                 ],
               ),
+            ),
+          SizedBox(
+            width: 155,
+            child: DropdownButtonFormField<String>(
+              initialValue: _firm,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Billing Firm',
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: 'Purva Enterprises',
+                  child: Text('Purva Enterprises', style: TextStyle(fontSize: 12)),
+                ),
+                DropdownMenuItem(
+                  value: 'Manas Sales',
+                  child: Text('Manas Sales', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+              onChanged: (v) =>
+                  setState(() => _firm = v ?? OrderCatalogService.purva),
+            ),
+          ),
+          SizedBox(
+            width: 140,
+            child: TextField(
+              key: const ValueKey('ai_pur_bill_no'),
+              controller: _billNoCtrl,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              decoration: const InputDecoration(
+                labelText: 'Invoice No',
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 148,
+            child: TallyKeyboardDateField(
+              fieldKey: const ValueKey('ai_pur_date_field'),
+              controller: _dateCtrl,
+              focusNode: _dateFocus,
+              labelText: 'Invoice Date *',
+              hintText: 'DD-MM-YYYY',
+              allowEmpty: false,
+              pickerInitialDate: _invoiceDate ?? DateTime.now(),
+              onDateChanged: (d) => setState(() => _invoiceDate = d),
+              onSubmittedFocus: () => _supplierFocus.requestFocus(),
+            ),
+          ),
+          SizedBox(
+            width: 215,
+            child: TallyAutoDropdownAutocomplete<PurchasePartyModel>(
+              controller: _supplierCtrl,
+              focusNode: _supplierFocus,
+              labelText: 'Supplier Party',
+              displayStringForOption: (p) => p.name,
+              optionsBuilder: (q) {
+                final query = q.trim().toLowerCase();
+                if (query.isEmpty) {
+                  return knownSuppliers.take(25).toList();
+                }
+                return knownSuppliers
+                    .where((p) => p.name.toLowerCase().contains(query))
+                    .take(25)
+                    .toList();
+              },
+              onSelected: (p) {
+                _supplierCtrl.text = p.name;
+                if (p.gstin.isNotEmpty) {
+                  _gstinCtrl.text = p.gstin;
+                }
+                setState(() {});
+              },
+              itemBuilder: (_, p, _) => Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: Text(
+                  p.name,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 150,
+            child: TextField(
+              controller: _gstinCtrl,
+              style: const TextStyle(fontSize: 12),
+              decoration: const InputDecoration(
+                labelText: 'Supplier GSTIN',
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 165,
+            child: DropdownButtonFormField<String>(
+              initialValue: _purchaseLedger,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Purchase Ledger',
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(),
+              ),
+              items: TallyLedgerCatalog.purchaseLedgers
+                  .map(
+                    (l) => DropdownMenuItem(
+                      value: l,
+                      child: Text(l, style: const TextStyle(fontSize: 11.5)),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (val) {
+                if (val == null) return;
+                setState(() {
+                  _purchaseLedger = val;
+                  final fixed = TallyLedgerCatalog.fixedGstForLedger(val);
+                  if (fixed != null) {
+                    for (final r in _rows) {
+                      r.gstPercent = fixed;
+                    }
+                  }
+                });
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReviewFilterBar(
+    List<_AiReviewRow> actionRows,
+    List<_AiReviewRow> readyRows,
+  ) {
+    final quickResolvable = actionRows
+        .where((r) => r.included && r.source.candidates.isNotEmpty)
+        .toList();
+
+    Widget tabPill(int index, String label, Color activeColor) {
+      final selected = _reviewFilterIndex == index;
+      return InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() => _reviewFilterIndex = index),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? activeColor : Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? activeColor : const Color(0xFFCBD5E1),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: selected ? Colors.white : const Color(0xFF334155),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            tabPill(0, 'All Items (${_rows.length})', const Color(0xFF1E3A8A)),
+            tabPill(
+              1,
+              'Action Needed (${actionRows.length})',
+              actionRows.isEmpty
+                  ? const Color(0xFF0F766E)
+                  : const Color(0xFFB45309),
+            ),
+            tabPill(2, 'Verified (${readyRows.length})', const Color(0xFF15803D)),
+          ],
+        ),
+        if (quickResolvable.isNotEmpty)
+          FilledButton.tonalIcon(
+            key: const ValueKey('ai_purchase_accept_all_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFCCFBF1),
+              foregroundColor: const Color(0xFF0F766E),
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: () {
+              setState(() {
+                for (final r in quickResolvable) {
+                  final top = r.source.candidates.first;
+                  r.applyCatalogSelection(top.product, top.variant);
+                }
+              });
+            },
+            icon: const Icon(Icons.done_all_rounded, size: 15),
+            label: Text(
+              'Accept ${quickResolvable.length} Top Suggestions',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVerifiedTableCard(
+    List<_AiReviewRow> readyRows, {
+    required int actionCount,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFCBD5E1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.verified_rounded,
+                color: Color(0xFF15803D),
+                size: 17,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Verified Items (${readyRows.length})',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                actionCount > 0
+                    ? '• Edit CS / UT / Rate / Disc% directly below'
+                    : '• Ready to Verify & Process Bill',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
             ],
+          ),
+          const SizedBox(height: 8),
+          if (readyRows.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'Select a suggested SKU on the items above and they will appear here ready for processing.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingRowHeight: 34,
+                dataRowMinHeight: 46,
+                dataRowMaxHeight: 62,
+                columnSpacing: 12,
+                headingRowColor: WidgetStateProperty.all(
+                  const Color(0xFFF1F5F9),
+                ),
+                columns: const [
+                  DataColumn(label: Text('Use')),
+                  DataColumn(label: Text('Bill Item -> Matched SKU')),
+                  DataColumn(label: Text('CS')),
+                  DataColumn(label: Text('UT')),
+                  DataColumn(label: Text('Tot UT')),
+                  DataColumn(label: Text('Pur Rate ₹')),
+                  DataColumn(label: Text('Disc %')),
+                  DataColumn(label: Text('MRP ₹')),
+                  DataColumn(label: Text('Sale Rate ₹')),
+                  DataColumn(label: Text('GST%')),
+                  DataColumn(label: Text('Total')),
+                ],
+                rows: readyRows.map((row) {
+                  return DataRow(
+                    cells: [
+                      DataCell(
+                        Checkbox(
+                          value: row.included,
+                          visualDensity: VisualDensity.compact,
+                          onChanged: (v) =>
+                              setState(() => row.included = v ?? true),
+                        ),
+                      ),
+                      DataCell(
+                        SizedBox(
+                          width: 230,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      row.displayResolvedName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Bill: ${row.source.rawName}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: AppTheme.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Change SKU',
+                                icon: const Icon(
+                                  Icons.swap_horiz_rounded,
+                                  size: 16,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _pickCatalogSkuForRow(row),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      DataCell(_compactNumInput(row.csCtrl, 48)),
+                      DataCell(_compactNumInput(row.utCtrl, 48)),
+                      DataCell(
+                        Text(
+                          '${row.totalUnits}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        _compactNumInput(row.pRateCtrl, 64, decimal: true),
+                      ),
+                      DataCell(
+                        _compactNumInput(row.discCtrl, 52, decimal: true),
+                      ),
+                      DataCell(
+                        _compactNumInput(row.mrpCtrl, 60, decimal: true),
+                      ),
+                      DataCell(
+                        _compactNumInput(row.saleRateCtrl, 64, decimal: true),
+                      ),
+                      DataCell(
+                        DropdownButton<double>(
+                          value: const [0.0, 5.0, 12.0, 18.0, 28.0]
+                                  .contains(row.gstPercent)
+                              ? row.gstPercent
+                              : 0.0,
+                          isDense: true,
+                          underline: const SizedBox.shrink(),
+                          items: const [0.0, 5.0, 12.0, 18.0, 28.0]
+                              .map(
+                                (g) => DropdownMenuItem(
+                                  value: g,
+                                  child: Text(
+                                    '${g.toInt()}%',
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (g) =>
+                              setState(() => row.gstPercent = g ?? 0.0),
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          CurrencyFormatter.format(row.lineTotal),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }).toList(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionItemCard(_AiReviewRow row) {
+    final s = row.source;
+    final inlineCands = s.candidates.take(4).toList();
+    final extraCands = s.candidates.skip(4).toList();
+
+    Widget metaChip(String text, {bool bold = false}) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+              color: const Color(0xFF334155),
+            ),
+          ),
+        );
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(width: 4, color: const Color(0xFFF59E0B)),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Checkbox(
+                          value: row.included,
+                          visualDensity: VisualDensity.compact,
+                          onChanged: (v) =>
+                              setState(() => row.included = v ?? true),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                s.rawName,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Wrap(
+                                spacing: 5,
+                                runSpacing: 4,
+                                children: [
+                                  metaChip(
+                                    '${row.cases} CS + ${row.looseUnits} UT (${row.totalUnits} UT)',
+                                  ),
+                                  metaChip(
+                                    '₹${row.purchaseRate.toStringAsFixed(2)}/UT',
+                                  ),
+                                  if (s.discountPercent > 0)
+                                    metaChip(
+                                      '-${s.discountPercent.toStringAsFixed(s.discountPercent == s.discountPercent.roundToDouble() ? 0 : 1)}%',
+                                    ),
+                                  if (s.mrp > 0)
+                                    metaChip('MRP ₹${s.mrp.toStringAsFixed(0)}'),
+                                  metaChip('GST ${row.gstPercent.toInt()}%'),
+                                  metaChip(
+                                    CurrencyFormatter.format(row.lineTotal),
+                                    bold: true,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => _pickCatalogSkuForRow(row),
+                          icon: const Icon(Icons.search_rounded, size: 14),
+                          label: const Text('Pick SKU'),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        OutlinedButton.icon(
+                          onPressed: () => _createNewSkuForRow(row),
+                          icon: const Icon(Icons.add_rounded, size: 14),
+                          label: const Text('+ New SKU'),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            textStyle: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (inlineCands.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            'Suggested:',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                          for (final cand in inlineCands)
+                            ActionChip(
+                              backgroundColor: const Color(0xFFF0FDFA),
+                              side: const BorderSide(color: Color(0xFF99F6E4)),
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(
+                                Icons.check_circle_outline_rounded,
+                                size: 14,
+                                color: Color(0xFF0F766E),
+                              ),
+                              label: Text(
+                                'Use: ${cand.displayName} (${(cand.score * 100).round()}%)',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0F766E),
+                                ),
+                              ),
+                              onPressed: () => setState(() {
+                                row.applyCatalogSelection(
+                                  cand.product,
+                                  cand.variant,
+                                );
+                              }),
+                            ),
+                          if (extraCands.isNotEmpty)
+                            PopupMenuButton<AiSkuMatchCandidate>(
+                              tooltip: 'More catalog suggestions',
+                              onSelected: (cand) => setState(() {
+                                row.applyCatalogSelection(
+                                  cand.product,
+                                  cand.variant,
+                                );
+                              }),
+                              itemBuilder: (_) => extraCands
+                                  .map(
+                                    (c) => PopupMenuItem<AiSkuMatchCandidate>(
+                                      value: c,
+                                      child: Text(
+                                        '${c.displayName} (${(c.score * 100).round()}%)',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: const Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                                child: Text(
+                                  '+${extraCands.length} more ▾',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF334155),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       ),

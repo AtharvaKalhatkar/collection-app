@@ -4482,6 +4482,10 @@ void main() {
         // 1 clear item matched automatically, 1 confusing item left for user action, Disc % col visible
         expect(find.text('Matched: 1'), findsOneWidget);
         expect(find.text('Confusing / Action Needed: 1'), findsOneWidget);
+        expect(find.text('All Items (2)'), findsOneWidget);
+        expect(find.text('Action Needed (1)'), findsOneWidget);
+        expect(find.text('Verified (1)'), findsOneWidget);
+        expect(find.byKey(const ValueKey('ai_purchase_accept_all_btn')), findsOneWidget);
         expect(find.text('Disc %'), findsOneWidget);
         expect(find.text('Nip Dishwash Bar 100x4'), findsOneWidget);
         expect(find.text('Santoor Soap Special Offer'), findsOneWidget);
@@ -6537,6 +6541,54 @@ void main() {
         expect(healed.success, isTrue);
         expect(healed.billNumber, equals('HEAL-99'));
         expect(healed.items.length, equals(1));
+
+        // Case 4: Barcode/EAN noise tokens don't penalize matching, and total_units/cases never double-counts CS+UT
+        OrderCatalogService.setCustomProducts([
+          const CatalogProduct(
+            id: 'ff_tandoori_100',
+            name: 'FunFoods Tandoori Mayonnaise',
+            company: 'FunFoods',
+            firm: OrderCatalogService.purva,
+            category: 'Sauces',
+            subcategory: 'Mayo',
+            packing: '100 g',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 60,
+            mrp: 49,
+            rate: 42,
+            purchaseRate: 36.96,
+            gstPercent: 5,
+            stock: 0,
+          ),
+        ]);
+        final oetker = PurchaseBillAiService.parseAndMatchStructuredJson(
+          preferredFirm: OrderCatalogService.purva,
+          rawJsonText: jsonEncode({
+            'bill_number': 'MH2INV2603545',
+            'grand_total': 4656.96,
+            'items': [
+              {
+                'raw_name': 'Veg Mayonnaise Tandoori Masala 100g EAN #8906002008827',
+                'brand_hint': 'FunFoods',
+                'cases': 2,
+                'loose_units': 72,
+                'total_units': 120,
+                'purchase_rate': 36.96,
+                'mrp': 49,
+                'gst_percent': 5,
+                'line_total': 4656.96,
+              },
+            ],
+          }),
+        );
+        expect(oetker.success, isTrue);
+        expect(oetker.items.length, 1);
+        final oetkerItem = oetker.items.first;
+        expect(oetkerItem.status, AiPurchaseMatchStatus.matched);
+        expect(oetkerItem.bestMatch?.product.id, 'ff_tandoori_100');
+        expect(oetkerItem.cases, 2);
+        expect(oetkerItem.looseUnits, 0);
+        expect(oetkerItem.totalUnits, 120);
       },
     );
 

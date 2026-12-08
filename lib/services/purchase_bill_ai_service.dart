@@ -429,7 +429,8 @@ Extract STRICTLY into pure JSON with NO markdown code fences:
       "brand_hint": "company/brand name (e.g. Wipro, Fena, Dabur, Emami, Gowardhan, Funfoods, Cadbury, Reckitt, Maha Tea)",
       "hsn_code": "HSN code string or empty",
       "cases": integer full Cases/Boxes/Shippers/Crates if billed in cases else 0,
-      "loose_units": integer loose PCS/Units if billed in pcs/nos else 0,
+      "pack_units_hint": integer pcs-per-case if printed or implied by total_units/cases (e.g. 60 if 2 cases = 120 pc, or 24 for 1x24) else 0,
+      "loose_units": integer extra loose PCS beyond full cases (set 0 when total_units is evenly divisible by cases!),
       "free_units": integer FREE/Bonus pieces received free on this row (0 if none),
       "billed_unit_type": "cs | pc | doz | box | kg | ltr | tray",
       "pack_units_hint": integer pcs-per-case if printed (e.g. 60 for CL60 or 24 for 1x24) else 0,
@@ -794,9 +795,17 @@ Include every product line from the bill table (skip column headers, subtotals, 
     );
 
     final matchedUpc = matchRes.bestMatch?.resolvedProduct.unitsPerCase ?? 0;
+    final int inferredBillUpc = (cases > 0 &&
+            totalUnits > cases &&
+            totalUnits % cases == 0 &&
+            (totalUnits ~/ cases) >= 6)
+        ? (totalUnits ~/ cases)
+        : 0;
     final refUpc = matchedUpc > 0
         ? matchedUpc
-        : (packUnitsHint > 0 ? packUnitsHint : 24);
+        : (packUnitsHint > 0
+            ? packUnitsHint
+            : (inferredBillUpc > 0 ? inferredBillUpc : 24));
 
     double gst = gstPercent;
     if (gst <= 0) {
@@ -844,14 +853,17 @@ Include every product line from the bill table (skip column headers, subtotals, 
     }
 
     final int paidCasesBeforeFree = effCases;
-    if (freeUnits > 0 ||
+    final bool csLooseMismatch =
+        effTotal > 0 && ((effCases * refUpc) + effLoose) != effTotal;
+    if (csLooseMismatch ||
+        freeUnits > 0 ||
         cleanUnitType == 'doz' ||
         (effCases == 0 &&
             effTotal >= refUpc &&
             refUpc > 1 &&
             matchRes.bestMatch != null)) {
-      effCases = effTotal ~/ refUpc;
-      effLoose = effTotal % refUpc;
+      effCases = refUpc > 1 ? (effTotal ~/ refUpc) : 0;
+      effLoose = refUpc > 1 ? (effTotal % refUpc) : effTotal;
     } else if (effCases == 0 && effLoose == 0) {
       effLoose = effTotal;
     }
@@ -1168,8 +1180,9 @@ Include every product line from the bill table (skip column headers, subtotals, 
           p.hasVariants ? p.variants : <ProductPackVariant?>[null];
       for (final v in variants) {
         final effective = v != null ? p.resolveVariant(v) : p;
-        final candidateName =
-            v != null ? '${p.name} ${v.label}' : p.name;
+        final candidateName = v != null
+            ? '${p.name} ${v.label}'
+            : '${p.name} ${effective.packing}'.trim();
         final normCand = _normalize(_expandFmcgShorts(candidateName));
 
         double score = 0.0;
@@ -1185,14 +1198,23 @@ Include every product line from the bill table (skip column headers, subtotals, 
           reasons.add('Exact SKU match');
         } else {
           final candTokens = _tokenize(_expandFmcgShorts(candidateName));
-          if (rawTokens.isNotEmpty && candTokens.isNotEmpty) {
-            final intersection = rawTokens.intersection(candTokens).length;
-            final union = rawTokens.union(candTokens).length;
+          final brandTokens = _tokenize(_expandFmcgShorts(p.company));
+          final candCoreTokens = candTokens.difference(brandTokens);
+          final effectiveCandTokens =
+              candCoreTokens.isNotEmpty ? candCoreTokens : candTokens;
+          if (rawTokens.isNotEmpty && effectiveCandTokens.isNotEmpty) {
+            final intersection =
+                rawTokens.intersection(effectiveCandTokens).length;
+            final union = rawTokens.union(effectiveCandTokens).length;
             final recall = intersection / rawTokens.length;
+            final candCoverage = intersection / effectiveCandTokens.length;
             final jaccard = union > 0 ? intersection / union : 0.0;
-            score += (recall * 0.56) + (jaccard * 0.30);
+            final blendedRecall = candCoverage >= 0.85
+                ? math.max(recall, candCoverage * 0.85)
+                : recall;
+            score += (blendedRecall * 0.56) + (jaccard * 0.30);
             if (intersection > 0) {
-              reasons.add('$intersection/${rawTokens.length} keywords');
+              reasons.add('$intersection/${effectiveCandTokens.length} keywords');
             }
           }
           if (normCand.contains(normRaw) || normRaw.contains(normCand)) {
@@ -1266,7 +1288,15 @@ Include every product line from the bill table (skip column headers, subtotals, 
     }
 
     scored.sort((a, b) => b.score.compareTo(a.score));
-    final topCandidates = scored.take(5).toList();
+    final seenNames = <String>{};
+    final uniqueScored = <AiSkuMatchCandidate>[];
+    for (final cand in scored) {
+      final key = cand.displayName.trim().toLowerCase();
+      if (seenNames.add(key)) {
+        uniqueScored.add(cand);
+      }
+    }
+    final topCandidates = uniqueScored.take(5).toList();
     if (topCandidates.isEmpty) {
       return (
         status: AiPurchaseMatchStatus.unmatched,
@@ -1413,11 +1443,25 @@ Include every product line from the bill table (skip column headers, subtotals, 
     return 0.0;
   }
 
-  static String _normalize(String s) => s
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
+  static String _normalize(String s) {
+    var out = s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9.\s]'), ' ')
+        .replaceAllMapped(
+          RegExp(r'\b(\d+(?:\.\d+)?)\s*(gms|gm|g|ml|kg|ltr|l|pcs|pc)\b'),
+          (m) {
+            final u = m.group(2)!;
+            final normU = (u == 'gms' || u == 'gm')
+                ? 'g'
+                : (u == 'ltr' ? 'l' : (u == 'pc' ? 'pcs' : u));
+            return '${m.group(1)}$normU';
+          },
+        );
+    return out
+        .replaceAll('.', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
 
   static const Set<String> _stopWords = {
     'rs',
@@ -1433,11 +1477,22 @@ Include every product line from the bill table (skip column headers, subtotals, 
     'new',
     'with',
     'free',
+    'ean',
+    'upc',
+    'sku',
+    'code',
+    'for',
+    'and',
   };
 
   static Set<String> _tokenize(String s) => _normalize(s)
       .split(' ')
-      .where((t) => t.length >= 2 && !_stopWords.contains(t))
+      .where(
+        (t) =>
+            t.length >= 2 &&
+            !_stopWords.contains(t) &&
+            !RegExp(r'^\d{7,}$').hasMatch(t),
+      )
       .toSet();
 
   static Set<String> _extractSizeTokens(String s) {
