@@ -161,8 +161,16 @@
     // Register PWA Service Worker for Offline & Installability
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function() {
-        navigator.serviceWorker.register('sw.js')
+        var hadController = !!navigator.serviceWorker.controller;
+        var reloadingForSw = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function() {
+          if (!hadController || reloadingForSw) return;
+          reloadingForSw = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
           .then(function(reg) {
+            reg.update().catch(function() {});
             console.log('Daily Collection PWA ServiceWorker registered');
           })
           .catch(function(err) {
