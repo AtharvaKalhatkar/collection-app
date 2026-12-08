@@ -1464,6 +1464,11 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
           ],
         ),
         actions: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.end,
+            children: [
           OutlinedButton(
             key: const ValueKey('accept_voucher_cancel_btn'),
             style: OutlinedButton.styleFrom(
@@ -1537,6 +1542,8 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
             onPressed: () => Navigator.of(context).pop('save_print'),
             icon: const Icon(Icons.print_rounded, size: 16),
             label: const Text('Save & Print'),
+          ),
+            ],
           ),
         ],
       ),
@@ -2282,10 +2289,97 @@ class TallyKeyboardDateField extends StatefulWidget {
       _TallyKeyboardDateFieldState();
 }
 
+class _TallyDateAutoFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final newText = newValue.text;
+    final oldText = oldValue.text;
+    final isReplacingSelection =
+        !oldValue.selection.isCollapsed && newText.isNotEmpty;
+    if (!isReplacingSelection && newText.length <= oldText.length) {
+      return newValue;
+    }
+    if (RegExp(r'[a-zA-Z]').hasMatch(newText) ||
+        (newText.contains('-') && newText.length >= 6)) {
+      return newValue;
+    }
+    if (newValue.selection.baseOffset != newText.length) {
+      return newValue;
+    }
+
+    String out = newText.replaceAll(RegExp(r'[^0-9/]'), '');
+    if (out.isEmpty) return newValue;
+
+    if (!out.contains('/')) {
+      if (out.length == 1) {
+        final d = int.tryParse(out) ?? 0;
+        if (d >= 4 && d <= 9) {
+          out = '0$d/';
+        }
+      } else if (out.length == 2) {
+        final d = int.tryParse(out) ?? 0;
+        if (d >= 1 && d <= 31) {
+          out = '${out.padLeft(2, '0')}/';
+        }
+      }
+    } else {
+      final parts = out.split('/');
+      if (parts.length == 2) {
+        final dayPart = parts[0].length == 1 && (int.tryParse(parts[0]) ?? 0) >= 1
+            ? parts[0].padLeft(2, '0')
+            : parts[0];
+        final monPart = parts[1];
+        out = '$dayPart/$monPart';
+        if (monPart.length == 1) {
+          final m = int.tryParse(monPart) ?? 0;
+          if (m >= 2 && m <= 9) {
+            out = '$dayPart/0$m/';
+          }
+        } else if (monPart.length == 2) {
+          final m = int.tryParse(monPart) ?? 0;
+          if (m >= 1 && m <= 12) {
+            out = '$dayPart/${monPart.padLeft(2, '0')}/';
+          }
+        }
+      } else if (parts.length >= 3) {
+        final dayPart = parts[0].padLeft(2, '0');
+        final monPart = parts[1].length == 1 && (int.tryParse(parts[1]) ?? 0) >= 1
+            ? parts[1].padLeft(2, '0')
+            : parts[1];
+        final yearPart = parts[2];
+        out = '$dayPart/$monPart/$yearPart';
+
+        final completeTwoDigitYear =
+            yearPart.length == 2 && yearPart != '19' && yearPart != '20';
+        final completeFourDigitYear = yearPart.length == 4;
+        if (completeTwoDigitYear || completeFourDigitYear) {
+          final parsed = TallyDateParser.parse(out);
+          if (parsed != null) {
+            final formatted = TallyDateParser.formatDisplay(parsed);
+            return TextEditingValue(
+              text: formatted,
+              selection: TextSelection.collapsed(offset: formatted.length),
+            );
+          }
+        }
+      }
+    }
+
+    return TextEditingValue(
+      text: out,
+      selection: TextSelection.collapsed(offset: out.length),
+    );
+  }
+}
+
 class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
   final FocusNode _calendarSkipFocus = FocusNode(skipTraversal: true);
   String? _errorText;
   bool _hasFocus = false;
+  bool _handledEnterKey = false;
 
   @override
   void initState() {
@@ -2379,6 +2473,10 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
         if ((k == LogicalKeyboardKey.enter ||
                 k == LogicalKeyboardKey.numpadEnter) &&
             event is KeyDownEvent) {
+          _handledEnterKey = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _handledEnterKey = false;
+          });
           _handleSubmit();
           return KeyEventResult.handled;
         }
@@ -2399,6 +2497,7 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
       focusNode: widget.focusNode,
       keyboardType: TextInputType.datetime,
       textInputAction: TextInputAction.next,
+      inputFormatters: [_TallyDateAutoFormatter()],
       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
       onChanged: (raw) {
         final t = raw.trim();
@@ -2413,7 +2512,10 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
           widget.onDateChanged(parsed);
         }
       },
-      onSubmitted: (_) => _handleSubmit(),
+      onSubmitted: (_) {
+        if (_handledEnterKey) return;
+        _handleSubmit();
+      },
       decoration: InputDecoration(
         labelText: widget.labelText,
         hintText: widget.hintText,

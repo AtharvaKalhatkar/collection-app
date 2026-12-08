@@ -6960,5 +6960,138 @@ void main() {
         expect(OrderCatalogService.getLiveStock('cycle_fena'), equals(40.0));
       },
     );
+
+    testWidgets(
+      'New Receipt keyboard flow auto-focuses Bill No / Store search, Tally smart date auto-slashes (01/5/26 -> 01-May-2026), prefills Amount, steps Mode via Enter & saves',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_rcp_kbd', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_rcp_kbd',
+          name: 'Ganesh Kirana Store',
+          address: 'Chakan Chowk',
+          mobileNumber: '9822998877',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final pending = PendingBillModel(
+          id: 'pb_rcp_kbd_1',
+          businessName: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: DateTime(2026, 5, 1),
+          deliveryDate: DateTime(2026, 5, 1),
+          billNumber: 'PE-2605-009',
+          totalAmount: 1250.0,
+          collectedAmount: 0.0,
+          status: 'pending',
+          createdAt: DateTime(2026, 5, 1),
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_pending_bills_v1': [jsonEncode(pending.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open Receipt -> 1. New Receipt via Gateway F6
+        await tester.tap(find.text('Receipt').first);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // 1st focused box is Bill No / Store search
+        final billSearch = find.byKey(const ValueKey('receipt_wizard_bill_search'));
+        expect(billSearch, findsOneWidget);
+        expect(tester.widget<TextField>(billSearch).focusNode?.hasFocus, isTrue);
+
+        // Search by bill number -> press Enter -> moves to Receipt Date with default amount 1250 populated
+        await tester.enterText(billSearch, '2605-009');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        final amtField = find.byKey(const ValueKey('receipt_wizard_amount_field'));
+        expect(tester.widget<TextField>(amtField).controller?.text, '1250');
+
+        // Type Tally smart date character-by-character: '0','1' -> '01/' -> '5' -> '01/05/' -> '2','6' -> '01-May-2026'
+        final dateFinder = find.byKey(const ValueKey('receipt_wizard_date_field'));
+        final dateField = tester.widget<TextField>(dateFinder);
+        expect(dateField.focusNode?.hasFocus, isTrue);
+        dateField.controller!.clear();
+        for (final ch in ['0', '1', '5', '2', '6']) {
+          final cur = dateField.controller!.text;
+          final next = dateField.inputFormatters!.first.formatEditUpdate(
+            TextEditingValue(
+              text: cur,
+              selection: TextSelection.collapsed(offset: cur.length),
+            ),
+            TextEditingValue(
+              text: '$cur$ch',
+              selection: TextSelection.collapsed(offset: cur.length + 1),
+            ),
+          );
+          dateField.controller!.value = next;
+          if (ch == '1') expect(dateField.controller!.text, '01/');
+          if (ch == '5') expect(dateField.controller!.text, '01/05/');
+        }
+        expect(dateField.controller!.text, '01-May-2026');
+        await tester.pumpAndSettle();
+
+        // Enter on Date -> moves focus to Amount field; change to 400 -> Enter moves to Payment Mode!
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(amtField).focusNode?.hasFocus, isTrue);
+        await tester.enterText(amtField, '400');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        // ArrowDown selects UPI in Payment Mode -> Enter opens Accept Receipt Voucher? -> Enter saves!
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Receipt Voucher?'), findsOneWidget);
+        expect(find.textContaining('01-May-2026'), findsWidgets);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(provider.collections.length, equals(1));
+        expect(provider.collections.first.collectedAmount, equals(400.0));
+        expect(provider.collections.first.paymentMode, equals(PaymentMode.upi));
+        expect(provider.collections.first.collectedAt.year, equals(2026));
+        expect(provider.collections.first.collectedAt.month, equals(5));
+        expect(provider.collections.first.collectedAt.day, equals(1));
+      },
+    );
   });
 }
