@@ -824,7 +824,9 @@ class OrderCatalogService {
     double? saleRate,
     double? mrp,
     double? gstPercent,
+    String? scheme,
     bool autoCreateBatchOnRateChange = false,
+    bool preserveExistingBatchPrices = false,
     String? batchSupplier,
     DateTime? batchDate,
     String? batchNotes,
@@ -1038,16 +1040,22 @@ class OrderCatalogService {
               orElse: () => candidateIndices.last,
             );
             final active = batches[activeIdx];
-            final updatedRatesBatch = active.copyWith(
-              purchaseRate: purchaseRate != null && purchaseRate >= 0
-                  ? purchaseRate
-                  : active.purchaseRate,
-              saleRate: saleRate != null && saleRate >= 0 ? saleRate : active.saleRate,
-              mrp: mrp != null && mrp >= 0 ? mrp : active.mrp,
-              gstPercent: gstPercent != null && gstPercent >= 0
-                  ? gstPercent
-                  : active.gstPercent,
-            );
+            // Per Master Hub rule: when editing Master Stock/Rate (preserveExistingBatchPrices: true),
+            // keep existing historical batch lot prices unchanged and update Master/future rates instead.
+            final updatedRatesBatch = preserveExistingBatchPrices
+                ? active
+                : active.copyWith(
+                    purchaseRate: purchaseRate != null && purchaseRate >= 0
+                        ? purchaseRate
+                        : active.purchaseRate,
+                    saleRate: saleRate != null && saleRate >= 0
+                        ? saleRate
+                        : active.saleRate,
+                    mrp: mrp != null && mrp >= 0 ? mrp : active.mrp,
+                    gstPercent: gstPercent != null && gstPercent >= 0
+                        ? gstPercent
+                        : active.gstPercent,
+                  );
             batches[activeIdx] = updatedRatesBatch;
             touchedBatch = updatedRatesBatch;
 
@@ -1116,6 +1124,30 @@ class OrderCatalogService {
               stock: (existing.stock + stockDeltaUnits).clamp(0.0, 1e12).toDouble(),
             );
             batches[targetIdx] = touchedBatch;
+          } else {
+            // Restore qty into a recovered batch so bill deletions/edits never lose units
+            touchedBatch = ProductBatch(
+              id: (batchId != null && batchId.trim().isNotEmpty)
+                  ? batchId.trim()
+                  : 'b_${base.id}_restored_${DateTime.now().microsecondsSinceEpoch}',
+              batchNo: (batchNo != null && batchNo.trim().isNotEmpty)
+                  ? batchNo.trim()
+                  : ProductBatch.generateBatchNo(
+                      purchaseRate: effBasePRate,
+                      saleRate: effBaseSRate,
+                      existingBatches: batches,
+                    ),
+              purchaseRate: purchaseRate != null && purchaseRate >= 0
+                  ? purchaseRate
+                  : effBasePRate,
+              saleRate: saleRate != null && saleRate >= 0 ? saleRate : effBaseSRate,
+              mrp: mrp != null && mrp >= 0 ? mrp : effBaseMrp,
+              gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : effBaseGst,
+              stock: stockDeltaUnits.clamp(0.0, 1e12).toDouble(),
+              variantLabel: canonicalVariantLabel,
+              notes: 'Restored on Sales Bill Edit / Cancellation',
+            );
+            batches.add(touchedBatch);
           }
         } else if (explicitIdx != -1) {
           // Rate/GST-only update on explicit batch
@@ -1147,6 +1179,23 @@ class OrderCatalogService {
                     (b) => b.stock > 0.0001,
                     orElse: () => vBatches.last,
                   );
+                  final isTargetedVariant = normCanonicalVar.isEmpty
+                      ? base.variants.indexOf(v) == 0
+                      : vNorm == normCanonicalVar;
+                  if (preserveExistingBatchPrices && isTargetedVariant) {
+                    return v.copyWith(
+                      stock: vStock,
+                      purchaseRate: purchaseRate != null && purchaseRate >= 0
+                          ? purchaseRate
+                          : v.purchaseRate,
+                      rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
+                      mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
+                      gstPercent: gstPercent != null && gstPercent >= 0
+                          ? gstPercent
+                          : v.gstPercent,
+                      scheme: scheme ?? v.scheme,
+                    );
+                  }
                   return v.copyWith(
                     stock: vStock,
                     purchaseRate:
@@ -1155,6 +1204,7 @@ class OrderCatalogService {
                     mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
                     gstPercent:
                         vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
+                    scheme: (isTargetedVariant && scheme != null) ? scheme : v.scheme,
                   );
                 }
                 // Unbatched variant in a partially-batched product (e.g. Sales or Quick Edit)
@@ -1172,6 +1222,7 @@ class OrderCatalogService {
                     gstPercent: gstPercent != null && gstPercent >= 0
                         ? gstPercent
                         : v.gstPercent,
+                    scheme: scheme ?? v.scheme,
                   );
                 }
                 return v;
@@ -1188,14 +1239,27 @@ class OrderCatalogService {
           (b) => b.stock > 0.0001,
           orElse: () => batches.last,
         );
+        final editingPrimaryHeader = !base.hasVariants ||
+            normCanonicalVar.isEmpty ||
+            (nextVariants.isNotEmpty &&
+                nextVariants.first.label.trim().toLowerCase() == normCanonicalVar);
         updated = base.copyWith(
           batches: batches,
           variants: nextVariants,
           stock: sumStock,
-          purchaseRate: active.purchaseRate > 0 ? active.purchaseRate : base.purchaseRate,
-          rate: active.saleRate > 0 ? active.saleRate : base.rate,
-          mrp: active.mrp > 0 ? active.mrp : base.mrp,
-          gstPercent: active.gstPercent > 0 ? active.gstPercent : base.gstPercent,
+          purchaseRate: (preserveExistingBatchPrices && editingPrimaryHeader && purchaseRate != null && purchaseRate >= 0)
+              ? purchaseRate
+              : (active.purchaseRate > 0 ? active.purchaseRate : base.purchaseRate),
+          rate: (preserveExistingBatchPrices && editingPrimaryHeader && saleRate != null && saleRate >= 0)
+              ? saleRate
+              : (active.saleRate > 0 ? active.saleRate : base.rate),
+          mrp: (preserveExistingBatchPrices && editingPrimaryHeader && mrp != null && mrp >= 0)
+              ? mrp
+              : (active.mrp > 0 ? active.mrp : base.mrp),
+          gstPercent: (preserveExistingBatchPrices && editingPrimaryHeader && gstPercent != null && gstPercent >= 0)
+              ? gstPercent
+              : (active.gstPercent > 0 ? active.gstPercent : base.gstPercent),
+          scheme: (editingPrimaryHeader && scheme != null) ? scheme : base.scheme,
           availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
         );
         addCustomProduct(updated);
@@ -1220,6 +1284,7 @@ class OrderCatalogService {
           rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
           mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
           gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : v.gstPercent,
+          scheme: scheme ?? v.scheme,
         );
       }).toList();
 
@@ -1234,13 +1299,27 @@ class OrderCatalogService {
           rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
           mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
           gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : v.gstPercent,
+          scheme: scheme ?? v.scheme,
         );
       }
 
       final totalVariantStock = nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+      final editingFirstVar = nextVariants.isNotEmpty &&
+          nextVariants.first.label.trim().toLowerCase() == targetLabel;
       updated = base.copyWith(
         variants: nextVariants,
         stock: totalVariantStock,
+        purchaseRate: editingFirstVar && purchaseRate != null && purchaseRate >= 0
+            ? purchaseRate
+            : base.purchaseRate,
+        rate: editingFirstVar && saleRate != null && saleRate >= 0
+            ? saleRate
+            : base.rate,
+        mrp: editingFirstVar && mrp != null && mrp >= 0 ? mrp : base.mrp,
+        gstPercent: editingFirstVar && gstPercent != null && gstPercent >= 0
+            ? gstPercent
+            : base.gstPercent,
+        scheme: editingFirstVar && scheme != null ? scheme : base.scheme,
         availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     } else {
@@ -1253,6 +1332,7 @@ class OrderCatalogService {
         rate: saleRate != null && saleRate >= 0 ? saleRate : base.rate,
         mrp: mrp != null && mrp >= 0 ? mrp : base.mrp,
         gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : base.gstPercent,
+        scheme: scheme ?? base.scheme,
         availability: nextStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     }
@@ -1275,7 +1355,9 @@ class OrderCatalogService {
     double? saleRate,
     double? mrp,
     double? gstPercent,
+    String? scheme,
     bool autoCreateBatchOnRateChange = false,
+    bool preserveExistingBatchPrices = false,
     String? batchSupplier,
     DateTime? batchDate,
     String? batchNotes,
@@ -1292,7 +1374,9 @@ class OrderCatalogService {
       saleRate: saleRate,
       mrp: mrp,
       gstPercent: gstPercent,
+      scheme: scheme,
       autoCreateBatchOnRateChange: autoCreateBatchOnRateChange,
+      preserveExistingBatchPrices: preserveExistingBatchPrices,
       batchSupplier: batchSupplier,
       batchDate: batchDate,
       batchNotes: batchNotes,

@@ -810,6 +810,35 @@ class _AddProductDialogState extends State<AddProductDialog> {
           : (existing?.gstPercent ?? 0.0);
       final aliasText = _aliasController.text.trim();
 
+      final resolvedVariants = existing?.variants.isNotEmpty == true
+          ? [
+              for (int i = 0; i < existing!.variants.length; i++)
+                i == 0
+                    ? existing.variants[i].copyWith(
+                        rate: _showSchemeAndStock
+                            ? (parsedSaleRate < 0 ? 0.0 : parsedSaleRate)
+                            : existing.variants[i].rate,
+                        purchaseRate: _showSchemeAndStock
+                            ? (parsedPurchaseRate < 0
+                                ? 0.0
+                                : parsedPurchaseRate)
+                            : existing.variants[i].purchaseRate,
+                        mrp: _showSchemeAndStock
+                            ? (parsedMrp < 0 ? 0.0 : parsedMrp)
+                            : existing.variants[i].mrp,
+                        gstPercent: _showSchemeAndStock
+                            ? resolvedGst
+                            : existing.variants[i].gstPercent,
+                        hsnCode: _showSchemeAndStock
+                            ? _hsnController.text.trim()
+                            : existing.variants[i].hsnCode,
+                        scheme: scheme,
+                        margin: margin,
+                      )
+                    : existing.variants[i],
+            ]
+          : const <ProductPackVariant>[];
+
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
         name: name,
@@ -832,11 +861,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
         photoUrl: photoUrl,
         photoBase64: _photoBase64,
         availability:
-            stock > 0 ? 'In Stock' : (existing?.availability ?? 'In Stock'),
+            stock > 0 ? 'In Stock' : (existing?.availability ?? 'Out of Stock'),
         stock: _showSchemeAndStock ? stock : (existing?.stock ?? 0.0),
         scheme: scheme,
         margin: margin,
-        variants: existing?.variants ?? const [],
+        variants: resolvedVariants,
         batches: _batches,
         alternateUnit: _alternateUnit,
         gstApplicable: _gstApplicable,

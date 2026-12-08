@@ -17,6 +17,7 @@ import '../widgets/add_party_dialog.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/assign_routes_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/divide_sales_bill_dialog.dart';
 import '../widgets/erp_catalog_hierarchy_panel.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
 import '../widgets/erp_delivery_process_panel.dart';
@@ -31,7 +32,7 @@ import '../widgets/tally_ledger_browser_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../widgets/tally_voucher_widgets.dart';
 
-enum _SalesSubMode { orderToBill, manualBill, register }
+enum _SalesSubMode { menu, orderToBill, manualBill, register }
 enum _StockMasterView { summary, hierarchy, ledgers }
 
 /// Billing-centric Laptop ERP workspace for Office Staff & Super Admin:
@@ -83,6 +84,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       ValueNotifier<PurchaseBillModel?>(null);
   final ValueNotifier<int> _salesFocusNotifier = ValueNotifier<int>(0);
   final ValueNotifier<int> _purchaseFocusNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<String?> _purchaseModeNotifier =
+      ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _receiptModeNotifier =
+      ValueNotifier<String?>(null);
+  int _prevTabIndex = 0;
 
   // Stock master state
   final TextEditingController _stockSearchCtrl = TextEditingController();
@@ -96,18 +102,26 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   @override
   void initState() {
     super.initState();
+    _prevTabIndex = widget.initialTab.clamp(0, 6);
     _tabController = TabController(
       length: 7,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 6),
+      initialIndex: _prevTabIndex,
     );
     _tabController.addListener(_onTabChanged);
   }
 
   void _onTabChanged() {
-    if (mounted && !_tabController.indexIsChanging) {
-      setState(() {});
+    if (!mounted || _tabController.indexIsChanging) return;
+    final nextIdx = _tabController.index;
+    if (nextIdx != _prevTabIndex) {
+      _prevTabIndex = nextIdx;
+      if (nextIdx == 0 && _salesMode == _SalesSubMode.orderToBill) {
+        // Switching back to Sales Billing tab presents clean New Bill / Register chooser
+        _salesMode = _SalesSubMode.menu;
+      }
     }
+    setState(() {});
   }
 
   Future<void> _pickTallyGlobalDate() async {
@@ -140,12 +154,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     _purchaseEditNotifier.dispose();
     _salesFocusNotifier.dispose();
     _purchaseFocusNotifier.dispose();
+    _purchaseModeNotifier.dispose();
+    _receiptModeNotifier.dispose();
     _salesRegSearchCtrl.dispose();
     _stockSearchCtrl.dispose();
     super.dispose();
   }
 
   void _openManualSalesKeyboard() {
+    _prevTabIndex = 0;
     _tabController.animateTo(0);
     setState(() => _salesMode = _SalesSubMode.manualBill);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -154,11 +171,94 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   void _openPurchaseKeyboard() {
+    _prevTabIndex = 1;
     _tabController.animateTo(1);
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _purchaseFocusNotifier.value++;
     });
+  }
+
+  void _openSalesMenuInline() {
+    _prevTabIndex = 0;
+    _tabController.animateTo(0);
+    setState(() => _salesMode = _SalesSubMode.menu);
+  }
+
+  Future<void> _openPurchaseModeChooser() async {
+    final choice = await TallyVoucherModeMenuDialog.show(
+      context,
+      title: 'Purchase Billing (F9)',
+      badgeLabel: 'F9',
+      options: const [
+        TallyVoucherModeOption(
+          id: 'manual',
+          title: 'New Purchase Bill',
+          subtitle: 'Supplier, Date & keyboard Item Allocation entry',
+          icon: Icons.edit_note_rounded,
+          accentColor: Color(0xFF1D4ED8),
+          badge: 'New Bill',
+        ),
+        TallyVoucherModeOption(
+          id: 'register',
+          title: 'Purchase Register',
+          subtitle: 'Inspect, alter, print or delete Purchase vouchers',
+          icon: Icons.receipt_long_rounded,
+          accentColor: Color(0xFF0F766E),
+          badge: 'Register',
+        ),
+        TallyVoucherModeOption(
+          id: 'import',
+          title: 'Import Excel (.xlsx)',
+          subtitle: 'Bulk import & auto-create supplier SKUs',
+          icon: Icons.upload_file_rounded,
+          accentColor: Color(0xFF7C3AED),
+          badge: 'Excel',
+        ),
+        TallyVoucherModeOption(
+          id: 'ai',
+          title: 'AI Bill Scan (Photo / PDF)',
+          subtitle: 'Auto-extract multi-page vendor invoices',
+          icon: Icons.auto_awesome_rounded,
+          accentColor: Color(0xFFD97706),
+          badge: 'AI Scan',
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    _prevTabIndex = 1;
+    _tabController.animateTo(1);
+    _purchaseModeNotifier.value = '$choice#${DateTime.now().microsecondsSinceEpoch}';
+  }
+
+  Future<void> _openReceiptModeChooser() async {
+    final choice = await TallyVoucherModeMenuDialog.show(
+      context,
+      title: 'Receipt Collection (F6)',
+      badgeLabel: 'F6',
+      options: const [
+        TallyVoucherModeOption(
+          id: 'new',
+          title: 'New Receipt',
+          subtitle: 'Select Route -> Outlet -> Pending Bill & Save / Print',
+          icon: Icons.payments_outlined,
+          accentColor: Color(0xFF0F766E),
+          badge: 'New',
+        ),
+        TallyVoucherModeOption(
+          id: 'register',
+          title: 'Receipt Register',
+          subtitle: 'View Cash, UPI/Online & Cheque receipts collected',
+          icon: Icons.list_alt_rounded,
+          accentColor: Color(0xFF1D4ED8),
+          badge: 'Register',
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    _prevTabIndex = 4;
+    _tabController.animateTo(4);
+    _receiptModeNotifier.value = '$choice#${DateTime.now().microsecondsSinceEpoch}';
   }
 
   bool _isSameDay(DateTime a, DateTime b) =>
@@ -267,42 +367,28 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         backgroundColor: Colors.white,
         foregroundColor: AppTheme.textPrimary,
         elevation: 0,
-        toolbarHeight: 58,
+        toolbarHeight: 40,
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(7),
+              padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 color: AppTheme.primaryLight,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(7),
               ),
               child: const Icon(
                 Icons.point_of_sale_rounded,
                 color: AppTheme.primary,
-                size: 20,
+                size: 16,
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Purva & Manas • Accounting & Billing ERP',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
-                  ),
-                  Text(
-                    '${user?.plainName ?? "Office Staff"} • Laptop Billing Workspace',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                ],
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Purva & Manas • Accounting & Billing ERP',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900),
               ),
             ),
           ],
@@ -310,158 +396,171 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         actions: [
           if (MediaQuery.sizeOf(context).width >= 820) ...[
             Padding(
-              padding: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.only(right: 5),
               child: FilledButton.icon(
                 key: const ValueKey('erp_quick_manual_sales_btn'),
                 onPressed: _openManualSalesKeyboard,
-                icon: const Icon(Icons.add_rounded, size: 16),
-                label: const Text('Manual Sales Bill', style: TextStyle(fontSize: 12)),
+                icon: const Icon(Icons.add_rounded, size: 14),
+                label: const Text('Manual Sales Bill', style: TextStyle(fontSize: 11.5)),
                 style: FilledButton.styleFrom(
                   backgroundColor: AppTheme.primary,
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.only(right: 5),
               child: OutlinedButton.icon(
-                onPressed: _openPurchaseKeyboard,
-                icon: const Icon(Icons.add_shopping_cart_rounded, size: 15),
-                label: const Text('Purchase / Excel', style: TextStyle(fontSize: 12)),
+                onPressed: _openPurchaseModeChooser,
+                icon: const Icon(Icons.add_shopping_cart_rounded, size: 14),
+                label: const Text('Purchase / Excel', style: TextStyle(fontSize: 11.5)),
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 ),
               ),
             ),
           ],
           const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 4),
+            padding: EdgeInsets.symmetric(horizontal: 3),
             child: Center(child: OutletLanguageToggleButton()),
           ),
           if (widget.onOpenOverview != null)
             IconButton(
               tooltip: 'Collection Overview',
-              icon: const Icon(Icons.analytics_outlined),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.analytics_outlined, size: 19),
               onPressed: widget.onOpenOverview,
             ),
           if (user?.canAssignRoutes == true)
             IconButton(
               key: const ValueKey('erp_assign_routes_btn'),
               tooltip: 'Assign Routes to Staff',
-              icon: const Icon(Icons.alt_route_rounded),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.alt_route_rounded, size: 19),
               onPressed: () => AssignRoutesDialog.show(context),
             ),
           IconButton(
             tooltip: 'Accounting XML / Stock Sync',
-            icon: const Icon(Icons.sync_alt_rounded),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.sync_alt_rounded, size: 19),
             onPressed: () => TallySyncDialog.show(context),
           ),
           IconButton(
             tooltip: 'Sync Cloud Now',
-            icon: const Icon(Icons.cloud_sync_outlined),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.cloud_sync_outlined, size: 19),
             onPressed: () => provider.syncAllWithCloud(notify: true),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
         ],
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          labelPadding: const EdgeInsets.symmetric(horizontal: 10),
-          labelColor: AppTheme.primary,
-          unselectedLabelColor: AppTheme.textSecondary,
-          indicatorColor: AppTheme.primary,
-          labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-          tabs: [
-            Tab(text: 'Sales Billing (${salesBills.length})'),
-            Tab(text: 'Purchase (${purchaseBills.length})'),
-            Tab(
-              text: readyForDispatchCount > 0
-                  ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
-                  : 'Delivery Dispatch ($activeDispatchCount Active)',
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(34),
+          child: SizedBox(
+            height: 34,
+            child: TabBar(
+              controller: _tabController,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 10),
+              labelColor: AppTheme.primary,
+              unselectedLabelColor: AppTheme.textSecondary,
+              indicatorColor: AppTheme.primary,
+              labelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
+              tabs: [
+                Tab(text: 'Sales Billing (${salesBills.length})'),
+                Tab(text: 'Purchase (${purchaseBills.length})'),
+                Tab(
+                  text: readyForDispatchCount > 0
+                      ? 'Delivery Dispatch ($readyForDispatchCount Ready)'
+                      : 'Delivery Dispatch ($activeDispatchCount Active)',
+                ),
+                const Tab(text: 'Delivery Process'),
+                const Tab(text: 'Receipt Collection'),
+                const Tab(text: 'Day Book (F10)'),
+                const Tab(text: 'Stock & Catalog'),
+              ],
             ),
-            const Tab(text: 'Delivery Process'),
-            const Tab(text: 'Receipt Collection'),
-            const Tab(text: 'Day Book (F10)'),
-            const Tab(text: 'Stock & Catalog'),
-          ],
+          ),
         ),
       ),
       body: Column(
         children: [
-          // Compact Billing KPI Strip across desktop screen
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _KpiChipTile(
-                    icon: Icons.pending_actions_rounded,
-                    color: AppTheme.primary,
-                    label: 'Booked Orders',
-                    value: '$bookedCount Pending',
-                    onTap: () {
-                      _tabController.animateTo(0);
-                      setState(() => _salesMode = _SalesSubMode.orderToBill);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  _KpiChipTile(
-                    icon: Icons.receipt_long_rounded,
-                    color: const Color(0xFF15803D),
-                    label: 'Sales Register',
-                    value:
-                        '${CurrencyFormatter.format(totalSalesVal)} (${salesBills.length})',
-                    onTap: () {
-                      _tabController.animateTo(0);
-                      setState(() => _salesMode = _SalesSubMode.register);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  _KpiChipTile(
-                    icon: Icons.inventory_rounded,
-                    color: const Color(0xFF0F766E),
-                    label: 'Purchase Inward',
-                    value:
-                        '${CurrencyFormatter.format(totalPurchaseVal)} (${purchaseBills.length})',
-                    onTap: () => _tabController.animateTo(1),
-                  ),
-                  const SizedBox(width: 8),
-                  _KpiChipTile(
-                    icon: Icons.local_shipping_rounded,
-                    color: const Color(0xFF0284C7),
-                    label: 'Ready for Dispatch',
-                    value: '$readyForDispatchCount Ready • $activeDispatchCount Out',
-                    onTap: () => _tabController.animateTo(2),
-                  ),
-                  const SizedBox(width: 8),
-                  _KpiChipTile(
-                    icon: Icons.account_balance_wallet_outlined,
-                    color: const Color(0xFFD97706),
-                    label: 'Pending Collection',
-                    value: CurrencyFormatter.format(totalPendingCol),
-                    onTap: () => _tabController.animateTo(4),
-                  ),
-                ],
+          if (_tabController.index == 0 &&
+              _salesMode == _SalesSubMode.orderToBill)
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _KpiChipTile(
+                      icon: Icons.pending_actions_rounded,
+                      color: AppTheme.primary,
+                      label: 'Booked Orders',
+                      value: '$bookedCount Pending',
+                      onTap: () {
+                        _tabController.animateTo(0);
+                        setState(() => _salesMode = _SalesSubMode.orderToBill);
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _KpiChipTile(
+                      icon: Icons.receipt_long_rounded,
+                      color: const Color(0xFF15803D),
+                      label: 'Sales Register',
+                      value:
+                          '${CurrencyFormatter.format(totalSalesVal)} (${salesBills.length})',
+                      onTap: () {
+                        _tabController.animateTo(0);
+                        setState(() => _salesMode = _SalesSubMode.register);
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    _KpiChipTile(
+                      icon: Icons.inventory_rounded,
+                      color: const Color(0xFF0F766E),
+                      label: 'Purchase Inward',
+                      value:
+                          '${CurrencyFormatter.format(totalPurchaseVal)} (${purchaseBills.length})',
+                      onTap: () => _tabController.animateTo(1),
+                    ),
+                    const SizedBox(width: 6),
+                    _KpiChipTile(
+                      icon: Icons.local_shipping_rounded,
+                      color: const Color(0xFF0284C7),
+                      label: 'Ready for Dispatch',
+                      value: '$readyForDispatchCount Ready • $activeDispatchCount Out',
+                      onTap: () => _tabController.animateTo(2),
+                    ),
+                    const SizedBox(width: 6),
+                    _KpiChipTile(
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: const Color(0xFFD97706),
+                      label: 'Pending Collection',
+                      value: CurrencyFormatter.format(totalPendingCol),
+                      onTap: () => _tabController.animateTo(4),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          // Tally Prime Function-Key Gateway Shortcut & Master Entry Bar
+          // Compact Function-Key Gateway Bar
           Container(
             width: double.infinity,
             color: const Color(0xFF0F172A),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             child: Wrap(
-              spacing: 6,
-              runSpacing: 4,
+              spacing: 5,
+              runSpacing: 3,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const Text(
                   'GATEWAY:',
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w800,
                     color: Color(0xFF94A3B8),
                     letterSpacing: 0.6,
@@ -471,14 +570,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   keyLabel: 'F8',
                   actionLabel: 'Sales',
                   isActive: _tabController.index == 0,
-                  onTap: _openManualSalesKeyboard,
+                  onTap: _openSalesMenuInline,
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'F9',
                   actionLabel: 'Purchase',
                   isActive: _tabController.index == 1,
                   activeColor: const Color(0xFF1D4ED8),
-                  onTap: _openPurchaseKeyboard,
+                  onTap: _openPurchaseModeChooser,
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'F4',
@@ -499,7 +598,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   actionLabel: 'Receipt',
                   isActive: _tabController.index == 4,
                   activeColor: const Color(0xFF0F766E),
-                  onTap: () => _tabController.animateTo(4),
+                  onTap: _openReceiptModeChooser,
                 ),
                 TallyKeyHintPill(
                   keyLabel: 'F10',
@@ -560,6 +659,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           Expanded(
             child: TabBarView(
               controller: _tabController,
+              physics: const NeverScrollableScrollPhysics(),
               children: [
                 _KeepAliveTabSlot(
                   child: _buildSalesBillingWorkspace(provider, bookedCount),
@@ -567,6 +667,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 ErpPurchaseBillPanel(
                   editBillNotifier: _purchaseEditNotifier,
                   focusTriggerNotifier: _purchaseFocusNotifier,
+                  modeTriggerNotifier: _purchaseModeNotifier,
                 ),
                 const _KeepAliveTabSlot(child: ErpDeliveryDispatchPanel()),
                 _KeepAliveTabSlot(
@@ -574,7 +675,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     onSwitchToAssign: () => _tabController.animateTo(2),
                   ),
                 ),
-                const _KeepAliveTabSlot(child: ErpReceiptCollectionPanel()),
+                _KeepAliveTabSlot(
+                  child: ErpReceiptCollectionPanel(
+                    modeTriggerNotifier: _receiptModeNotifier,
+                  ),
+                ),
                 _KeepAliveTabSlot(
                   child: TallyDayBookPanel(
                     dateFilterNotifier: _dayBookDateNotifier,
@@ -614,93 +719,78 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             setState(() => _salesMode = _SalesSubMode.register),
       },
       child: Padding(
-      padding: const EdgeInsets.all(10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+        padding: const EdgeInsets.fromLTRB(5, 3, 5, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: SegmentedButton<_SalesSubMode>(
+                key: const ValueKey('sales_mode_selector'),
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: [
+                  ButtonSegment(
+                    value: _SalesSubMode.orderToBill,
+                    icon: const Icon(Icons.sync_alt_rounded, size: 15),
+                    label: Text(
+                      'Order → Bill ($bookedCount)',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  const ButtonSegment(
+                    value: _SalesSubMode.manualBill,
+                    icon: Icon(Icons.edit_note_rounded, size: 15),
+                    label: Text(
+                      'Manual Sales Bill',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                  ButtonSegment(
+                    value: _SalesSubMode.register,
+                    icon: const Icon(Icons.list_alt_rounded, size: 15),
+                    label: Text(
+                      'Register (${provider.salesBills.length})',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+                selected: {_salesMode},
+                emptySelectionAllowed: true,
+                onSelectionChanged: (s) {
+                  if (s.isEmpty) return;
+                  setState(() => _salesMode = s.first);
+                  if (s.first == _SalesSubMode.manualBill) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _salesFocusNotifier.value++;
+                    });
+                  }
+                },
+              ),
             ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryLight,
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: const Icon(
-                        Icons.receipt_long_rounded,
-                        color: AppTheme.primary,
-                        size: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Sales Billing (Order → Bill & Manual GST)',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
-                SegmentedButton<_SalesSubMode>(
-                  key: const ValueKey('sales_mode_selector'),
-                  segments: [
-                    ButtonSegment(
-                      value: _SalesSubMode.orderToBill,
-                      icon: const Icon(Icons.sync_alt_rounded, size: 17),
-                      label: Text('Order → Bill ($bookedCount)'),
-                    ),
-                    const ButtonSegment(
-                      value: _SalesSubMode.manualBill,
-                      icon: Icon(Icons.edit_note_rounded, size: 17),
-                      label: Text('Manual Sales Bill'),
-                    ),
-                    ButtonSegment(
-                      value: _SalesSubMode.register,
-                      icon: const Icon(Icons.list_alt_rounded, size: 17),
-                      label: Text('Register (${provider.salesBills.length})'),
-                    ),
-                  ],
-                  selected: {_salesMode},
-                  onSelectionChanged: (s) {
-                    setState(() => _salesMode = s.first);
-                    if (s.first == _SalesSubMode.manualBill) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) _salesFocusNotifier.value++;
-                      });
-                    }
-                  },
-                ),
-              ],
+            const SizedBox(height: 4),
+            Expanded(
+              child: switch (_salesMode) {
+                _SalesSubMode.menu => _SalesInlineMenuChooser(
+                    bookedCount: bookedCount,
+                    registerCount: provider.salesBills.length,
+                    onPickNewBill: _openManualSalesKeyboard,
+                    onPickRegister: () =>
+                        setState(() => _salesMode = _SalesSubMode.register),
+                    onPickOrderToBill: () =>
+                        setState(() => _salesMode = _SalesSubMode.orderToBill),
+                  ),
+                _SalesSubMode.orderToBill => _buildOrdersToBillingTab(provider),
+                _SalesSubMode.manualBill => ErpSalesInvoiceBuilder(
+                    focusTriggerNotifier: _salesFocusNotifier,
+                  ),
+                _SalesSubMode.register => _buildSalesRegisterTab(provider),
+              },
             ),
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: switch (_salesMode) {
-              _SalesSubMode.orderToBill => _buildOrdersToBillingTab(provider),
-              _SalesSubMode.manualBill => ErpSalesInvoiceBuilder(
-                  focusTriggerNotifier: _salesFocusNotifier,
-                ),
-              _SalesSubMode.register => _buildSalesRegisterTab(provider),
-            },
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }
@@ -1553,6 +1643,49 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                                 ),
                               ),
+                              PopupMenuButton<String>(
+                                key: ValueKey('more_sales_bill_${sb.id}'),
+                                tooltip: 'More Options (Divide Bill)',
+                                icon: const Icon(Icons.more_vert, size: 18, color: Color(0xFF475569)),
+                                padding: EdgeInsets.zero,
+                                onSelected: (action) async {
+                                  if (action != 'divide') return;
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  final res = await DivideSalesBillDialog.show(
+                                    context,
+                                    bill: sb,
+                                  );
+                                  if (res != null && mounted) {
+                                    messenger.showSnackBar(
+                                      SnackBar(
+                                        backgroundColor: const Color(0xFF15803D),
+                                        content: Text(
+                                          'Created New Bill #${res.createdNew.billNumber} (${CurrencyFormatter.format(res.createdNew.grandTotal)}) & updated #${res.updatedOriginal.billNumber} (${CurrencyFormatter.format(res.updatedOriginal.grandTotal)})!',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem<String>(
+                                    key: ValueKey('divide_sales_bill_${sb.id}'),
+                                    value: 'divide',
+                                    child: const Row(
+                                      children: [
+                                        Icon(Icons.call_split_rounded, size: 16, color: Color(0xFF0F766E)),
+                                        SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Divide Bill (By Company)',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                           children: [
@@ -2191,108 +2324,139 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final pCtrl = TextEditingController(text: pRate > 0 ? pRate.toStringAsFixed(2) : '');
     final sCtrl = TextEditingController(text: sRate > 0 ? sRate.toStringAsFixed(2) : '');
     final mCtrl = TextEditingController(text: mrp > 0 ? mrp.toStringAsFixed(2) : '');
+    final initialScheme =
+        (variant?.scheme.isNotEmpty == true ? variant!.scheme : product.scheme);
+    final schCtrl = TextEditingController(text: initialScheme);
+    final pFocus = FocusNode();
+    final sFocus = FocusNode();
+    final mFocus = FocusNode();
+    final schFocus = FocusNode();
     double selectedGst = const [0.0, 5.0, 12.0, 18.0, 28.0].contains(gst) ? gst : 0.0;
 
     showDialog(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(
-            variant != null ? '${product.name} (${variant.label})' : product.name,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-          ),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: stkCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Physical Stock (Units)',
-                    border: OutlineInputBorder(),
+        builder: (ctx, setDlgState) {
+          Future<void> saveQuickEdit() async {
+            await provider.adjustProductVariantStock(
+              productId: product.id,
+              variantLabel: variant?.label,
+              newStockUnits: double.tryParse(stkCtrl.text.trim()) ?? stock,
+              purchaseRate: double.tryParse(pCtrl.text.trim()),
+              saleRate: double.tryParse(sCtrl.text.trim()),
+              mrp: double.tryParse(mCtrl.text.trim()),
+              gstPercent: selectedGst,
+              scheme: schCtrl.text.trim(),
+              preserveExistingBatchPrices: true,
+            );
+            if (dlgCtx.mounted) Navigator.pop(dlgCtx);
+          }
+
+          return AlertDialog(
+            title: Text(
+              variant != null ? '${product.name} (${variant.label})' : product.name,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: stkCtrl,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    onSubmitted: (_) => pFocus.requestFocus(),
+                    decoration: const InputDecoration(
+                      labelText: 'Physical Stock (Units)',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: pCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Purchase Rate',
-                          border: OutlineInputBorder(),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: pCtrl,
+                          focusNode: pFocus,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onSubmitted: (_) => sFocus.requestFocus(),
+                          decoration: const InputDecoration(
+                            labelText: 'Purchase Rate',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: sCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Sale Rate',
-                          border: OutlineInputBorder(),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: sCtrl,
+                          focusNode: sFocus,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onSubmitted: (_) => mFocus.requestFocus(),
+                          decoration: const InputDecoration(
+                            labelText: 'Sale Rate',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: mCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'MRP',
-                          border: OutlineInputBorder(),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: mCtrl,
+                          focusNode: mFocus,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onSubmitted: (_) => schFocus.requestFocus(),
+                          decoration: const InputDecoration(
+                            labelText: 'MRP',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<double>(
-                        initialValue: selectedGst,
-                        decoration: const InputDecoration(
-                          labelText: 'GST %',
-                          border: OutlineInputBorder(),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<double>(
+                          initialValue: selectedGst,
+                          decoration: const InputDecoration(
+                            labelText: 'GST %',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [0.0, 5.0, 12.0, 18.0, 28.0]
+                              .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%')))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setDlgState(() => selectedGst = v);
+                          },
                         ),
-                        items: const [0.0, 5.0, 12.0, 18.0, 28.0]
-                            .map((g) => DropdownMenuItem(value: g, child: Text('${g.toInt()}%')))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) setDlgState(() => selectedGst = v);
-                        },
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: schCtrl,
+                    focusNode: schFocus,
+                    onSubmitted: (_) => saveQuickEdit(),
+                    decoration: const InputDecoration(
+                      labelText: 'Scheme / Offer (optional)',
+                      border: OutlineInputBorder(),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dlgCtx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                await provider.adjustProductVariantStock(
-                  productId: product.id,
-                  variantLabel: variant?.label,
-                  newStockUnits: double.tryParse(stkCtrl.text.trim()) ?? stock,
-                  purchaseRate: double.tryParse(pCtrl.text.trim()),
-                  saleRate: double.tryParse(sCtrl.text.trim()),
-                  mrp: double.tryParse(mCtrl.text.trim()),
-                  gstPercent: selectedGst,
-                );
-                if (dlgCtx.mounted) Navigator.pop(dlgCtx);
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dlgCtx), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: saveQuickEdit,
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2352,6 +2516,273 @@ class _KpiChipTile extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SalesInlineMenuChooser extends StatefulWidget {
+  final int bookedCount;
+  final int registerCount;
+  final VoidCallback onPickNewBill;
+  final VoidCallback onPickRegister;
+  final VoidCallback onPickOrderToBill;
+
+  const _SalesInlineMenuChooser({
+    required this.bookedCount,
+    required this.registerCount,
+    required this.onPickNewBill,
+    required this.onPickRegister,
+    required this.onPickOrderToBill,
+  });
+
+  @override
+  State<_SalesInlineMenuChooser> createState() =>
+      _SalesInlineMenuChooserState();
+}
+
+class _SalesInlineMenuChooserState extends State<_SalesInlineMenuChooser> {
+  final FocusNode _focus = FocusNode();
+  int _selected = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _trigger(int idx) {
+    switch (idx) {
+      case 0:
+        widget.onPickNewBill();
+      case 1:
+        widget.onPickRegister();
+      default:
+        widget.onPickOrderToBill();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final options = [
+      (
+        id: 'new',
+        title: 'New Bill',
+        subtitle: 'Route (All / Beat) -> Outlet -> Item Allocation -> Save / Print',
+        icon: Icons.edit_note_rounded,
+        color: const Color(0xFF0F766E),
+      ),
+      (
+        id: 'reg',
+        title: 'Register (${widget.registerCount})',
+        subtitle: 'Open Sales Register to View, Edit (Revert Stock) or Print',
+        icon: Icons.list_alt_rounded,
+        color: const Color(0xFF1D4ED8),
+      ),
+      (
+        id: 'ord',
+        title: 'Order → Bill (${widget.bookedCount})',
+        subtitle: 'Allocate stock & convert Booked salesman orders to invoices',
+        icon: Icons.sync_alt_rounded,
+        color: const Color(0xFFD97706),
+      ),
+    ];
+
+    return Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final k = event.logicalKey;
+        if (k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.arrowRight) {
+          setState(() => _selected = (_selected + 1) % options.length);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.arrowLeft) {
+          setState(
+            () => _selected = (_selected - 1 + options.length) % options.length,
+          );
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.numpadEnter ||
+            k == LogicalKeyboardKey.space) {
+          _trigger(_selected);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.digit1) {
+          _trigger(0);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.digit2) {
+          _trigger(1);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.digit3) {
+          _trigger(2);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Container(
+              decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFF0F172A), width: 1.5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x140F172A),
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0F766E),
+                  borderRadius:
+                      BorderRadius.vertical(top: Radius.circular(8)),
+                ),
+                child: const Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'F8 : SALES MENU',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFFFACC15),
+                        ),
+                      ),
+                    ),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '↑ / ↓ Choose • Enter Open',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFCCFBF1),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: List.generate(options.length, (i) {
+                    final o = options[i];
+                    final active = i == _selected;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: InkWell(
+                        key: ValueKey('sales_inline_menu_${o.id}'),
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _trigger(i),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 11,
+                          ),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? const Color(0xFFF6CF7D)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: active
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFFE2E8F0),
+                              width: active ? 2.0 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(o.icon, color: o.color, size: 22),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${i + 1}. ${o.title}',
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                    Text(
+                                      o.subtitle,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (active)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0F172A),
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: const Text(
+                                    'Enter ↵',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFFFACC15),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ],
+          ),
+            ),
+          ),
         ),
       ),
     );

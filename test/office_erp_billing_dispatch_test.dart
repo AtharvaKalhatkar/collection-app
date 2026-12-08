@@ -1452,6 +1452,11 @@ void main() {
       await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
       await tester.pumpAndSettle();
 
+      // Confirm Allocation Popup cleanly via button or Enter chain
+      expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+      await tester.pumpAndSettle();
+
       // Line should be added with live units & Indian words footer updated
       expect(find.text('432'), findsOneWidget);
       expect(find.textContaining('INR '), findsWidgets);
@@ -1996,25 +2001,28 @@ void main() {
       await tester.tap(find.text('Manual Sales Bill').last);
       await tester.pumpAndSettle();
 
-      // Type 'Dabur Amla' in F8 Item Entry and press Enter -> auto-adds item & focuses CS!
+      // Type 'Dabur Amla' in F8 Item Entry and press Enter -> opens Tally Item Allocation Popup!
       final searchFinder = find.byKey(const ValueKey('tally_sales_item_search'));
       await tester.tap(searchFinder);
       await tester.enterText(searchFinder, 'Dabur Amla');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
 
+      expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
       expect(find.textContaining('Dabur Amla'), findsWidgets);
-      expect(find.text('UT'), findsWidgets);
 
-      // Step via Enter across grid fields (CS -> UT -> Rate -> Disc -> returns cleanly to search)
-      await tester.testTextInput.receiveAction(TextInputAction.next);
+      // Step via Enter across Allocation Popup (CS -> UT -> Rate -> Disc -> Submit & refocus Item Search)
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
+      expect(find.text('UT'), findsWidgets);
 
       // Search box regains primary focus ready for next item entry
       final searchEditable = tester.widget<EditableText>(
@@ -2502,36 +2510,29 @@ void main() {
       await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
 
-      // Switch to Manual Sales Bill -> add item -> press Empty Enter on search -> Accept dialog saves bill!
+      // Switch to Manual Sales Bill -> add item via Allocation Popup -> Empty Enter -> Save / Save & Print!
       await tester.tap(find.text('Manual Sales Bill').last);
       await tester.pumpAndSettle();
       final itemSearch = find.byKey(const ValueKey('tally_sales_item_search'));
       await tester.enterText(itemSearch, 'Dabur Amla');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-
-      await tester.tap(itemSearch);
+      await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
       await tester.pumpAndSettle();
+
+      // Item search already holds focus with popup closed -> Empty Enter opens Accept Sales Voucher?
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(find.text('Accept Sales Voucher?'), findsOneWidget);
-      await tester.tap(find.text('Yes, Save (Enter)'));
+      expect(find.byKey(const ValueKey('accept_voucher_save_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('accept_voucher_save_print_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('accept_voucher_save_btn')));
       await tester.pumpAndSettle();
       if (find.text('Save ₹0 Bill').evaluate().isNotEmpty) {
         await tester.tap(find.text('Save ₹0 Bill'));
         await tester.pumpAndSettle();
       }
       expect(provider.salesBills.length, equals(2));
-
-      // Post-save arrow-key Print dialog appears -> ArrowRight -> No (New Bill) -> Enter resets form
-      expect(find.text('Print Bill?'), findsOneWidget);
-      expect(find.byKey(const ValueKey('post_save_print_yes_btn')), findsOneWidget);
-      expect(find.byKey(const ValueKey('post_save_print_no_btn')), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.text('Print Bill?'), findsNothing);
       expect(find.text('No items added'), findsOneWidget);
 
       // Verify deleting a built-in catalog item hides it cleanly & can be restored
@@ -3231,6 +3232,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.textContaining('Cadbury Dairy Milk 10 Rs').last);
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
 
         expect(find.byKey(const ValueKey('sales_row_batch_0')), findsOneWidget);
         await tester.ensureVisible(
@@ -3242,10 +3245,10 @@ void main() {
         await tester.tap(find.textContaining('B-P8.50-S9.30-01').last);
         await tester.pumpAndSettle();
 
-        await tester.ensureVisible(
+        expect(
           find.byKey(const ValueKey('save_sales_bill_button')),
+          findsOneWidget,
         );
-        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('save_sales_bill_button')));
         await tester.pumpAndSettle();
         // Print popup -> Choose No (New Bill)
@@ -4228,6 +4231,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
 
         // Saving without entering Invoice Date must be blocked (no default today date used!)
         await tester.ensureVisible(
@@ -4252,15 +4257,15 @@ void main() {
         expect(dateField.controller!.text, '06-Dec-2026');
 
         // Press Empty Enter on item search -> Accept Purchase Voucher? -> Yes, Save (Enter)
-        await tester.tap(find.byKey(const ValueKey('tally_purchase_item_search')));
+        final purSearchBar = find.byKey(const ValueKey('tally_purchase_item_search'));
+        await tester.ensureVisible(purSearchBar);
+        await tester.pumpAndSettle();
+        tester.widget<TextField>(purSearchBar).focusNode!.requestFocus();
         await tester.pumpAndSettle();
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
         expect(find.text('Accept Purchase Voucher?'), findsOneWidget);
-        await tester.tap(find.text('Yes, Save (Enter)'));
-        await tester.pumpAndSettle();
-        expect(find.text('Print Purchase Voucher?'), findsOneWidget);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+        await tester.tap(find.byKey(const ValueKey('accept_voucher_save_btn')));
         await tester.pumpAndSettle();
 
         expect(provider.purchaseBills.length, 1);
@@ -5132,13 +5137,23 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        // Add second item
+        // Add second item & confirm Allocation Popup via 4 Enters
         await tester.enterText(salesSearch, 'Fena');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
 
-        // Both rows exist; ArrowUp on Row 2 CS moves up into Row 1 CS!
+        // Both rows exist; focus Row 2 CS then ArrowUp moves up into Row 1 CS!
         expect(find.byType(TallyGridNumField), findsNWidgets(8));
+        await tester.tap(find.byType(TallyGridNumField).at(4));
+        await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
         await tester.pumpAndSettle();
 
@@ -5171,6 +5186,8 @@ void main() {
             find.byKey(const ValueKey('tally_purchase_item_search'));
         await tester.enterText(purSearch, 'Nip');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
         expect(find.text('Disc %'), findsOneWidget);
         expect(
@@ -5343,6 +5360,8 @@ void main() {
             find.byKey(const ValueKey('tally_purchase_item_search'));
         await tester.enterText(purSearch, 'Nip');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Stock & Catalog'));
         await tester.pumpAndSettle();
@@ -5832,6 +5851,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
 
         // Dialog dismissed & item added to Sales Voucher grid
         expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsNothing);
@@ -5854,6 +5875,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
         expect(find.textContaining('AltS Dry Balm'), findsWidgets);
@@ -6573,15 +6596,368 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.ensureVisible(
+        expect(
           find.byKey(const ValueKey('save_sales_bill_button')),
+          findsOneWidget,
         );
-        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('save_sales_bill_button')));
         await tester.pumpAndSettle();
 
         expect(provider.salesBills, isEmpty);
         expect(find.textContaining('Out of Stock (0 UT)'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Gateway Sales (F8), Purchase (F9) & Receipt (F6) menus operate via Arrows/Enter, Item popup stays closed on focus, and Route->Outlet->Item->Save/Save&Print works smoothly',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_chakan_1',
+          name: 'Sai Super Market',
+          address: 'Main Road',
+          mobileNumber: '9822110099',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'menu_flow_sku',
+            name: 'Menu Flow Biscuit',
+            company: 'Cadbury',
+            category: 'Chocolates',
+            subcategory: 'Biscuits',
+            packing: '10 Pcs',
+            rate: 20.0,
+            purchaseRate: 16.0,
+            mrp: 25.0,
+            gstPercent: 5.0,
+            unitsPerCase: 10,
+            stock: 60.0,
+          ),
+        );
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Tap F8 Sales Gateway pill -> shows New Bill / Register / Order->Bill menu
+        await tester.tap(find.text('Sales').first);
+        await tester.pumpAndSettle();
+        expect(find.text('F8 : SALES MENU'), findsOneWidget);
+        expect(find.text('1. New Bill'), findsOneWidget);
+        expect(find.byKey(const ValueKey('sales_inline_menu_reg')), findsOneWidget);
+
+        // Press Enter on '1. New Bill' -> opens F8 SALES starting at Route (All Routes popup open, Item dropdown CLOSED!)
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('F8 : SALES'), findsOneWidget);
+        expect(find.textContaining('Matching Stock Items'), findsNothing);
+        expect(find.textContaining('All Routes'), findsWidgets);
+
+        // Press Enter on Route -> focuses Party Outlet; press Enter -> focuses quiet Item Search
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Matching Stock Items'), findsNothing);
+
+        // Enter item query -> opens dropdown -> Enter picks item into Allocation Popup -> Enter x4 adds row!
+        final itemSearch = find.byKey(const ValueKey('tally_sales_item_search'));
+        await tester.enterText(itemSearch, 'Menu Flow Biscuit');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Matching Stock Items'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
+        for (int i = 0; i < 4; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+        }
+        expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
+        expect(find.textContaining('Menu Flow Biscuit'), findsWidgets);
+
+        // Empty Enter opens Accept Sales Voucher with Save & Save & Print
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+        expect(find.byKey(const ValueKey('accept_voucher_save_btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('accept_voucher_save_print_btn')), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('accept_voucher_save_btn')));
+        await tester.pumpAndSettle();
+        expect(provider.salesBills.length, equals(1));
+
+        // 2. Tap F6 Receipt Gateway pill -> New Receipt / Receipt Register menu
+        await tester.tap(find.text('Receipt').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Receipt Collection (F6)'), findsOneWidget);
+        expect(find.byKey(const ValueKey('mode_menu_option_new')), findsOneWidget);
+        expect(find.byKey(const ValueKey('mode_menu_option_register')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('mode_menu_option_register')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Receipt Register'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'End-to-End Stock Cycle & Master Hub Price Sync + 2-Day-Later Bill Edit Stock Revert & Divide Bill by Company',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_khed', name: 'Khed');
+        final shop = ShopModel(
+          id: 's_khed_1',
+          name: 'Mahalaxmi Mart',
+          address: 'Bazar Peth',
+          mobileNumber: '9822334455',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'cycle_cadbury',
+            name: 'Cycle Dairy Milk',
+            company: 'Cadbury',
+            category: 'Chocolates',
+            subcategory: 'Bars',
+            packing: '10 Pcs',
+            rate: 10.0,
+            purchaseRate: 8.0,
+            mrp: 12.0,
+            gstPercent: 5.0,
+            unitsPerCase: 10,
+            stock: 0.0,
+          ),
+        );
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'cycle_fena',
+            name: 'Cycle Fena Bar',
+            company: 'Fena',
+            category: 'Detergent',
+            subcategory: 'Bars',
+            packing: '10 Pcs',
+            rate: 15.0,
+            purchaseRate: 12.0,
+            mrp: 18.0,
+            gstPercent: 18.0,
+            unitsPerCase: 10,
+            stock: 50.0,
+          ),
+        );
+
+        // 1. Purchase Bill adds +100 UT to Cycle Dairy Milk
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pur_cycle_1',
+            billNumber: 'PUR-CYC-1',
+            firm: 'Purva Enterprises',
+            supplierName: 'Mondelez Dist',
+            purchaseDate: DateTime(2026, 12, 1),
+            items: const [
+              ErpBillLineItem(
+                productId: 'cycle_cadbury',
+                productName: 'Cycle Dairy Milk',
+                company: 'Cadbury',
+                unit: 'Pcs',
+                unitsPerCase: 10,
+                cases: 10,
+                units: 0,
+                rate: 8.0,
+                gstPercent: 5.0,
+              ),
+            ],
+            subtotal: 800,
+            totalGst: 40,
+            roundOff: 0,
+            grandTotal: 840,
+          ),
+        );
+        expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(100.0));
+
+        // 2. Salesman Booked Order reserves -20 UT -> Order Login available becomes 80 UT
+        await provider.addSalesOrder(
+          SalesOrderModel(
+            id: 'ord_cycle_1',
+            orderNumber: 'ORD-CYC-1',
+            firm: 'Purva Enterprises',
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            shopMobile: shop.mobileNumber,
+            salesmanName: 'Akash',
+            orderDate: DateTime(2026, 12, 2),
+            items: [
+              OrderItem(
+                productId: 'cycle_cadbury',
+                productName: 'Cycle Dairy Milk',
+                company: 'Cadbury',
+                category: 'Chocolates',
+                subcategory: 'Bars',
+                packing: '10 Pcs',
+                rate: 10.0,
+                quantity: 20,
+                cases: 2,
+                units: 0,
+                unitsPerCase: 10,
+              ),
+            ],
+            totalAmount: 200,
+            totalQuantity: 20,
+          ),
+        );
+        expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(80.0));
+
+        // 3. Create Combined Sales Bill (Cadbury 30 UT + Fena 10 UT) -> Dairy Milk available becomes 50 UT, Fena 40 UT
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_comb_1',
+            billNumber: 'PE-COMB-1',
+            firm: 'Purva Enterprises',
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime(2026, 12, 3),
+            items: const [
+              ErpBillLineItem(
+                productId: 'cycle_cadbury',
+                productName: 'Cycle Dairy Milk',
+                company: 'Cadbury',
+                unit: 'Pcs',
+                unitsPerCase: 10,
+                cases: 3,
+                units: 0,
+                mrp: 12,
+                rate: 10.0,
+                gstPercent: 5.0,
+              ),
+              ErpBillLineItem(
+                productId: 'cycle_fena',
+                productName: 'Cycle Fena Bar',
+                company: 'Fena',
+                unit: 'Pcs',
+                unitsPerCase: 10,
+                cases: 1,
+                units: 0,
+                mrp: 18,
+                rate: 15.0,
+                gstPercent: 18.0,
+              ),
+            ],
+            subtotal: 450,
+            totalGst: 42,
+            roundOff: 0,
+            grandTotal: 492,
+            pendingBillId: 'pb_sb_comb_1',
+          ),
+        );
+        expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(50.0));
+        expect(OrderCatalogService.getLiveStock('cycle_fena'), equals(40.0));
+
+        // 4. Master Stock Hub price edit: keeps existing Booked Order rate (₹10) & existing batch price unchanged, updates Master SKU rate!
+        await provider.adjustProductVariantStock(
+          productId: 'cycle_fena',
+          newStockUnits: 40.0,
+          saleRate: 17.0,
+          purchaseRate: 13.5,
+          mrp: 20.0,
+          gstPercent: 18.0,
+          scheme: '1 Free / 2 CS',
+        );
+        expect(OrderCatalogService.findProductById('cycle_fena')!.rate, equals(17.0));
+        expect(OrderCatalogService.findProductById('cycle_fena')!.scheme, equals('1 Free / 2 CS'));
+        expect(provider.salesOrders.first.items.first.rate, equals(10.0));
+
+        // 5. Divide combined Khed bill by Company via UI 3-dots menu -> split 'Cadbury' into new Invoice without altering stock!
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Register (1)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('more_sales_bill_sb_comb_1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('divide_sales_bill_sb_comb_1')));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Divide Bill #PE-COMB-1'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('divide_bill_company_Cadbury')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('divide_bill_create_btn')));
+        await tester.pumpAndSettle();
+
+        expect(provider.salesBills.length, equals(2));
+        final origAfter = provider.salesBills.firstWhere((b) => b.id == 'sb_comb_1');
+        final splitNew = provider.salesBills.firstWhere((b) => b.id != 'sb_comb_1');
+        expect(origAfter.items.length, equals(1));
+        expect(origAfter.items.first.company, equals('Fena'));
+        expect(splitNew.items.length, equals(1));
+        expect(splitNew.items.first.company, equals('Cadbury'));
+        // Zero stock drift during split!
+        expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(50.0));
+        expect(OrderCatalogService.getLiveStock('cycle_fena'), equals(40.0));
+
+        // 6. Edit / delete the split Cadbury bill 2 days later -> +30 UT reverts cleanly back to available stock for Salesman Order!
+        await provider.deleteSalesBill(splitNew.id, restoreStock: true);
+        expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(80.0));
+        expect(OrderCatalogService.getLiveStock('cycle_fena'), equals(40.0));
       },
     );
   });

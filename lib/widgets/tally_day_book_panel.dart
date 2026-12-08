@@ -10,6 +10,7 @@ import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
+import 'divide_sales_bill_dialog.dart';
 import 'erp_sales_invoice_editor_dialog.dart';
 
 enum DayBookVoucherType { all, sales, purchase }
@@ -781,14 +782,62 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                         ],
                                       ),
                                     );
-                                    if (ok == true) {
-                                      await provider.deleteSalesBill(
-                                        sb.id,
-                                        restoreStock: true,
+                                      if (ok == true) {
+                                        await provider.deleteSalesBill(
+                                          sb.id,
+                                          restoreStock: true,
+                                        );
+                                      }
+                                    },
+                                  ),
+                                  PopupMenuButton<String>(
+                                    key: ValueKey('daybook_more_sales_bill_${e.salesBill!.id}'),
+                                    tooltip: 'More Actions (Divide Bill)',
+                                    icon: const Icon(
+                                      Icons.more_vert,
+                                      size: 18,
+                                      color: Color(0xFF475569),
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    onSelected: (action) async {
+                                      if (action != 'divide') return;
+                                      final sb = e.salesBill!;
+                                      final messenger = ScaffoldMessenger.of(context);
+                                      final res = await DivideSalesBillDialog.show(
+                                        context,
+                                        bill: sb,
                                       );
-                                    }
-                                  },
-                                ),
+                                      if (res != null && mounted) {
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            backgroundColor: const Color(0xFF15803D),
+                                            content: Text(
+                                              'Divided #${res.updatedOriginal.billNumber} -> New Bill #${res.createdNew.billNumber}!',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    itemBuilder: (_) => [
+                                      PopupMenuItem<String>(
+                                        key: ValueKey('daybook_divide_sales_bill_${e.salesBill!.id}'),
+                                        value: 'divide',
+                                        child: const Row(
+                                          children: [
+                                            Icon(Icons.call_split_rounded, size: 16, color: Color(0xFF0F766E)),
+                                            SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                'Divide Bill (By Company)',
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                               ] else if (e.purchaseBill != null) ...[
                                 const SizedBox(width: 6),
                                 IconButton(

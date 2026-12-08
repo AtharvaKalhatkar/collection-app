@@ -25,11 +25,13 @@ enum _PurchaseMode { manual, importExcel, aiScan, register }
 class ErpPurchaseBillPanel extends StatefulWidget {
   final ValueNotifier<PurchaseBillModel?>? editBillNotifier;
   final ValueNotifier<int>? focusTriggerNotifier;
+  final ValueNotifier<String?>? modeTriggerNotifier;
 
   const ErpPurchaseBillPanel({
     super.key,
     this.editBillNotifier,
     this.focusTriggerNotifier,
+    this.modeTriggerNotifier,
   });
 
   @override
@@ -82,6 +84,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   bool _regAllDates = true;
   DateTime _regDate = DateTime.now();
   String _regFirm = 'ALL';
+  String? _lastConsumedModeTrigger;
 
   @override
   void initState() {
@@ -90,12 +93,17 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
         'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
     widget.editBillNotifier?.addListener(_onExternalEditRequested);
     widget.focusTriggerNotifier?.addListener(_onFocusTriggered);
+    widget.modeTriggerNotifier?.addListener(_onExternalModeRequested);
     final initialPending = widget.editBillNotifier?.value;
     if (initialPending != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _loadPurchaseForEdit(initialPending);
         widget.editBillNotifier?.value = null;
+      });
+    } else if (widget.modeTriggerNotifier?.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onExternalModeRequested();
       });
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -118,6 +126,25 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
   }
 
+  void _onExternalModeRequested() {
+    final raw = widget.modeTriggerNotifier?.value;
+    if (raw == null || !mounted || raw == _lastConsumedModeTrigger) return;
+    _lastConsumedModeTrigger = raw;
+    final modeId = raw.split('#').first;
+    final nextMode = switch (modeId) {
+      'register' => _PurchaseMode.register,
+      'import' => _PurchaseMode.importExcel,
+      'ai' => _PurchaseMode.aiScan,
+      _ => _PurchaseMode.manual,
+    };
+    setState(() => _mode = nextMode);
+    if (nextMode == _PurchaseMode.manual) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onFocusTriggered();
+      });
+    }
+  }
+
   void _onExternalEditRequested() {
     final pending = widget.editBillNotifier?.value;
     if (pending != null && mounted) {
@@ -130,6 +157,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
   void dispose() {
     widget.editBillNotifier?.removeListener(_onExternalEditRequested);
     widget.focusTriggerNotifier?.removeListener(_onFocusTriggered);
+    widget.modeTriggerNotifier?.removeListener(_onExternalModeRequested);
     _firmFocus.dispose();
     _billNoController.dispose();
     _billNoFocus.dispose();
@@ -360,46 +388,98 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
   }
 
-  void _addCatalogItemToPurchase(CatalogProduct p, ProductPackVariant? v) {
+  Future<void> _addCatalogItemToPurchase(
+    CatalogProduct p,
+    ProductPackVariant? v,
+  ) async {
     final resolvedV = v ?? (p.hasVariants ? p.variants.first : null);
-    final pricing =
-        OrderCatalogService.getLivePricing(p.id, variantLabel: resolvedV?.label);
-    final key = OrderItem.cartKeyFor(p.id, resolvedV?.label);
-    final existingIdx = _lines.indexWhere((l) => l.itemKey == key);
-    if (existingIdx != -1) {
-      final existing = _lines[existingIdx];
-      final curCs = int.tryParse(existing.csCtrl.text) ?? 0;
-      existing.csCtrl.text = '${curCs + 1}';
-      setState(() {});
-      _focusAndSelect(existing.csFocus, existing.csCtrl);
+    final fixedGst = TallyLedgerCatalog.fixedGstForLedger(_purchaseLedger);
+    final alloc = await TallyItemAllocationDialog.show(
+      context,
+      product: p,
+      initialVariant: resolvedV,
+      isSales: false,
+      fixedLedgerGst: fixedGst,
+    );
+    if (!mounted) return;
+    if (alloc == null) {
+      _focusAndSelect(_itemSearchFocus);
       return;
     }
 
-    final newRow = _PurchaseDraftRow(
-      productId: p.id,
-      productName: p.name,
-      variantLabel: resolvedV?.label,
-      company: p.company,
-      category: p.category,
-      subcategory: p.subcategory,
-      packing: resolvedV?.label ?? p.packing,
-      unit: pricing.unit,
-      unitsPerCase: pricing.unitsPerCase,
-      cases: 1,
-      units: 0,
-      mrp: pricing.mrp,
-      purchaseRate: pricing.purchaseRate,
-      saleRate: pricing.rate,
-      gstPercent: TallyLedgerCatalog.fixedGstForLedger(_purchaseLedger) ??
-          pricing.gstPercent,
+    final finalVar = alloc.variant ?? resolvedV;
+    final varRes = p.resolveVariant(finalVar);
+    final paidKey = OrderItem.cartKeyFor(p.id, finalVar?.label);
+    final existingIdx = _lines.indexWhere(
+      (l) => l.itemKey == paidKey && l.purchaseRate > 0.001,
     );
+
     setState(() {
-      _lines.add(newRow);
+      if (alloc.cases > 0 || alloc.units > 0) {
+        if (existingIdx != -1) {
+          final existing = _lines[existingIdx];
+          final curCs = int.tryParse(existing.csCtrl.text) ?? 0;
+          final curUt = int.tryParse(existing.utCtrl.text) ?? 0;
+          existing.csCtrl.text = '${curCs + alloc.cases}';
+          existing.utCtrl.text = '${curUt + alloc.units}';
+          existing.pRateCtrl.text = alloc.rate.toStringAsFixed(2);
+          existing.discCtrl.text = alloc.discountPercent == 0
+              ? '0'
+              : alloc.discountPercent.toStringAsFixed(2);
+          existing.mrpCtrl.text = alloc.mrp.toStringAsFixed(2);
+          existing.saleRateCtrl.text = alloc.saleRate.toStringAsFixed(2);
+          existing.gstPercent = alloc.gstPercent;
+        } else {
+          _lines.add(
+            _PurchaseDraftRow(
+              productId: p.id,
+              productName: p.name,
+              variantLabel: finalVar?.label,
+              company: p.company,
+              category: p.category,
+              subcategory: p.subcategory,
+              packing: finalVar?.label ?? p.packing,
+              unit: varRes.defaultUnit,
+              unitsPerCase: varRes.unitsPerCase > 0 ? varRes.unitsPerCase : 24,
+              cases: alloc.cases,
+              units: alloc.units,
+              mrp: alloc.mrp,
+              purchaseRate: alloc.rate,
+              discountPercent: alloc.discountPercent,
+              saleRate: alloc.saleRate,
+              gstPercent: alloc.gstPercent,
+            ),
+          );
+        }
+      }
+      if (alloc.freeUnits > 0) {
+        _lines.add(
+          _PurchaseDraftRow(
+            productId: p.id,
+            productName: p.name,
+            variantLabel: finalVar?.label,
+            company: p.company,
+            category: p.category,
+            subcategory: p.subcategory,
+            packing: finalVar?.label ?? p.packing,
+            unit: varRes.defaultUnit,
+            unitsPerCase: varRes.unitsPerCase > 0 ? varRes.unitsPerCase : 24,
+            cases: 0,
+            units: alloc.freeUnits,
+            mrp: alloc.mrp,
+            purchaseRate: 0.0,
+            discountPercent: 0.0,
+            saleRate: alloc.saleRate,
+            gstPercent: alloc.gstPercent,
+            batchNo: 'FREE',
+          ),
+        );
+      }
       if (_supplierController.text.trim().isEmpty && p.company.isNotEmpty) {
         _supplierController.text = p.company;
       }
     });
-    _focusAndSelect(newRow.csFocus, newRow.csCtrl);
+    _focusAndSelect(_itemSearchFocus);
   }
 
   void _loadPurchaseForEdit(PurchaseBillModel pb) {
@@ -564,8 +644,8 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           if (mounted) _focusAndSelect(_itemSearchFocus);
         });
       }
-    } else if (action == 'save') {
-      await _saveManualPurchaseBill();
+    } else if (action == 'save' || action == 'save_print') {
+      await _saveManualPurchaseBill(printAfterSave: action == 'save_print');
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusAndSelect(_itemSearchFocus);
@@ -573,7 +653,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
     }
   }
 
-  Future<void> _saveManualPurchaseBill() async {
+  Future<void> _saveManualPurchaseBill({bool printAfterSave = false}) async {
     final resolvedDate = _resolveEnteredPurchaseDate();
     if (resolvedDate == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -670,13 +750,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       if (mounted) {
         setState(() => _saving = false);
         if (!wasEditing) {
-          final shouldPrint = await TallyPostSavePrintDialog.show(
-            context,
-            title: 'Print Purchase Voucher?',
-            message:
-                'Purchase #${saved.billNumber} saved (${CurrencyFormatter.format(saved.grandTotal)}).\nDo you want to print the voucher?',
-          );
-          if (shouldPrint && mounted) {
+          if (printAfterSave) {
             await SalesInvoicePdfService.printPurchaseVoucher(context, saved);
           }
           if (mounted) _focusAndSelect(_dateFocus, _dateController);
@@ -818,88 +892,55 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             setState(() => _mode = _PurchaseMode.register),
       },
       child: Padding(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.fromLTRB(5, 3, 5, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Top Mode Selector Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFCCFBF1),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: const Icon(
-                        Icons.add_shopping_cart_rounded,
-                        color: Color(0xFF0F766E),
-                        size: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Purchase & Stock Inward',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                  ],
+          Align(
+            alignment: Alignment.centerRight,
+            child: SegmentedButton<_PurchaseMode>(
+              key: const ValueKey('purchase_mode_selector'),
+              style: ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              segments: [
+                const ButtonSegment(
+                  value: _PurchaseMode.manual,
+                  icon: Icon(Icons.edit_note_rounded, size: 15),
+                  label: Text('Manual Entry', style: TextStyle(fontSize: 11.5)),
                 ),
-                SegmentedButton<_PurchaseMode>(
-                  key: const ValueKey('purchase_mode_selector'),
-                  segments: [
-                    const ButtonSegment(
-                      value: _PurchaseMode.manual,
-                      icon: Icon(Icons.edit_note_rounded, size: 17),
-                      label: Text('Manual Entry'),
-                    ),
-                    const ButtonSegment(
-                      value: _PurchaseMode.importExcel,
-                      icon: Icon(Icons.upload_file_rounded, size: 17),
-                      label: Text('Import Excel'),
-                    ),
-                    const ButtonSegment(
-                      value: _PurchaseMode.aiScan,
-                      icon: Icon(Icons.auto_awesome_rounded, size: 17),
-                      label: Text('AI Bill Scan'),
-                    ),
-                    ButtonSegment(
-                      value: _PurchaseMode.register,
-                      icon: const Icon(Icons.receipt_long_rounded, size: 17),
-                      label: Text('Register (${provider.purchaseBills.length})'),
-                    ),
-                  ],
-                  selected: {_mode},
-                  onSelectionChanged: (s) {
-                    setState(() => _mode = s.first);
-                    if (s.first == _PurchaseMode.manual) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) _onFocusTriggered();
-                      });
-                    }
-                  },
+                const ButtonSegment(
+                  value: _PurchaseMode.importExcel,
+                  icon: Icon(Icons.upload_file_rounded, size: 15),
+                  label: Text('Import Excel', style: TextStyle(fontSize: 11.5)),
+                ),
+                const ButtonSegment(
+                  value: _PurchaseMode.aiScan,
+                  icon: Icon(Icons.auto_awesome_rounded, size: 15),
+                  label: Text('AI Bill Scan', style: TextStyle(fontSize: 11.5)),
+                ),
+                ButtonSegment(
+                  value: _PurchaseMode.register,
+                  icon: const Icon(Icons.receipt_long_rounded, size: 15),
+                  label: Text(
+                    'Register (${provider.purchaseBills.length})',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
                 ),
               ],
+              selected: {_mode},
+              onSelectionChanged: (s) {
+                setState(() => _mode = s.first);
+                if (s.first == _PurchaseMode.manual) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _onFocusTriggered();
+                  });
+                }
+              },
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
 
           // Main Content Area — IndexedStack keeps Manual, Excel & AI Scan drafts alive across mode switches
           Expanded(
@@ -1231,7 +1272,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
           // Purchase Accounting Voucher Header Metadata & Keyboard Item Entry
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: const BoxDecoration(
               color: Color(0xFFF1F5F9),
               border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),

@@ -120,14 +120,24 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     widget.focusTriggerNotifier?.addListener(_onFocusTriggered);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _externalFocusHandled) return;
-      _focusAndSelect(_itemSearchFocus);
+      if (widget.sourceOrder == null && widget.existingBill == null) {
+        _focusAndSelect(_routeFocus);
+      } else {
+        _focusAndSelect(_itemSearchFocus);
+      }
     });
   }
 
   void _onFocusTriggered() {
     if (!mounted) return;
     _externalFocusHandled = true;
-    _focusAndSelect(_itemSearchFocus);
+    if (widget.sourceOrder == null &&
+        widget.existingBill == null &&
+        _rows.isEmpty) {
+      _focusAndSelect(_routeFocus);
+    } else {
+      _focusAndSelect(_itemSearchFocus);
+    }
   }
 
   @override
@@ -457,7 +467,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     _selectedShop = null;
     _shopSearchCtrl.clear();
     setState(() {});
-    _focusAndSelect(_shopSearchFocus);
+    _focusAndSelect(_routeFocus);
   }
 
   SalesBillModel? _buildPreviewDraft(
@@ -600,8 +610,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           if (mounted) _focusAndSelect(_itemSearchFocus);
         });
       }
-    } else if (action == 'save') {
-      await _saveBill();
+    } else if (action == 'save' || action == 'save_print') {
+      await _saveBill(printAfterSave: action == 'save_print');
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusAndSelect(_itemSearchFocus);
@@ -632,11 +642,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     });
   }
 
-  void _addCatalogItem(
+  Future<void> _addCatalogItem(
     CatalogProduct base,
     ProductPackVariant? chosenVariant, [
     ProductBatch? chosenBatch,
-  ]) {
+  ]) async {
     final chosen =
         chosenVariant ?? (base.hasVariants ? base.variants.first : null);
     final variantResolved = base.resolveVariant(chosen);
@@ -664,48 +674,138 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       _focusAndSelect(_itemSearchFocus);
       return;
     }
-    final idx = _rows.indexWhere((r) => r.itemKey == key);
-    if (idx != -1) {
-      setState(() {
-        final cur = int.tryParse(_rows[idx].csCtrl.text) ?? 0;
-        _rows[idx].csCtrl.text = '${cur + 1}';
-      });
-      _focusAndSelect(_rows[idx].csFocus, _rows[idx].csCtrl);
+
+    final existingIdx = _rows.indexWhere((r) => r.itemKey == key);
+    final fixedGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger);
+    final existingRow = existingIdx != -1 ? _rows[existingIdx] : null;
+    final alloc = await TallyItemAllocationDialog.show(
+      context,
+      product: base,
+      initialVariant: chosen,
+      initialBatch: batch,
+      isSales: true,
+      rateIncludesGst: _rateIncludesGst,
+      initialCases: existingRow?.cases ?? 1,
+      initialUnits: existingRow?.units ?? 0,
+      initialRate: existingRow?.rate,
+      initialDiscountPercent: existingRow?.disc ?? 0.0,
+      initialGstPercent: existingRow?.gstPercent,
+      fixedLedgerGst: fixedGst,
+      isEditingRow: existingRow != null,
+      liveStockResolver: ({variantLabel, batchId, batchNo}) =>
+          _effectiveAvailableStockFor(
+        productId: base.id,
+        variantLabel: variantLabel,
+        batchId: batchId,
+        batchNo: batchNo,
+        itemKey: OrderItem.cartKeyFor(base.id, variantLabel, batchNo),
+      ),
+    );
+    if (!mounted) return;
+    if (alloc == null) {
+      _focusAndSelect(_itemSearchFocus);
       return;
     }
-    final rowGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger) ??
-        resolved.gstPercent;
-    final initialRate = _rateIncludesGst && rowGst > 0
-        ? resolved.rate * (1 + rowGst / 100.0)
-        : resolved.rate;
-    final newRow = _SalesDraftRow(
-      productId: base.id,
-      productName: base.name,
-      variantLabel: chosen?.label,
-      company: base.company,
-      category: base.category,
-      subcategory: base.subcategory,
-      packing: resolved.packing,
-      unit: resolved.defaultUnit,
-      unitsPerCase: resolved.unitsPerCase > 0 ? resolved.unitsPerCase : 24,
-      cases: 1,
-      units: 0,
-      mrp: resolved.mrp,
-      rate: initialRate,
-      gstPercent: rowGst,
-      hsnCode: resolved.hsnCode.isNotEmpty
-          ? resolved.hsnCode
-          : (base.code ?? ''),
-      batchId: batch?.id,
-      batchNo: batch?.batchNo,
-    );
+
+    final finalVar = alloc.variant;
+    final finalVarRes = base.resolveVariant(finalVar);
+    final finalBatch = alloc.batch;
+    final finalRes =
+        finalBatch != null ? finalVarRes.resolveBatch(finalBatch) : finalVarRes;
+    final finalKey =
+        OrderItem.cartKeyFor(base.id, finalVar?.label, finalBatch?.batchNo);
+    final replaceIdx = _rows.indexWhere((r) => r.itemKey == finalKey);
+
     setState(() {
-      _rows.add(newRow);
+      if (replaceIdx != -1) {
+        final target = _rows[replaceIdx];
+        target.csCtrl.text = '${alloc.cases}';
+        target.utCtrl.text = '${alloc.units}';
+        target.rateCtrl.text = alloc.rate.toStringAsFixed(2);
+        target.discCtrl.text = alloc.discountPercent == 0
+            ? '0'
+            : alloc.discountPercent.toStringAsFixed(2);
+        target.gstPercent = alloc.gstPercent;
+        target.batchId = finalBatch?.id;
+        target.batchNo = finalBatch?.batchNo;
+      } else {
+        _rows.add(
+          _SalesDraftRow(
+            productId: base.id,
+            productName: base.name,
+            variantLabel: finalVar?.label,
+            company: base.company,
+            category: base.category,
+            subcategory: base.subcategory,
+            packing: finalRes.packing,
+            unit: finalRes.defaultUnit,
+            unitsPerCase:
+                finalRes.unitsPerCase > 0 ? finalRes.unitsPerCase : 24,
+            cases: alloc.cases,
+            units: alloc.units,
+            mrp: finalRes.mrp,
+            rate: alloc.rate,
+            discountPercent: alloc.discountPercent,
+            gstPercent: alloc.gstPercent,
+            hsnCode: finalRes.hsnCode.isNotEmpty
+                ? finalRes.hsnCode
+                : (base.code ?? ''),
+            batchId: finalBatch?.id,
+            batchNo: finalBatch?.batchNo,
+          ),
+        );
+      }
     });
-    _focusAndSelect(newRow.csFocus, newRow.csCtrl);
+    _focusAndSelect(_itemSearchFocus);
   }
 
-  Future<void> _saveBill() async {
+  Future<void> _editSalesRowViaPopup(_SalesDraftRow r) async {
+    final prod = OrderCatalogService.findProductById(r.productId);
+    if (prod == null) return;
+    final initialVar = prod.variantByLabel(r.variantLabel);
+    final initialBatch = prod.batchByNoOrId(r.batchNo, batchId: r.batchId);
+    final alloc = await TallyItemAllocationDialog.show(
+      context,
+      product: prod,
+      initialVariant: initialVar,
+      initialBatch: initialBatch,
+      isSales: true,
+      rateIncludesGst: _rateIncludesGst,
+      initialCases: r.cases,
+      initialUnits: r.units,
+      initialRate: r.rate,
+      initialDiscountPercent: r.disc,
+      initialGstPercent: r.gstPercent,
+      fixedLedgerGst: TallyLedgerCatalog.fixedGstForLedger(_salesLedger),
+      isEditingRow: true,
+      liveStockResolver: ({variantLabel, batchId, batchNo}) =>
+          _effectiveAvailableStockFor(
+        productId: prod.id,
+        variantLabel: variantLabel,
+        batchId: batchId,
+        batchNo: batchNo,
+        itemKey: OrderItem.cartKeyFor(prod.id, variantLabel, batchNo),
+      ),
+    );
+    if (!mounted || alloc == null) {
+      if (mounted) _focusAndSelect(_itemSearchFocus);
+      return;
+    }
+    setState(() {
+      r.csCtrl.text = '${alloc.cases}';
+      r.utCtrl.text = '${alloc.units}';
+      r.rateCtrl.text = alloc.rate.toStringAsFixed(2);
+      r.discCtrl.text = alloc.discountPercent == 0
+          ? '0'
+          : alloc.discountPercent.toStringAsFixed(2);
+      r.gstPercent = alloc.gstPercent;
+      r.batchId = alloc.batch?.id;
+      r.batchNo = alloc.batch?.batchNo;
+    });
+    _focusAndSelect(_itemSearchFocus);
+  }
+
+  Future<void> _saveBill({bool? printAfterSave}) async {
     final shop = _selectedShop;
     if (shop == null && widget.sourceOrder == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -857,20 +957,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
       if (!mounted) return;
       setState(() => _saving = false);
-      if (_autoPrintPdf) {
+      if (printAfterSave == true || _autoPrintPdf) {
         await SalesInvoicePdfService.printOrDownloadSalesInvoice(context, result);
-      } else if (widget.sourceOrder == null &&
-          widget.existingBill == null &&
-          widget.onClose == null) {
-        final shouldPrint = await TallyPostSavePrintDialog.show(
-          context,
-          title: 'Print Bill?',
-          message:
-              'Bill #${result.billNumber} saved (${CurrencyFormatter.format(result.grandTotal)}).\nDo you want to print the bill?',
-        );
-        if (shouldPrint && mounted) {
-          await SalesInvoicePdfService.printSalesInvoice(context, result);
-        }
       }
       if (mounted) {
         if (widget.onBillSaved != null) {
@@ -1251,7 +1339,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
           // Accounting Voucher Metadata & Party A/c Header Block
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: const BoxDecoration(
               color: Color(0xFFF1F5F9),
               border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
@@ -1401,6 +1489,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           focusNode: _routeFocus,
                           value: _selectedRouteId,
                           compactAccountingStyle: true,
+                          showPopupOnFocus: true,
+                          popupWidth: 220,
                           onFocusGained: () => _setSideContext('route'),
                           items: <String?>[
                             null,
@@ -1762,15 +1852,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                     ),
                   )
                 : SingleChildScrollView(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(6),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: DataTable(
-                        headingRowHeight: 32,
-                        dataRowMinHeight: 42,
-                        dataRowMaxHeight: 66,
-                        columnSpacing: 9,
-                        horizontalMargin: 8,
+                        headingRowHeight: 28,
+                        dataRowMinHeight: 38,
+                        dataRowMaxHeight: 72,
+                        columnSpacing: 8,
+                        horizontalMargin: 6,
                         border: TableBorder.all(
                           color: const Color(0xFFCBD5E1),
                           width: 0.7,
@@ -1839,22 +1929,25 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               ),
                               DataCell(Text('${i + 1}', style: const TextStyle(fontSize: 11.5))),
                               DataCell(
-                                SizedBox(
-                                  width: 215,
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        r.displayName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                                      ),
-                                      Text(
-                                        '${r.company} • ${r.unitsPerCase} UT/CS',
-                                        style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
-                                      ),
+                                InkWell(
+                                  onTap: () => _editSalesRowViaPopup(r),
+                                  child: SizedBox(
+                                    width: 215,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          r.displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                        ),
+                                        Text(
+                                          '${r.company} • ${r.unitsPerCase} UT/CS (Tap edit)',
+                                          style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                                        ),
                                       if (rowBatches.isNotEmpty)
                                         Padding(
                                           padding: const EdgeInsets.only(top: 2),
@@ -1924,6 +2017,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                           ),
                                         ),
                                     ],
+                                  ),
                                   ),
                                 ),
                               ),

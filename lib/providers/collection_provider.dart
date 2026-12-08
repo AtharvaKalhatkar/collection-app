@@ -4498,6 +4498,7 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveCustomProducts(_customProducts);
     await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    _syncOpenOrderStockReservations();
     notifyListeners();
 
     if (duplicateIds.isNotEmpty) {
@@ -5440,6 +5441,8 @@ _Daily Collection Pro Cash Verification_
     double? saleRate,
     double? mrp,
     double? gstPercent,
+    String? scheme,
+    bool preserveExistingBatchPrices = true,
   }) async {
     final updated = OrderCatalogService.applyStockAndRates(
       productId: productId,
@@ -5451,9 +5454,13 @@ _Daily Collection Pro Cash Verification_
       saleRate: saleRate,
       mrp: mrp,
       gstPercent: gstPercent,
+      scheme: scheme,
+      preserveExistingBatchPrices:
+          preserveExistingBatchPrices && (batchId == null && batchNo == null),
     );
     if (updated == null) return;
     await _upsertUpdatedProductOverride(updated);
+    _syncOpenOrderStockReservations();
     notifyListeners();
     await _flushDirtyCustomProducts({updated.id});
   }
@@ -5608,8 +5615,6 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
 
     notifyListeners();
-    // Flush inventory & SalesBill BEFORE PendingBill so Realtime listeners on
-    // other devices never observe an orphaned pb_sb_* or stale stock.
     await _flushDirtyCustomProducts(touchedProductIds);
     if (await _supabase.saveSalesBillsBulk([finalBill])) {
       await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [finalBill.id]);
@@ -5619,6 +5624,9 @@ _Daily Collection Pro Cash Verification_
     }
     return finalBill;
   }
+
+  /// Note: ensure Order reservations always mirror current stock immediately
+  /// after bill deletion or editing.
 
   /// Cancels/deletes an ERP Sales Bill, restores deducted inventory, cleans up linked
   /// Delivery Dispatch & PendingBill records, and reverts any linked SalesOrder to Booked.
@@ -5713,6 +5721,7 @@ _Daily Collection Pro Cash Verification_
     for (final pbId in matchingPendingIds) {
       _pendingBills.removeWhere((b) => b.id == pbId);
     }
+    _syncOpenOrderStockReservations();
     await _storage.savePendingBills(_pendingBills);
     notifyListeners();
 
@@ -5799,6 +5808,19 @@ _Daily Collection Pro Cash Verification_
       }
     }
 
+    await _syncLinkedRecordsForUpdatedSalesBill(savedBill);
+    _syncOpenOrderStockReservations();
+    notifyListeners();
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.saveSalesBillsBulk([savedBill])) {
+      await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [savedBill.id]);
+    }
+    return savedBill;
+  }
+
+  Future<void> _syncLinkedRecordsForUpdatedSalesBill(
+    SalesBillModel savedBill,
+  ) async {
     final idx = _salesBills.indexWhere((b) => b.id == savedBill.id);
     if (idx != -1) {
       _salesBills[idx] = savedBill;
@@ -5871,13 +5893,102 @@ _Daily Collection Pro Cash Verification_
         );
       }
     }
+  }
 
-    notifyListeners();
-    await _flushDirtyCustomProducts(touchedProductIds);
-    if (await _supabase.saveSalesBillsBulk([savedBill])) {
-      await _clearDirty(_dirtySalesBillIds, _keyDirtySalesBills, [savedBill.id]);
+  /// Moves line items belonging to [companiesToSplit] out of [originalBill] into a
+  /// brand-new Sales Bill + linked Pending Bill, updating [originalBill] in place
+  /// without re-deducting or duplicating stock.
+  Future<({SalesBillModel updatedOriginal, SalesBillModel createdNew})>
+      divideSalesBillByCompany({
+    required SalesBillModel originalBill,
+    required Set<String> companiesToSplit,
+    String? newInvoiceNumber,
+  }) async {
+    final normTargets =
+        companiesToSplit.map((c) => c.trim().toLowerCase()).toSet();
+    final movingItems = <ErpBillLineItem>[];
+    final stayingItems = <ErpBillLineItem>[];
+    for (final it in originalBill.items) {
+      final comp =
+          (it.company.trim().isEmpty ? 'Other' : it.company.trim()).toLowerCase();
+      if (normTargets.contains(comp)) {
+        movingItems.add(it);
+      } else {
+        stayingItems.add(it);
+      }
     }
-    return savedBill;
+    if (movingItems.isEmpty || stayingItems.isEmpty) {
+      throw ArgumentError(
+        'Select at least one company while leaving at least one company on the original bill.',
+      );
+    }
+
+    ({double sub, double gst, double roundOff, double grand}) totalsFor(
+      List<ErpBillLineItem> list,
+    ) {
+      final sub = list.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+      final gst = list.fold<double>(0.0, (s, i) => s + i.gstAmount);
+      final exact = sub + gst;
+      final rounded = exact.roundToDouble();
+      final rOff = (originalBill.roundOff.abs() > 0.0001 ||
+              (rounded - exact).abs() <= 0.50)
+          ? (rounded - exact)
+          : 0.0;
+      return (sub: sub, gst: gst, roundOff: rOff, grand: exact + rOff);
+    }
+
+    final origT = totalsFor(stayingItems);
+    final moveT = totalsFor(movingItems);
+
+    final updatedOriginal = originalBill.copyWith(
+      items: stayingItems,
+      subtotal: origT.sub,
+      totalGst: origT.gst,
+      roundOff: origT.roundOff,
+      grandTotal: origT.grand,
+    );
+
+    final nextNo =
+        (newInvoiceNumber != null && newInvoiceNumber.trim().isNotEmpty)
+            ? newInvoiceNumber.trim()
+            : generateNextSalesInvoiceNumber(originalBill.firm);
+
+    final createdNewDraft = SalesBillModel(
+      id: 'sb_${_uuid.v4()}',
+      billNumber: nextNo,
+      firm: originalBill.firm,
+      routeId: originalBill.routeId,
+      routeName: originalBill.routeName,
+      shopId: originalBill.shopId,
+      shopName: originalBill.shopName,
+      shopMobile: originalBill.shopMobile,
+      shopAddress: originalBill.shopAddress,
+      salesmanName: originalBill.salesmanName,
+      billDate: originalBill.billDate,
+      items: movingItems,
+      subtotal: moveT.sub,
+      totalGst: moveT.gst,
+      roundOff: moveT.roundOff,
+      grandTotal: moveT.grand,
+      pendingBillId: 'pb_sb_${_uuid.v4()}',
+      status: originalBill.status,
+      notes: 'Divided from #${originalBill.billNumber} (${companiesToSplit.join(", ")})',
+      createdBy: originalBill.createdBy,
+      createdAt: DateTime.now(),
+    );
+
+    await _syncLinkedRecordsForUpdatedSalesBill(updatedOriginal);
+    final createdNew =
+        await createSalesBill(createdNewDraft, deductStock: false);
+
+    if (await _supabase.saveSalesBillsBulk([updatedOriginal])) {
+      await _clearDirty(
+        _dirtySalesBillIds,
+        _keyDirtySalesBills,
+        [updatedOriginal.id],
+      );
+    }
+    return (updatedOriginal: updatedOriginal, createdNew: createdNew);
   }
 
   /// Builds default priced ErpBillLineItems from an order using live catalog Sale Rates & GST%.

@@ -419,8 +419,14 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
 class _TallyStockItemAutocompleteBarState
     extends State<TallyStockItemAutocompleteBar> {
   final TextEditingController _controller = TextEditingController();
+  final LayerLink _layerLink = LayerLink();
+  final OverlayPortalController _overlayCtrl = OverlayPortalController();
+  final ScrollController _listScrollCtrl = ScrollController();
   FocusNode? _ownedFocusNode;
-  bool _handledSubmitSelection = false;
+  int _highlightedIndex = 0;
+  bool _allowEmptyPopup = false;
+  bool _ignoreNextBlurHide = false;
+  bool _handledEnterKey = false;
   bool _submittingEmpty = false;
   bool _hasFocus = false;
 
@@ -432,6 +438,7 @@ class _TallyStockItemAutocompleteBarState
     super.initState();
     _hasFocus = _effectiveFocus.hasFocus;
     _effectiveFocus.addListener(_onFocusChanged);
+    _controller.addListener(_onTextChanged);
   }
 
   @override
@@ -451,34 +458,131 @@ class _TallyStockItemAutocompleteBarState
     }
     if (next) {
       widget.onFocusGained?.call();
+      return;
     }
+    // Hide popup on true blur unless pointer clicked inside the overlay list.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_effectiveFocus.hasFocus && !_ignoreNextBlurHide) {
+        _allowEmptyPopup = false;
+        if (_overlayCtrl.isShowing) {
+          _overlayCtrl.hide();
+        }
+      }
+      _ignoreNextBlurHide = false;
+    });
   }
 
-  Iterable<TallyStockItemOption> _matchingOptions(String rawText) {
+  void _onTextChanged() {
+    if (!mounted) return;
+    final hasQuery = _controller.text.trim().isNotEmpty;
+    if (hasQuery && _effectiveFocus.hasFocus) {
+      _allowEmptyPopup = false;
+      _highlightedIndex = 0;
+      if (!_overlayCtrl.isShowing) {
+        _overlayCtrl.show();
+      }
+    } else if (!hasQuery && !_allowEmptyPopup && _overlayCtrl.isShowing) {
+      _overlayCtrl.hide();
+    }
+    setState(() {});
+  }
+
+  List<TallyStockItemOption> _matchingOptions(String rawText) {
     final q = rawText.trim().toLowerCase();
+    if (q.isEmpty && !_allowEmptyPopup) {
+      return const [];
+    }
     final all = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
     );
-    if (q.isEmpty) return all.take(20);
+    if (q.isEmpty) return all.take(25).toList();
     return TallyStockItemOption.filterAndSort(
       options: all,
       rawQuery: rawText,
       preferredFirm: widget.preferredFirm,
-    ).take(30);
+    ).take(35).toList();
+  }
+
+  void _scrollHighlightedIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_listScrollCtrl.hasClients) return;
+      const estimatedItemHeight = 50.0;
+      final target = _highlightedIndex * estimatedItemHeight;
+      final minVis = _listScrollCtrl.offset;
+      final maxVis = minVis + _listScrollCtrl.position.viewportDimension;
+      if (target < minVis) {
+        _listScrollCtrl.jumpTo(target.clamp(0.0, _listScrollCtrl.position.maxScrollExtent));
+      } else if (target + estimatedItemHeight > maxVis) {
+        final next = (target + estimatedItemHeight - _listScrollCtrl.position.viewportDimension)
+            .clamp(0.0, _listScrollCtrl.position.maxScrollExtent);
+        _listScrollCtrl.jumpTo(next);
+      }
+    });
+  }
+
+  void _openPopup({bool allowEmpty = true}) {
+    if (allowEmpty) _allowEmptyPopup = true;
+    _highlightedIndex = 0;
+    if (!_overlayCtrl.isShowing) {
+      _overlayCtrl.show();
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _closePopup({bool clearText = false}) {
+    _allowEmptyPopup = false;
+    if (_overlayCtrl.isShowing) {
+      _overlayCtrl.hide();
+    }
+    if (clearText) {
+      _controller.clear();
+    }
+    if (mounted) setState(() {});
   }
 
   void _commitSelection(TallyStockItemOption option) {
-    widget.onItemSelected(option.product, option.variant);
+    _ignoreNextBlurHide = false;
+    _allowEmptyPopup = false;
+    if (_overlayCtrl.isShowing) {
+      _overlayCtrl.hide();
+    }
     _controller.clear();
+    _highlightedIndex = 0;
+    widget.onItemSelected(option.product, option.variant);
     if (widget.refocusOnSelect) {
-      _effectiveFocus.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _effectiveFocus.requestFocus();
+      });
+    }
+  }
+
+  void _submitCurrent() {
+    final matches = _matchingOptions(_controller.text);
+    // When dropdown list is open (including ArrowDown/tap browse) OR text was typed,
+    // Enter ALWAYS picks the highlighted option rather than submitting an empty voucher!
+    if ((_overlayCtrl.isShowing || _controller.text.trim().isNotEmpty) &&
+        matches.isNotEmpty) {
+      final safeIdx = _highlightedIndex.clamp(0, matches.length - 1);
+      _commitSelection(matches[safeIdx]);
+      return;
+    }
+    if (_controller.text.trim().isEmpty) {
+      if (_submittingEmpty) return;
+      _submittingEmpty = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _submittingEmpty = false;
+      });
+      widget.onEmptyEnter?.call();
     }
   }
 
   @override
   void dispose() {
     _effectiveFocus.removeListener(_onFocusChanged);
+    _controller.removeListener(_onTextChanged);
     _controller.dispose();
+    _listScrollCtrl.dispose();
     _ownedFocusNode?.dispose();
     super.dispose();
   }
@@ -543,311 +647,104 @@ class _TallyStockItemAutocompleteBarState
               SizedBox(width: compactBar ? 6 : 8),
               Expanded(
                 child: LayoutBuilder(
-                  builder: (context, constraints) =>
-                      RawAutocomplete<TallyStockItemOption>(
-                textEditingController: _controller,
-                focusNode: _effectiveFocus,
-                displayStringForOption: (opt) => opt.displayName,
-                optionsBuilder: (TextEditingValue textValue) =>
-                    _matchingOptions(textValue.text),
-                onSelected: (option) {
-                  _handledSubmitSelection = true;
-                  _commitSelection(option);
-                },
-                fieldViewBuilder: (
-                  context,
-                  textController,
-                  focusNode,
-                  onFieldSubmitted,
-                ) {
-                  void submitCurrent() {
-                    if (textController.text.trim().isEmpty) {
-                      if (_submittingEmpty) return;
-                      _submittingEmpty = true;
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        _submittingEmpty = false;
-                      });
-                      widget.onEmptyEnter?.call();
-                      return;
-                    }
-                    _handledSubmitSelection = false;
-                    onFieldSubmitted();
-                    if (!_handledSubmitSelection &&
-                        textController.text.trim().isNotEmpty) {
-                      final matches =
-                          _matchingOptions(textController.text).toList();
-                      if (matches.isNotEmpty) {
-                        _commitSelection(matches.first);
-                      }
-                    }
-                  }
-
-                  return Focus(
-                    skipTraversal: true,
-                    onKeyEvent: (_, event) {
-                      if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                      final k = event.logicalKey;
-                      if (k == LogicalKeyboardKey.enter ||
-                          k == LogicalKeyboardKey.numpadEnter) {
-                        submitCurrent();
-                        return KeyEventResult.handled;
-                      }
-                      if (k == LogicalKeyboardKey.arrowUp &&
-                          textController.text.trim().isEmpty &&
-                          widget.onPreviousFocus != null) {
-                        widget.onPreviousFocus!.call();
-                        return KeyEventResult.handled;
-                      }
-                      return KeyEventResult.ignored;
-                    },
-                    child: TextField(
-                      key: ValueKey(
-                        widget.isSales
-                            ? 'tally_sales_item_search'
-                            : 'tally_purchase_item_search',
-                      ),
-                      controller: textController,
-                      focusNode: focusNode,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => submitCurrent(),
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF0F172A),
-                      ),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        filled: true,
-                        fillColor: _hasFocus
-                            ? const Color(0xFFF6CF7D)
-                            : Colors.white,
-                        hintText:
-                            '${widget.accentLabel} — empty Enter accepts bill...',
-                        hintStyle: const TextStyle(
-                          fontSize: 11.5,
-                          color: Color(0xFF64748B),
-                        ),
-                        prefixIcon: const Icon(
-                          Icons.inventory_2_outlined,
-                          size: 16,
-                          color: Color(0xFF475569),
-                        ),
-                        suffixIcon: textController.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear, size: 15),
-                                onPressed: () {
-                                  textController.clear();
-                                  setState(() {});
-                                },
-                              )
-                            : null,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 7,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(2),
-                          borderSide: BorderSide(
-                            color: _hasFocus
-                                ? const Color(0xFFB45309)
-                                : const Color(0xFFCBD5E1),
-                          ),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(2),
-                          borderSide: BorderSide(
-                            color: _hasFocus
-                                ? const Color(0xFFB45309)
-                                : const Color(0xFFCBD5E1),
-                          ),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(2),
-                          borderSide: const BorderSide(
-                            color: Color(0xFFB45309),
-                            width: 1.4,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-                optionsViewBuilder: (context, onSelected, options) {
-                  final list = options.toList();
-                  if (list.isEmpty) return const SizedBox.shrink();
-                  final boxWidth = constraints.maxWidth.clamp(220.0, 620.0);
-                  return Align(
-                    alignment: Alignment.topLeft,
-                    child: Material(
-                      elevation: 6,
-                      borderRadius: BorderRadius.circular(8),
-                      child: LayoutBuilder(
-                        builder: (context, optBox) {
-                          final availW = optBox.maxWidth.isFinite
-                              ? optBox.maxWidth
-                              : boxWidth;
-                          final showExtraCols = availW >= 240;
-                          return Container(
-                            width: availW < boxWidth ? availW : boxWidth,
-                            constraints: const BoxConstraints(maxHeight: 260),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(8),
-                              border:
-                                  Border.all(color: const Color(0xFF94A3B8)),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  color: const Color(0xFF0F172A),
-                                  child: Row(
-                                    children: [
-                                      const Expanded(
-                                        flex: 4,
-                                        child: Text(
-                                          'Matching Stock Items',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: Color(0xFFFACC15),
-                                          ),
-                                        ),
+                  builder: (context, constraints) {
+                    final screenW = MediaQuery.sizeOf(context).width;
+                    final boxWidth = constraints.maxWidth
+                        .clamp(240.0, 620.0)
+                        .clamp(220.0, (screenW - 24).clamp(220.0, 620.0));
+                    return OverlayPortal(
+                      controller: _overlayCtrl,
+                      overlayChildBuilder: (overlayCtx) {
+                        final list = _matchingOptions(_controller.text);
+                        if (list.isEmpty) return const SizedBox.shrink();
+                        final safeIdx = _highlightedIndex.clamp(0, list.length - 1);
+                        double shiftX = 0;
+                        final targetBox = context.findRenderObject() as RenderBox?;
+                        if (targetBox != null && targetBox.hasSize) {
+                          final origin = targetBox.localToGlobal(Offset.zero);
+                          final overflow = (origin.dx + boxWidth) - (screenW - 12);
+                          if (overflow > 0) {
+                            shiftX = -overflow.clamp(0.0, origin.dx - 8);
+                          }
+                        }
+                        return Align(
+                          alignment: Alignment.topLeft,
+                          child: CompositedTransformFollower(
+                            link: _layerLink,
+                            showWhenUnlinked: false,
+                            targetAnchor: Alignment.bottomLeft,
+                            followerAnchor: Alignment.topLeft,
+                            offset: Offset(shiftX, 3),
+                            child: TextFieldTapRegion(
+                              child: Listener(
+                                onPointerDown: (_) => _ignoreNextBlurHide = true,
+                                child: Material(
+                                  elevation: 8,
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Container(
+                                    width: boxWidth,
+                                    constraints: const BoxConstraints(maxHeight: 260),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: const Color(0xFFB45309),
+                                        width: 1.3,
                                       ),
-                                      if (showExtraCols) ...[
-                                        const SizedBox(
-                                          width: 78,
-                                          child: Text(
-                                            'Closing Stk',
-                                            textAlign: TextAlign.right,
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.white70,
-                                            ),
-                                          ),
-                                        ),
-                                        SizedBox(
-                                          width: 74,
-                                          child: Text(
-                                            widget.isSales
-                                                ? 'Sale Rate'
-                                                : 'Pur Rate',
-                                            textAlign: TextAlign.right,
-                                            style: const TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.white70,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                Flexible(
-                                  child: ListView.separated(
-                                    padding: EdgeInsets.zero,
-                                    shrinkWrap: true,
-                                    itemCount: list.length,
-                                    separatorBuilder: (_, _) => const Divider(
-                                      height: 1,
-                                      color: Color(0xFFE2E8F0),
                                     ),
-                                    itemBuilder: (context, idx) {
-                                      final opt = list[idx];
-                                      final isHighlighted =
-                                          AutocompleteHighlightedOption.of(
-                                                  context) ==
-                                              idx;
-                                      final stk = opt.liveStock;
-                                      final rate = widget.isSales
-                                          ? opt.saleRate
-                                          : opt.purchaseRate;
-                                      return InkWell(
-                                        onTap: () => onSelected(opt),
-                                        child: Container(
-                                          color: isHighlighted
-                                              ? const Color(0xFFF6CF7D)
-                                              : null,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 10,
-                                            vertical: 7,
+                                            vertical: 5,
+                                          ),
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFF0F172A),
+                                            borderRadius: BorderRadius.vertical(
+                                              top: Radius.circular(6),
+                                            ),
                                           ),
                                           child: Row(
                                             children: [
-                                              Expanded(
+                                              const Expanded(
                                                 flex: 4,
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Text(
-                                                      opt.displayName,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color:
-                                                            Color(0xFF0F172A),
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      '${opt.product.company} • ${opt.product.category}${opt.mrp > 0 ? " • MRP ₹${opt.mrp.toStringAsFixed(0)}" : ""} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 10.5,
-                                                        color:
-                                                            Color(0xFF64748B),
-                                                      ),
-                                                    ),
-                                                  ],
+                                                child: Text(
+                                                  'Matching Stock Items (↑↓ • Enter)',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Color(0xFFFACC15),
+                                                  ),
                                                 ),
                                               ),
-                                              if (showExtraCols) ...[
-                                                SizedBox(
+                                              if (boxWidth >= 260) ...[
+                                                const SizedBox(
                                                   width: 78,
                                                   child: Text(
-                                                    widget.isSales &&
-                                                            stk <= 0.0001
-                                                        ? 'OUT (0 ${opt.unit})'
-                                                        : '${stk.toInt()} ${opt.unit}',
+                                                    'Closing Stk',
                                                     textAlign: TextAlign.right,
                                                     style: TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: stk > 0
-                                                          ? const Color(
-                                                              0xFF15803D)
-                                                          : const Color(
-                                                              0xFFDC2626),
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: Colors.white70,
                                                     ),
                                                   ),
                                                 ),
                                                 SizedBox(
                                                   width: 74,
                                                   child: Text(
-                                                    '₹${rate.toStringAsFixed(2)}',
+                                                    widget.isSales
+                                                        ? 'Sale Rate'
+                                                        : 'Pur Rate',
                                                     textAlign: TextAlign.right,
                                                     style: const TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: Color(0xFF0F172A),
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: Colors.white70,
                                                     ),
                                                   ),
                                                 ),
@@ -855,21 +752,263 @@ class _TallyStockItemAutocompleteBarState
                                             ],
                                           ),
                                         ),
-                                      );
-                                    },
+                                        Flexible(
+                                          child: ListView.separated(
+                                            controller: _listScrollCtrl,
+                                            padding: EdgeInsets.zero,
+                                            shrinkWrap: true,
+                                            itemCount: list.length,
+                                            separatorBuilder: (_, _) => const Divider(
+                                              height: 1,
+                                              color: Color(0xFFE2E8F0),
+                                            ),
+                                            itemBuilder: (context, idx) {
+                                              final opt = list[idx];
+                                              final isHighlighted = safeIdx == idx;
+                                              final stk = opt.liveStock;
+                                              final rate = widget.isSales
+                                                  ? opt.saleRate
+                                                  : opt.purchaseRate;
+                                              return InkWell(
+                                                onTap: () => _commitSelection(opt),
+                                                child: Container(
+                                                  color: isHighlighted
+                                                      ? const Color(0xFFF6CF7D)
+                                                      : Colors.white,
+                                                  padding: const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 7,
+                                                  ),
+                                                  child: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        flex: 4,
+                                                        child: Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment.start,
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            Text(
+                                                              opt.displayName,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow.ellipsis,
+                                                              style: const TextStyle(
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight.w700,
+                                                                color: Color(0xFF0F172A),
+                                                              ),
+                                                            ),
+                                                            Text(
+                                                              '${opt.product.company} • ${opt.product.category}${opt.mrp > 0 ? " • MRP ₹${opt.mrp.toStringAsFixed(0)}" : ""} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow.ellipsis,
+                                                              style: const TextStyle(
+                                                                fontSize: 10.5,
+                                                                color: Color(0xFF64748B),
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                      if (boxWidth >= 260) ...[
+                                                        SizedBox(
+                                                          width: 78,
+                                                          child: Text(
+                                                            widget.isSales &&
+                                                                    stk <= 0.0001
+                                                                ? 'OUT (0 ${opt.unit})'
+                                                                : '${stk.toInt()} ${opt.unit}',
+                                                            textAlign: TextAlign.right,
+                                                            style: TextStyle(
+                                                              fontSize: 11.5,
+                                                              fontWeight: FontWeight.w700,
+                                                              color: stk > 0
+                                                                  ? const Color(0xFF15803D)
+                                                                  : const Color(0xFFDC2626),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        SizedBox(
+                                                          width: 74,
+                                                          child: Text(
+                                                            '₹${rate.toStringAsFixed(2)}',
+                                                            textAlign: TextAlign.right,
+                                                            style: const TextStyle(
+                                                              fontSize: 11.5,
+                                                              fontWeight: FontWeight.w700,
+                                                              color: Color(0xFF0F172A),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
-                          );
-                        },
+                          ),
+                        );
+                      },
+                      child: CompositedTransformTarget(
+                        link: _layerLink,
+                        child: Focus(
+                          skipTraversal: true,
+                          onKeyEvent: (_, event) {
+                            if (event is! KeyDownEvent &&
+                                event is! KeyRepeatEvent) {
+                              return KeyEventResult.ignored;
+                            }
+                            final k = event.logicalKey;
+                            if (k == LogicalKeyboardKey.enter ||
+                                k == LogicalKeyboardKey.numpadEnter) {
+                              if (event is KeyRepeatEvent) {
+                                return KeyEventResult.handled;
+                              }
+                              _handledEnterKey = true;
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _handledEnterKey = false;
+                              });
+                              _submitCurrent();
+                              return KeyEventResult.handled;
+                            }
+                            if (k == LogicalKeyboardKey.arrowDown) {
+                              if (!_overlayCtrl.isShowing) {
+                                _openPopup(allowEmpty: true);
+                              } else {
+                                final opts = _matchingOptions(_controller.text);
+                                if (opts.isNotEmpty) {
+                                  setState(() {
+                                    _highlightedIndex =
+                                        (_highlightedIndex + 1) % opts.length;
+                                  });
+                                  _scrollHighlightedIntoView();
+                                }
+                              }
+                              return KeyEventResult.handled;
+                            }
+                            if (k == LogicalKeyboardKey.arrowUp) {
+                              if (_overlayCtrl.isShowing) {
+                                final opts = _matchingOptions(_controller.text);
+                                if (opts.isNotEmpty) {
+                                  setState(() {
+                                    _highlightedIndex =
+                                        (_highlightedIndex - 1 + opts.length) %
+                                            opts.length;
+                                  });
+                                  _scrollHighlightedIntoView();
+                                }
+                                return KeyEventResult.handled;
+                              }
+                              if (_controller.text.trim().isEmpty &&
+                                  widget.onPreviousFocus != null) {
+                                widget.onPreviousFocus!.call();
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
+                            }
+                            if (k == LogicalKeyboardKey.escape &&
+                                (_overlayCtrl.isShowing ||
+                                    _allowEmptyPopup ||
+                                    _controller.text.isNotEmpty)) {
+                              _closePopup(clearText: true);
+                              return KeyEventResult.handled;
+                            }
+                            return KeyEventResult.ignored;
+                          },
+                          child: TextField(
+                            key: ValueKey(
+                              widget.isSales
+                                  ? 'tally_sales_item_search'
+                                  : 'tally_purchase_item_search',
+                            ),
+                            controller: _controller,
+                            focusNode: _effectiveFocus,
+                            textInputAction: TextInputAction.done,
+                            onTap: () {
+                              if (!_overlayCtrl.isShowing) {
+                                _openPopup(allowEmpty: true);
+                              }
+                            },
+                            onSubmitted: (_) {
+                              if (_handledEnterKey) return;
+                              _submitCurrent();
+                            },
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              filled: true,
+                              fillColor: _hasFocus
+                                  ? const Color(0xFFF6CF7D)
+                                  : Colors.white,
+                              hintText:
+                                  '${widget.accentLabel} — empty Enter accepts bill...',
+                              hintStyle: const TextStyle(
+                                fontSize: 11.5,
+                                color: Color(0xFF64748B),
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.inventory_2_outlined,
+                                size: 16,
+                                color: Color(0xFF475569),
+                              ),
+                              suffixIcon: _controller.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear, size: 15),
+                                      onPressed: () {
+                                        _closePopup(clearText: true);
+                                      },
+                                    )
+                                  : null,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 7,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(2),
+                                borderSide: BorderSide(
+                                  color: _hasFocus
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFFCBD5E1),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(2),
+                                borderSide: BorderSide(
+                                  color: _hasFocus
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFFCBD5E1),
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(2),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFB45309),
+                                  width: 1.4,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
-          ),
           if (widget.onAddNewItem != null) ...[
             SizedBox(width: compactBar ? 5 : 8),
             Tooltip(
@@ -1218,7 +1357,7 @@ class TallyAcceptVoucherDialog extends StatefulWidget {
 
 class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
   final FocusNode _dialogFocus = FocusNode();
-  int _selectedIdx = 2; // 0 = cancel, 1 = preview, 2 = save
+  int _selectedIdx = 2; // 0 = cancel, 1 = preview, 2 = save, 3 = save_print
 
   @override
   void initState() {
@@ -1234,7 +1373,8 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
     super.dispose();
   }
 
-  String _actionForIndex(int idx) => const ['cancel', 'preview', 'save'][idx];
+  String _actionForIndex(int idx) =>
+      const ['cancel', 'preview', 'save', 'save_print'][idx];
 
   @override
   Widget build(BuildContext context) {
@@ -1246,22 +1386,22 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
         final key = event.logicalKey;
         if (key == LogicalKeyboardKey.arrowLeft ||
             key == LogicalKeyboardKey.arrowUp) {
-          setState(() => _selectedIdx = (_selectedIdx - 1).clamp(0, 2));
+          setState(() => _selectedIdx = (_selectedIdx - 1).clamp(0, 3));
           return KeyEventResult.handled;
         }
         if (key == LogicalKeyboardKey.arrowRight ||
             key == LogicalKeyboardKey.arrowDown) {
-          setState(() => _selectedIdx = (_selectedIdx + 1).clamp(0, 2));
+          setState(() => _selectedIdx = (_selectedIdx + 1).clamp(0, 3));
           return KeyEventResult.handled;
         }
         if (key == LogicalKeyboardKey.tab) {
           final back = HardwareKeyboard.instance.isShiftPressed;
           setState(() {
-            _selectedIdx = back ? (_selectedIdx + 2) % 3 : (_selectedIdx + 1) % 3;
+            _selectedIdx = back ? (_selectedIdx + 3) % 4 : (_selectedIdx + 1) % 4;
           });
           return KeyEventResult.handled;
         }
-        if (key == LogicalKeyboardKey.keyY) {
+        if (key == LogicalKeyboardKey.keyY || key == LogicalKeyboardKey.keyS) {
           Navigator.of(context).pop('save');
           return KeyEventResult.handled;
         }
@@ -1313,7 +1453,7 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
                 border: Border.all(color: const Color(0xFF99F6E4)),
               ),
               child: const Text(
-                '← / → Choose   •   Enter Confirm   •   Y Save   •   P Preview   •   Esc Back',
+                '← / → Save or Save & Print   •   Enter Confirm   •   P Preview   •   Esc Back',
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w700,
@@ -1380,6 +1520,24 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
             onPressed: () => Navigator.of(context).pop('save'),
             child: const Text('Yes, Save (Enter)'),
           ),
+          FilledButton.icon(
+            key: const ValueKey('accept_voucher_save_print_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: _selectedIdx == 3
+                  ? const Color(0xFF1D4ED8)
+                  : const Color(0xFF475569),
+              foregroundColor: Colors.white,
+              side: BorderSide(
+                color: _selectedIdx == 3
+                    ? const Color(0xFFFACC15)
+                    : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+            onPressed: () => Navigator.of(context).pop('save_print'),
+            icon: const Icon(Icons.print_rounded, size: 16),
+            label: const Text('Save & Print'),
+          ),
         ],
       ),
     );
@@ -1409,6 +1567,8 @@ class TallyKeyboardDropdown<T> extends StatefulWidget {
   final VoidCallback? onFocusGained;
   final bool compactAccountingStyle;
   final bool enabled;
+  final bool showPopupOnFocus;
+  final double popupWidth;
 
   const TallyKeyboardDropdown({
     super.key,
@@ -1424,6 +1584,8 @@ class TallyKeyboardDropdown<T> extends StatefulWidget {
     this.onFocusGained,
     this.compactAccountingStyle = false,
     this.enabled = true,
+    this.showPopupOnFocus = false,
+    this.popupWidth = 220,
   });
 
   @override
@@ -1432,6 +1594,8 @@ class TallyKeyboardDropdown<T> extends StatefulWidget {
 }
 
 class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
+  final LayerLink _layerLink = LayerLink();
+  final OverlayPortalController _overlayCtrl = OverlayPortalController();
   bool _hasFocus = false;
 
   @override
@@ -1464,6 +1628,23 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
     }
     if (next) {
       widget.onFocusGained?.call();
+      if (widget.showPopupOnFocus &&
+          widget.enabled &&
+          widget.items.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.focusNode.hasFocus &&
+              !_overlayCtrl.isShowing) {
+            _overlayCtrl.show();
+          }
+        });
+      }
+    } else if (_overlayCtrl.isShowing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.focusNode.hasFocus && _overlayCtrl.isShowing) {
+          _overlayCtrl.hide();
+        }
+      });
     }
   }
 
@@ -1556,15 +1737,129 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
     final focusBg = widget.compactAccountingStyle
         ? const Color(0xFFF6CF7D)
         : const Color(0xFFFEF3C7);
-    return Focus(
+    return OverlayPortal(
+      controller: _overlayCtrl,
+      overlayChildBuilder: (_) => Align(
+        alignment: Alignment.topLeft,
+        child: CompositedTransformFollower(
+          link: _layerLink,
+          showWhenUnlinked: false,
+          targetAnchor: Alignment.bottomLeft,
+          followerAnchor: Alignment.topLeft,
+          offset: const Offset(0, 3),
+          child: TextFieldTapRegion(
+            child: Material(
+              elevation: 8,
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              width: widget.popupWidth,
+              constraints: const BoxConstraints(maxHeight: 240),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFFB45309), width: 1.4),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF0F172A),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(4),
+                      ),
+                    ),
+                    child: Text(
+                      '${widget.labelText} (↑↓ Select • Enter Next)',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFACC15),
+                      ),
+                    ),
+                  ),
+                  Flexible(
+                    child: ListView.separated(
+                      padding: EdgeInsets.zero,
+                      shrinkWrap: true,
+                      itemCount: widget.items.length,
+                      separatorBuilder: (_, _) => const Divider(
+                        height: 1,
+                        color: Color(0xFFE2E8F0),
+                      ),
+                      itemBuilder: (_, idx) {
+                        final opt = widget.items[idx];
+                        final selected = opt == widget.value;
+                        return InkWell(
+                          onTap: () {
+                            widget.onChanged?.call(opt);
+                            if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+                            widget.onAdvanceFocus?.call();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            color: selected
+                                ? const Color(0xFFF6CF7D)
+                                : Colors.white,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    widget.itemLabel(opt),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: selected
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                      color: const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ),
+                                if (selected)
+                                  const Icon(
+                                    Icons.keyboard_return,
+                                    size: 13,
+                                    color: Color(0xFFB45309),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ),
+          ),
+        ),
+      ),
+      child: CompositedTransformTarget(
+        link: _layerLink,
+        child: Focus(
       focusNode: widget.focusNode,
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
           return KeyEventResult.ignored;
         }
         final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.escape && _overlayCtrl.isShowing) {
+          _overlayCtrl.hide();
+          return KeyEventResult.handled;
+        }
         if (key == LogicalKeyboardKey.enter ||
             key == LogicalKeyboardKey.numpadEnter) {
+          if (_overlayCtrl.isShowing) _overlayCtrl.hide();
           widget.onAdvanceFocus?.call();
           return KeyEventResult.handled;
         }
@@ -1586,6 +1881,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
         }
         if (key == LogicalKeyboardKey.arrowLeft &&
             widget.onPreviousFocus != null) {
+          if (_overlayCtrl.isShowing) _overlayCtrl.hide();
           widget.onPreviousFocus!.call();
           return KeyEventResult.handled;
         }
@@ -1597,6 +1893,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
         borderRadius: BorderRadius.circular(radius),
         onTap: () {
           widget.focusNode.requestFocus();
+          if (_overlayCtrl.isShowing) _overlayCtrl.hide();
           _openMenu();
         },
         child: InputDecorator(
@@ -1662,6 +1959,8 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
           ),
         ),
       ),
+    ),
+    ),
     );
   }
 }
@@ -2228,9 +2527,11 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
     extends State<TallyAutoDropdownAutocomplete<T>> {
   final LayerLink _layerLink = LayerLink();
   final OverlayPortalController _overlayCtrl = OverlayPortalController();
+  final ScrollController _scrollCtrl = ScrollController();
   int _highlightedIndex = 0;
   bool _showAllUntilEdited = false;
   bool _ignoreNextBlurHide = false;
+  bool _handledEnterKey = false;
   bool _hasFocus = false;
 
   @override
@@ -2258,7 +2559,25 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
   void dispose() {
     widget.focusNode.removeListener(_onFocusChanged);
     widget.controller.removeListener(_onTextChanged);
+    _scrollCtrl.dispose();
     super.dispose();
+  }
+
+  void _scrollHighlightedIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      const estimatedRowHeight = 48.0;
+      final target = _highlightedIndex * estimatedRowHeight;
+      final minVis = _scrollCtrl.offset;
+      final maxVis = minVis + _scrollCtrl.position.viewportDimension;
+      if (target < minVis) {
+        _scrollCtrl.jumpTo(target.clamp(0.0, _scrollCtrl.position.maxScrollExtent));
+      } else if (target + estimatedRowHeight > maxVis) {
+        final next = (target + estimatedRowHeight - _scrollCtrl.position.viewportDimension)
+            .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+        _scrollCtrl.jumpTo(next);
+      }
+    });
   }
 
   List<T> _currentOptions() {
@@ -2346,6 +2665,7 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
         setState(() {
           _highlightedIndex = (_highlightedIndex + 1) % opts.length;
         });
+        _scrollHighlightedIntoView();
       }
       return KeyEventResult.handled;
     }
@@ -2356,6 +2676,7 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
           _highlightedIndex =
               (_highlightedIndex - 1 + opts.length) % opts.length;
         });
+        _scrollHighlightedIntoView();
       }
       return KeyEventResult.handled;
     }
@@ -2375,6 +2696,10 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
       if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      _handledEnterKey = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _handledEnterKey = false;
+      });
       if (opts.isNotEmpty) {
         final safeIdx = _highlightedIndex.clamp(0, opts.length - 1);
         _pickOption(opts[safeIdx]);
@@ -2393,59 +2718,78 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
       controller: _overlayCtrl,
       overlayChildBuilder: (overlayCtx) {
         final opts = _currentOptions();
-        return Positioned(
-          width: widget.dropdownWidth,
+        final screenW = MediaQuery.sizeOf(context).width;
+        final safeWidth = widget.dropdownWidth.clamp(220.0, (screenW - 24).clamp(220.0, widget.dropdownWidth));
+        double shiftX = 0;
+        final targetBox = context.findRenderObject() as RenderBox?;
+        if (targetBox != null && targetBox.hasSize) {
+          final origin = targetBox.localToGlobal(Offset.zero);
+          final overflow = (origin.dx + safeWidth) - (screenW - 12);
+          if (overflow > 0) {
+            shiftX = -overflow.clamp(0.0, origin.dx - 8);
+          }
+        }
+        return Align(
+          alignment: Alignment.topLeft,
           child: CompositedTransformFollower(
             link: _layerLink,
             showWhenUnlinked: false,
-            offset: const Offset(0, 42),
-            child: Listener(
-              onPointerDown: (_) => _ignoreNextBlurHide = true,
-              child: Material(
-                elevation: 8,
-                borderRadius: BorderRadius.circular(10),
-                color: Colors.white,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: widget.dropdownMaxHeight,
-                  ),
-                  child: opts.isEmpty
-                      ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Text(
-                            'No matching record found',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          shrinkWrap: true,
-                          itemCount: opts.length,
-                          separatorBuilder: (_, _) => const Divider(
-                            height: 1,
-                            color: Color(0xFFF1F5F9),
-                          ),
-                          itemBuilder: (ctx, idx) {
-                            final opt = opts[idx];
-                            final highlighted = idx == _highlightedIndex;
-                            return InkWell(
-                              onTap: () => _pickOption(opt),
-                              child: Container(
-                                color: highlighted
-                                    ? const Color(0xFFF6CF7D)
-                                    : Colors.white,
-                                child: widget.itemBuilder(
-                                  ctx,
-                                  opt,
-                                  highlighted,
+            targetAnchor: Alignment.bottomLeft,
+            followerAnchor: Alignment.topLeft,
+            offset: Offset(shiftX, 3),
+            child: TextFieldTapRegion(
+              child: Listener(
+                onPointerDown: (_) => _ignoreNextBlurHide = true,
+                child: Material(
+                  elevation: 8,
+                  borderRadius: BorderRadius.circular(10),
+                  color: Colors.white,
+                  child: SizedBox(
+                    width: safeWidth,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: widget.dropdownMaxHeight,
+                      ),
+                      child: opts.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Text(
+                                'No matching record found',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
                                 ),
                               ),
-                            );
-                          },
-                        ),
+                            )
+                          : ListView.separated(
+                              controller: _scrollCtrl,
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              shrinkWrap: true,
+                              itemCount: opts.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                height: 1,
+                                color: Color(0xFFF1F5F9),
+                              ),
+                              itemBuilder: (ctx, idx) {
+                                final opt = opts[idx];
+                                final highlighted = idx == _highlightedIndex;
+                                return InkWell(
+                                  onTap: () => _pickOption(opt),
+                                  child: Container(
+                                    color: highlighted
+                                        ? const Color(0xFFF6CF7D)
+                                        : Colors.white,
+                                    child: widget.itemBuilder(
+                                      ctx,
+                                      opt,
+                                      highlighted,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -2460,6 +2804,18 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
             key: widget.fieldKey,
             controller: widget.controller,
             focusNode: widget.focusNode,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) {
+              if (_handledEnterKey) return;
+              final opts = _currentOptions();
+              if (opts.isNotEmpty) {
+                final safeIdx = _highlightedIndex.clamp(0, opts.length - 1);
+                _pickOption(opts[safeIdx]);
+              } else {
+                if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+                widget.onAdvanceFocus?.call();
+              }
+            },
             onTap: () {
               if (!_overlayCtrl.isShowing) {
                 _showAllUntilEdited = true;
@@ -3773,6 +4129,1136 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Option descriptor for keyboard-operated Gateway / Module Menu Choosers
+/// (e.g. `New Bill` vs `Register` across Sales, Purchase, and Receipt).
+class TallyVoucherModeOption {
+  final String id;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color accentColor;
+  final String badge;
+
+  const TallyVoucherModeOption({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.accentColor,
+    required this.badge,
+  });
+}
+
+/// Compact Tally/Marg Gateway Sub-Menu operated strictly with Arrow keys + Enter.
+class TallyVoucherModeMenuDialog extends StatefulWidget {
+  final String title;
+  final String badgeLabel;
+  final List<TallyVoucherModeOption> options;
+  final int initialIndex;
+
+  const TallyVoucherModeMenuDialog({
+    super.key,
+    required this.title,
+    required this.badgeLabel,
+    required this.options,
+    this.initialIndex = 0,
+  });
+
+  static Future<String?> show(
+    BuildContext context, {
+    required String title,
+    required String badgeLabel,
+    required List<TallyVoucherModeOption> options,
+    int initialIndex = 0,
+  }) {
+    return showDialog<String>(
+      context: context,
+      builder: (_) => TallyVoucherModeMenuDialog(
+        title: title,
+        badgeLabel: badgeLabel,
+        options: options,
+        initialIndex: initialIndex,
+      ),
+    );
+  }
+
+  @override
+  State<TallyVoucherModeMenuDialog> createState() =>
+      _TallyVoucherModeMenuDialogState();
+}
+
+class _TallyVoucherModeMenuDialogState
+    extends State<TallyVoucherModeMenuDialog> {
+  final FocusNode _menuFocus = FocusNode();
+  late int _selectedIdx =
+      widget.options.isEmpty ? 0 : widget.initialIndex.clamp(0, widget.options.length - 1);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _menuFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _menuFocus.dispose();
+    super.dispose();
+  }
+
+  void _confirmSelected() {
+    if (widget.options.isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    Navigator.of(context).pop(widget.options[_selectedIdx].id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final digitKeys = <LogicalKeyboardKey, int>{
+      LogicalKeyboardKey.digit1: 0,
+      LogicalKeyboardKey.digit2: 1,
+      LogicalKeyboardKey.digit3: 2,
+      LogicalKeyboardKey.digit4: 3,
+      LogicalKeyboardKey.digit5: 4,
+    };
+
+    return Focus(
+      focusNode: _menuFocus,
+      autofocus: true,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final k = event.logicalKey;
+        if (k == LogicalKeyboardKey.escape) {
+          Navigator.of(context).pop();
+          return KeyEventResult.handled;
+        }
+        if (widget.options.isEmpty) return KeyEventResult.ignored;
+        if (k == LogicalKeyboardKey.arrowDown ||
+            k == LogicalKeyboardKey.arrowRight) {
+          setState(
+            () => _selectedIdx = (_selectedIdx + 1) % widget.options.length,
+          );
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowUp ||
+            k == LogicalKeyboardKey.arrowLeft) {
+          setState(
+            () => _selectedIdx =
+                (_selectedIdx - 1 + widget.options.length) %
+                widget.options.length,
+          );
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.tab) {
+          final back = HardwareKeyboard.instance.isShiftPressed;
+          setState(() {
+            _selectedIdx = back
+                ? (_selectedIdx - 1 + widget.options.length) %
+                    widget.options.length
+                : (_selectedIdx + 1) % widget.options.length;
+          });
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.enter ||
+            k == LogicalKeyboardKey.numpadEnter ||
+            k == LogicalKeyboardKey.space) {
+          _confirmSelected();
+          return KeyEventResult.handled;
+        }
+        final shortcutIdx = digitKeys[k];
+        if (shortcutIdx != null && shortcutIdx < widget.options.length) {
+          Navigator.of(context).pop(widget.options[shortcutIdx].id);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Container(
+          width: 410,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF0F172A), width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0F172A),
+                  borderRadius:
+                      BorderRadius.vertical(top: Radius.circular(10)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFACC15),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        widget.badgeLabel,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.close,
+                        color: Colors.white70,
+                        size: 18,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: List.generate(widget.options.length, (i) {
+                    final opt = widget.options[i];
+                    final selected = i == _selectedIdx;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: InkWell(
+                        key: ValueKey('mode_menu_option_${opt.id}'),
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => Navigator.of(context).pop(opt.id),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? const Color(0xFFF6CF7D)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: selected
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFFE2E8F0),
+                              width: selected ? 2.0 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(
+                                  color: opt.accentColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: Icon(
+                                  opt.icon,
+                                  size: 18,
+                                  color: opt.accentColor,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${i + 1}. ${opt.title}',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                    Text(
+                                      opt.subtitle,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? const Color(0xFF0F172A)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(
+                                    color: const Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                                child: Text(
+                                  selected ? 'Enter ↵' : opt.badge,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: selected
+                                        ? const Color(0xFFFACC15)
+                                        : const Color(0xFF64748B),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF8FAFC),
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(11)),
+                  border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                ),
+                child: const Text(
+                  '↑ / ↓ Choose   •   Enter Open   •   1-9 Quick Pick   •   Esc Close',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF475569),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Output from Tally/Marg Style Item Allocation Pop-up (`CS`, `UT`, `Rate`,
+/// `Disc%`, `GST%`, `Variant`, `Batch`, plus Purchase `Free`/`MRP`/`Sale Rate`).
+class TallyItemAllocationResult {
+  final ProductPackVariant? variant;
+  final ProductBatch? batch;
+  final int cases;
+  final int units;
+  final int freeUnits;
+  final double rate;
+  final double discountPercent;
+  final double mrp;
+  final double saleRate;
+  final double gstPercent;
+
+  const TallyItemAllocationResult({
+    this.variant,
+    this.batch,
+    required this.cases,
+    required this.units,
+    this.freeUnits = 0,
+    required this.rate,
+    this.discountPercent = 0.0,
+    this.mrp = 0.0,
+    this.saleRate = 0.0,
+    required this.gstPercent,
+  });
+}
+
+/// Tally / Marg style line-item Allocation Pop-up window:
+/// Every numeric box advances cleanly on Enter (`CS -> UT -> Rate -> Disc% -> Add`)
+/// and returns focus right back to Item Search for rapid multi-item entry.
+class TallyItemAllocationDialog extends StatefulWidget {
+  final CatalogProduct product;
+  final ProductPackVariant? initialVariant;
+  final ProductBatch? initialBatch;
+  final bool isSales;
+  final bool rateIncludesGst;
+  final int initialCases;
+  final int initialUnits;
+  final int initialFreeUnits;
+  final double? initialRate;
+  final double initialDiscountPercent;
+  final double? initialMrp;
+  final double? initialSaleRate;
+  final double? initialGstPercent;
+  final double? fixedLedgerGst;
+  final bool isEditingRow;
+  final double Function({
+    String? variantLabel,
+    String? batchId,
+    String? batchNo,
+  })? liveStockResolver;
+
+  const TallyItemAllocationDialog({
+    super.key,
+    required this.product,
+    this.initialVariant,
+    this.initialBatch,
+    required this.isSales,
+    this.rateIncludesGst = false,
+    this.initialCases = 1,
+    this.initialUnits = 0,
+    this.initialFreeUnits = 0,
+    this.initialRate,
+    this.initialDiscountPercent = 0.0,
+    this.initialMrp,
+    this.initialSaleRate,
+    this.initialGstPercent,
+    this.fixedLedgerGst,
+    this.isEditingRow = false,
+    this.liveStockResolver,
+  });
+
+  static Future<TallyItemAllocationResult?> show(
+    BuildContext context, {
+    required CatalogProduct product,
+    ProductPackVariant? initialVariant,
+    ProductBatch? initialBatch,
+    required bool isSales,
+    bool rateIncludesGst = false,
+    int initialCases = 1,
+    int initialUnits = 0,
+    int initialFreeUnits = 0,
+    double? initialRate,
+    double initialDiscountPercent = 0.0,
+    double? initialMrp,
+    double? initialSaleRate,
+    double? initialGstPercent,
+    double? fixedLedgerGst,
+    bool isEditingRow = false,
+    double Function({
+      String? variantLabel,
+      String? batchId,
+      String? batchNo,
+    })? liveStockResolver,
+  }) {
+    return showDialog<TallyItemAllocationResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => TallyItemAllocationDialog(
+        product: product,
+        initialVariant: initialVariant,
+        initialBatch: initialBatch,
+        isSales: isSales,
+        rateIncludesGst: rateIncludesGst,
+        initialCases: initialCases,
+        initialUnits: initialUnits,
+        initialFreeUnits: initialFreeUnits,
+        initialRate: initialRate,
+        initialDiscountPercent: initialDiscountPercent,
+        initialMrp: initialMrp,
+        initialSaleRate: initialSaleRate,
+        initialGstPercent: initialGstPercent,
+        fixedLedgerGst: fixedLedgerGst,
+        isEditingRow: isEditingRow,
+        liveStockResolver: liveStockResolver,
+      ),
+    );
+  }
+
+  @override
+  State<TallyItemAllocationDialog> createState() =>
+      _TallyItemAllocationDialogState();
+}
+
+class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
+  ProductPackVariant? _variant;
+  ProductBatch? _batch;
+  late double _gstPercent;
+  String? _errorText;
+
+  late final TextEditingController _csCtrl;
+  late final TextEditingController _utCtrl;
+  late final TextEditingController _freeCtrl;
+  late final TextEditingController _rateCtrl;
+  late final TextEditingController _discCtrl;
+  late final TextEditingController _mrpCtrl;
+  late final TextEditingController _saleRateCtrl;
+
+  final FocusNode _variantFocus = FocusNode();
+  final FocusNode _batchFocus = FocusNode();
+  final FocusNode _csFocus = FocusNode();
+  final FocusNode _utFocus = FocusNode();
+  final FocusNode _freeFocus = FocusNode();
+  final FocusNode _rateFocus = FocusNode();
+  final FocusNode _discFocus = FocusNode();
+  final FocusNode _mrpFocus = FocusNode();
+  final FocusNode _saleRateFocus = FocusNode();
+  final FocusNode _gstFocus = FocusNode();
+
+  CatalogProduct get _resolved {
+    final vRes = widget.product.resolveVariant(_variant);
+    return _batch != null ? vRes.resolveBatch(_batch!) : vRes;
+  }
+
+  List<ProductBatch> get _batches =>
+      widget.product.batchesForVariant(_variant?.label);
+
+  int get _unitsPerCase => _resolved.unitsPerCase > 0 ? _resolved.unitsPerCase : 24;
+
+  double get _liveStock {
+    if (widget.liveStockResolver != null) {
+      return widget.liveStockResolver!(
+        variantLabel: _variant?.label,
+        batchId: _batch?.id,
+        batchNo: _batch?.batchNo,
+      );
+    }
+    return OrderCatalogService.getLiveStock(
+      widget.product.id,
+      variantLabel: _variant?.label,
+      batchId: _batch?.id,
+      batchNo: _batch?.batchNo,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _variant = widget.initialVariant ??
+        (widget.product.hasVariants ? widget.product.variants.first : null);
+    final vRes = widget.product.resolveVariant(_variant);
+    _batch = widget.initialBatch ??
+        (widget.isSales
+            ? vRes.activeBatchForSale(variantLabel: _variant?.label)
+            : null);
+    final r = _resolved;
+    _gstPercent =
+        widget.initialGstPercent ?? widget.fixedLedgerGst ?? r.gstPercent;
+    final defaultRate = widget.initialRate ??
+        (widget.isSales
+            ? (widget.rateIncludesGst && _gstPercent > 0
+                ? r.rate * (1 + _gstPercent / 100.0)
+                : r.rate)
+            : r.purchaseRate);
+
+    _csCtrl = TextEditingController(text: '${widget.initialCases}');
+    _utCtrl = TextEditingController(text: '${widget.initialUnits}');
+    _freeCtrl = TextEditingController(text: '${widget.initialFreeUnits}');
+    _rateCtrl = TextEditingController(text: defaultRate.toStringAsFixed(2));
+    _discCtrl = TextEditingController(
+      text: widget.initialDiscountPercent == 0
+          ? '0'
+          : widget.initialDiscountPercent.toStringAsFixed(2),
+    );
+    _mrpCtrl = TextEditingController(
+      text: (widget.initialMrp ?? r.mrp).toStringAsFixed(2),
+    );
+    _saleRateCtrl = TextEditingController(
+      text: (widget.initialSaleRate ?? r.rate).toStringAsFixed(2),
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusField(_csFocus, _csCtrl);
+    });
+  }
+
+  @override
+  void dispose() {
+    _csCtrl.dispose();
+    _utCtrl.dispose();
+    _freeCtrl.dispose();
+    _rateCtrl.dispose();
+    _discCtrl.dispose();
+    _mrpCtrl.dispose();
+    _saleRateCtrl.dispose();
+    _variantFocus.dispose();
+    _batchFocus.dispose();
+    _csFocus.dispose();
+    _utFocus.dispose();
+    _freeFocus.dispose();
+    _rateFocus.dispose();
+    _discFocus.dispose();
+    _mrpFocus.dispose();
+    _saleRateFocus.dispose();
+    _gstFocus.dispose();
+    super.dispose();
+  }
+
+  void _focusField(FocusNode node, [TextEditingController? ctrl]) {
+    node.requestFocus();
+    if (ctrl != null && ctrl.text.isNotEmpty) {
+      ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: ctrl.text.length,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !node.hasFocus) return;
+        ctrl.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: ctrl.text.length,
+        );
+      });
+    }
+  }
+
+  void _syncRatesFromVariantOrBatch() {
+    final r = _resolved;
+    _gstPercent = widget.fixedLedgerGst ?? r.gstPercent;
+    final nextRate = widget.isSales
+        ? (widget.rateIncludesGst && _gstPercent > 0
+            ? r.rate * (1 + _gstPercent / 100.0)
+            : r.rate)
+        : r.purchaseRate;
+    _rateCtrl.text = nextRate.toStringAsFixed(2);
+    _mrpCtrl.text = r.mrp.toStringAsFixed(2);
+    _saleRateCtrl.text = r.rate.toStringAsFixed(2);
+    _errorText = null;
+  }
+
+  void _submit() {
+    final cs = (int.tryParse(_csCtrl.text.trim()) ?? 0).clamp(0, 99999);
+    final ut = (int.tryParse(_utCtrl.text.trim()) ?? 0).clamp(0, 999999);
+    final freeUt = (int.tryParse(_freeCtrl.text.trim()) ?? 0).clamp(0, 999999);
+    final totalBillUnits = (cs * _unitsPerCase) + ut;
+    if (totalBillUnits <= 0 && (widget.isSales || freeUt <= 0)) {
+      setState(() => _errorText = 'Enter Cases or Units (> 0).');
+      _focusField(_csFocus, _csCtrl);
+      return;
+    }
+    if (widget.isSales && _liveStock <= 0.0001) {
+      setState(
+        () => _errorText =
+            'Out of Stock (0 ${_resolved.defaultUnit}) — record Purchase Inward first.',
+      );
+      return;
+    }
+    final rate = (double.tryParse(_rateCtrl.text.trim()) ?? 0.0)
+        .clamp(0.0, 9999999.0);
+    final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0)
+        .clamp(0.0, 100.0);
+    final mrp = (double.tryParse(_mrpCtrl.text.trim()) ?? _resolved.mrp)
+        .clamp(0.0, 9999999.0);
+    final sRate = (double.tryParse(_saleRateCtrl.text.trim()) ?? _resolved.rate)
+        .clamp(0.0, 9999999.0);
+
+    Navigator.of(context).pop(
+      TallyItemAllocationResult(
+        variant: _variant,
+        batch: _batch,
+        cases: cs,
+        units: ut,
+        freeUnits: freeUt,
+        rate: rate,
+        discountPercent: disc,
+        mrp: mrp,
+        saleRate: sRate,
+        gstPercent: _gstPercent,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = (int.tryParse(_csCtrl.text.trim()) ?? 0).clamp(0, 99999);
+    final ut = (int.tryParse(_utCtrl.text.trim()) ?? 0).clamp(0, 999999);
+    final freeUt = (int.tryParse(_freeCtrl.text.trim()) ?? 0).clamp(0, 999999);
+    final totalBillUnits = (cs * _unitsPerCase) + ut;
+    final rawRate = double.tryParse(_rateCtrl.text.trim()) ?? 0.0;
+    final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
+    final netRate = rawRate * (1.0 - disc / 100.0);
+    final baseUnitRate = (widget.isSales && widget.rateIncludesGst && _gstPercent > 0)
+        ? netRate / (1.0 + _gstPercent / 100.0)
+        : netRate;
+    final taxable = totalBillUnits * baseUnitRate;
+    final gstAmt = taxable * (_gstPercent / 100.0);
+    final lineTotal = taxable + gstAmt;
+    final stk = _liveStock;
+    final stkOut = widget.isSales && stk <= 0.0001;
+    final batches = _batches;
+    final gstItems = <double>{0, 5, 12, 18, 28, _gstPercent}.toList()..sort();
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).pop(),
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): _submit,
+      },
+      child: Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        child: Container(
+          width: widget.isSales ? 540 : 650,
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDFBF0),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFF0F172A), width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: widget.isSales
+                      ? const Color(0xFF0F766E)
+                      : const Color(0xFF1D4B8F),
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(8)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFACC15),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        widget.isEditingRow
+                            ? 'EDIT ITEM'
+                            : (widget.isSales ? 'SALES ITEM' : 'PURCHASE ITEM'),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.product.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: stkOut
+                            ? const Color(0xFFFEE2E2)
+                            : const Color(0xFFDCFCE7),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        'Live Stk: ${stk.toInt()} ${_resolved.defaultUnit}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: stkOut
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF15803D),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.close,
+                        color: Colors.white70,
+                        size: 18,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.product.variants.length > 1 ||
+                        batches.isNotEmpty) ...[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (widget.product.variants.length > 1)
+                            SizedBox(
+                              width: 220,
+                              child: TallyKeyboardDropdown<ProductPackVariant>(
+                                fieldKey: const ValueKey(
+                                  'alloc_variant_dropdown',
+                                ),
+                                focusNode: _variantFocus,
+                                value: _variant ?? widget.product.variants.first,
+                                items: widget.product.variants,
+                                labelText: 'Pack Variant',
+                                compactAccountingStyle: true,
+                                itemLabel: (v) => v.label,
+                                onChanged: (v) {
+                                  setState(() {
+                                    _variant = v;
+                                    final vRes = widget.product.resolveVariant(v);
+                                    _batch = widget.isSales
+                                        ? vRes.activeBatchForSale(
+                                            variantLabel: v.label,
+                                          )
+                                        : null;
+                                    _syncRatesFromVariantOrBatch();
+                                  });
+                                },
+                                onAdvanceFocus: () =>
+                                    _focusField(_csFocus, _csCtrl),
+                              ),
+                            ),
+                          if (widget.isSales && batches.isNotEmpty)
+                            SizedBox(
+                              width: 245,
+                              child: TallyKeyboardDropdown<ProductBatch>(
+                                fieldKey: const ValueKey(
+                                  'alloc_batch_dropdown',
+                                ),
+                                focusNode: _batchFocus,
+                                value: _batch != null &&
+                                        batches.any((b) => b.id == _batch!.id)
+                                    ? batches.firstWhere(
+                                        (b) => b.id == _batch!.id,
+                                      )
+                                    : batches.first,
+                                items: batches,
+                                labelText: 'Batch / Rate Lot',
+                                compactAccountingStyle: true,
+                                itemLabel: (b) =>
+                                    '${b.batchNo} • ${b.formattedStock} UT @ ₹${b.effectiveRate.toStringAsFixed(2)}',
+                                onChanged: (b) {
+                                  setState(() {
+                                    _batch = b;
+                                    _syncRatesFromVariantOrBatch();
+                                  });
+                                },
+                                onAdvanceFocus: () =>
+                                    _focusField(_csFocus, _csCtrl),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Text(
+                      '${widget.product.company} • Pack: $_unitsPerCase ${_resolved.defaultUnit}/CS • MRP ₹${_resolved.mrp.toStringAsFixed(0)}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.end,
+                      children: [
+                        _allocNumBox(
+                          key: const ValueKey('alloc_cs_field'),
+                          label: 'Cases (CS)',
+                          controller: _csCtrl,
+                          focusNode: _csFocus,
+                          width: 82,
+                          onAdvance: () => _focusField(_utFocus, _utCtrl),
+                          onPrevious: widget.product.variants.length > 1
+                              ? () => _focusField(_variantFocus)
+                              : null,
+                        ),
+                        _allocNumBox(
+                          key: const ValueKey('alloc_ut_field'),
+                          label: 'Loose (UT)',
+                          controller: _utCtrl,
+                          focusNode: _utFocus,
+                          width: 82,
+                          onAdvance: () => _focusField(
+                            widget.isSales ? _rateFocus : _freeFocus,
+                            widget.isSales ? _rateCtrl : _freeCtrl,
+                          ),
+                          onPrevious: () => _focusField(_csFocus, _csCtrl),
+                        ),
+                        if (!widget.isSales)
+                          _allocNumBox(
+                            key: const ValueKey('alloc_free_field'),
+                            label: 'Free UT',
+                            controller: _freeCtrl,
+                            focusNode: _freeFocus,
+                            width: 76,
+                            onAdvance: () => _focusField(_rateFocus, _rateCtrl),
+                            onPrevious: () => _focusField(_utFocus, _utCtrl),
+                          ),
+                        _allocNumBox(
+                          key: const ValueKey('alloc_rate_field'),
+                          label: widget.isSales
+                              ? (widget.rateIncludesGst
+                                  ? 'Rate ₹ (Incl)'
+                                  : 'Rate ₹ (Excl)')
+                              : 'Pur Rate ₹',
+                          controller: _rateCtrl,
+                          focusNode: _rateFocus,
+                          width: 102,
+                          decimal: true,
+                          onAdvance: () => _focusField(_discFocus, _discCtrl),
+                          onPrevious: () => _focusField(
+                            widget.isSales ? _utFocus : _freeFocus,
+                            widget.isSales ? _utCtrl : _freeCtrl,
+                          ),
+                        ),
+                        _allocNumBox(
+                          key: const ValueKey('alloc_disc_field'),
+                          label: 'Disc %',
+                          controller: _discCtrl,
+                          focusNode: _discFocus,
+                          width: 74,
+                          decimal: true,
+                          onAdvance: () {
+                            if (widget.isSales) {
+                              _submit();
+                            } else {
+                              _focusField(_mrpFocus, _mrpCtrl);
+                            }
+                          },
+                          onPrevious: () => _focusField(_rateFocus, _rateCtrl),
+                        ),
+                        if (!widget.isSales) ...[
+                          _allocNumBox(
+                            key: const ValueKey('alloc_mrp_field'),
+                            label: 'MRP ₹',
+                            controller: _mrpCtrl,
+                            focusNode: _mrpFocus,
+                            width: 82,
+                            decimal: true,
+                            onAdvance: () =>
+                                _focusField(_saleRateFocus, _saleRateCtrl),
+                            onPrevious: () => _focusField(_discFocus, _discCtrl),
+                          ),
+                          _allocNumBox(
+                            key: const ValueKey('alloc_salerate_field'),
+                            label: 'Sale Rate ₹',
+                            controller: _saleRateCtrl,
+                            focusNode: _saleRateFocus,
+                            width: 92,
+                            decimal: true,
+                            onAdvance: _submit,
+                            onPrevious: () => _focusField(_mrpFocus, _mrpCtrl),
+                          ),
+                        ],
+                        SizedBox(
+                          width: 82,
+                          child: TallyKeyboardDropdown<double>(
+                            focusNode: _gstFocus,
+                            value: _gstPercent,
+                            items: gstItems,
+                            labelText: 'GST %',
+                            compactAccountingStyle: true,
+                            itemLabel: (g) => g % 1 == 0
+                                ? '${g.toInt()}%'
+                                : '${g.toStringAsFixed(1)}%',
+                            onChanged: (g) => setState(() => _gstPercent = g),
+                            onPreviousFocus: () =>
+                                _focusField(_discFocus, _discCtrl),
+                            onAdvanceFocus: _submit,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_errorText != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Text(
+                          _errorText!,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF1F5F9),
+                  borderRadius:
+                      BorderRadius.vertical(bottom: Radius.circular(9)),
+                  border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Qty: $totalBillUnits ${_resolved.defaultUnit}${freeUt > 0 ? " + $freeUt Free" : ""} • GST ${_gstPercent.toStringAsFixed(0)}% • Net: ${CurrencyFormatter.format(lineTotal)}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('alloc_cancel_btn'),
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text('Esc Cancel'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          key: const ValueKey('alloc_confirm_btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: widget.isSales
+                                ? const Color(0xFF0F766E)
+                                : const Color(0xFF1D4ED8),
+                          ),
+                          onPressed: _submit,
+                          icon: const Icon(Icons.keyboard_return, size: 15),
+                          label: Text(
+                            widget.isEditingRow
+                                ? 'Update Row (Enter)'
+                                : 'Add Item (Enter)',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _allocNumBox({
+    required Key key,
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required double width,
+    bool decimal = false,
+    required VoidCallback onAdvance,
+    VoidCallback? onPrevious,
+  }) {
+    return SizedBox(
+      width: width,
+      child: Focus(
+        skipTraversal: true,
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final k = event.logicalKey;
+          if (k == LogicalKeyboardKey.enter ||
+              k == LogicalKeyboardKey.numpadEnter) {
+            onAdvance();
+            return KeyEventResult.handled;
+          }
+          if ((k == LogicalKeyboardKey.arrowLeft ||
+                  k == LogicalKeyboardKey.arrowUp) &&
+              onPrevious != null) {
+            final sel = controller.selection;
+            final atStartOrAll = controller.text.isEmpty ||
+                (sel.isValid &&
+                    ((sel.start == 0 && sel.end == controller.text.length) ||
+                        (sel.baseOffset == 0 && sel.isCollapsed)));
+            if (k == LogicalKeyboardKey.arrowUp || atStartOrAll) {
+              onPrevious();
+              return KeyEventResult.handled;
+            }
+          }
+          if (k == LogicalKeyboardKey.arrowRight) {
+            final sel = controller.selection;
+            final atEndOrAll = controller.text.isEmpty ||
+                (sel.isValid &&
+                    ((sel.start == 0 && sel.end == controller.text.length) ||
+                        sel.baseOffset == controller.text.length));
+            if (atEndOrAll) {
+              onAdvance();
+              return KeyEventResult.handled;
+            }
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TextField(
+          key: key,
+          controller: controller,
+          focusNode: focusNode,
+          keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+          textAlign: TextAlign.right,
+          onChanged: (_) => setState(() => _errorText = null),
+          onSubmitted: (_) => onAdvance(),
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+          decoration: InputDecoration(
+            labelText: label,
+            labelStyle: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
+            isDense: true,
+            filled: true,
+            fillColor: focusNode.hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: 9,
+            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(4),
+              borderSide: const BorderSide(color: Color(0xFFB45309), width: 1.8),
+            ),
           ),
         ),
       ),
