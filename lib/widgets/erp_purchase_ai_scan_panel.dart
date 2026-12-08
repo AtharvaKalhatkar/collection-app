@@ -83,7 +83,11 @@ class _AiReviewRow {
           text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '',
         );
 
+  bool _disposed = false;
+
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     csCtrl.dispose();
     utCtrl.dispose();
     pRateCtrl.dispose();
@@ -758,6 +762,13 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
         row.applyCatalogSelection(created, null);
       });
     }
+  }
+
+  void _removeReviewRow(_AiReviewRow row) {
+    setState(() {
+      _rows.remove(row);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => row.dispose());
   }
 
   bool _validateBeforeProceeding() {
@@ -1907,6 +1918,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                   DataColumn(label: Text('Sale Rate ₹')),
                   DataColumn(label: Text('GST%')),
                   DataColumn(label: Text('Total')),
+                  DataColumn(label: Text('Del')),
                 ],
                 rows: readyRows.map((row) {
                   return DataRow(
@@ -2016,6 +2028,23 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
+                        ),
+                      ),
+                      DataCell(
+                        IconButton(
+                          key: ValueKey('ai_row_delete_${row.source.id}'),
+                          tooltip: 'Delete item',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: Color(0xFFDC2626),
+                          ),
+                          onPressed: () => _removeReviewRow(row),
                         ),
                       ),
                     ],
@@ -2143,6 +2172,22 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                               fontWeight: FontWeight.w700,
                             ),
                           ),
+                        ),
+                        const SizedBox(width: 4),
+                        IconButton(
+                          key: ValueKey('ai_row_delete_${row.source.id}'),
+                          tooltip: 'Delete item',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: Color(0xFFDC2626),
+                          ),
+                          onPressed: () => _removeReviewRow(row),
                         ),
                       ],
                     ),

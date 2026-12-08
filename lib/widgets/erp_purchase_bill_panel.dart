@@ -2242,7 +2242,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                                                     children: [
                                                       Expanded(
                                                         child: Text(
-                                                          it.displayName,
+                                                          it.tallyBillDisplayName,
                                                           style: const TextStyle(fontSize: 11.5),
                                                         ),
                                                       ),

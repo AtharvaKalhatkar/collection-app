@@ -769,7 +769,7 @@ class SalesInvoicePdfService {
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
         _gridCell('$slNo', flex: _colFlex[0], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
-        _gridCell(_toEnglish(item.displayNameWithBatch), flex: _colFlex[1], style: boldStyle, rightBorder: false),
+        _gridCell(_toEnglish(item.tallyBillDisplayNameWithBatch), flex: _colFlex[1], style: boldStyle, rightBorder: false),
         _gridCell(item.hsnCode, flex: _colFlex[2], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
         _gridCell(gstText, flex: _colFlex[3], style: smallStyle, align: pw.TextAlign.center, rightBorder: false, maxLines: 1),
         _qtyCellWithCases(
@@ -1153,7 +1153,7 @@ class SalesInvoicePdfService {
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(
                 children: [
-                  Expanded(flex: 3, child: Text(it.displayNameWithBatch)),
+                  Expanded(flex: 3, child: Text(it.tallyBillDisplayNameWithBatch)),
                   Expanded(
                     flex: 4,
                     child: Text(
@@ -1248,7 +1248,7 @@ class SalesInvoicePdfService {
               for (int i = 0; i < bill.items.length; i++)
                 [
                   '${i + 1}',
-                  _toEnglish(bill.items[i].displayName),
+                  _toEnglish(bill.items[i].tallyBillDisplayName),
                   bill.items[i].gstPercent % 1 == 0
                       ? '${bill.items[i].gstPercent.toInt()}%'
                       : '${bill.items[i].gstPercent.toStringAsFixed(1)}%',
@@ -1432,7 +1432,7 @@ class SalesInvoicePdfService {
                 for (int i = 0; i < bill.items.length; i++)
                   [
                     '${i + 1}',
-                    _toEnglish(bill.items[i].displayName),
+                    _toEnglish(bill.items[i].tallyBillDisplayName),
                     bill.items[i].gstPercent % 1 == 0
                         ? '${bill.items[i].gstPercent.toInt()}%'
                         : '${bill.items[i].gstPercent.toStringAsFixed(1)}%',
@@ -1592,7 +1592,7 @@ class SalesInvoicePdfService {
                               Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 2),
                                 child: Text(
-                                  '${it.displayNameWithBatch} • ${it.totalUnits} ${it.unit} × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
+                                  '${it.tallyBillDisplayNameWithBatch} • ${it.totalUnits} ${it.unit} × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
                                 ),
                               ),
                           ],

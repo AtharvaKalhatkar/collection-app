@@ -71,6 +71,16 @@ class TallyStockItemOption {
   String get searchIndex => [
         product.name,
         variant?.label ?? '',
+        ErpBillLineItem.formatTallyStockItemName(
+          productId: product.id,
+          productName: product.name,
+          variantLabel: variant?.label,
+          packing: product.packing,
+          mrp: mrp,
+          unitsPerCase: (variant != null && variant!.unitsPerCase > 0)
+              ? variant!.unitsPerCase
+              : product.unitsPerCase,
+        ),
         product.company,
         product.category,
         product.subcategory,

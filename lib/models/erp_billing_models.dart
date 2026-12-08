@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../data/tally_stock_names_data.dart';
 import 'order_model.dart';
 
 /// Shared line-item model for both Purchase Bills and Sales (Tax) Bills.
@@ -54,6 +55,126 @@ class ErpBillLineItem {
       (batchNo != null && batchNo!.trim().isNotEmpty)
           ? '$displayName [Batch: ${batchNo!.trim()}]'
           : displayName;
+
+  /// Canonical Tally stock item description matching Purva / Manas official
+  /// Tally Stock Summary & Paper Invoice format (e.g. `FAIR AND HANDSOME 8GM Rs.10 CL432`).
+  String get tallyBillDisplayName => formatTallyStockItemName(
+        productId: productId,
+        productName: productName,
+        variantLabel: variantLabel,
+        packing: packing,
+        mrp: mrp,
+        unitsPerCase: unitsPerCase,
+      );
+
+  String get tallyBillDisplayNameWithBatch =>
+      (batchNo != null && batchNo!.trim().isNotEmpty && batchNo!.trim().toUpperCase() != 'FREE')
+          ? '$tallyBillDisplayName [Batch: ${batchNo!.trim()}]'
+          : (batchNo != null && batchNo!.trim().toUpperCase() == 'FREE'
+              ? '$tallyBillDisplayName (FREE)'
+              : tallyBillDisplayName);
+
+  static String formatTallyStockItemName({
+    required String productId,
+    required String productName,
+    String? variantLabel,
+    String packing = '',
+    double mrp = 0.0,
+    int unitsPerCase = 0,
+  }) {
+    final cleanVar = (variantLabel ?? '').trim();
+    final exactKey = '$productId|$cleanVar';
+    final exact = tallyExactStockItemNames[exactKey];
+    if (exact != null && exact.isNotEmpty) return exact;
+    if (cleanVar.isEmpty) {
+      final fallbackExact = tallyExactStockItemNames['$productId|'];
+      if (fallbackExact != null && fallbackExact.isNotEmpty) {
+        return fallbackExact;
+      }
+    }
+
+    final cleanName = productName.trim();
+    if (cleanName.isEmpty) return '';
+    final rawSrc = cleanVar.isNotEmpty ? cleanVar : packing.trim();
+    final hasNewTag = RegExp(r'\bnew\b', caseSensitive: false).hasMatch(rawSrc) ||
+        RegExp(r'\bnew\b', caseSensitive: false).hasMatch(cleanName);
+
+    double effMrp = mrp;
+    if (effMrp <= 0 && rawSrc.isNotEmpty) {
+      final mMrp = RegExp(
+        r'(?:₹|rs\.?)\s*(\d+(?:\.\d+)?)',
+        caseSensitive: false,
+      ).firstMatch(rawSrc);
+      if (mMrp != null) {
+        effMrp = double.tryParse(mMrp.group(1)!) ?? 0.0;
+      }
+    }
+
+    String packPart = rawSrc
+        .replaceAll(
+          RegExp(
+            r'(?:₹|rs\.?)\s*\d+(?:\.\d+)?\s*[•|-]*',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(r'\(\s*(?:CL\s*\d+|\d+\s*/\s*CS)\s*\)', caseSensitive: false),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\bCL\s*\d+\b', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\bnew\b', caseSensitive: false), ' ')
+        .replaceAll('•', ' ')
+        .trim();
+    final packLower = packPart.toLowerCase();
+    if (packLower == 'standard pack' ||
+        packLower == 'standard' ||
+        packLower == 'default' ||
+        packLower == 'pcs' ||
+        RegExp(r'^\d+\s*pcs?$', caseSensitive: false).hasMatch(packPart)) {
+      packPart = '';
+    }
+    if (packPart.isNotEmpty) {
+      packPart = packPart
+          .toUpperCase()
+          .replaceAllMapped(
+            RegExp(r'(\d+(?:\.\d+)?)\s*(GMS|GM|G|ML|KG|LTR|L)\b'),
+            (m) => '${m.group(1)}${m.group(2) == 'LTR' ? 'L' : m.group(2)}',
+          )
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+    }
+
+    if (cleanVar.isEmpty && packPart.isEmpty && effMrp <= 0) {
+      return cleanName;
+    }
+
+    final baseUpper = cleanName
+        .replaceAll(RegExp(r'\bnew\b', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .toUpperCase();
+    final parts = <String>[baseUpper];
+    if (packPart.isNotEmpty && !baseUpper.contains(packPart)) {
+      parts.add(packPart);
+    }
+    if (effMrp > 0 &&
+        !RegExp(r'\bRS\.?\s*\d', caseSensitive: false).hasMatch(baseUpper)) {
+      final mrpStr = effMrp == effMrp.roundToDouble()
+          ? effMrp.toInt().toString()
+          : effMrp.toStringAsFixed(2);
+      parts.add('Rs.$mrpStr');
+    }
+    if (unitsPerCase > 1 &&
+        (effMrp > 0 || packPart.isNotEmpty || cleanVar.isNotEmpty) &&
+        !RegExp(r'\bCL\s*\d', caseSensitive: false).hasMatch(baseUpper)) {
+      parts.add('CL$unitsPerCase');
+    }
+    if (hasNewTag) {
+      parts.add('New');
+    }
+    return parts.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
 
   int get safeUnitsPerCase => unitsPerCase > 0 ? unitsPerCase : 1;
 

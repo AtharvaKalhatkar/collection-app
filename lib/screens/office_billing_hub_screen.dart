@@ -1713,7 +1713,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                         children: [
                                           Expanded(
                                             child: Text(
-                                              '${it.displayName} (${it.cases}C ${it.units}U = ${it.totalUnits} ${it.unit})',
+                                              '${it.tallyBillDisplayName} (${it.cases}C ${it.units}U = ${it.totalUnits} ${it.unit})',
                                               style: const TextStyle(fontSize: 12),
                                             ),
                                           ),

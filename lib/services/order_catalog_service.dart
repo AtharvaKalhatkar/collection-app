@@ -1,5 +1,6 @@
 import '../data/manas_catalog_data.dart';
 import '../data/purva_catalog_data.dart';
+import '../data/tally_stock_names_data.dart';
 import '../models/order_model.dart';
 
 class OrderCatalogService {
@@ -430,6 +431,25 @@ class OrderCatalogService {
       p.firm,
       if (p.code != null && p.code!.isNotEmpty) p.code!,
     ];
+
+    if (variant != null) {
+      final tName =
+          tallyExactStockItemNames['${p.id}|${variant.label.trim()}'];
+      if (tName != null && tName.isNotEmpty) {
+        extraParts.add(tName);
+      }
+    } else {
+      final baseTally = tallyExactStockItemNames['${p.id}|'];
+      if (baseTally != null && baseTally.isNotEmpty) {
+        extraParts.add(baseTally);
+      }
+      for (final v in p.variants) {
+        final tName = tallyExactStockItemNames['${p.id}|${v.label.trim()}'];
+        if (tName != null && tName.isNotEmpty) {
+          extraParts.add(tName);
+        }
+      }
+    }
 
     void addPrice(double val) {
       if (val <= 0) return;

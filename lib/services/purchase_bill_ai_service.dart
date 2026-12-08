@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
+import '../data/tally_stock_names_data.dart';
 import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../widgets/tally_voucher_widgets.dart';
@@ -1184,14 +1185,23 @@ Include every product line from the bill table (skip column headers, subtotals, 
             ? '${p.name} ${v.label}'
             : '${p.name} ${effective.packing}'.trim();
         final normCand = _normalize(_expandFmcgShorts(candidateName));
+        final tallyExact =
+            tallyExactStockItemNames['${p.id}|${(v?.label ?? '').trim()}'] ??
+                (v == null ? tallyExactStockItemNames['${p.id}|'] : null) ??
+                '';
+        final normTallyCand = tallyExact.isNotEmpty
+            ? _normalize(_expandFmcgShorts(tallyExact))
+            : '';
 
         double score = 0.0;
         final reasons = <String>[];
         final isExactMatch = normRaw == normCand ||
             normRaw == _normalize(_expandFmcgShorts(p.name)) ||
+            (normTallyCand.isNotEmpty && normRaw == normTallyCand) ||
             (normHint.isNotEmpty &&
                 (normHint == normCand ||
-                    normHint == _normalize(_expandFmcgShorts(p.name))));
+                    normHint == _normalize(_expandFmcgShorts(p.name)) ||
+                    (normTallyCand.isNotEmpty && normHint == normTallyCand)));
 
         if (isExactMatch) {
           score = 0.99;
@@ -1220,6 +1230,36 @@ Include every product line from the bill table (skip column headers, subtotals, 
           if (normCand.contains(normRaw) || normRaw.contains(normCand)) {
             score = math.max(score, 0.80);
             reasons.add('Name substring');
+          }
+          if (normTallyCand.isNotEmpty) {
+            final hasTallyMarker = RegExp(
+              r'\b(?:cl\s*\d+|rs\.?\s*\d+)\b',
+              caseSensitive: false,
+            ).hasMatch(rawName);
+            if (normRaw.length >= 6 &&
+                (normTallyCand.contains(normRaw) ||
+                    normRaw.contains(normTallyCand))) {
+              score = math.max(score, 0.85);
+              reasons.add('Tally SKU match');
+            } else {
+              final tallyTokens = _tokenize(_expandFmcgShorts(tallyExact));
+              if (rawTokens.isNotEmpty && tallyTokens.isNotEmpty) {
+                final tInter = rawTokens.intersection(tallyTokens).length;
+                final tUnion = rawTokens.union(tallyTokens).length;
+                final tRecall = tInter / rawTokens.length;
+                final tCov = tInter / tallyTokens.length;
+                final tJaccard = tUnion > 0 ? tInter / tUnion : 0.0;
+                if ((hasTallyMarker && tInter >= 2) ||
+                    (tInter >= 3 && tRecall >= 0.75)) {
+                  final tScore =
+                      (math.max(tRecall, tCov * 0.85) * 0.56) + (tJaccard * 0.30);
+                  if (tScore > score) {
+                    score = tScore;
+                    reasons.add('$tInter/${tallyTokens.length} Tally keywords');
+                  }
+                }
+              }
+            }
           }
 
           // Company / brand hint agreement boost

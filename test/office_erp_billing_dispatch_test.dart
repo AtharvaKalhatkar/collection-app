@@ -7806,5 +7806,375 @@ Grand Total: 3613.63
         expect(item2.purchaseRate, closeTo(12.60, 0.01));
       },
     );
+
+    test(
+      'Tally exact stock item names format bills, Sales PDFs, Tally XML, search & AI matching',
+      () async {
+        const fenaLine = ErpBillLineItem(
+          productId: 'purva_fena_detergents_wash_fena_detergent_powder',
+          productName: 'Fena Detergent Powder',
+          variantLabel: '₹42 • 500 g New',
+          packing: '500 g',
+          unitsPerCase: 51,
+          cases: 1,
+          units: 0,
+          mrp: 42.0,
+          rate: 31.78,
+          gstPercent: 18.0,
+          hsnCode: '34029011',
+        );
+        expect(
+          fenaLine.tallyBillDisplayName,
+          equals('FENA POWDER 500G Rs.42 CL51 New'),
+        );
+
+        const fahLine = ErpBillLineItem(
+          productId:
+              'purva_imami_face_grooming_care_fair_handsome_fairness_cream',
+          productName: 'Fair & Handsome Fairness Cream',
+          variantLabel: '₹10 • 8 g',
+          packing: '8 g',
+          unitsPerCase: 432,
+          cases: 0,
+          units: 13,
+          mrp: 10.0,
+          rate: 7.77,
+          gstPercent: 18.0,
+          hsnCode: '33049910',
+        );
+        expect(
+          fahLine.tallyBillDisplayName,
+          equals('FAIR AND HANDSOME 8GM Rs.10 CL432'),
+        );
+
+        const boroLine = ErpBillLineItem(
+          productId:
+              'purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream',
+          productName: 'Boroplus Antiseptic Cream',
+          variantLabel: '₹5 • Standard Pack',
+          unitsPerCase: 1080,
+          cases: 0,
+          units: 36,
+          mrp: 5.0,
+          rate: 4.36,
+          gstPercent: 5.0,
+          hsnCode: '30049011',
+        );
+        expect(
+          boroLine.tallyBillDisplayName,
+          equals('BOROPLUS ANTISEPTIC RS 5 CL1080'),
+        );
+
+        const customLine = ErpBillLineItem(
+          productId: 'custom_dabur_10',
+          productName: 'Dabur Amla Hair Oil',
+          variantLabel: '₹10 • 30 ml',
+          unitsPerCase: 432,
+          cases: 1,
+          units: 0,
+          mrp: 10.0,
+          rate: 8.10,
+          gstPercent: 18.0,
+        );
+        expect(
+          customLine.tallyBillDisplayName,
+          equals('DABUR AMLA HAIR OIL 30ML Rs.10 CL432'),
+        );
+
+        const bareMockLine = ErpBillLineItem(
+          productId: 'custom_goodday',
+          productName: 'Good Day Butter',
+          units: 12,
+          rate: 18.0,
+        );
+        expect(bareMockLine.tallyBillDisplayName, equals('Good Day Butter'));
+
+        final bill = SalesBillModel(
+          id: 'sb_tally_fmt_1',
+          billNumber: 'P262706673',
+          firm: OrderCatalogService.purva,
+          routeId: 'r1',
+          routeName: 'Talegaon Chawk',
+          shopId: 's1',
+          shopName: 'Sai Vishal Super Market',
+          billDate: DateTime(2026, 12, 8),
+          items: const [fahLine, boroLine],
+          subtotal: 257.97,
+          totalGst: 26.02,
+          roundOff: 0.01,
+          grandTotal: 284.0,
+          pendingBillId: 'pb_tally_fmt_1',
+        );
+
+        final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+          bill,
+        );
+        expect(pdfBytes, isNotEmpty);
+
+        final salesXml = TallyIntegrationService.generateSalesBillsXml(
+          bills: [bill],
+          companyName: 'Purva Enterprises',
+        );
+        expect(
+          salesXml,
+          contains('<STOCKITEMNAME>FAIR AND HANDSOME 8GM Rs.10 CL432</STOCKITEMNAME>'),
+        );
+        expect(
+          salesXml,
+          contains('<STOCKITEMNAME>BOROPLUS ANTISEPTIC RS 5 CL1080</STOCKITEMNAME>'),
+        );
+
+        final aiMatch = PurchaseBillAiService.matchLineToCatalog(
+          rawName: 'FAIR AND HANDSOME 8GM Rs.10 CL432',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(aiMatch.status, equals(AiPurchaseMatchStatus.matched));
+        expect(
+          aiMatch.bestMatch?.product.id,
+          equals(
+            'purva_imami_face_grooming_care_fair_handsome_fairness_cream',
+          ),
+        );
+        expect(aiMatch.bestMatch?.variant?.label, equals('₹10 • 8 g'));
+
+        final clSearch = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.purva,
+          query: 'CL432',
+        );
+        expect(
+          clSearch.any(
+            (p) =>
+                p.id ==
+                'purva_imami_face_grooming_care_fair_handsome_fairness_cream',
+          ),
+          isTrue,
+        );
+
+        final opts = TallyStockItemOption.buildOptions(
+          preferredFirm: OrderCatalogService.purva,
+        );
+        final boroSearch = TallyStockItemOption.filterAndSort(
+          options: opts,
+          rawQuery: 'BOROPLUS ANTISEPTIC RS 5 CL1080',
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(boroSearch, isNotEmpty);
+        expect(
+          boroSearch.first.product.id,
+          equals(
+            'purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream',
+          ),
+        );
+      },
+    );
+
+    testWidgets(
+      'AI Bill Scan review allows deleting verified and action-needed items and recalculates totals',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+
+        OrderCatalogService.setCustomProducts([
+          const CatalogProduct(
+            id: 'del_clear_nip',
+            name: 'Nip Dishwash Bar 100x4',
+            category: 'HC',
+            company: 'Fena',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 26.67,
+            purchaseRate: 24.0,
+            mrp: 30.0,
+            gstPercent: 18.0,
+            hsnCode: '34025000',
+            stock: 10.0,
+          ),
+          const CatalogProduct(
+            id: 'del_clear_tea',
+            name: 'Maha Tea Gold',
+            category: 'Bev',
+            company: 'Maha Tea',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 20,
+            rate: 110.0,
+            purchaseRate: 100.0,
+            mrp: 120.0,
+            gstPercent: 5.0,
+            hsnCode: '0902',
+            stock: 10.0,
+          ),
+          const CatalogProduct(
+            id: 'del_ambig_1',
+            name: 'Santoor Soap Classic',
+            category: 'PC',
+            company: 'Wipro',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 32.0,
+            purchaseRate: 28.0,
+            mrp: 36.0,
+            gstPercent: 18.0,
+            stock: 5.0,
+          ),
+          const CatalogProduct(
+            id: 'del_ambig_2',
+            name: 'Santoor Soap Sandal',
+            category: 'PC',
+            company: 'Wipro',
+            firm: OrderCatalogService.purva,
+            packing: 'Pcs',
+            defaultUnit: 'Pcs',
+            unitsPerCase: 24,
+            rate: 34.0,
+            purchaseRate: 30.0,
+            mrp: 38.0,
+            gstPercent: 18.0,
+            stock: 5.0,
+          ),
+        ]);
+
+        PurchaseBillAiResult? scanned;
+        ErpPurchaseAiScanPanel.testFilePickerOverride = () async => (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              fileName: 'delete_test_bill.pdf',
+              mimeType: 'application/pdf',
+            );
+        PurchaseBillAiService.testExtractor = ({
+          required Uint8List bytes,
+          required String fileName,
+          required String mimeType,
+          String? preferredFirm,
+        }) async {
+          scanned = PurchaseBillAiService.parseAndMatchStructuredJson(
+            preferredFirm: preferredFirm,
+            rawJsonText: jsonEncode({
+              'bill_number': 'SUP-DEL-001',
+              'bill_date': '2026-12-08',
+              'supplier_name': 'Fena Distributors',
+              'firm_hint': 'Purva Enterprises',
+              'grand_total': 2711.71,
+              'items': [
+                {
+                  'raw_name': 'Nip Dishwash Bar 100x4',
+                  'hsn_code': '34025000',
+                  'cases': 1,
+                  'loose_units': 0,
+                  'total_units': 24,
+                  'purchase_rate': 24.0,
+                  'rate_is_per_case': false,
+                  'discount_percent': 10.0,
+                  'mrp': 30.0,
+                  'gst_percent': 18.0,
+                  'line_total': 611.71,
+                },
+                {
+                  'raw_name': 'Maha Tea Gold',
+                  'hsn_code': '0902',
+                  'cases': 1,
+                  'loose_units': 0,
+                  'total_units': 20,
+                  'purchase_rate': 100.0,
+                  'rate_is_per_case': false,
+                  'discount_percent': 0.0,
+                  'mrp': 120.0,
+                  'gst_percent': 5.0,
+                  'line_total': 2100.00,
+                },
+                {
+                  'raw_name': 'Santoor Soap Special Offer',
+                  'hsn_code': '3401',
+                  'cases': 1,
+                  'loose_units': 0,
+                  'total_units': 24,
+                  'purchase_rate': 28.0,
+                  'rate_is_per_case': false,
+                  'discount_percent': 0.0,
+                  'mrp': 36.0,
+                  'gst_percent': 18.0,
+                  'line_total': 792.96,
+                },
+              ],
+            }),
+          );
+          return scanned!;
+        };
+        addTearDown(() {
+          ErpPurchaseAiScanPanel.testFilePickerOverride = null;
+          PurchaseBillAiService.testExtractor = null;
+        });
+
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AI Bill Scan'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
+        await tester.pumpAndSettle();
+
+        expect(scanned, isNotNull);
+        expect(scanned!.items.length, equals(3));
+        expect(find.text('Verified (2)'), findsOneWidget);
+        expect(find.text('Action Needed (1)'), findsOneWidget);
+
+        // Delete the confusing item from Action Needed -> immediately unlocks processing
+        final delActionBtn = find.byKey(
+          ValueKey('ai_row_delete_${scanned!.items[2].id}'),
+        );
+        await tester.ensureVisible(delActionBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(delActionBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Santoor Soap Special Offer'), findsNothing);
+        expect(find.text('Action Needed (0)'), findsOneWidget);
+        expect(find.text('Verify & Process Bill'), findsOneWidget);
+
+        // Delete the first verified row -> Verified (1) remains, total updates to Maha Tea only
+        final delVerifiedBtn = find.byKey(
+          ValueKey('ai_row_delete_${scanned!.items[0].id}'),
+        );
+        await tester.ensureVisible(delVerifiedBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(delVerifiedBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Verified (1)'), findsOneWidget);
+        expect(find.text('All Items (1)'), findsOneWidget);
+        expect(find.text('Nip Dishwash Bar 100x4'), findsNothing);
+        expect(find.text('Maha Tea Gold'), findsOneWidget);
+      },
+    );
   });
 }

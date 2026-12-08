@@ -614,7 +614,7 @@ class TallyIntegrationService {
       final itemLedger = xmlEscape(
         ledgerNameForGst(gstPercent: item.gstPercent, isSales: isSales),
       );
-      final stockName = xmlEscape(item.displayName);
+      final stockName = xmlEscape(item.tallyBillDisplayName);
       final qtyStr = '${item.totalUnits} ${xmlEscape(item.unit)}';
       final taxableStr = signedAcctAmount(item.taxableAmount);
 
