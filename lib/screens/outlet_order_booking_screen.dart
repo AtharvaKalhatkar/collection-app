@@ -381,34 +381,35 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   }) {
     final targetCaseAmt = !isCaseAmtMode;
     final keySuffix = targetCaseAmt ? 'amt' : 'pct';
-    return Tooltip(
-      message: isCaseAmtMode
-          ? 'Switch Scheme to % discount'
-          : 'Switch Scheme to ₹ per case',
-      child: InkWell(
-        key: ValueKey('${keyPrefix}_${keySuffix}_$cartKey'),
-        onTap: () => onSelectMode(targetCaseAmt),
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          constraints: BoxConstraints(
-            minWidth: 44,
-            minHeight: (height - 6).clamp(32.0, 36.0),
-          ),
-          margin: const EdgeInsets.all(3),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
+    final double badgeH = (height - 6).clamp(30.0, 32.0);
+    return Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: Tooltip(
+        message: isCaseAmtMode
+            ? 'Switch Scheme to % discount'
+            : 'Switch Scheme to ₹ per case',
+        child: SizedBox(
+          width: 44,
+          height: badgeH,
+          child: Material(
             color: isCaseAmtMode
                 ? const Color(0xFFB45309)
                 : const Color(0xFFD97706),
             borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            isCaseAmtMode ? '₹' : '%',
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
+            child: InkWell(
+              key: ValueKey('${keyPrefix}_${keySuffix}_$cartKey'),
+              onTap: () => onSelectMode(targetCaseAmt),
+              borderRadius: BorderRadius.circular(6),
+              child: Center(
+                child: Text(
+                  isCaseAmtMode ? '₹' : '%',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1080,7 +1081,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 decoration: InputDecoration(
                                   hintText: '0',
                                   contentPadding: const EdgeInsets.only(left: 10, right: 4, top: 8, bottom: 8),
-                                  suffixIconConstraints: const BoxConstraints(minWidth: 46, minHeight: 34),
+                                  suffixIconConstraints: const BoxConstraints.tightFor(width: 48, height: 32),
                                   suffixIcon: _buildSchemeModeToggle(
                                     modalCartKey,
                                     isCaseAmtMode: _schemeAmtModeKeys.contains(modalCartKey),
@@ -2068,9 +2069,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                 fontWeight: FontWeight.w500,
                                                 color: Color(0xFF94A3B8),
                                               ),
-                                              suffixIconConstraints: const BoxConstraints(
-                                                minWidth: 46,
-                                                minHeight: 34,
+                                              suffixIconConstraints: const BoxConstraints.tightFor(
+                                                width: 48,
+                                                height: 32,
                                               ),
                                               suffixIcon: schemeToggle,
                                               filled: true,
@@ -2128,7 +2129,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             const SizedBox(height: 8),
                                             Center(
                                               child: SizedBox(
-                                                width: 152,
+                                                width: 158,
                                                 child: Column(
                                                   mainAxisSize: MainAxisSize.min,
                                                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -2877,7 +2878,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               : '0',
                           isDense: true,
                           contentPadding: const EdgeInsets.only(left: 10, right: 4, top: 8, bottom: 8),
-                          suffixIconConstraints: const BoxConstraints(minWidth: 46, minHeight: 34),
+                          suffixIconConstraints: const BoxConstraints.tightFor(width: 48, height: 32),
                           suffixIcon: _buildSchemeModeToggle(
                             item.cartKey,
                             isCaseAmtMode: editCaseAmt,

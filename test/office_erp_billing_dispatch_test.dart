@@ -7351,10 +7351,14 @@ void main() {
         final schemeSize = tester.getSize(schemeFieldFinder);
         expect(schemeSize.width, lessThanOrEqualTo(165.0));
 
-        // Only ONE symbol (%) is shown inside the box initially; tapping switches to ₹, tapping again back to %
+        // Only ONE symbol (%) is shown inside the box initially; badge stays compact (44px) so editable text area stays wide & unobscured
         final switchToAmtFinder = find.byKey(const ValueKey('order_scheme_mode_amt_ux_prod_1'));
         expect(switchToAmtFinder, findsOneWidget);
         expect(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')), findsNothing);
+        final toggleRect = tester.getRect(switchToAmtFinder);
+        final fieldRect = tester.getRect(schemeFieldFinder);
+        expect(toggleRect.width, lessThanOrEqualTo(46.0));
+        expect(toggleRect.left - fieldRect.left, greaterThanOrEqualTo(95.0));
         await tester.tap(switchToAmtFinder);
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')), findsOneWidget);
