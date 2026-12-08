@@ -1,8 +1,6 @@
 // PWA Service Worker for Daily Collection App
-const CACHE_NAME = 'daily-collection-pwa-v2';
+const CACHE_NAME = 'daily-collection-pwa-v3';
 const PRECACHE_ASSETS = [
-  './',
-  './index.html',
   './manifest.json',
   './favicon.png',
   './icons/Icon-192.png',
@@ -35,6 +33,19 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function isAppShellOrCodeRequest(request, url) {
+  if (request.mode === 'navigate') return true;
+  const p = url.pathname.toLowerCase();
+  return (
+    p.endsWith('/') ||
+    p.endsWith('.html') ||
+    p.endsWith('.js') ||
+    p.endsWith('.mjs') ||
+    p.endsWith('.json') ||
+    p.endsWith('.wasm')
+  );
+}
+
 self.addEventListener('fetch', (event) => {
   // Pass non-GET requests directly to network
   if (event.request.method !== 'GET') return;
@@ -46,10 +57,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Always prefer fresh network copy for app HTML, JS bundles, and manifests
+  // so deployments appear immediately without stale UI caches.
+  if (url.origin === self.location.origin && isAppShellOrCodeRequest(event.request, url)) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' })
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return networkResponse;
+        })
+        .catch(() =>
+          caches.match(event.request).then((cached) => {
+            if (cached) return cached;
+            if (event.request.mode === 'navigate') return caches.match('./index.html');
+            return Response.error();
+          })
+        )
+    );
+    return;
+  }
+
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       if (cachedResponse) {
-        // Return cached and update in background
+        // Return cached static media/icons and refresh in background
         fetch(event.request).then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
             caches.open(CACHE_NAME).then((cache) => {
