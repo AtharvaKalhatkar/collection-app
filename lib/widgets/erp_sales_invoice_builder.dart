@@ -685,7 +685,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialBatch: batch,
       isSales: true,
       rateIncludesGst: _rateIncludesGst,
-      initialCases: existingRow?.cases ?? 1,
+      initialCases: existingRow?.cases,
       initialUnits: existingRow?.units ?? 0,
       initialRate: existingRow?.rate,
       initialDiscountPercent: existingRow?.disc ?? 0.0,

@@ -7,9 +7,11 @@ import '../models/collection_model.dart';
 import '../models/pending_bill_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
+import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
+import 'erp_receipt_statement_dialog.dart';
 import 'payment_receipt_dialog.dart';
 import 'split_payment_sheet.dart';
 import 'tally_voucher_widgets.dart';
@@ -73,6 +75,11 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     final mode = raw.split('#').first;
     if (mode == 'register') {
       setState(() => _registerOnly = true);
+    } else if (mode == 'statement') {
+      setState(() => _registerOnly = false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openStatementDialog();
+      });
     } else if (mode == 'new') {
       setState(() => _registerOnly = false);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -87,6 +94,16 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
     _queueFocus.dispose();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _openStatementDialog() {
+    return ErpReceiptStatementDialog.show(
+      context,
+      initialFirm: _firmFilter == 'ALL'
+          ? OrderCatalogService.purva
+          : _firmFilter,
+      initialDate: _receiptDate,
+    );
   }
 
   Future<void> _openKeyboardReceiptWizard([PendingBillModel? initialBill]) async {
@@ -460,6 +477,24 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                           ),
                           style: OutlinedButton.styleFrom(
                             backgroundColor: _registerOnly ? const Color(0xFFEFF6FF) : Colors.white,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('erp_receipt_statement_btn'),
+                          onPressed: _openStatementDialog,
+                          icon: const Icon(Icons.summarize_outlined, size: 14, color: Color(0xFFB45309)),
+                          label: const Text(
+                            'Statement',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFFB45309)),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: const Color(0xFFFFFBEB),
+                            side: const BorderSide(color: Color(0xFFF59E0B)),
                             visualDensity: VisualDensity.compact,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,

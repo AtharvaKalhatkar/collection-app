@@ -229,6 +229,7 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
   String _purchaseLedger = TallyLedgerCatalog.autoLedger;
 
   bool _scanning = false;
+  int _scanEpoch = 0;
   bool _saving = false;
   bool _missingApiKey = false;
   String? _statusMessage;
@@ -332,8 +333,18 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
     await _scanSelectedFiles();
   }
 
+  void _cancelScan() {
+    if (!_scanning) return;
+    setState(() {
+      _scanEpoch++;
+      _scanning = false;
+      _statusMessage = 'Scan cancelled — tap Upload or Add Photos to try again.';
+    });
+  }
+
   Future<void> _scanSelectedFiles() async {
     if (_scanning || _selectedFiles.isEmpty) return;
+    final epoch = ++_scanEpoch;
     final summary = _summarizeSelectedFiles(_selectedFiles);
     setState(() {
       _scanning = true;
@@ -341,105 +352,118 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
       _errorMessage = null;
       _pickedFileName = summary;
       _statusMessage = _selectedFiles.length > 1
-          ? 'AI scanning ${_selectedFiles.length} bill pages together...'
-          : 'AI scanning ${_selectedFiles.first.fileName}...';
+          ? 'Preparing ${_selectedFiles.length} bill pages for fast AI scan...'
+          : 'Preparing ${_selectedFiles.first.fileName} for fast AI scan...';
     });
 
-    final aiResult =
-        await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
-      files: List<AiBillInputFile>.from(_selectedFiles),
-      preferredFirm: _firm,
-      formatProfile: _selectedFormat,
-      customFormatHint: _formatHintCtrl.text.trim(),
-    );
+    try {
+      final aiResult =
+          await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
+        files: List<AiBillInputFile>.from(_selectedFiles),
+        preferredFirm: _firm,
+        formatProfile: _selectedFormat,
+        customFormatHint: _formatHintCtrl.text.trim(),
+        onProgress: (msg) {
+          if (!mounted || epoch != _scanEpoch) return;
+          setState(() => _statusMessage = msg);
+        },
+      );
 
-    if (!mounted) return;
-    final knownSuppliers =
-        context.read<CollectionProvider>().allKnownPurchaseParties;
+      if (!mounted || epoch != _scanEpoch) return;
+      final knownSuppliers =
+          context.read<CollectionProvider>().allKnownPurchaseParties;
 
-    if (!aiResult.success) {
+      if (!aiResult.success) {
+        setState(() {
+          _scanning = false;
+          _missingApiKey = aiResult.missingApiKey;
+          _errorMessage = aiResult.errorMessage ?? 'Could not scan bill.';
+          _statusMessage = null;
+        });
+        return;
+      }
+
+      for (final r in _rows) {
+        r.dispose();
+      }
+      _rows.clear();
+
+      final matchedSupplier = PurchaseBillAiService.matchSupplierParty(
+        supplierName: aiResult.supplierName,
+        supplierGstin: aiResult.supplierGstin,
+        knownSuppliers: knownSuppliers,
+      );
+
+      _firm = aiResult.firmHint ?? _firm;
+      _billNoCtrl.text = aiResult.billNumber ??
+          'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
+      _invoiceDate = aiResult.billDate;
+      _dateCtrl.text = aiResult.billDate != null
+          ? TallyIntegrationService.formatDisplayDate(aiResult.billDate!)
+          : '';
+      _supplierCtrl.text =
+          matchedSupplier?.name ?? (aiResult.supplierName ?? '');
+      _gstinCtrl.text =
+          aiResult.supplierGstin ?? (matchedSupplier?.gstin ?? '');
+      _printedGrandTotal = aiResult.printedGrandTotal;
+
+      for (final item in aiResult.items) {
+        final isClear = item.status == AiPurchaseMatchStatus.matched &&
+            item.bestMatch != null;
+        final matchedProd = isClear ? item.bestMatch!.product : null;
+        final matchedVar = isClear ? item.bestMatch!.variant : null;
+        final effective = matchedProd != null
+            ? (matchedVar != null
+                ? matchedProd.resolveVariant(matchedVar)
+                : matchedProd)
+            : null;
+
+        _rows.add(
+          _AiReviewRow(
+            source: item,
+            originalStatus: item.status,
+            included: true,
+            userConfirmed: isClear,
+            resolvedProduct: matchedProd,
+            resolvedVariant: matchedVar,
+            cases: item.cases,
+            units: item.looseUnits,
+            purchaseRate: item.grossUnitRate > 0
+                ? item.grossUnitRate
+                : item.purchaseRate,
+            discountPercent: item.discountPercent,
+            mrp: item.mrp > 0 ? item.mrp : (effective?.mrp ?? 0.0),
+            saleRate: item.suggestedSaleRate > 0
+                ? item.suggestedSaleRate
+                : (effective?.rate ?? 0.0),
+            gstPercent:
+                item.gstPercent > 0 ? item.gstPercent : (effective?.gstPercent ?? 0.0),
+          ),
+        );
+      }
+
+      final bannerParts = <String>[
+        if (aiResult.detectedFormat.trim().isNotEmpty)
+          'Format: ${aiResult.detectedFormat.trim()}',
+        if (aiResult.extractionNotes.trim().isNotEmpty)
+          aiResult.extractionNotes.trim(),
+      ];
+
       setState(() {
         _scanning = false;
-        _missingApiKey = aiResult.missingApiKey;
-        _errorMessage = aiResult.errorMessage ?? 'Could not scan bill.';
+        _detectedFormatBanner =
+            bannerParts.isEmpty ? null : bannerParts.join(' • ');
+        _statusMessage =
+            'AI read ${_rows.length} items: ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
+      });
+    } catch (e) {
+      if (!mounted || epoch != _scanEpoch) return;
+      setState(() {
+        _scanning = false;
+        _errorMessage = 'AI scan failed: $e';
         _statusMessage = null;
       });
-      return;
     }
-
-    for (final r in _rows) {
-      r.dispose();
-    }
-    _rows.clear();
-
-    final matchedSupplier = PurchaseBillAiService.matchSupplierParty(
-      supplierName: aiResult.supplierName,
-      supplierGstin: aiResult.supplierGstin,
-      knownSuppliers: knownSuppliers,
-    );
-
-    _firm = aiResult.firmHint ?? _firm;
-    _billNoCtrl.text = aiResult.billNumber ??
-        'PUR-${DateFormat('yyMMdd-HHmm').format(DateTime.now())}';
-    _invoiceDate = aiResult.billDate;
-    _dateCtrl.text = aiResult.billDate != null
-        ? TallyIntegrationService.formatDisplayDate(aiResult.billDate!)
-        : '';
-    _supplierCtrl.text =
-        matchedSupplier?.name ?? (aiResult.supplierName ?? '');
-    _gstinCtrl.text =
-        aiResult.supplierGstin ?? (matchedSupplier?.gstin ?? '');
-    _printedGrandTotal = aiResult.printedGrandTotal;
-
-    for (final item in aiResult.items) {
-      final isClear = item.status == AiPurchaseMatchStatus.matched &&
-          item.bestMatch != null;
-      final matchedProd = isClear ? item.bestMatch!.product : null;
-      final matchedVar = isClear ? item.bestMatch!.variant : null;
-      final effective = matchedProd != null
-          ? (matchedVar != null
-              ? matchedProd.resolveVariant(matchedVar)
-              : matchedProd)
-          : null;
-
-      _rows.add(
-        _AiReviewRow(
-          source: item,
-          originalStatus: item.status,
-          included: true,
-          userConfirmed: isClear,
-          resolvedProduct: matchedProd,
-          resolvedVariant: matchedVar,
-          cases: item.cases,
-          units: item.looseUnits,
-          purchaseRate: item.grossUnitRate > 0
-              ? item.grossUnitRate
-              : item.purchaseRate,
-          discountPercent: item.discountPercent,
-          mrp: item.mrp > 0 ? item.mrp : (effective?.mrp ?? 0.0),
-          saleRate: item.suggestedSaleRate > 0
-              ? item.suggestedSaleRate
-              : (effective?.rate ?? 0.0),
-          gstPercent:
-              item.gstPercent > 0 ? item.gstPercent : (effective?.gstPercent ?? 0.0),
-        ),
-      );
-    }
-
-    final bannerParts = <String>[
-      if (aiResult.detectedFormat.trim().isNotEmpty)
-        'Format: ${aiResult.detectedFormat.trim()}',
-      if (aiResult.extractionNotes.trim().isNotEmpty)
-        aiResult.extractionNotes.trim(),
-    ];
-
-    setState(() {
-      _scanning = false;
-      _detectedFormatBanner =
-          bannerParts.isEmpty ? null : bannerParts.join(' • ');
-      _statusMessage =
-          'AI read ${_rows.length} items: ${aiResult.matchedCount} Auto-Matched • ${aiResult.confusingCount + aiResult.unmatchedCount} Need Your Action';
-    });
   }
 
   Future<void> _showGeminiKeyDialog() async {
@@ -945,6 +969,17 @@ class _ErpPurchaseAiScanPanelState extends State<ErpPurchaseAiScanPanel>
                             : 'Scan Another Bill'),
                   ),
                 ),
+                if (_scanning)
+                  OutlinedButton.icon(
+                    key: const ValueKey('purchase_ai_cancel_btn'),
+                    onPressed: _cancelScan,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.error,
+                      side: const BorderSide(color: AppTheme.error),
+                    ),
+                    icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                    label: const Text('Cancel'),
+                  ),
                 if (_selectedFiles.isNotEmpty)
                   OutlinedButton.icon(
                     key: const ValueKey('purchase_ai_add_more_btn'),

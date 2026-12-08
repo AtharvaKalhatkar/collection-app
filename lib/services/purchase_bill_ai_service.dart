@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 
 import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
@@ -257,6 +258,7 @@ class PurchaseBillAiService {
     String? preferredFirm,
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
     String customFormatHint = '',
+    ValueChanged<String>? onProgress,
     http.Client? httpClient,
   }) =>
       extractAndMatchPurchaseBillFiles(
@@ -264,14 +266,64 @@ class PurchaseBillAiService {
         preferredFirm: preferredFirm,
         formatProfile: formatProfile,
         customFormatHint: customFormatHint,
+        onProgress: onProgress,
         httpClient: httpClient,
       );
+
+  static Map<String, dynamic> _generationConfigForModel(String model) {
+    final config = <String, dynamic>{
+      'temperature': 0.1,
+      'responseMimeType': 'application/json',
+    };
+    if (model.startsWith('gemini-2.5-')) {
+      // Turn off dynamic reasoning tokens on 2.5 models so dense tables don't stall 30s+
+      config['thinkingConfig'] = const {'thinkingBudget': 0};
+    } else if (model == 'gemini-3.8-flash') {
+      config['thinkingConfig'] = const {'thinkingLevel': 'low'};
+    } else if (model.startsWith('gemini-3')) {
+      // Supported on gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3-flash-preview
+      config['thinkingConfig'] = const {'thinkingLevel': 'minimal'};
+    }
+    return config;
+  }
+
+  /// Downscales multi-megabyte phone/camera bill photos (max edge 1600px, JPEG q82)
+  /// so browser/mobile upload + Gemini vision tokenization finishes in ~2-4s.
+  static AiBillInputFile _optimizeFileForVision(AiBillInputFile file) {
+    final lowerMime = file.mimeType.toLowerCase();
+    if (!lowerMime.startsWith('image/') || file.bytes.length <= 400 * 1024) {
+      return file;
+    }
+    try {
+      final decoded = img.decodeImage(file.bytes);
+      if (decoded == null) return file;
+      var working = img.bakeOrientation(decoded);
+      const maxEdge = 1600;
+      if (working.width > maxEdge || working.height > maxEdge) {
+        working = working.width >= working.height
+            ? img.copyResize(working, width: maxEdge)
+            : img.copyResize(working, height: maxEdge);
+      }
+      final compressed = Uint8List.fromList(img.encodeJpg(working, quality: 82));
+      if (compressed.isNotEmpty && compressed.length < file.bytes.length) {
+        return (
+          bytes: compressed,
+          fileName: file.fileName,
+          mimeType: 'image/jpeg',
+        );
+      }
+    } catch (e) {
+      debugPrint('Purchase bill image resize skipped (${file.fileName}): $e');
+    }
+    return file;
+  }
 
   static Future<PurchaseBillAiResult> extractAndMatchPurchaseBillFiles({
     required List<AiBillInputFile> files,
     String? preferredFirm,
     AiCompanyBillFormat formatProfile = AiCompanyBillFormat.autoDetect,
     String customFormatHint = '',
+    ValueChanged<String>? onProgress,
     http.Client? httpClient,
   }) async {
     if (files.isEmpty) {
@@ -309,39 +361,25 @@ class PurchaseBillAiService {
       );
     }
 
-    final models = [
-      'gemini-2.5-flash',
-      'gemini-3.5-flash',
-      'gemini-flash-latest',
-      'gemini-3.5-flash-lite',
-      'gemini-flash-lite-latest',
-    ];
+    onProgress?.call('Preparing bill for fast AI scan...');
+    // Compress oversized phone/WhatsApp images once & pre-encode outside the model loop.
+    final preparedFiles = <AiBillInputFile>[];
+    for (final f in files) {
+      preparedFiles.add(_optimizeFileForVision(f));
+    }
 
-    final client = httpClient ?? http.Client();
-    final ownsClient = httpClient == null;
-    String? lastError;
-    var sawOverload = false;
+    final catalogHint = _buildCompactCatalogPromptContext(
+      firm: preferredFirm ?? formatProfile.firmHint,
+      companyKey: formatProfile.companyKey,
+    );
+    final customHintBlock = customFormatHint.trim().isNotEmpty
+        ? '\nUSER BILL INSTRUCTION OVERRIDE: ${customFormatHint.trim()}'
+        : '';
+    final multiPageRule = preparedFiles.length > 1
+        ? '\n6. MULTI-PAGE BILL (${preparedFiles.length} files attached in page order): Extract and combine EVERY product row across all attached photos/pages into ONE unified "items" list. Read seller/bill header from Page 1 and final "grand_total" from the last page; skip carried-forward/brought-forward page subtotals.'
+        : '';
 
-    try {
-      for (final model in models) {
-        for (var attempt = 0; attempt < 2; attempt++) {
-          try {
-            final url = Uri.parse(
-              'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
-            );
-
-          final catalogHint = _buildCompactCatalogPromptContext(
-            firm: preferredFirm ?? formatProfile.firmHint,
-            companyKey: formatProfile.companyKey,
-          );
-          final customHintBlock = customFormatHint.trim().isNotEmpty
-              ? '\nUSER BILL INSTRUCTION OVERRIDE: ${customFormatHint.trim()}'
-              : '';
-          final multiPageRule = files.length > 1
-              ? '\n6. MULTI-PAGE BILL (${files.length} files attached in page order): Extract and combine EVERY product row across all attached photos/pages into ONE unified "items" list. Read seller/bill header from Page 1 and final "grand_total" from the last page; skip carried-forward/brought-forward page subtotals.'
-              : '';
-
-          final promptText = '''You are an expert Indian FMCG & Wholesale Distributor ERP Purchase Bill Parser for "Purva Enterprises" (Wipro, Fena, Emami, Funfoods) and "Manas Sales" (Cadbury, Dabur, Gowardhan, Reckitt, Maha Tea).
+    final promptText = '''You are an expert Indian FMCG & Wholesale Distributor ERP Purchase Bill Parser for "Purva Enterprises" (Wipro, Fena, Emami, Funfoods) and "Manas Sales" (Cadbury, Dabur, Gowardhan, Reckitt, Maha Tea).
 
 Companies send bills in VERY different formats (Case-based vs Piece-based vs Dozen/Kg/Ltr, Rate/Case vs Rate/Pc vs Rate Incl-GST, Free/Scheme columns, Trade/Cash Discount % or ₹, separate CGST+SGST vs bottom GST summary). Your job is to understand THAT specific bill's layout and normalize every row into EXACTLY what our ERP needs:
 
@@ -398,64 +436,102 @@ Extract STRICTLY into pure JSON with NO markdown code fences:
 }
 Include every product line from the bill table (skip column headers, subtotals, or HSN tax-summary-only rows).''';
 
-          final payload = {
-            'contents': [
-              {
-                'parts': [
-                  {'text': promptText},
-                  for (final f in files)
-                    {
-                      'inline_data': {
-                        'mime_type': f.mimeType,
-                        'data': base64Encode(f.bytes),
-                      },
-                    },
-                ],
-              },
-            ],
-            'generationConfig': {
-              'temperature': 0.1,
-              'responseMimeType': 'application/json',
-            },
-          };
+    final encodedMediaParts = <Map<String, dynamic>>[
+      for (final f in preparedFiles)
+        {
+          'inline_data': {
+            'mime_type': f.mimeType,
+            'data': base64Encode(f.bytes),
+          },
+        },
+    ];
 
-          final response = await client
-              .post(
-                url,
-                headers: {'Content-Type': 'application/json'},
-                body: jsonEncode(payload),
-              )
-              .timeout(Duration(seconds: files.length > 1 ? 45 : 28));
+    final models = const [
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+    ];
 
-          if (response.statusCode != 200) {
-            lastError = 'Gemini HTTP ${response.statusCode}';
-            final isTransientOverload =
-                response.statusCode == 503 || response.statusCode == 429;
-            if (isTransientOverload) {
-              sawOverload = true;
-              if (attempt == 0) {
-                if (httpClient == null) {
-                  await Future<void>.delayed(const Duration(milliseconds: 350));
+    final client = httpClient ?? http.Client();
+    final ownsClient = httpClient == null;
+    final perCallTimeout =
+        Duration(seconds: preparedFiles.length > 1 ? 26 : 16);
+    final totalBudget = Duration(seconds: preparedFiles.length > 1 ? 65 : 42);
+    final stopwatch = Stopwatch()..start();
+    String? lastError;
+    var sawOverload = false;
+
+    try {
+      for (var mIdx = 0; mIdx < models.length; mIdx++) {
+        if (stopwatch.elapsed >= totalBudget) {
+          lastError ??= 'AI scan timed out after ${totalBudget.inSeconds}s';
+          break;
+        }
+        final model = models[mIdx];
+        final maxAttempts = mIdx == 0 ? 2 : 1;
+        for (var attempt = 0; attempt < maxAttempts; attempt++) {
+          if (stopwatch.elapsed >= totalBudget) break;
+          try {
+            onProgress?.call(
+              mIdx == 0 && attempt == 0
+                  ? 'Reading bill with AI ($model)...'
+                  : 'Retrying with fast AI model ($model)...',
+            );
+            final url = Uri.parse(
+              'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanKey',
+            );
+            final payload = {
+              'contents': [
+                {
+                  'parts': [
+                    {'text': promptText},
+                    ...encodedMediaParts,
+                  ],
+                },
+              ],
+              'generationConfig': _generationConfigForModel(model),
+            };
+
+            final response = await client
+                .post(
+                  url,
+                  headers: {'Content-Type': 'application/json'},
+                  body: jsonEncode(payload),
+                )
+                .timeout(perCallTimeout);
+
+            if (response.statusCode != 200) {
+              lastError = 'Gemini HTTP ${response.statusCode}';
+              final isTransientOverload =
+                  response.statusCode == 503 || response.statusCode == 429;
+              if (isTransientOverload) {
+                sawOverload = true;
+                if (attempt + 1 < maxAttempts) {
+                  if (httpClient == null) {
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 150),
+                    );
+                  }
+                  continue;
                 }
-                continue;
               }
+              break;
             }
-            break;
-          }
 
-          final body = jsonDecode(response.body) as Map<String, dynamic>;
-          final candidates = body['candidates'] as List<dynamic>?;
-          if (candidates == null || candidates.isEmpty) break;
-          final parts = candidates[0]['content']?['parts'] as List<dynamic>?;
-          if (parts == null || parts.isEmpty) break;
-          final rawText = parts[0]['text']?.toString() ?? '';
-          if (rawText.trim().isEmpty) break;
+            final body = jsonDecode(response.body) as Map<String, dynamic>;
+            final candidates = body['candidates'] as List<dynamic>?;
+            if (candidates == null || candidates.isEmpty) break;
+            final parts = candidates[0]['content']?['parts'] as List<dynamic>?;
+            if (parts == null || parts.isEmpty) break;
+            final rawText = parts[0]['text']?.toString() ?? '';
+            if (rawText.trim().isEmpty) break;
 
-          return parseAndMatchStructuredJson(
-            rawJsonText: rawText,
-            preferredFirm: preferredFirm ?? formatProfile.firmHint,
-            formatProfile: formatProfile,
-          );
+            return parseAndMatchStructuredJson(
+              rawJsonText: rawText,
+              preferredFirm: preferredFirm ?? formatProfile.firmHint,
+              formatProfile: formatProfile,
+            );
           } catch (e) {
             lastError = '$e';
             break;
@@ -964,20 +1040,20 @@ Include every product line from the bill table (skip column headers, subtotals, 
     }).toList();
 
     final lines = <String>[];
-    for (final p in products.take(120)) {
+    for (final p in products.take(80)) {
       if (p.hasVariants) {
-        for (final v in p.variants.take(4)) {
+        for (final v in p.variants.take(3)) {
           final eff = p.resolveVariant(v);
           lines.add(
-            '${p.name} (${v.label}) | ${p.company} | ${eff.unitsPerCase}/CS | MRP ${eff.mrp.toStringAsFixed(0)} | HSN ${eff.hsnCode} | GST ${eff.gstPercent.toInt()}%',
+            '${p.name} (${v.label}) | ${p.company} | ${eff.unitsPerCase}/CS | MRP ${eff.mrp.toStringAsFixed(0)} | GST ${eff.gstPercent.toInt()}%',
           );
         }
       } else {
         lines.add(
-          '${p.name} | ${p.company} | ${p.unitsPerCase}/CS | MRP ${p.mrp.toStringAsFixed(0)} | HSN ${p.hsnCode} | GST ${p.gstPercent.toInt()}%',
+          '${p.name} | ${p.company} | ${p.unitsPerCase}/CS | MRP ${p.mrp.toStringAsFixed(0)} | GST ${p.gstPercent.toInt()}%',
         );
       }
-      if (lines.length >= 140) break;
+      if (lines.length >= 90) break;
     }
     return lines.join('\n');
   }

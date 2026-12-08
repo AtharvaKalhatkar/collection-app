@@ -253,6 +253,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           accentColor: Color(0xFF1D4ED8),
           badge: 'Register',
         ),
+        TallyVoucherModeOption(
+          id: 'statement',
+          title: 'Statement (Purva / Manas)',
+          subtitle: 'Select Firm -> Date / Date Range -> Statement & Outlet/Bill Search',
+          icon: Icons.summarize_outlined,
+          accentColor: Color(0xFFD97706),
+          badge: 'Statement',
+        ),
       ],
     );
     if (!mounted || choice == null) return;
@@ -920,42 +928,62 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   label: Text('Remove Zeros ($zeroLineCount)'),
                 ),
               ElevatedButton.icon(
+                key: const ValueKey('order_to_bill_convert_selected_btn'),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: shortageSkuCount > 0
-                      ? const Color(0xFFD97706)
-                      : AppTheme.purvaPrimary,
+                  backgroundColor: selectedOrders.isEmpty
+                      ? const Color(0xFF94A3B8)
+                      : (shortageSkuCount > 0 && selectedOrders.length > 1
+                          ? const Color(0xFFD97706)
+                          : AppTheme.primary),
                   foregroundColor: Colors.white,
                 ),
-                onPressed: orders.where((o) => o.status == 'Booked').isEmpty
+                onPressed: selectedOrders.isEmpty
                     ? null
                     : () async {
-                        final batch = selectedOrders.isNotEmpty
-                            ? selectedOrders
-                            : orders
-                                .where((o) => o.status == 'Booked')
-                                .toList();
                         final messenger = ScaffoldMessenger.of(context);
-                        final bills = await ErpStockAllocationDialog.show(
-                          context,
-                          orders: batch,
-                        );
-                        if (bills != null && bills.isNotEmpty && mounted) {
-                          setState(() => _selectedOrderIds.clear());
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Converted ${bills.length} order(s) to Sales Bills & updated stock!',
-                              ),
-                              backgroundColor: const Color(0xFF15803D),
-                            ),
+                        if (selectedOrders.length == 1) {
+                          final sb = await ErpSalesInvoiceEditorDialog.show(
+                            context,
+                            sourceOrder: selectedOrders.single,
                           );
+                          if (sb != null && mounted) {
+                            setState(() => _selectedOrderIds.clear());
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Invoice #${sb.billNumber} generated (${CurrencyFormatter.format(sb.grandTotal)})!',
+                                ),
+                                backgroundColor: const Color(0xFF15803D),
+                              ),
+                            );
+                          }
+                        } else {
+                          final bills = await ErpStockAllocationDialog.show(
+                            context,
+                            orders: selectedOrders,
+                          );
+                          if (bills != null && bills.isNotEmpty && mounted) {
+                            setState(() => _selectedOrderIds.clear());
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Converted ${bills.length} order(s) to Sales Bills & updated stock!',
+                                ),
+                                backgroundColor: const Color(0xFF15803D),
+                              ),
+                            );
+                          }
                         }
                       },
-                icon: const Icon(Icons.balance_rounded, size: 17),
+                icon: const Icon(Icons.receipt_long_rounded, size: 17),
                 label: Text(
-                  shortageSkuCount > 0
-                      ? 'Allocate Shortages ($shortageSkuCount) & Batch Bill'
-                      : 'Batch Allocate & Convert Bills',
+                  selectedOrders.isEmpty
+                      ? 'Convert to Bill (Select Orders)'
+                      : (selectedOrders.length == 1
+                          ? 'Convert Selected to Bill (1)'
+                          : (shortageSkuCount > 0
+                              ? 'Allocate Shortages ($shortageSkuCount) & Convert (${selectedOrders.length})'
+                              : 'Convert Selected to Bill (${selectedOrders.length})')),
                 ),
               ),
             ],
@@ -1101,35 +1129,43 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         })
                         .length;
 
-                    return Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isChecked
-                              ? AppTheme.purvaPrimary
-                              : AppTheme.border,
+                    void toggleRowSelection(bool selected) {
+                      setState(() {
+                        if (selected) {
+                          _selectedOrderIds.add(ord.id);
+                        } else {
+                          _selectedOrderIds.remove(ord.id);
+                        }
+                      });
+                    }
+
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: ord.status == 'Booked'
+                          ? () => toggleRowSelection(!isChecked)
+                          : null,
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isChecked ? const Color(0xFFF0FDF4) : Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isChecked
+                                ? AppTheme.purvaPrimary
+                                : AppTheme.border,
+                          ),
                         ),
-                      ),
-                      child: Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (ord.status == 'Booked')
-                            Checkbox(
-                              value: isChecked,
-                              onChanged: (v) {
-                                setState(() {
-                                  if (v == true) {
-                                    _selectedOrderIds.add(ord.id);
-                                  } else {
-                                    _selectedOrderIds.remove(ord.id);
-                                  }
-                                });
-                              },
-                            ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (ord.status == 'Booked')
+                              Checkbox(
+                                key: ValueKey('order_to_bill_checkbox_${ord.id}'),
+                                value: isChecked,
+                                onChanged: (v) => toggleRowSelection(v == true),
+                              ),
                           SizedBox(
                             width: 280,
                             child: Column(
@@ -1192,35 +1228,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                     fontWeight: FontWeight.w800,
                                     color: Color(0xFF15803D)),
                               ),
-                            )
-                          else if (ord.status != 'Cancelled')
-                            ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.primary,
-                                foregroundColor: Colors.white,
-                              ),
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                final sb = await ErpSalesInvoiceEditorDialog.show(
-                                  context,
-                                  sourceOrder: ord,
-                                );
-                                if (sb != null && mounted) {
-                                  messenger.showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Invoice #${sb.billNumber} generated (${CurrencyFormatter.format(sb.grandTotal)})!',
-                                      ),
-                                      backgroundColor: const Color(0xFF15803D),
-                                    ),
-                                  );
-                                }
-                              },
-                              icon: const Icon(Icons.receipt_long_rounded, size: 16),
-                              label: const Text('Convert Order to Bill'),
                             ),
                         ],
                       ),
+                    ),
                     );
                   },
                 ),

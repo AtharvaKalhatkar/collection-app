@@ -219,11 +219,11 @@ class BillOcrService {
   ) async {
     final cleanB64 = base64Image.contains(',') ? base64Image.split(',').last : base64Image;
 
-    // Use Gemini 3.5 Flash-Lite with minimal thinking for ultra-fast (2-3 second) multimodal extraction
+    // Use Gemini 3.5 Flash-Lite / 3.6 Flash with minimal thinking for ultra-fast (2-3 second) multimodal extraction
     final models = [
       'gemini-3.5-flash-lite',
+      'gemini-3.6-flash',
       'gemini-flash-lite-latest',
-      'gemini-3.8-flash',
       'gemini-flash-latest',
     ];
 

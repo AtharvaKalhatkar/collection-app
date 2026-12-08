@@ -645,8 +645,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tab 0: Sales Billing -> Order -> Bill
-      expect(find.text('Convert Order to Bill'), findsOneWidget);
+      // Tab 0: Sales Billing -> Order -> Bill (no per-row Convert Order to Bill; top select-then-convert button)
+      expect(find.text('Convert Order to Bill'), findsNothing);
+      expect(find.byKey(const ValueKey('order_to_bill_select_all_checkbox')), findsOneWidget);
+      expect(find.byKey(const ValueKey('order_to_bill_convert_selected_btn')), findsOneWidget);
 
       // Switch Sales inner mode to Manual Sales Bill -> docked Product Catalog & List of Stock Items removed; Alt+S opens complete Stock List with single search bar!
       await tester.tap(find.text('Manual Sales Bill').last);
@@ -1452,8 +1454,10 @@ void main() {
       await tester.tap(find.textContaining('₹10 • 30ML (432/CS)').last);
       await tester.pumpAndSettle();
 
-      // Confirm Allocation Popup cleanly via button or Enter chain
+      // Confirm Allocation Popup cleanly via entering CS (> 0) + confirm button
       expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
       await tester.pumpAndSettle();
 
@@ -2010,6 +2014,8 @@ void main() {
 
       expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
       expect(find.textContaining('Dabur Amla'), findsWidgets);
+      await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+      await tester.pumpAndSettle();
 
       // Step via Enter across Allocation Popup (CS -> UT -> Rate -> Disc -> Submit & refocus Item Search)
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -2517,6 +2523,8 @@ void main() {
       await tester.enterText(itemSearch, 'Dabur Amla');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
       await tester.pumpAndSettle();
 
@@ -2904,8 +2912,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 2. Open Convert Order to Bill -> test Multi-Company Tick Boxes
-        await tester.tap(find.text('Convert Order to Bill'));
+        // 2. Select order checkbox then Convert Selected to Bill -> test Multi-Company Tick Boxes
+        expect(find.text('Convert Order to Bill'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('order_to_bill_select_all_checkbox')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('order_to_bill_convert_selected_btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('sales_bill_company_tick_Dabur')), findsOneWidget);
         expect(find.byKey(const ValueKey('sales_bill_company_tick_Wipro')), findsOneWidget);
@@ -3231,6 +3242,8 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.tap(find.textContaining('Cadbury Dairy Milk 10 Rs').last);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
@@ -5127,7 +5140,9 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        // Physical Enter steps CS -> UT -> Rate -> Disc -> ItemSearch!
+        // Physical Enter steps CS ('1') -> UT -> Rate -> Disc -> ItemSearch!
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -5137,9 +5152,11 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        // Add second item & confirm Allocation Popup via 4 Enters
+        // Add second item & enter '1' CS then confirm Allocation Popup via 4 Enters
         await tester.enterText(salesSearch, 'Fena');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -5851,6 +5868,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
@@ -6300,7 +6319,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        // Step CS -> UT -> Rate -> Disc -> ItemSearch via Enter
+        // Enter '1' CS then step CS -> UT -> Rate -> Disc -> ItemSearch via Enter
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.pumpAndSettle();
         for (var i = 0; i < 4; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pumpAndSettle();
@@ -6365,11 +6386,17 @@ void main() {
         });
         await BillOcrService.saveApiKey('test-gemini-key');
 
-        // Case 1: First model returns 503 twice, backup model succeeds with JSON
+        // Case 1: Primary fast model (gemini-3.6-flash) sends minimal thinkingConfig, returns 503 twice -> backup model succeeds cleanly
         var calls = 0;
+        String? primaryThinkingLevel;
         final recoveringClient = MockClient((req) async {
           calls++;
-          if (req.url.path.contains('gemini-2.5-flash') && calls <= 2) {
+          final bodyMap = jsonDecode(req.body) as Map<String, dynamic>;
+          final genCfg = bodyMap['generationConfig'] as Map<String, dynamic>?;
+          if (req.url.path.contains('gemini-3.6-flash') && calls <= 2) {
+            primaryThinkingLevel =
+                (genCfg?['thinkingConfig'] as Map<String, dynamic>?)?['thinkingLevel']
+                    ?.toString();
             return http.Response('{"error":{"message":"overloaded"}}', 503);
           }
           return http.Response(
@@ -6422,14 +6449,22 @@ void main() {
           httpClient: recoveringClient,
         );
         expect(calls, 3);
+        expect(primaryThinkingLevel, 'minimal');
         expect(recovered.success, isTrue);
         expect(recovered.billNumber, 'FEN-503');
         expect(recovered.items, isNotEmpty);
 
-        // Case 2: All models persistently 503 -> friendly retry hint
-        final overloadedClient = MockClient(
-          (_) async => http.Response('{"error":{"message":"busy"}}', 503),
-        );
+        // Case 2: All models persistently 503 -> Gemini 2.5 gets thinkingBudget=0 (no hidden hang) + friendly retry hint
+        final seen25Budgets = <Object?>[];
+        final overloadedClient = MockClient((req) async {
+          if (req.url.path.contains('gemini-2.5-')) {
+            final bodyMap = jsonDecode(req.body) as Map<String, dynamic>;
+            final tc = (bodyMap['generationConfig']
+                as Map<String, dynamic>?)?['thinkingConfig'] as Map<String, dynamic>?;
+            seen25Budgets.add(tc?['thinkingBudget']);
+          }
+          return http.Response('{"error":{"message":"busy"}}', 503);
+        });
         final failed =
             await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
           files: [
@@ -6444,6 +6479,8 @@ void main() {
         expect(failed.success, isFalse);
         expect(failed.errorMessage, contains('temporarily busy'));
         expect(failed.errorMessage, contains('503'));
+        expect(seen25Budgets, isNotEmpty);
+        expect(seen25Budgets, everyElement(0));
       },
     );
 
@@ -6697,6 +6734,8 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.pumpAndSettle();
         for (int i = 0; i < 4; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pumpAndSettle();
@@ -7091,6 +7130,477 @@ void main() {
         expect(provider.collections.first.collectedAt.year, equals(2026));
         expect(provider.collections.first.collectedAt.month, equals(5));
         expect(provider.collections.first.collectedAt.day, equals(1));
+      },
+    );
+
+    testWidgets(
+      'Order->Bill multi-select conversion, empty Sales CS input, compact centered single-symbol Scheme box, and minimalist Order Booked (Edit/Save) popup',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_ux', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_ux',
+          name: 'जावेद किराणा स्टोअर्स',
+          address: 'Bazar Peth',
+          mobileNumber: '9822334455',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'ux_prod_1',
+            name: 'UX Test Biscuits',
+            company: 'Britannia',
+            category: 'Biscuits',
+            subcategory: 'Cookies',
+            packing: '100 g',
+            mrp: 20,
+            rate: 16,
+            purchaseRate: 14,
+            gstPercent: 5,
+            unitsPerCase: 12,
+            stock: 120,
+          ),
+        );
+
+        final ord1 = SalesOrderModel(
+          id: 'ord_ux_1',
+          orderNumber: 'ORD-UX-1',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 8),
+          items: [
+            OrderItem(
+              productId: 'ux_prod_1',
+              productName: 'UX Test Biscuits',
+              company: 'Britannia',
+              category: 'Biscuits',
+              packing: '100 g',
+              rate: 16,
+              gstPercent: 5,
+              quantity: 12,
+              unit: 'Pcs',
+              cases: 1,
+              units: 0,
+              unitsPerCase: 12,
+            ),
+          ],
+          totalAmount: 201.6,
+          totalQuantity: 12,
+        );
+        final ord2 = SalesOrderModel(
+          id: 'ord_ux_2',
+          orderNumber: 'ORD-UX-2',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 8),
+          items: [
+            OrderItem(
+              productId: 'ux_prod_1',
+              productName: 'UX Test Biscuits',
+              company: 'Britannia',
+              category: 'Biscuits',
+              packing: '100 g',
+              rate: 16,
+              gstPercent: 5,
+              quantity: 12,
+              unit: 'Pcs',
+              cases: 1,
+              units: 0,
+              unitsPerCase: 12,
+            ),
+          ],
+          totalAmount: 201.6,
+          totalQuantity: 12,
+        );
+        await provider.addSalesOrder(ord1);
+        await provider.addSalesOrder(ord2);
+
+        // 1. Order -> Bill: no per-row Convert Order to Bill; select multiple checkboxes then convert
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Convert Order to Bill'), findsNothing);
+        final convertTopBtn = find.byKey(const ValueKey('order_to_bill_convert_selected_btn'));
+        expect(convertTopBtn, findsOneWidget);
+        expect(tester.widget<ElevatedButton>(convertTopBtn).onPressed, isNull);
+
+        await tester.tap(find.byKey(const ValueKey('order_to_bill_checkbox_ord_ux_1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Convert Selected to Bill (1)'), findsOneWidget);
+        expect(tester.widget<ElevatedButton>(convertTopBtn).onPressed, isNotNull);
+
+        await tester.tap(find.byKey(const ValueKey('order_to_bill_checkbox_ord_ux_2')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Convert Selected to Bill (2)'), findsOneWidget);
+        await tester.tap(convertTopBtn);
+        await tester.pumpAndSettle();
+        // Multi-select opens Stock Allocation & Batch Billing dialog for both selected orders
+        expect(find.textContaining('Batch'), findsWidgets);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        // 2. Sales F8 item allocation starts with empty CS (not 1) & validates > 0
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('tally_sales_item_search')),
+          'UX Test Biscuits',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        final allocCs = tester.widget<TextField>(
+          find.byKey(const ValueKey('alloc_cs_field')),
+        );
+        expect(allocCs.controller!.text, isEmpty);
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Enter Cases or Units (> 0).'), findsOneWidget);
+
+        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '2');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
+        expect(find.text('24'), findsWidgets);
+
+        // 3. Mobile OutletOrderBookingScreen: compact centered single-symbol Scheme box + Order Booked (Edit/Save) popup
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: Center(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.of(ctx).push(
+                          MaterialPageRoute(
+                            builder: (_) => OutletOrderBookingScreen(
+                              shop: shop,
+                              selectedDate: DateTime(2026, 12, 8),
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Open Booking'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open Booking'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Search SKU'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search SKU / Product name...'),
+          'UX Test Biscuits',
+        );
+        await tester.pumpAndSettle();
+
+        final schemeFieldFinder = find.byKey(const ValueKey('order_scheme_input_ux_prod_1'));
+        expect(schemeFieldFinder, findsOneWidget);
+        final schemeSize = tester.getSize(schemeFieldFinder);
+        expect(schemeSize.width, lessThanOrEqualTo(165.0));
+
+        // Only ONE symbol (%) is shown inside the box initially; tapping switches to ₹, tapping again back to %
+        final switchToAmtFinder = find.byKey(const ValueKey('order_scheme_mode_amt_ux_prod_1'));
+        expect(switchToAmtFinder, findsOneWidget);
+        expect(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')), findsNothing);
+        await tester.tap(switchToAmtFinder);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('order_scheme_mode_amt_ux_prod_1')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')));
+        await tester.pumpAndSettle();
+
+        // Add 1 CS -> Review & Submit -> Submit Order -> verify minimal Order Booked! popup
+        await tester.enterText(find.byKey(const ValueKey('order_cs_input_ux_prod_1')), '1');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Order'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Order Booked!'), findsOneWidget);
+        expect(find.textContaining('Order #ORD-'), findsOneWidget);
+        expect(find.textContaining('Outlet: '), findsOneWidget);
+        expect(find.text('Godown Slip'), findsNothing);
+        expect(find.text('WhatsApp'), findsNothing);
+        expect(find.text('Done / Back to Outlets'), findsNothing);
+        expect(find.textContaining('Total Amount:'), findsNothing);
+        expect(find.text('Edit'), findsOneWidget);
+        expect(find.text('Save'), findsOneWidget);
+
+        // Tap Edit -> returns right into the booking screen in edit mode for the just-booked order
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        expect(find.text('Order Booked!'), findsNothing);
+        expect(find.textContaining('Editing Order: ORD-'), findsOneWidget);
+
+        // Re-submit -> Review tab -> Submit Order -> shows Order Updated! -> tap Save -> pops back to caller screen
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Order'));
+        await tester.pumpAndSettle();
+        expect(find.text('Order Updated!'), findsOneWidget);
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(find.text('Open Booking'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'F6 Receipt Statement selects Purva/Manas via Enter, filters by Single Date or Date Range, and searches by Outlet Name or Bill No',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final route = RouteModel(id: 'r_stmt', name: 'Chakan');
+        final shop1 = ShopModel(
+          id: 's_stmt_1',
+          name: 'जावेद किराणा स्टोअर्स',
+          address: 'Main Road',
+          mobileNumber: '9811112222',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final shop2 = ShopModel(
+          id: 's_stmt_2',
+          name: 'Ambika Super Market',
+          address: 'Market Yard',
+          mobileNumber: '9833334444',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final col1 = CollectionModel(
+          id: 'col_stmt_1',
+          businessName: OrderCatalogService.purva,
+          shopId: shop1.id,
+          shopName: shop1.name,
+          routeId: route.id,
+          routeName: route.name,
+          billNumber: 'PE-STMT-101',
+          billAmount: 500,
+          collectedAmount: 500,
+          balanceRemaining: 0,
+          paymentMode: PaymentMode.cash,
+          collectedAt: DateTime(2026, 5, 1, 10, 30),
+          billDate: DateTime(2026, 5, 1),
+        );
+        final col2 = CollectionModel(
+          id: 'col_stmt_2',
+          businessName: OrderCatalogService.purva,
+          shopId: shop2.id,
+          shopName: shop2.name,
+          routeId: route.id,
+          routeName: route.name,
+          billNumber: 'PE-STMT-102',
+          billAmount: 800,
+          collectedAmount: 800,
+          balanceRemaining: 0,
+          paymentMode: PaymentMode.upi,
+          collectedAt: DateTime(2026, 5, 5, 14, 15),
+          billDate: DateTime(2026, 5, 5),
+        );
+        final col3 = CollectionModel(
+          id: 'col_stmt_3',
+          businessName: OrderCatalogService.manas,
+          shopId: shop2.id,
+          shopName: shop2.name,
+          routeId: route.id,
+          routeName: route.name,
+          billNumber: 'MS-STMT-201',
+          billAmount: 1200,
+          collectedAmount: 1200,
+          balanceRemaining: 0,
+          paymentMode: PaymentMode.cheque,
+          collectedAt: DateTime(2026, 5, 1, 16, 0),
+          billDate: DateTime(2026, 5, 1),
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [
+            jsonEncode(shop1.toJson()),
+            jsonEncode(shop2.toJson()),
+          ],
+          'app_collections_v1': [
+            jsonEncode(col1.toJson()),
+            jsonEncode(col2.toJson()),
+            jsonEncode(col3.toJson()),
+          ],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Tap F6 Receipt pill -> pick 3. Statement (Purva / Manas) via ArrowDown x2 + Enter
+        await tester.tap(find.text('Receipt').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Receipt Collection (F6)'), findsOneWidget);
+        expect(find.textContaining('Statement (Purva / Manas)'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.text('F6 STATEMENT'), findsOneWidget);
+
+        // 2. Press Enter on Firm selector (Purva default) -> focuses From Date
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        final fromFieldFinder = find.byKey(const ValueKey('erp_stmt_from_date'));
+        final toFieldFinder = find.byKey(const ValueKey('erp_stmt_to_date'));
+        final searchFieldFinder = find.byKey(const ValueKey('erp_stmt_search_field'));
+        expect(tester.widget<TextField>(fromFieldFinder).focusNode?.hasFocus, isTrue);
+
+        // Enter Single Date 01-May-2026 via smart auto-slash (01/5/26 -> 01-May-2026) -> Enter -> To Date
+        final fromTf = tester.widget<TextField>(fromFieldFinder);
+        fromTf.controller!.clear();
+        for (final ch in ['0', '1', '5', '2', '6']) {
+          final cur = fromTf.controller!.text;
+          final next = fromTf.inputFormatters!.first.formatEditUpdate(
+            TextEditingValue(
+              text: cur,
+              selection: TextSelection.collapsed(offset: cur.length),
+            ),
+            TextEditingValue(
+              text: '$cur$ch',
+              selection: TextSelection.collapsed(offset: cur.length + 1),
+            ),
+          );
+          fromTf.controller!.value = next;
+        }
+        expect(fromTf.controller!.text, '01-May-2026');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(toFieldFinder).focusNode?.hasFocus, isTrue);
+
+        // Leave To Date empty (Single Date!) -> Enter -> focuses Search; shows ONLY PE-STMT-101!
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(searchFieldFinder).focusNode?.hasFocus, isTrue);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsNothing);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsNothing);
+
+        // 3. Add To Date 05-May-2026 -> Enter -> Range shows BOTH Purva PE-STMT-101 & PE-STMT-102 (not Manas!)
+        await tester.tap(toFieldFinder);
+        await tester.pumpAndSettle();
+        final toTf = tester.widget<TextField>(toFieldFinder);
+        toTf.controller!.clear();
+        for (final ch in ['0', '5', '5', '2', '6']) {
+          final cur = toTf.controller!.text;
+          final next = toTf.inputFormatters!.first.formatEditUpdate(
+            TextEditingValue(
+              text: cur,
+              selection: TextSelection.collapsed(offset: cur.length),
+            ),
+            TextEditingValue(
+              text: '$cur$ch',
+              selection: TextSelection.collapsed(offset: cur.length + 1),
+            ),
+          );
+          toTf.controller!.value = next;
+        }
+        expect(toTf.controller!.text, '05-May-2026');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsOneWidget);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsNothing);
+
+        // 4. Live Search by Outlet Name & Bill No
+        await tester.enterText(searchFieldFinder, 'Javed');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsNothing);
+
+        await tester.enterText(searchFieldFinder, 'PE-STMT-102');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsNothing);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsOneWidget);
+
+        // 5. Clear Search & switch Firm to Manas -> displays Manas collection col_stmt_3!
+        await tester.tap(find.byKey(const ValueKey('erp_stmt_search_clear_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('erp_stmt_firm_manas')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsOneWidget);
+        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsNothing);
       },
     );
   });

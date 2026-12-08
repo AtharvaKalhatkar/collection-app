@@ -4613,7 +4613,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
   final ProductBatch? initialBatch;
   final bool isSales;
   final bool rateIncludesGst;
-  final int initialCases;
+  final int? initialCases;
   final int initialUnits;
   final int initialFreeUnits;
   final double? initialRate;
@@ -4636,7 +4636,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
     this.initialBatch,
     required this.isSales,
     this.rateIncludesGst = false,
-    this.initialCases = 1,
+    this.initialCases,
     this.initialUnits = 0,
     this.initialFreeUnits = 0,
     this.initialRate,
@@ -4656,7 +4656,7 @@ class TallyItemAllocationDialog extends StatefulWidget {
     ProductBatch? initialBatch,
     required bool isSales,
     bool rateIncludesGst = false,
-    int initialCases = 1,
+    int? initialCases,
     int initialUnits = 0,
     int initialFreeUnits = 0,
     double? initialRate,
@@ -4772,7 +4772,10 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                 : r.rate)
             : r.purchaseRate);
 
-    _csCtrl = TextEditingController(text: '${widget.initialCases}');
+    final String csInitialText = widget.initialCases != null
+        ? '${widget.initialCases}'
+        : (widget.isSales ? '' : '1');
+    _csCtrl = TextEditingController(text: csInitialText);
     _utCtrl = TextEditingController(text: '${widget.initialUnits}');
     _freeCtrl = TextEditingController(text: '${widget.initialFreeUnits}');
     _rateCtrl = TextEditingController(text: defaultRate.toStringAsFixed(2));
