@@ -1,5 +1,5 @@
 // PWA Service Worker for Daily Collection App
-const CACHE_NAME = 'daily-collection-pwa-v10';
+const CACHE_NAME = 'daily-collection-pwa-v3';
 const PRECACHE_ASSETS = [
   './manifest.json',
   './favicon.png',
@@ -61,7 +61,7 @@ self.addEventListener('fetch', (event) => {
   // so deployments appear immediately without stale UI caches.
   if (url.origin === self.location.origin && isAppShellOrCodeRequest(event.request, url)) {
     event.respondWith(
-      fetch(event.request, { cache: 'no-store' })
+      fetch(event.request, { cache: 'no-cache' })
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
             const copy = networkResponse.clone();
