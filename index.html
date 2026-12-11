@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <base href="/collection-app/">
+  <base href="/">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
@@ -158,60 +158,19 @@
       document.addEventListener(evt, function(e) { e.preventDefault(); }, { passive: false });
     });
 
-    // Register PWA Service Worker & auto-refresh mobile PWA when a new deploy lands
+    // Register PWA Service Worker for Offline & Installability
     if ('serviceWorker' in navigator) {
-      var reloadingForUpdate = false;
-      function triggerAppReload() {
-        if (reloadingForUpdate) return;
-        reloadingForUpdate = true;
-        window.location.reload();
-      }
-      function checkDeployedVersionAndUpdateSw(reg) {
-        if (reg) reg.update().catch(function() {});
-        fetch('version.json?ts=' + Date.now(), { cache: 'no-store' })
-          .then(function(res) { return res && res.ok ? res.json() : null; })
-          .then(function(data) {
-            if (!data) return;
-            var sig = String(data.deploy_id || (data.version + '+' + data.build_number));
-            var prev = null;
-            try { prev = localStorage.getItem('app_deploy_signature_v1'); } catch (_) {}
-            try { localStorage.setItem('app_deploy_signature_v1', sig); } catch (_) {}
-            if (prev && prev !== sig) {
-              Promise.resolve(
-                'caches' in window
-                  ? caches.keys().then(function(ks) {
-                      return Promise.all(ks.map(function(k) { return caches.delete(k); }));
-                    })
-                  : null
-              ).finally(triggerAppReload);
-            }
-          })
-          .catch(function() {});
-      }
       window.addEventListener('load', function() {
         var hadController = !!navigator.serviceWorker.controller;
+        var reloadingForSw = false;
         navigator.serviceWorker.addEventListener('controllerchange', function() {
-          if (!hadController) return;
-          triggerAppReload();
+          if (!hadController || reloadingForSw) return;
+          reloadingForSw = true;
+          window.location.reload();
         });
-        navigator.serviceWorker.getRegistrations()
-          .then(function(regs) {
-            regs.forEach(function(r) {
-              var script = (r.active && r.active.scriptURL) || '';
-              if (script.indexOf('flutter_service_worker.js') !== -1) {
-                r.unregister().catch(function() {});
-              }
-            });
-          })
-          .catch(function() {});
         navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
           .then(function(reg) {
-            checkDeployedVersionAndUpdateSw(reg);
-            document.addEventListener('visibilitychange', function() {
-              if (document.visibilityState === 'visible') {
-                checkDeployedVersionAndUpdateSw(reg);
-              }
-            });
+            reg.update().catch(function() {});
             console.log('Daily Collection PWA ServiceWorker registered');
           })
           .catch(function(err) {
