@@ -20261,129 +20261,127 @@ cK3(a,b){var s,r=B.h.ah(a)
 if(r<=0)return b?"Sales GST Nil":"Purchase GST Nill"
 s=""+r
 return b?"Sales GST "+s+"%":"Purchases GST "+s+" %"},
-cK1(c5,c6,c7,c8,c9,d0,d1,d2,d3,d4,d5,d6){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d,c,b,a,a0,a1,a2="Purchase",a3="            <LEDGERNAME>",a4="            <ISDEEMEDPOSITIVE>",a5="            <AMOUNT>",a6="              <AMOUNT>",a7="&amp;",a8="&lt;",a9="&gt;",b0="&quot;",b1="&apos;",b2="          <LEDGERENTRIES.LIST>\n",b3="</ISDEEMEDPOSITIVE>\n",b4="          </LEDGERENTRIES.LIST>\n",b5=d0?"Sales":a2,b6=A.aR("yyyyMMdd").a7(c5),b7=A.aj0(B.e.m(c6)),b8=A.aj0(B.e.m(d3)),b9=A.aj0(B.e.m(d2)),c0=d0?"Yes":"No",c1=d0?"No":"Yes",c2=B.h.N(d0?-c9:c9,2),c3=new A.bgE(d0),c4=(c7.a+=u.o)+('        <VOUCHER VCHTYPE="'+b5+'" ACTION="Create" OBJVIEW="Invoice Voucher View">\n')
-c7.a=c4
-c4+="          <DATE>"+b6+"</DATE>\n"
-c7.a=c4
-c4+="          <EFFECTIVEDATE>"+b6+"</EFFECTIVEDATE>\n"
-c7.a=c4
-c4+="          <VOUCHERTYPENAME>"+b5+"</VOUCHERTYPENAME>\n"
-c7.a=c4
-c4+="          <VOUCHERNUMBER>"+b7+"</VOUCHERNUMBER>\n"
-c7.a=c4
-c4+="          <REFERENCE>"+b7+"</REFERENCE>\n"
-c7.a=c4
-c4+="          <PARTYNAME>"+b8+"</PARTYNAME>\n"
-c7.a=c4
-c4+="          <PARTYLEDGERNAME>"+b8+"</PARTYLEDGERNAME>\n"
-c7.a=c4
-c4+=u.Q
-c7.a=c4
-c4+="          <ISINVOICE>Yes</ISINVOICE>\n"
-c7.a=c4
-c4+="          <NARRATION>"+b9+"</NARRATION>\n"
-c7.a=c4
-c4+=b2
-c7.a=c4
-c4+=a3+b8+"</LEDGERNAME>\n"
-c7.a=c4
-c4+=a4+c0+b3
-c7.a=c4
-c4+="            <ISPARTYLEDGER>Yes</ISPARTYLEDGER>\n"
-c7.a=c4
-c4=c7.a=c4+(a5+c2+"</AMOUNT>\n")
-if(b7.length!==0){c4+="            <BILLALLOCATIONS.LIST>\n"
-c7.a=c4
-c4+="              <NAME>"+b7+"</NAME>\n"
-c7.a=c4
-c4+="              <BILLTYPE>New Ref</BILLTYPE>\n"
-c7.a=c4
-c4+=a6+c2+"</AMOUNT>\n"
-c7.a=c4
-c4=c7.a=c4+"            </BILLALLOCATIONS.LIST>\n"}c7.a=c4+b4
-s=A.eK(B.h.N(d6,2))
-c4=s>0
-r=c4?A.eK(B.h.N(s/2,2)):0
-q=c4?A.eK(B.h.N(s-r,2)):0
-if(Math.abs(r)>0.005){p=d0?"Output CGST":"Input CGST"
-c4=(c7.a+=b2)+(a3+p+"</LEDGERNAME>\n")
-c7.a=c4
-c7.a=c4+(a4+c1+b3)
-c4=a5+A.p(c3.$1(r))+"</AMOUNT>\n"
-c7.a=(c7.a+=c4)+b4}if(Math.abs(q)>0.005){o=d0?"Output SGST":"Input SGST"
-c4=(c7.a+=b2)+(a3+o+"</LEDGERNAME>\n")
-c7.a=c4
-c7.a=c4+(a4+c1+b3)
-c4=a5+A.p(c3.$1(q))+"</AMOUNT>\n"
-c7.a=(c7.a+=c4)+b4}if(Math.abs(d4)>0.005){n=d0?d4:-d4
-m=n<0?"Yes":"No"
-c4=(c7.a+=b2)+"            <LEDGERNAME>Round Off</LEDGERNAME>\n"
-c7.a=c4
-c7.a=c4+(a4+m+b3)
-c4=a5+B.h.N(n,2)+"</AMOUNT>\n"
-c7.a=(c7.a+=c4)+b4}for(c4=J.aI(d1),l="              <ISDEEMEDPOSITIVE>"+c1+b3,k=a4+c1+b3;c4.u();){j=c4.gP(c4)
-i=d0?"Sales":a2
-i=A.ai(i,"&",a7)
-i=A.ai(i,"<",a8)
-i=A.ai(i,">",a9)
-i=A.ai(i,'"',b0)
-h=A.ai(i,"'",b1)
-if(j.dy)i=j.gw9()
-else{i=j.a
-g=j.b
-f=j.c
-e=j.r
-f=A.jl(j.Q,e,i,g,j.x,f)
-i=f}i=A.ai(i,"&",a7)
-i=A.ai(i,"<",a8)
-i=A.ai(i,">",a9)
-i=A.ai(i,'"',b0)
-d=A.ai(i,"'",b1)
-i=j.y
-g=j.x
-f=g>0
-e=f?g:1
-c=j.z
-b=j.w
-a=A.ai(b,"&",a7)
-a=A.ai(a,"<",a8)
-a=A.ai(a,">",a9)
-a=A.ai(a,'"',b0)
-a0=""+(i*e+c)+" "+A.ai(a,"'",b1)
-e=f?g:1
-a=j.as
-g=f?g:1
-j=j.at
-a1=c3.$1((i*e+c)*a-(i*g+c)*a*(B.h.V(j,0,100)/100))
-c=(c7.a+="          <ALLINVENTORYENTRIES.LIST>\n")+("            <STOCKITEMNAME>"+d+"</STOCKITEMNAME>\n")
-c7.a=c
-c7.a=c+k
-a=B.h.N(a,2)
-i=A.ai(b,"&",a7)
-i=A.ai(i,"<",a8)
-i=A.ai(i,">",a9)
-i=A.ai(i,'"',b0)
-i="            <RATE>"+a+"/"+A.ai(i,"'",b1)+"</RATE>\n"
-i=c7.a+=i
-if(j>0){j="            <DISCOUNT>"+B.h.N(j,2)+"</DISCOUNT>\n"
-j=c7.a+=j}else j=i
-j+=a5+a1+"</AMOUNT>\n"
-c7.a=j
-j+="            <ACTUALQTY>"+a0+"</ACTUALQTY>\n"
-c7.a=j
-j+="            <BILLEDQTY>"+a0+"</BILLEDQTY>\n"
-c7.a=j
-j+="            <ACCOUNTINGALLOCATIONS.LIST>\n"
-c7.a=j
-j+="              <LEDGERNAME>"+h+"</LEDGERNAME>\n"
-c7.a=j
-j+=l
-c7.a=j
-j+=a6+a1+"</AMOUNT>\n"
-c7.a=j
-j+="            </ACCOUNTINGALLOCATIONS.LIST>\n"
-c7.a=j
-c7.a=j+"          </ALLINVENTORYENTRIES.LIST>\n"}c7.a=(c7.a+="        </VOUCHER>\n")+"      </TALLYMESSAGE>\n"},
+cK1(c1,c2,c3,c4,c5,c6,c7,c8,c9,d0,d1,d2){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d,c,b,a,a0="            <ISDEEMEDPOSITIVE>",a1="            <AMOUNT>",a2="              <AMOUNT>",a3="&amp;",a4="&lt;",a5="&gt;",a6="&quot;",a7="&apos;",a8="          <LEDGERENTRIES.LIST>\n",a9="</ISDEEMEDPOSITIVE>\n",b0="          </LEDGERENTRIES.LIST>\n",b1=c6?"Sales":"Purchase",b2=A.aR("yyyyMMdd").a7(c1),b3=A.aj0(B.e.m(c2)),b4=A.aj0(B.e.m(c9)),b5=A.aj0(B.e.m(c8)),b6=c6?"Yes":"No",b7=c6?"No":"Yes",b8=B.h.N(c6?-c5:c5,2),b9=new A.bgE(c6),c0=(c3.a+=u.o)+('        <VOUCHER VCHTYPE="'+b1+'" ACTION="Create" OBJVIEW="Invoice Voucher View">\n')
+c3.a=c0
+c0+="          <DATE>"+b2+"</DATE>\n"
+c3.a=c0
+c0+="          <EFFECTIVEDATE>"+b2+"</EFFECTIVEDATE>\n"
+c3.a=c0
+c0+="          <VOUCHERTYPENAME>"+b1+"</VOUCHERTYPENAME>\n"
+c3.a=c0
+c0+="          <VOUCHERNUMBER>"+b3+"</VOUCHERNUMBER>\n"
+c3.a=c0
+c0+="          <REFERENCE>"+b3+"</REFERENCE>\n"
+c3.a=c0
+c0+="          <PARTYNAME>"+b4+"</PARTYNAME>\n"
+c3.a=c0
+c0+="          <PARTYLEDGERNAME>"+b4+"</PARTYLEDGERNAME>\n"
+c3.a=c0
+c0+=u.Q
+c3.a=c0
+c0+="          <ISINVOICE>Yes</ISINVOICE>\n"
+c3.a=c0
+c0+="          <NARRATION>"+b5+"</NARRATION>\n"
+c3.a=c0
+c0+=a8
+c3.a=c0
+c0+="            <LEDGERNAME>"+b4+"</LEDGERNAME>\n"
+c3.a=c0
+c0+=a0+b6+a9
+c3.a=c0
+c0+="            <ISPARTYLEDGER>Yes</ISPARTYLEDGER>\n"
+c3.a=c0
+c0=c3.a=c0+(a1+b8+"</AMOUNT>\n")
+if(b3.length!==0){c0+="            <BILLALLOCATIONS.LIST>\n"
+c3.a=c0
+c0+="              <NAME>"+b3+"</NAME>\n"
+c3.a=c0
+c0+="              <BILLTYPE>New Ref</BILLTYPE>\n"
+c3.a=c0
+c0+=a2+b8+"</AMOUNT>\n"
+c3.a=c0
+c0=c3.a=c0+"            </BILLALLOCATIONS.LIST>\n"}c3.a=c0+b0
+s=A.eK(B.h.N(d2,2))
+c0=s>0
+r=c0?A.eK(B.h.N(s/2,2)):0
+q=c0?A.eK(B.h.N(s-r,2)):0
+if(Math.abs(r)>0.005){c0=(c3.a+=a8)+"            <LEDGERNAME>CGST</LEDGERNAME>\n"
+c3.a=c0
+c3.a=c0+(a0+b7+a9)
+c0=a1+A.p(b9.$1(r))+"</AMOUNT>\n"
+c3.a=(c3.a+=c0)+b0}if(Math.abs(q)>0.005){c0=(c3.a+=a8)+"            <LEDGERNAME>SGST</LEDGERNAME>\n"
+c3.a=c0
+c3.a=c0+(a0+b7+a9)
+c0=a1+A.p(b9.$1(q))+"</AMOUNT>\n"
+c3.a=(c3.a+=c0)+b0}if(Math.abs(d0)>0.005){p=c6?d0:-d0
+o=p<0?"Yes":"No"
+c0=(c3.a+=a8)+"            <LEDGERNAME>ROUNDING OFF</LEDGERNAME>\n"
+c3.a=c0
+c3.a=c0+(a0+o+a9)
+c0=a1+B.h.N(p,2)+"</AMOUNT>\n"
+c3.a=(c3.a+=c0)+b0}for(c0=J.aI(c7),n="              <ISDEEMEDPOSITIVE>"+b7+a9,m=a0+b7+a9;c0.u();){l=c0.gP(c0)
+k=c6?"SALES":"PURCHASE"
+k=A.ai(k,"&",a3)
+k=A.ai(k,"<",a4)
+k=A.ai(k,">",a5)
+k=A.ai(k,'"',a6)
+j=A.ai(k,"'",a7)
+if(l.dy)k=l.gw9()
+else{k=l.a
+i=l.b
+h=l.c
+g=l.r
+h=A.jl(l.Q,g,k,i,l.x,h)
+k=h}k=A.ai(k,"&",a3)
+k=A.ai(k,"<",a4)
+k=A.ai(k,">",a5)
+k=A.ai(k,'"',a6)
+f=A.ai(k,"'",a7)
+k=l.y
+i=l.x
+h=i>0
+g=h?i:1
+e=l.z
+d=l.w
+c=A.ai(d,"&",a3)
+c=A.ai(c,"<",a4)
+c=A.ai(c,">",a5)
+c=A.ai(c,'"',a6)
+b=""+(k*g+e)+" "+A.ai(c,"'",a7)
+g=h?i:1
+c=l.as
+i=h?i:1
+l=l.at
+a=b9.$1((k*g+e)*c-(k*i+e)*c*(B.h.V(l,0,100)/100))
+e=(c3.a+="          <ALLINVENTORYENTRIES.LIST>\n")+("            <STOCKITEMNAME>"+f+"</STOCKITEMNAME>\n")
+c3.a=e
+c3.a=e+m
+c=B.h.N(c,2)
+k=A.ai(d,"&",a3)
+k=A.ai(k,"<",a4)
+k=A.ai(k,">",a5)
+k=A.ai(k,'"',a6)
+k="            <RATE>"+c+"/"+A.ai(k,"'",a7)+"</RATE>\n"
+k=c3.a+=k
+if(l>0){l="            <DISCOUNT>"+B.h.N(l,2)+"</DISCOUNT>\n"
+l=c3.a+=l}else l=k
+l+=a1+a+"</AMOUNT>\n"
+c3.a=l
+l+="            <ACTUALQTY>"+b+"</ACTUALQTY>\n"
+c3.a=l
+l+="            <BILLEDQTY>"+b+"</BILLEDQTY>\n"
+c3.a=l
+l+="            <ACCOUNTINGALLOCATIONS.LIST>\n"
+c3.a=l
+l+="              <LEDGERNAME>"+j+"</LEDGERNAME>\n"
+c3.a=l
+l+=n
+c3.a=l
+l+=a2+a+"</AMOUNT>\n"
+c3.a=l
+l+="            </ACCOUNTINGALLOCATIONS.LIST>\n"
+c3.a=l
+c3.a=l+"          </ALLINVENTORYENTRIES.LIST>\n"}c3.a=(c3.a+="        </VOUCHER>\n")+"      </TALLYMESSAGE>\n"},
 cK2(a,b){var s,r,q,p,o,n,m,l,k,j=u.h0,i=new A.eJ("")
 i.a='<?xml version="1.0" encoding="utf-8"?>\n'
 i.a=u.C
@@ -113351,28 +113349,27 @@ $6$amount$date$drCr$ledgerName$voucherNumber$voucherType(a,b,c,d,e,f){return thi
 $11$amount$billedQty$date$drCr$itemAmount$itemName$itemRate$itemRatePer$ledgerName$voucherNumber$voucherType(a,b,c,d,e,f,g,h,i,j,k){return this.$13$address$amount$billedQty$date$drCr$itemAmount$itemName$itemRate$itemRatePer$ledgerName$pincode$voucherNumber$voucherType("",a,b,c,d,e,f,g,h,i,"",j,k)},
 $S:1099}
 A.bgG.prototype={
-$5$date$isSales$totalGst$voucherNumber$voucherType(a,b,c,d,e){var s,r,q,p,o=this.a,n=o.$1(c)
-if(n<=0)return
-s=o.$1(n/2)
-r=o.$1(n-s)
+$5$date$isSales$totalGst$voucherNumber$voucherType(a,b,c,d,e){var s,r,q,p=this.a,o=p.$1(c)
+if(o<=0)return
+s=p.$1(o/2)
+r=p.$1(o-s)
 q=b?"Cr":"Dr"
-o=Math.abs(s)
-if(o>0.005){p=b?"Output CGST":"Input CGST"
-this.b.$6$amount$date$drCr$ledgerName$voucherNumber$voucherType(o,a,q,p,d,e)}o=Math.abs(r)
-if(o>0.005){p=b?"Output SGST":"Input SGST"
-this.b.$6$amount$date$drCr$ledgerName$voucherNumber$voucherType(o,a,q,p,d,e)}},
+p=Math.abs(s)
+if(p>0.005)this.b.$6$amount$date$drCr$ledgerName$voucherNumber$voucherType(p,a,q,"CGST",d,e)
+p=Math.abs(r)
+if(p>0.005)this.b.$6$amount$date$drCr$ledgerName$voucherNumber$voucherType(p,a,q,"SGST",d,e)},
 $S:1103}
 A.bgI.prototype={
 $5$date$isSales$roundOff$voucherNumber$voucherType(a,b,c,d,e){var s,r=Math.abs(c)
 if(r<=0.005)return
 if(b)s=c>0?"Cr":"Dr"
 else s=c>0?"Dr":"Cr"
-this.a.$6$amount$date$drCr$ledgerName$voucherNumber$voucherType(r,a,s,"Round Off",d,e)},
+this.a.$6$amount$date$drCr$ledgerName$voucherNumber$voucherType(r,a,s,"ROUNDING OFF",d,e)},
 $S:1108}
 A.bgH.prototype={
 $5$date$isSales$items$voucherNumber$voucherType(a,a0,a1,a2,a3){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d,c,b
 for(s=J.aI(a1),r=this.a;s.u();){q=s.gP(s)
-p=a0?"Sales":"Purchase"
+p=a0?"SALES":"PURCHASE"
 if(q.dy)o=q.gw9()
 else{n=q.a
 m=q.b
