@@ -121,7 +121,10 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
       if (_searchQuery.trim().isNotEmpty) {
         final q = _searchQuery.trim().toLowerCase();
         if (!MarathiSearchHelper.matches(bill.shopName, q) &&
-            !provider.formatOutletDisplay(bill.shopName).toLowerCase().contains(q) &&
+            !provider
+                .formatOutletDisplay(bill.shopName)
+                .toLowerCase()
+                .contains(q) &&
             !bill.billNumber.toLowerCase().contains(q) &&
             !MarathiSearchHelper.matches(bill.routeName, q)) {
           return false;
@@ -130,20 +133,22 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
       return true;
     }).toList();
 
-    final visibleSelected = filteredBills
-        .where((b) {
-          final d = dispatchMap[b.id];
-          final locked = d != null && (d.isDelivered || d.isCancelled);
-          return !locked && _selectedBillIds.contains(b.id);
-        })
-        .toList();
-    final selectedTotal = visibleSelected.fold<double>(0.0, (s, b) => s + b.balanceDue);
+    final visibleSelected = filteredBills.where((b) {
+      final d = dispatchMap[b.id];
+      final locked = d != null && (d.isDelivered || d.isCancelled);
+      return !locked && _selectedBillIds.contains(b.id);
+    }).toList();
+    final selectedTotal = visibleSelected.fold<double>(
+      0.0,
+      (s, b) => s + b.balanceDue,
+    );
     final selectableBills = filteredBills.where((b) {
       final d = dispatchMap[b.id];
       return d == null || (!d.isDelivered && !d.isCancelled);
     }).toList();
     final allChecked =
-        selectableBills.isNotEmpty && visibleSelected.length == selectableBills.length;
+        selectableBills.isNotEmpty &&
+        visibleSelected.length == selectableBills.length;
 
     return Padding(
       padding: const EdgeInsets.all(14),
@@ -174,8 +179,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           tooltip: 'Previous Day',
                           onPressed: () => setState(() {
                             _allDates = false;
-                            _selectedDate =
-                                _selectedDate.subtract(const Duration(days: 1));
+                            _selectedDate = _selectedDate.subtract(
+                              const Duration(days: 1),
+                            );
                           }),
                         ),
                         InkWell(
@@ -195,20 +201,28 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           },
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 7),
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
                             decoration: BoxDecoration(
                               color: _allDates
                                   ? const Color(0xFFF1F5F9)
                                   : const Color(0xFFEFF6FF),
                               borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                              border: Border.all(
+                                color: const Color(0xFFBFDBFE),
+                              ),
                             ),
                             child: Text(
                               _allDates
                                   ? 'All Dates'
-                                  : DateFormat('dd MMM yyyy').format(_selectedDate),
+                                  : DateFormat(
+                                      'dd MMM yyyy',
+                                    ).format(_selectedDate),
                               style: const TextStyle(
-                                  fontWeight: FontWeight.w800, fontSize: 12.5),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                              ),
                             ),
                           ),
                         ),
@@ -217,12 +231,16 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           tooltip: 'Next Day',
                           onPressed: () => setState(() {
                             _allDates = false;
-                            _selectedDate =
-                                _selectedDate.add(const Duration(days: 1));
+                            _selectedDate = _selectedDate.add(
+                              const Duration(days: 1),
+                            );
                           }),
                         ),
                         FilterChip(
-                          label: const Text('All Dates', style: TextStyle(fontSize: 12)),
+                          label: const Text(
+                            'All Dates',
+                            style: TextStyle(fontSize: 12),
+                          ),
                           selected: _allDates,
                           onSelected: (v) => setState(() => _allDates = v),
                         ),
@@ -237,15 +255,31 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           isExpanded: true,
                           isDense: true,
                           decoration: const InputDecoration(
-                              labelText: 'Firm', border: OutlineInputBorder()),
+                            labelText: 'Firm',
+                            border: OutlineInputBorder(),
+                          ),
                           items: const [
-                            DropdownMenuItem(value: 'All', child: Text('All Firms', overflow: TextOverflow.ellipsis)),
                             DropdownMenuItem(
-                                value: 'Purva Enterprises',
-                                child: Text('Purva Enterprises', overflow: TextOverflow.ellipsis)),
+                              value: 'All',
+                              child: Text(
+                                'All Firms',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                             DropdownMenuItem(
-                                value: 'Manas Sales',
-                                child: Text('Manas Sales', overflow: TextOverflow.ellipsis)),
+                              value: 'Purva Enterprises',
+                              child: Text(
+                                'Purva Enterprises',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Manas Sales',
+                              child: Text(
+                                'Manas Sales',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
                           ],
                           onChanged: (v) =>
                               setState(() => _selectedFirm = v ?? 'All'),
@@ -255,23 +289,32 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                       width: 185,
                       child: DropdownButtonFormField<String>(
                         key: ValueKey('disp_route_$_selectedRouteId'),
-                        initialValue: provider.allRoutes
-                                .any((r) => r.id == _selectedRouteId)
+                        initialValue:
+                            provider.allRoutes.any(
+                              (r) => r.id == _selectedRouteId,
+                            )
                             ? _selectedRouteId
                             : 'All',
                         isExpanded: true,
                         isDense: true,
                         decoration: const InputDecoration(
-                            labelText: 'Route Filter', border: OutlineInputBorder()),
+                          labelText: 'Route Filter',
+                          border: OutlineInputBorder(),
+                        ),
                         items: [
-                          const DropdownMenuItem(value: 'All', child: Text('All Routes')),
-                          ...provider.allRoutes.map((r) => DropdownMenuItem(
-                                value: r.id,
-                                child: Text(
-                                  provider.formatBillingDisplay(r.name),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              )),
+                          const DropdownMenuItem(
+                            value: 'All',
+                            child: Text('All Routes'),
+                          ),
+                          ...provider.allRoutes.map(
+                            (r) => DropdownMenuItem(
+                              value: r.id,
+                              child: Text(
+                                provider.formatBillingDisplay(r.name),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
                         ],
                         onChanged: (v) =>
                             setState(() => _selectedRouteId = v ?? 'All'),
@@ -293,12 +336,17 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                     Wrap(
                       spacing: 6,
                       children: ['Unassigned', 'Dispatched', 'All']
-                          .map((mode) => ChoiceChip(
-                                label: Text(mode, style: const TextStyle(fontSize: 12)),
-                                selected: _assignFilter == mode,
-                                onSelected: (_) =>
-                                    setState(() => _assignFilter = mode),
-                              ))
+                          .map(
+                            (mode) => ChoiceChip(
+                              label: Text(
+                                mode,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected: _assignFilter == mode,
+                              onSelected: (_) =>
+                                  setState(() => _assignFilter = mode),
+                            ),
+                          )
                           .toList(),
                     ),
                   ],
@@ -332,12 +380,17 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                     ),
                     Text(
                       'Select All (${visibleSelected.length}/${filteredBills.length}) • ${CurrencyFormatter.format(selectedTotal)}',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                      ),
                     ),
                     SizedBox(
                       width: 230,
                       child: DropdownButtonFormField<String>(
-                        key: ValueKey('disp_driver_${_selectedDriverId}_${drivers.length}'),
+                        key: ValueKey(
+                          'disp_driver_${_selectedDriverId}_${drivers.length}',
+                        ),
                         initialValue: _selectedDriverId,
                         isExpanded: true,
                         isDense: true,
@@ -346,13 +399,15 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           border: OutlineInputBorder(),
                         ),
                         items: drivers
-                            .map((d) => DropdownMenuItem(
-                                  value: d.id,
-                                  child: Text(
-                                    '${d.plainName} (${d.phone})',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ))
+                            .map(
+                              (d) => DropdownMenuItem(
+                                value: d.id,
+                                child: Text(
+                                  '${d.plainName} (${d.phone})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            )
                             .toList(),
                         onChanged: (v) => setState(() => _selectedDriverId = v),
                       ),
@@ -361,7 +416,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                       width: 190,
                       child: DropdownButtonFormField<String>(
                         key: ValueKey('disp_veh_$_selectedVehicle'),
-                        initialValue: provider.vehicles.contains(_selectedVehicle)
+                        initialValue:
+                            provider.vehicles.contains(_selectedVehicle)
                             ? _selectedVehicle
                             : null,
                         isExpanded: true,
@@ -371,10 +427,12 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           border: OutlineInputBorder(),
                         ),
                         items: provider.vehicles
-                            .map((v) => DropdownMenuItem(
-                                  value: v,
-                                  child: Text(v, overflow: TextOverflow.ellipsis),
-                                ))
+                            .map(
+                              (v) => DropdownMenuItem(
+                                value: v,
+                                child: Text(v, overflow: TextOverflow.ellipsis),
+                              ),
+                            )
                             .toList(),
                         onChanged: (v) =>
                             setState(() => _selectedVehicle = v ?? ''),
@@ -386,15 +444,19 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                         backgroundColor: const Color(0xFF0284C7),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
                       ),
-                      onPressed: (_dispatching ||
+                      onPressed:
+                          (_dispatching ||
                               visibleSelected.isEmpty ||
                               _selectedDriverId == null)
                           ? null
                           : () async {
-                              final driver = drivers
-                                  .firstWhere((d) => d.id == _selectedDriverId);
+                              final driver = drivers.firstWhere(
+                                (d) => d.id == _selectedDriverId,
+                              );
                               final assignedCount = visibleSelected.length;
                               setState(() => _dispatching = true);
                               await provider.dispatchBillsToDriver(
@@ -403,7 +465,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 dispatchDate: _selectedDate,
                                 vehicleNo: _selectedVehicle,
                                 assignedBy:
-                                    auth.currentUser?.plainName ?? 'Office Staff',
+                                    auth.currentUser?.plainName ??
+                                    'Office Staff',
                                 note: _noteCtrl.text.trim(),
                               );
                               if (!mounted) return;
@@ -442,8 +505,10 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                         initialDate: _selectedDate,
                         initialAllDates: false,
                       ),
-                      icon: const Icon(Icons.assignment_turned_in_outlined,
-                          size: 17),
+                      icon: const Icon(
+                        Icons.assignment_turned_in_outlined,
+                        size: 17,
+                      ),
                       label: Text(
                         'Assigned (${provider.deliveryDispatches.length})',
                         style: const TextStyle(fontWeight: FontWeight.w700),
@@ -452,15 +517,17 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                     if (_selectedDriverId != null)
                       OutlinedButton.icon(
                         onPressed: () {
-                          final driver = drivers
-                              .firstWhere((d) => d.id == _selectedDriverId);
-                          final driverBills =
-                              provider.getDispatchedBillsForDriver(driver);
+                          final driver = drivers.firstWhere(
+                            (d) => d.id == _selectedDriverId,
+                          );
+                          final driverBills = provider
+                              .getDispatchedBillsForDriver(driver);
                           if (driverBills.isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
-                                    'No active dispatched bills for ${driver.plainName} yet.'),
+                                  'No active dispatched bills for ${driver.plainName} yet.',
+                                ),
                               ),
                             );
                             return;
@@ -518,7 +585,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           decoration: BoxDecoration(
                             color: isChecked
                                 ? const Color(0xFFEFF6FF)
@@ -534,7 +603,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                             children: [
                               Checkbox(
                                 value: isChecked,
-                                onChanged: (disp != null &&
+                                onChanged:
+                                    (disp != null &&
                                         (disp.isDelivered || disp.isCancelled))
                                     ? null
                                     : (v) {
@@ -553,16 +623,20 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      provider.formatBillingDisplay(bill.shopName),
+                                      MarathiSearchHelper.toEnglishDisplay(
+                                        bill.shopName,
+                                      ),
                                       style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 13.5),
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13.5,
+                                      ),
                                     ),
                                     Text(
-                                      'Bill #${bill.billNumber} • ${DateFormat('dd MMM yyyy').format(bill.invoiceDate)} • ${bill.businessName} • Route: ${provider.formatBillingDisplay(bill.routeName)}',
+                                      'Bill #${bill.billNumber} • ${DateFormat('dd MMM yyyy').format(bill.invoiceDate)} • ${bill.businessName} • Route: ${MarathiSearchHelper.toEnglishDisplay(bill.routeName)}',
                                       style: const TextStyle(
-                                          fontSize: 11.5,
-                                          color: Color(0xFF64748B)),
+                                        fontSize: 11.5,
+                                        color: Color(0xFF64748B),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -594,15 +668,17 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 Container(
                                   margin: const EdgeInsets.only(right: 10),
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 4),
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: disp.status == 'assigned'
                                         ? const Color(0xFFE0F2FE)
                                         : (disp.isCancelled
-                                            ? const Color(0xFFFEE2E2)
-                                            : (disp.status == 'delivered_paid'
-                                                ? const Color(0xFFDCFCE7)
-                                                : const Color(0xFFFEF3C7))),
+                                              ? const Color(0xFFFEE2E2)
+                                              : (disp.status == 'delivered_paid'
+                                                    ? const Color(0xFFDCFCE7)
+                                                    : const Color(0xFFFEF3C7))),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Row(
@@ -611,15 +687,20 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                       Text(
                                         '${disp.vehicleNo.isNotEmpty ? "${disp.vehicleNo} • " : ""}${disp.driverName} (${_statusTag(disp)})',
                                         style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                        ),
                                       ),
-                                      if (!disp.isDelivered && !disp.isCancelled) ...[
+                                      if (!disp.isDelivered &&
+                                          !disp.isCancelled) ...[
                                         const SizedBox(width: 4),
                                         InkWell(
                                           onTap: () => provider
                                               .unassignDispatch(bill.id),
-                                          child: const Icon(Icons.close, size: 14),
+                                          child: const Icon(
+                                            Icons.close,
+                                            size: 14,
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -722,12 +803,16 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                 return da.vehicleNo.compareTo(db.vehicleNo);
               });
 
-            final vehicleOptions = dateScoped
-                .map((d) =>
-                    d.vehicleNo.trim().isEmpty ? 'No Vehicle' : d.vehicleNo.trim())
-                .toSet()
-                .toList()
-              ..sort();
+            final vehicleOptions =
+                dateScoped
+                    .map(
+                      (d) => d.vehicleNo.trim().isEmpty
+                          ? 'No Vehicle'
+                          : d.vehicleNo.trim(),
+                    )
+                    .toSet()
+                    .toList()
+                  ..sort();
             if (filterVehicleKey != 'ALL' &&
                 !vehicleOptions.contains(filterVehicleKey)) {
               filterVehicleKey = 'ALL';
@@ -856,7 +941,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                 child: Text(
                                   popupAllDates
                                       ? 'All Dates'
-                                      : DateFormat('dd MMM yyyy').format(popupDate),
+                                      : DateFormat(
+                                          'dd MMM yyyy',
+                                        ).format(popupDate),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 12,
@@ -877,8 +964,12 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           ],
                         ),
                         ChoiceChip(
-                          label: const Text('Today', style: TextStyle(fontSize: 11.5)),
-                          selected: !popupAllDates &&
+                          label: const Text(
+                            'Today',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          selected:
+                              !popupAllDates &&
                               _isSameDay(popupDate, DateTime.now()),
                           visualDensity: VisualDensity.compact,
                           onSelected: (_) => setDlgState(() {
@@ -887,46 +978,85 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                           }),
                         ),
                         ChoiceChip(
-                          label: const Text('All Dates', style: TextStyle(fontSize: 11.5)),
+                          label: const Text(
+                            'All Dates',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
                           selected: popupAllDates,
                           visualDensity: VisualDensity.compact,
-                          onSelected: (_) => setDlgState(
-                            () => popupAllDates = !popupAllDates,
-                          ),
+                          onSelected: (_) =>
+                              setDlgState(() => popupAllDates = !popupAllDates),
                         ),
                         if (vehicleOptions.isNotEmpty) ...[
-                          const Text('|', style: TextStyle(color: Color(0xFFCBD5E1))),
-                          ChoiceChip(
-                            label: Text(
-                              'All Vehicles (${dateScoped.length})',
-                              style: const TextStyle(fontSize: 11.5),
+                          const Text(
+                            '|',
+                            style: TextStyle(color: Color(0xFFCBD5E1)),
+                          ),
+                          SizedBox(
+                            key: const ValueKey(
+                              'assigned_vehicle_filter_container',
                             ),
-                            selected: filterVehicleKey == 'ALL',
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (_) => setDlgState(
-                              () => filterVehicleKey = 'ALL',
+                            width: 210,
+                            height: 38,
+                            child: InputDecorator(
+                              decoration: InputDecoration(
+                                labelText: 'Vehicle',
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  key: const ValueKey(
+                                    'assigned_vehicle_filter_dropdown',
+                                  ),
+                                  isExpanded: true,
+                                  value: filterVehicleKey,
+                                  items: [
+                                    DropdownMenuItem<String>(
+                                      value: 'ALL',
+                                      child: Text(
+                                        'All Vehicles (${dateScoped.length})',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                    ...vehicleOptions.map((veh) {
+                                      final count = dateScoped
+                                          .where(
+                                            (dispatch) =>
+                                                (dispatch.vehicleNo
+                                                        .trim()
+                                                        .isEmpty
+                                                    ? 'No Vehicle'
+                                                    : dispatch.vehicleNo
+                                                          .trim()) ==
+                                                veh,
+                                          )
+                                          .length;
+                                      return DropdownMenuItem<String>(
+                                        value: veh,
+                                        child: Text(
+                                          '$veh ($count)',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                  onChanged: (value) {
+                                    if (value == null) return;
+                                    setDlgState(() => filterVehicleKey = value);
+                                  },
+                                ),
+                              ),
                             ),
                           ),
-                          ...vehicleOptions.map((veh) {
-                            final cnt = dateScoped
-                                .where((d) =>
-                                    (d.vehicleNo.trim().isEmpty
-                                        ? 'No Vehicle'
-                                        : d.vehicleNo.trim()) ==
-                                    veh)
-                                .length;
-                            return ChoiceChip(
-                              label: Text(
-                                '$veh ($cnt)',
-                                style: const TextStyle(fontSize: 11.5),
-                              ),
-                              selected: filterVehicleKey == veh,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (_) => setDlgState(
-                                () => filterVehicleKey = veh,
-                              ),
-                            );
-                          }),
                         ],
                       ],
                     ),
@@ -939,7 +1069,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                     ? 'No bills assigned yet.\nSelect bills and click Assign.'
                                     : 'No bills assigned for ${DateFormat("dd MMM yyyy").format(popupDate)}.\nChange date or tap All Dates.',
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(color: Color(0xFF64748B)),
+                                style: const TextStyle(
+                                  color: Color(0xFF64748B),
+                                ),
                               ),
                             )
                           : ListView.separated(
@@ -990,8 +1122,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                               : const Color(0xFFF1F5F9),
                                           borderRadius:
                                               const BorderRadius.vertical(
-                                            top: Radius.circular(11),
-                                          ),
+                                                top: Radius.circular(11),
+                                              ),
                                         ),
                                         child: Row(
                                           children: [
@@ -1018,9 +1150,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                       VisualDensity.compact,
                                                   padding:
                                                       const EdgeInsets.symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 4,
-                                                  ),
+                                                        horizontal: 8,
+                                                        vertical: 4,
+                                                      ),
                                                 ),
                                                 icon: const Icon(
                                                   Icons.print_outlined,
@@ -1028,22 +1160,26 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                 ),
                                                 label: const Text(
                                                   'Trip PDF',
-                                                  style: TextStyle(fontSize: 11),
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                  ),
                                                 ),
                                                 onPressed: () {
                                                   final dBills = list
                                                       .map(
-                                                        (d) => billById[
-                                                            d.pendingBillId],
+                                                        (d) =>
+                                                            billById[d
+                                                                .pendingBillId],
                                                       )
                                                       .whereType<
-                                                          PendingBillModel>()
+                                                        PendingBillModel
+                                                      >()
                                                       .toList();
                                                   if (dBills.isEmpty) return;
-                                                  SalesInvoicePdfService
-                                                      .printOrDownloadDriverTripSheet(
+                                                  SalesInvoicePdfService.printOrDownloadDriverTripSheet(
                                                     context,
-                                                    driverName: first.driverName,
+                                                    driverName:
+                                                        first.driverName,
                                                     vehicleNo: first.vehicleNo,
                                                     dispatchDate:
                                                         first.dispatchDate,
@@ -1060,11 +1196,11 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                         final salesBill = bill == null
                                             ? null
                                             : provider
-                                                .getSalesBillForPendingBill(
-                                                  bill,
-                                                );
+                                                  .getSalesBillForPendingBill(
+                                                    bill,
+                                                  );
                                         final shopDisplay = bill != null
-                                            ? provider.formatBillingDisplay(
+                                            ? MarathiSearchHelper.toEnglishDisplay(
                                                 bill.shopName,
                                               )
                                             : d.pendingBillId;
@@ -1101,8 +1237,9 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                           : 'Bill #${bill.billNumber} • ${DateFormat("dd MMM").format(bill.invoiceDate)}${salesBill != null ? " • ${salesBill.items.length} items (${salesBill.totalUnits} UT)" : ""}',
                                                       style: const TextStyle(
                                                         fontSize: 11,
-                                                        color:
-                                                            Color(0xFF64748B),
+                                                        color: Color(
+                                                          0xFF64748B,
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
@@ -1114,21 +1251,24 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                 ),
                                                 padding:
                                                     const EdgeInsets.symmetric(
-                                                  horizontal: 7,
-                                                  vertical: 3,
-                                                ),
+                                                      horizontal: 7,
+                                                      vertical: 3,
+                                                    ),
                                                 decoration: BoxDecoration(
                                                   color: d.status == 'assigned'
                                                       ? const Color(0xFFE0F2FE)
                                                       : (d.isCancelled
-                                                          ? const Color(
-                                                              0xFFFEE2E2)
-                                                          : (d.status ==
-                                                                  'delivered_paid'
-                                                              ? const Color(
-                                                                  0xFFDCFCE7)
-                                                              : const Color(
-                                                                  0xFFFEF3C7))),
+                                                            ? const Color(
+                                                                0xFFFEE2E2,
+                                                              )
+                                                            : (d.status ==
+                                                                      'delivered_paid'
+                                                                  ? const Color(
+                                                                      0xFFDCFCE7,
+                                                                    )
+                                                                  : const Color(
+                                                                      0xFFFEF3C7,
+                                                                    ))),
                                                   borderRadius:
                                                       BorderRadius.circular(5),
                                                 ),
@@ -1151,7 +1291,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                   ),
                                                 ),
                                               const SizedBox(width: 6),
-                                              if (!d.isDelivered && !d.isCancelled)
+                                              if (!d.isDelivered &&
+                                                  !d.isCancelled)
                                                 IconButton(
                                                   key: ValueKey(
                                                     'popup_unassign_dispatch_${d.pendingBillId}',
@@ -1168,8 +1309,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                   onPressed: () async {
                                                     await provider
                                                         .unassignDispatch(
-                                                      d.pendingBillId,
-                                                    );
+                                                          d.pendingBillId,
+                                                        );
                                                     if (context.mounted) {
                                                       ScaffoldMessenger.of(
                                                         context,
@@ -1180,8 +1321,8 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                           ),
                                                           backgroundColor:
                                                               const Color(
-                                                            0xFF0F766E,
-                                                          ),
+                                                                0xFF0F766E,
+                                                              ),
                                                         ),
                                                       );
                                                     }

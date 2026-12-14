@@ -62,6 +62,46 @@ class LocationTrackingService {
   double? _lastRecordedLat;
   double? _lastRecordedLng;
   String? _activeDateKey;
+  ({double latitude, double longitude})? _mockLivePosition;
+
+  /// Reactive latest GPS fix for instant 100m store proximity sorting & highlights.
+  final ValueNotifier<({double latitude, double longitude})?>
+      livePositionNotifier = ValueNotifier(null);
+
+  ({double latitude, double longitude})? get currentLivePosition =>
+      _mockLivePosition ?? livePositionNotifier.value;
+
+  @visibleForTesting
+  void setMockLivePosition(double? latitude, double? longitude) {
+    if (latitude == null || longitude == null) {
+      _mockLivePosition = null;
+      livePositionNotifier.value = null;
+      return;
+    }
+    final fix = (latitude: latitude, longitude: longitude);
+    _mockLivePosition = fix;
+    livePositionNotifier.value = fix;
+  }
+
+  /// Ensures we have at least one recent GPS fix without prompting repeatedly.
+  Future<({double latitude, double longitude})?> ensureFreshPosition({
+    bool promptIfDenied = false,
+  }) async {
+    if (_mockLivePosition != null) return _mockLivePosition;
+    if (SupabaseService().isTestMode) return livePositionNotifier.value;
+    if (livePositionNotifier.value != null) return livePositionNotifier.value;
+    try {
+      final loc = await LocationService.getCurrentLocation(
+        promptIfDenied: promptIfDenied,
+      );
+      if (loc != null && _mockLivePosition == null) {
+        livePositionNotifier.value = loc;
+      }
+      return loc;
+    } catch (_) {
+      return livePositionNotifier.value;
+    }
+  }
 
   bool get isTracking => _isTracking;
   DateTime? get lastCapturedTime => _lastCapturedTime;
@@ -164,6 +204,12 @@ class LocationTrackingService {
         locationSettings: LocationService.buildContinuousSettings(),
       ).listen(
         (pos) async {
+          if (_mockLivePosition == null) {
+            livePositionNotifier.value = (
+              latitude: pos.latitude,
+              longitude: pos.longitude,
+            );
+          }
           if (!_isTracking || _activeAuth == null || _activeCollectionProvider == null) {
             return;
           }
@@ -231,7 +277,15 @@ class LocationTrackingService {
   }) async {
     _activeAuth = auth;
     _activeCollectionProvider = collectionProvider;
-    return await _captureAndSync(auth, collectionProvider, promptIfDenied: true);
+    final captured = await _captureAndSync(
+      auth,
+      collectionProvider,
+      promptIfDenied: true,
+    );
+    if (_isTracking) {
+      await _ensurePermissionOnceAndStartStream();
+    }
+    return captured;
   }
 
   Future<bool> _captureAndSync(
@@ -250,6 +304,9 @@ class LocationTrackingService {
         promptIfDenied: promptIfDenied,
       );
       if (loc == null) return false;
+      if (_mockLivePosition == null) {
+        livePositionNotifier.value = loc;
+      }
 
       return await _recordCoordinates(
         loc.latitude,

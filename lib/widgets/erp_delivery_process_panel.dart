@@ -93,23 +93,25 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
     }).toList();
 
     // Auto-detected vehicles for the selected Date + Login
-    final detectedVehicles = dateAndDriverScoped
-        .map((d) => d.vehicleNo.trim())
-        .where((v) => v.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+    final detectedVehicles =
+        dateAndDriverScoped
+            .map((d) => d.vehicleNo.trim())
+            .where((v) => v.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
     final String autoVehicleDisplay = detectedVehicles.isEmpty
         ? 'No Vehicle Tagged'
         : detectedVehicles.join(', ');
 
-    final scopedByVehicle = (_selectedVehicleFilter == 'AUTO' ||
+    final scopedByVehicle =
+        (_selectedVehicleFilter == 'AUTO' ||
             _selectedVehicleFilter == 'ALL' ||
             !detectedVehicles.contains(_selectedVehicleFilter))
         ? dateAndDriverScoped
         : dateAndDriverScoped
-            .where((d) => d.vehicleNo.trim() == _selectedVehicleFilter)
-            .toList();
+              .where((d) => d.vehicleNo.trim() == _selectedVehicleFilter)
+              .toList();
 
     final deliveredCount = scopedByVehicle.where((d) => d.isDelivered).length;
     final pendingCount = scopedByVehicle
@@ -139,8 +141,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
         }
       }
       return true;
-    }).toList()
-      ..sort((a, b) => b.dispatchDate.compareTo(a.dispatchDate));
+    }).toList()..sort((a, b) => b.dispatchDate.compareTo(a.dispatchDate));
 
     final givenAmount = scopedByVehicle.fold<double>(
       0.0,
@@ -213,8 +214,9 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                             child: Text(
                               _allDates
                                   ? 'All Dates'
-                                  : DateFormat('dd MMM yyyy')
-                                      .format(_selectedDate),
+                                  : DateFormat(
+                                      'dd MMM yyyy',
+                                    ).format(_selectedDate),
                               style: const TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 12.5,
@@ -227,8 +229,9 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                           tooltip: 'Next Day',
                           onPressed: () => setState(() {
                             _allDates = false;
-                            _selectedDate =
-                                _selectedDate.add(const Duration(days: 1));
+                            _selectedDate = _selectedDate.add(
+                              const Duration(days: 1),
+                            );
                           }),
                         ),
                         FilterChip(
@@ -245,7 +248,8 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                       width: 220,
                       child: DropdownButtonFormField<String>(
                         key: ValueKey('dp_driver_$_selectedDriverId'),
-                        initialValue: _selectedDriverId == 'ALL' ||
+                        initialValue:
+                            _selectedDriverId == 'ALL' ||
                                 drivers.any((d) => d.id == _selectedDriverId)
                             ? _selectedDriverId
                             : 'ALL',
@@ -314,8 +318,8 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                           key: ValueKey('dp_veh_$_selectedVehicleFilter'),
                           initialValue:
                               detectedVehicles.contains(_selectedVehicleFilter)
-                                  ? _selectedVehicleFilter
-                                  : 'AUTO',
+                              ? _selectedVehicleFilter
+                              : 'AUTO',
                           isExpanded: true,
                           isDense: true,
                           decoration: const InputDecoration(
@@ -371,9 +375,6 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                     ),
                     _StatusSummaryChip(
                       label: 'Delivered: $deliveredCount',
-                      sub: totalGivenCount > 0
-                          ? '${((deliveredCount / totalGivenCount) * 100).round()}%'
-                          : '0%',
                       color: const Color(0xFF15803D),
                       bgColor: const Color(0xFFDCFCE7),
                       selected: _statusFilter == 'Delivered',
@@ -381,7 +382,6 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                     ),
                     _StatusSummaryChip(
                       label: 'Pending: $pendingCount',
-                      sub: 'Out / Re-assign',
                       color: const Color(0xFFD97706),
                       bgColor: const Color(0xFFFEF3C7),
                       selected: _statusFilter == 'Pending',
@@ -389,7 +389,6 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                     ),
                     _StatusSummaryChip(
                       label: 'Cancelled: $cancelledCount',
-                      sub: 'Returned',
                       color: const Color(0xFFDC2626),
                       bgColor: const Color(0xFFFEE2E2),
                       selected: _statusFilter == 'Cancelled',
@@ -427,223 +426,365 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
           const SizedBox(height: 12),
           // Status List
           Expanded(
-            child: filtered.isEmpty
-                ? Center(
-                    child: Text(
-                      'No delivery records match this date, login & status filter.',
-                      style: TextStyle(
-                        color: Colors.blueGrey.shade600,
-                        fontSize: 13,
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (ctx, i) {
-                      final d = filtered[i];
-                      final bill = billById[d.pendingBillId];
-                      final shopDisplay = provider.formatBillingDisplay(
-                        bill?.shopName ?? d.shopName,
-                      );
-                      final actor = auth.currentUser ??
-                          (drivers.isNotEmpty
-                              ? drivers.first
-                              : null);
-
-                      final Color tagBg;
-                      final Color tagFg;
-                      final String tagText;
-                      if (d.status == 'delivered_paid') {
-                        tagBg = const Color(0xFFDCFCE7);
-                        tagFg = const Color(0xFF15803D);
-                        tagText = 'Delivered (Paid)';
-                      } else if (d.isDelivered) {
-                        tagBg = const Color(0xFFD1FAE5);
-                        tagFg = const Color(0xFF047857);
-                        tagText =
-                            'Delivered • Due ${CurrencyFormatter.format(bill?.balanceDue ?? 0)}';
-                      } else if (d.isPendingReassign) {
-                        tagBg = const Color(0xFFFEF3C7);
-                        tagFg = const Color(0xFF92400E);
-                        tagText =
-                            'Pending (Re-assign • ${DateFormat("dd MMM").format(d.dispatchDate)})';
-                      } else if (d.isCancelled) {
-                        tagBg = const Color(0xFFFEE2E2);
-                        tagFg = const Color(0xFFB91C1C);
-                        tagText = 'Cancelled';
-                      } else {
-                        tagBg = const Color(0xFFE0F2FE);
-                        tagFg = const Color(0xFF0369A1);
-                        tagText = 'Out for Delivery';
-                      }
-
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppTheme.border),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tableWidth = constraints.maxWidth < 1120
+                    ? 1120.0
+                    : constraints.maxWidth;
+                final table = SizedBox(
+                  width: tableWidth,
+                  height: constraints.maxHeight,
+                  child: Column(
+                    children: [
+                      Container(
+                        key: const ValueKey('delivery_process_table_header'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
                         ),
-                        child: Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                        color: const Color(0xFF1D4B8F),
+                        child: const Row(
                           children: [
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                minWidth: 220,
-                                maxWidth: 460,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '$shopDisplay • #${d.billNumber}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13.5,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${DateFormat("dd MMM yyyy").format(d.dispatchDate)} • ${provider.formatBillingDisplay(d.driverName)}${d.vehicleNo.isNotEmpty ? " (${d.vehicleNo})" : ""} • ${d.businessName} • ${provider.formatBillingDisplay(d.routeName)}',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                  ),
-                                  if (d.note != null && d.note!.trim().isNotEmpty)
-                                    Text(
-                                      'Note: ${d.note}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Color(0xFF475569),
-                                        fontStyle: FontStyle.italic,
-                                      ),
-                                    ),
-                                ],
-                              ),
+                            _DeliveryTableHeaderCell(label: 'Date', flex: 2),
+                            _DeliveryTableHeaderCell(
+                              label: 'Invoice No.',
+                              flex: 2,
                             ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tagBg,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    tagText,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: tagFg,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  CurrencyFormatter.format(
-                                    bill?.totalAmount ?? 0.0,
-                                  ),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 13.5,
-                                  ),
-                                ),
-                              ],
+                            _DeliveryTableHeaderCell(
+                              label: 'Outlet Name',
+                              flex: 4,
                             ),
-                            Wrap(
-                              spacing: 6,
-                              children: [
-                                if (!d.isPendingReassign && !d.isCancelled)
-                                  OutlinedButton.icon(
-                                    key: ValueKey('dp_reassign_${d.pendingBillId}'),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: const Color(0xFFD97706),
-                                      side: const BorderSide(
-                                        color: Color(0xFFFCD34D),
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    icon: const Icon(Icons.replay_outlined, size: 15),
-                                    label: const Text('Pending (Assign)', style: TextStyle(fontSize: 11)),
-                                    onPressed: (bill == null || actor == null)
-                                        ? null
-                                        : () async {
-                                            await provider
-                                                .markDeliveryRescheduled(
-                                              bill: bill,
-                                              driver: actor,
-                                              note:
-                                                  'Pending from ${DateFormat("dd MMM").format(d.dispatchDate)}',
-                                            );
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    'Bill #${d.billNumber} moved to Assign with Pending (${DateFormat("dd MMM").format(d.dispatchDate)}) tag',
-                                                  ),
-                                                  backgroundColor:
-                                                      const Color(0xFFD97706),
-                                                ),
-                                              );
-                                            }
-                                          },
-                                  ),
-                                if (!d.isDelivered && !d.isCancelled)
-                                  OutlinedButton.icon(
-                                    key: ValueKey('dp_delivered_${d.pendingBillId}'),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: const Color(0xFF15803D),
-                                      side: const BorderSide(
-                                        color: Color(0xFF86EFAC),
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    icon: const Icon(Icons.check_circle_outline, size: 15),
-                                    label: const Text('Delivered', style: TextStyle(fontSize: 11)),
-                                    onPressed: (bill == null || actor == null)
-                                        ? null
-                                        : () => provider.markDeliveryPending(
-                                              bill: bill,
-                                              driver: actor,
-                                              note: 'Marked Delivered by Office',
-                                            ),
-                                  ),
-                                if (!d.isCancelled)
-                                  OutlinedButton.icon(
-                                    key: ValueKey('dp_cancel_${d.pendingBillId}'),
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: AppTheme.balanceDueColor,
-                                      side: const BorderSide(
-                                        color: Color(0xFFFCA5A5),
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    icon: const Icon(Icons.cancel_outlined, size: 15),
-                                    label: const Text('Cancel', style: TextStyle(fontSize: 11)),
-                                    onPressed: (bill == null || actor == null)
-                                        ? null
-                                        : () => provider.markDeliveryCancelled(
-                                              bill: bill,
-                                              actor: actor,
-                                            ),
-                                  ),
-                              ],
+                            _DeliveryTableHeaderCell(
+                              label: 'Amount',
+                              flex: 2,
+                              align: TextAlign.right,
                             ),
+                            _DeliveryTableHeaderCell(label: 'Status', flex: 3),
+                            _DeliveryTableHeaderCell(
+                              label: 'Vehicle No.',
+                              flex: 2,
+                            ),
+                            _DeliveryTableHeaderCell(label: 'Actions', flex: 4),
                           ],
                         ),
-                      );
-                    },
+                      ),
+                      Expanded(
+                        child: filtered.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'No delivery records match this date, login & status filter.',
+                                  style: TextStyle(
+                                    color: Colors.blueGrey.shade600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              )
+                            : ListView.separated(
+                                itemCount: filtered.length,
+                                separatorBuilder: (_, _) => const Divider(
+                                  height: 1,
+                                  color: Color(0xFFCBD5E1),
+                                ),
+                                itemBuilder: (ctx, i) {
+                                  final d = filtered[i];
+                                  final bill = billById[d.pendingBillId];
+                                  final shopDisplay = provider
+                                      .formatBillingDisplay(
+                                        bill?.shopName ?? d.shopName,
+                                      );
+                                  final actor =
+                                      auth.currentUser ??
+                                      (drivers.isNotEmpty
+                                          ? drivers.first
+                                          : null);
+
+                                  final Color tagBg;
+                                  final Color tagFg;
+                                  final String tagText;
+                                  if (d.status == 'delivered_paid') {
+                                    tagBg = const Color(0xFFDCFCE7);
+                                    tagFg = const Color(0xFF15803D);
+                                    tagText = 'Delivered (Paid)';
+                                  } else if (d.isDelivered) {
+                                    tagBg = const Color(0xFFD1FAE5);
+                                    tagFg = const Color(0xFF047857);
+                                    tagText =
+                                        'Delivered • Due ${CurrencyFormatter.format(bill?.balanceDue ?? 0)}';
+                                  } else if (d.isPendingReassign) {
+                                    tagBg = const Color(0xFFFEF3C7);
+                                    tagFg = const Color(0xFF92400E);
+                                    tagText = 'Pending';
+                                  } else if (d.isCancelled) {
+                                    tagBg = const Color(0xFFFEE2E2);
+                                    tagFg = const Color(0xFFB91C1C);
+                                    tagText = 'Cancelled';
+                                  } else {
+                                    tagBg = const Color(0xFFE0F2FE);
+                                    tagFg = const Color(0xFF0369A1);
+                                    tagText = 'Out for Delivery';
+                                  }
+
+                                  return Container(
+                                    key: ValueKey(
+                                      'delivery_process_row_${d.pendingBillId}',
+                                    ),
+                                    color: i.isEven
+                                        ? Colors.white
+                                        : const Color(0xFFF8FAFC),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        _DeliveryTableBodyCell(
+                                          flex: 2,
+                                          child: Text(
+                                            DateFormat(
+                                              'dd MMM yyyy',
+                                            ).format(d.dispatchDate),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: Color(0xFF334155),
+                                            ),
+                                          ),
+                                        ),
+                                        _DeliveryTableBodyCell(
+                                          flex: 2,
+                                          child: Text(
+                                            d.billNumber,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF1D4B8F),
+                                            ),
+                                          ),
+                                        ),
+                                        _DeliveryTableBodyCell(
+                                          flex: 4,
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                shopDisplay,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                              Text(
+                                                '${d.businessName} • ${provider.formatBillingDisplay(d.routeName)}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                              ),
+                                              if (d.note != null &&
+                                                  d.note!.trim().isNotEmpty)
+                                                Text(
+                                                  d.note!.trim(),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                    color: Color(0xFF475569),
+                                                    fontStyle: FontStyle.italic,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                        _DeliveryTableBodyCell(
+                                          flex: 2,
+                                          align: Alignment.centerRight,
+                                          child: Text(
+                                            CurrencyFormatter.format(
+                                              bill?.totalAmount ?? 0.0,
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ),
+                                        _DeliveryTableBodyCell(
+                                          flex: 3,
+                                          child: Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 5,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: tagBg,
+                                                borderRadius:
+                                                    BorderRadius.circular(5),
+                                              ),
+                                              child: Text(
+                                                tagText,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: tagFg,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        _DeliveryTableBodyCell(
+                                          flex: 2,
+                                          child: Text(
+                                            d.vehicleNo.trim().isEmpty
+                                                ? '—'
+                                                : d.vehicleNo.trim(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        _DeliveryTableBodyCell(
+                                          flex: 4,
+                                          child: Wrap(
+                                            spacing: 4,
+                                            runSpacing: 2,
+                                            children: [
+                                              if (!d.isPendingReassign &&
+                                                  !d.isCancelled)
+                                                _deliveryActionButton(
+                                                  key: ValueKey(
+                                                    'dp_reassign_${d.pendingBillId}',
+                                                  ),
+                                                  label: 'Pending',
+                                                  color: const Color(
+                                                    0xFFD97706,
+                                                  ),
+                                                  icon: Icons.replay_outlined,
+                                                  onPressed:
+                                                      (bill == null ||
+                                                          actor == null)
+                                                      ? null
+                                                      : () async {
+                                                          await provider
+                                                              .markDeliveryRescheduled(
+                                                                bill: bill,
+                                                                driver: actor,
+                                                                note:
+                                                                    'Pending from ${DateFormat("dd MMM").format(d.dispatchDate)}',
+                                                              );
+                                                          if (context.mounted) {
+                                                            ScaffoldMessenger.of(
+                                                              context,
+                                                            ).showSnackBar(
+                                                              SnackBar(
+                                                                content: Text(
+                                                                  'Bill #${d.billNumber} moved to Assign with Pending (${DateFormat("dd MMM").format(d.dispatchDate)}) tag',
+                                                                ),
+                                                                backgroundColor:
+                                                                    const Color(
+                                                                      0xFFD97706,
+                                                                    ),
+                                                              ),
+                                                            );
+                                                          }
+                                                        },
+                                                ),
+                                              if (!d.isDelivered &&
+                                                  !d.isCancelled)
+                                                _deliveryActionButton(
+                                                  key: ValueKey(
+                                                    'dp_delivered_${d.pendingBillId}',
+                                                  ),
+                                                  label: 'Delivered',
+                                                  color: const Color(
+                                                    0xFF15803D,
+                                                  ),
+                                                  icon: Icons
+                                                      .check_circle_outline,
+                                                  onPressed:
+                                                      (bill == null ||
+                                                          actor == null)
+                                                      ? null
+                                                      : () => provider
+                                                            .markDeliveryPending(
+                                                              bill: bill,
+                                                              driver: actor,
+                                                              note:
+                                                                  'Marked Delivered by Office',
+                                                            ),
+                                                ),
+                                              if (!d.isCancelled)
+                                                _deliveryActionButton(
+                                                  key: ValueKey(
+                                                    'dp_cancel_${d.pendingBillId}',
+                                                  ),
+                                                  label: 'Cancel',
+                                                  color:
+                                                      AppTheme.balanceDueColor,
+                                                  icon: Icons.cancel_outlined,
+                                                  onPressed:
+                                                      (bill == null ||
+                                                          actor == null)
+                                                      ? null
+                                                      : () async {
+                                                          final result =
+                                                              await provider
+                                                                  .markDeliveryCancelled(
+                                                                    bill: bill,
+                                                                    actor:
+                                                                        actor,
+                                                                  );
+                                                          if (!context
+                                                                  .mounted ||
+                                                              result !=
+                                                                  SalesCancellationResult
+                                                                      .paymentReceived) {
+                                                            return;
+                                                          }
+                                                          ScaffoldMessenger.of(
+                                                            context,
+                                                          ).showSnackBar(
+                                                            const SnackBar(
+                                                              content: Text(
+                                                                'This bill has received payment and cannot be canceled.',
+                                                              ),
+                                                            ),
+                                                          );
+                                                        },
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
                   ),
+                );
+                return constraints.maxWidth < tableWidth
+                    ? SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: table,
+                      )
+                    : table;
+              },
+            ),
           ),
         ],
       ),
@@ -653,7 +794,7 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
 
 class _StatusSummaryChip extends StatelessWidget {
   final String label;
-  final String sub;
+  final String? sub;
   final Color color;
   final Color bgColor;
   final bool selected;
@@ -661,7 +802,7 @@ class _StatusSummaryChip extends StatelessWidget {
 
   const _StatusSummaryChip({
     required this.label,
-    required this.sub,
+    this.sub,
     required this.color,
     required this.bgColor,
     required this.selected,
@@ -694,18 +835,86 @@ class _StatusSummaryChip extends StatelessWidget {
                 color: color,
               ),
             ),
-            const SizedBox(width: 6),
-            Text(
-              '($sub)',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: color.withValues(alpha: 0.85),
+            if (sub != null) ...[
+              const SizedBox(width: 6),
+              Text(
+                '($sub)',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: color.withValues(alpha: 0.85),
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
     );
   }
 }
+
+class _DeliveryTableHeaderCell extends StatelessWidget {
+  final String label;
+  final int flex;
+  final TextAlign align;
+
+  const _DeliveryTableHeaderCell({
+    required this.label,
+    required this.flex,
+    this.align = TextAlign.left,
+  });
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    flex: flex,
+    child: Text(
+      label,
+      textAlign: align,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 11,
+        fontWeight: FontWeight.w800,
+      ),
+    ),
+  );
+}
+
+class _DeliveryTableBodyCell extends StatelessWidget {
+  final int flex;
+  final Alignment align;
+  final Widget child;
+
+  const _DeliveryTableBodyCell({
+    required this.flex,
+    required this.child,
+    this.align = Alignment.centerLeft,
+  });
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    flex: flex,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Align(alignment: align, child: child),
+    ),
+  );
+}
+
+Widget _deliveryActionButton({
+  required Key key,
+  required String label,
+  required Color color,
+  required IconData icon,
+  required VoidCallback? onPressed,
+}) => OutlinedButton.icon(
+  key: key,
+  style: OutlinedButton.styleFrom(
+    foregroundColor: color,
+    side: BorderSide(color: color.withValues(alpha: 0.45)),
+    visualDensity: VisualDensity.compact,
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+  ),
+  icon: Icon(icon, size: 13),
+  label: Text(label, style: const TextStyle(fontSize: 10)),
+  onPressed: onPressed,
+);

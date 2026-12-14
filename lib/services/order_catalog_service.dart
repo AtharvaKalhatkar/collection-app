@@ -1,11 +1,23 @@
 import '../data/manas_catalog_data.dart';
 import '../data/purva_catalog_data.dart';
+import '../data/purva_tax_rates_data.dart';
 import '../data/tally_stock_names_data.dart';
 import '../models/order_model.dart';
+
+typedef _ProductSearchCorpus = ({
+  String spaced,
+  String compact,
+  String coreText,
+});
 
 class OrderCatalogService {
   static const String purva = 'Purva Enterprises';
   static const String manas = 'Manas Sales';
+
+  static bool _batchTrackingDisabledFor(CatalogProduct product) {
+    final firm = product.firm.trim().toLowerCase();
+    return firm == purva.toLowerCase() || firm == manas.toLowerCase();
+  }
 
   // Active companies per firm (exact companies from Purva & Manas catalogs)
   static const Map<String, List<String>> companiesByFirm = {
@@ -13,7 +25,12 @@ class OrderCatalogService {
     manas: ['Cadbury', 'Dabur', 'Gowardhan', 'Reckitt', 'Maha Tea'],
   };
 
-  static const List<String> defaultCompanies = ['Wipro', 'Fena', 'Emami', 'Funfoods'];
+  static const List<String> defaultCompanies = [
+    'Wipro',
+    'Fena',
+    'Emami',
+    'Funfoods',
+  ];
   static const List<String> defaultCategories = [];
   static const List<String> defaultSubcategories = [];
 
@@ -21,6 +38,12 @@ class OrderCatalogService {
 
   // Dynamic custom products added/edited by user (stored locally & synced to Supabase)
   static final List<CatalogProduct> _customProducts = [];
+  static List<CatalogProduct>? _allProductsCache;
+  static int _catalogRevision = 0;
+  static final Map<(CatalogProduct, ProductPackVariant?), _ProductSearchCorpus>
+  _searchCorpusCache = {};
+  static final Map<String, RegExp> _numericTokenPatternCache = {};
+  static final Map<String, RegExp> _digitStartTokenPatternCache = {};
 
   // Hidden/deleted built-in or catalog product IDs (synced across devices)
   static final Set<String> _hiddenProductIds = {};
@@ -45,23 +68,109 @@ class OrderCatalogService {
   static bool isBuiltInProduct(String productId) =>
       catalog.any((p) => p.id == productId);
 
-  static Set<String> get hiddenProductIds => Set.unmodifiable(_hiddenProductIds);
+  static Set<String> get hiddenProductIds =>
+      Set.unmodifiable(_hiddenProductIds);
+
+  static int get catalogRevision => _catalogRevision;
+
+  static void _invalidateCatalogSearchData() {
+    _allProductsCache = null;
+    _searchCorpusCache.clear();
+    _catalogRevision++;
+  }
 
   static void setHiddenProductIds(Iterable<String> ids) {
     _hiddenProductIds
       ..clear()
       ..addAll(ids.where((e) => e.trim().isNotEmpty));
+    _invalidateCatalogSearchData();
+  }
+
+  /// Fills missing GST% / HSN on Purva products using the official
+  /// `HSN & GST rate Purva.xlsx` master keyed by Tally stock item name.
+  /// Existing non-zero values are never overwritten.
+  static CatalogProduct applyPurvaTaxDefaults(CatalogProduct product) {
+    if (product.firm.trim().toLowerCase() != purva.toLowerCase() ||
+        !product.gstApplicable) {
+      return product;
+    }
+    CatalogProduct? base;
+    if (isBuiltInProduct(product.id)) {
+      for (final p in catalog) {
+        if (p.id == product.id) {
+          base = p;
+          break;
+        }
+      }
+    }
+
+    var variantsChanged = false;
+    final nextVariants = product.variants.map((variant) {
+      final tax =
+          purvaTaxByTallyStockName[product
+              .tallyDisplayName(variant)
+              .trim()
+              .toUpperCase()];
+      final nextGst = variant.gstPercent > 0
+          ? variant.gstPercent
+          : (tax?.gstPercent ?? base?.gstPercent ?? 0.0);
+      final nextHsn = variant.hsnCode.trim().isNotEmpty
+          ? variant.hsnCode
+          : (tax?.hsnCode ?? base?.hsnCode ?? '');
+      if (nextGst == variant.gstPercent && nextHsn == variant.hsnCode) {
+        return variant;
+      }
+      variantsChanged = true;
+      return variant.copyWith(gstPercent: nextGst, hsnCode: nextHsn);
+    }).toList();
+
+    var fallbackGst = base?.gstPercent ?? 0.0;
+    var fallbackHsn = base?.hsnCode ?? '';
+    for (final variant in nextVariants) {
+      if (fallbackGst <= 0 && variant.gstPercent > 0) {
+        fallbackGst = variant.gstPercent;
+      }
+      if (fallbackHsn.trim().isEmpty && variant.hsnCode.trim().isNotEmpty) {
+        fallbackHsn = variant.hsnCode;
+      }
+    }
+    if (fallbackGst <= 0 || fallbackHsn.trim().isEmpty) {
+      final tax =
+          purvaTaxByTallyStockName[product
+              .tallyDisplayName()
+              .trim()
+              .toUpperCase()];
+      if (tax != null) {
+        if (fallbackGst <= 0) fallbackGst = tax.gstPercent;
+        if (fallbackHsn.trim().isEmpty) fallbackHsn = tax.hsnCode;
+      }
+    }
+
+    final nextGst = product.gstPercent > 0 ? product.gstPercent : fallbackGst;
+    final nextHsn = product.hsnCode.trim().isNotEmpty
+        ? product.hsnCode
+        : fallbackHsn;
+    if (!variantsChanged &&
+        nextGst == product.gstPercent &&
+        nextHsn == product.hsnCode) {
+      return product;
+    }
+    return product.copyWith(
+      gstPercent: nextGst,
+      hsnCode: nextHsn,
+      variants: nextVariants,
+    );
   }
 
   static String skuKey(CatalogProduct p) => [
-        p.firm.trim().toLowerCase(),
-        p.company.trim().toLowerCase(),
-        p.category.trim().toLowerCase(),
-        p.subcategory.trim().toLowerCase(),
-        p.name.trim().toLowerCase(),
-        p.defaultUnit.trim().toLowerCase(),
-        p.unitsPerCase.toString(),
-      ].join('|');
+    p.firm.trim().toLowerCase(),
+    p.company.trim().toLowerCase(),
+    p.category.trim().toLowerCase(),
+    p.subcategory.trim().toLowerCase(),
+    p.name.trim().toLowerCase(),
+    p.defaultUnit.trim().toLowerCase(),
+    p.unitsPerCase.toString(),
+  ].join('|');
 
   static void setCustomProducts(List<CatalogProduct> products) {
     _customProducts.clear();
@@ -69,15 +178,20 @@ class OrderCatalogService {
     final Map<String, int> idxById = {};
     final Map<String, int> idxBySku = {};
 
-    bool shouldReplaceSkuTwin(CatalogProduct existing, CatalogProduct incoming) {
+    bool shouldReplaceSkuTwin(
+      CatalogProduct existing,
+      CatalogProduct incoming,
+    ) {
       final exBuiltIn = isBuiltInProduct(existing.id);
       final inBuiltIn = isBuiltInProduct(incoming.id);
       if (inBuiltIn && !exBuiltIn) return true;
       if (exBuiltIn && !inBuiltIn) return false;
-      final exHasData = existing.stock > 0 ||
+      final exHasData =
+          existing.stock > 0 ||
           existing.batches.isNotEmpty ||
           existing.variants.any((v) => v.stock > 0);
-      final inHasData = incoming.stock > 0 ||
+      final inHasData =
+          incoming.stock > 0 ||
           incoming.batches.isNotEmpty ||
           incoming.variants.any((v) => v.stock > 0);
       if (inHasData && !exHasData) return true;
@@ -85,7 +199,11 @@ class OrderCatalogService {
       return true; // prefer latest entry
     }
 
-    for (final p in products) {
+    for (final incoming in products) {
+      final tracked = _batchTrackingDisabledFor(incoming)
+          ? incoming.withoutBatchTracking()
+          : incoming;
+      final p = applyPurvaTaxDefaults(tracked);
       final key = skuKey(p);
       final exIdIdx = idxById[p.id];
       if (exIdIdx != null) {
@@ -109,13 +227,21 @@ class OrderCatalogService {
       idxBySku[key] = nextIdx;
     }
     _customProducts.addAll(deduped);
+    _invalidateCatalogSearchData();
   }
 
   static void addCustomProduct(CatalogProduct product) {
-    _hiddenProductIds.remove(product.id);
-    final key = skuKey(product);
-    _customProducts.removeWhere((p) => p.id == product.id || skuKey(p) == key);
-    _customProducts.add(product);
+    final tracked = _batchTrackingDisabledFor(product)
+        ? product.withoutBatchTracking()
+        : product;
+    final normalized = applyPurvaTaxDefaults(tracked);
+    _hiddenProductIds.remove(normalized.id);
+    final key = skuKey(normalized);
+    _customProducts.removeWhere(
+      (p) => p.id == normalized.id || skuKey(p) == key,
+    );
+    _customProducts.add(normalized);
+    _invalidateCatalogSearchData();
   }
 
   static void deleteCustomProduct(String productId) {
@@ -123,13 +249,20 @@ class OrderCatalogService {
     if (isBuiltInProduct(productId)) {
       _hiddenProductIds.add(productId);
     }
+    _invalidateCatalogSearchData();
   }
 
-  static List<CatalogProduct> get customProducts => List.unmodifiable(_customProducts);
+  static List<CatalogProduct> get customProducts =>
+      List.unmodifiable(_customProducts);
 
   /// Merges built-in catalog with user overrides cleanly so custom/edited SKUs
   /// appear prominently first without creating duplicates.
-  static List<CatalogProduct> get allProducts {
+  static List<CatalogProduct> get allProducts => List.of(_catalogSnapshot);
+
+  static List<CatalogProduct> get _catalogSnapshot {
+    final cached = _allProductsCache;
+    if (cached != null) return cached;
+
     final seenIds = <String>{};
     final merged = <CatalogProduct>[];
     for (final custom in _customProducts) {
@@ -144,10 +277,14 @@ class OrderCatalogService {
         merged.add(base);
       }
     }
-    return merged;
+    final snapshot = List<CatalogProduct>.unmodifiable(merged);
+    _allProductsCache = snapshot;
+    return snapshot;
   }
 
-  static ({String? firm, String? company, String name}) _parseScopedNode(String raw) {
+  static ({String? firm, String? company, String name}) _parseScopedNode(
+    String raw,
+  ) {
     final trimmed = raw.trim();
     if (!trimmed.contains('::')) {
       return (firm: null, company: null, name: trimmed);
@@ -163,17 +300,14 @@ class OrderCatalogService {
     );
   }
 
-  static String encodeScopedNode(
-    String name, {
-    String? firm,
-    String? company,
-  }) {
+  static String encodeScopedNode(String name, {String? firm, String? company}) {
     final t = name.trim();
     if (t.isEmpty) return '';
     final cleanFirm = (firm == null || firm.trim().isEmpty || firm == 'All')
         ? ''
         : firm.trim();
-    final cleanComp = (company == null ||
+    final cleanComp =
+        (company == null ||
             company.trim().isEmpty ||
             company == 'All' ||
             company == 'All Companies')
@@ -216,9 +350,7 @@ class OrderCatalogService {
     }
 
     final seeded = allFirms
-        ? <String>[
-            for (final list in companiesByFirm.values) ...list,
-          ]
+        ? <String>[for (final list in companiesByFirm.values) ...list]
         : List<String>.from(companiesByFirm[firm] ?? const <String>[]);
     for (final c in seeded) {
       addUnique(c);
@@ -245,11 +377,15 @@ class OrderCatalogService {
   static List<String> getCategories([String? firm, String? company]) {
     final bool allFirms = firm == null || firm.isEmpty || firm == 'All';
     final bool allComp =
-        company == null || company.isEmpty || company == 'All' || company == 'All Companies';
+        company == null ||
+        company.isEmpty ||
+        company == 'All' ||
+        company == 'All Companies';
     final Set<String> categories = {};
     for (final p in allProducts) {
       final firmMatch = allFirms || p.firm.toLowerCase() == firm.toLowerCase();
-      final compMatch = allComp || p.company.toLowerCase() == company.toLowerCase();
+      final compMatch =
+          allComp || p.company.toLowerCase() == company.toLowerCase();
       if (firmMatch && compMatch && p.category.trim().isNotEmpty) {
         categories.add(p.category.trim());
       }
@@ -269,7 +405,9 @@ class OrderCatalogService {
           parsed.company!.toLowerCase() != company.toLowerCase()) {
         continue;
       }
-      if (!categories.any((e) => e.toLowerCase() == parsed.name.toLowerCase())) {
+      if (!categories.any(
+        (e) => e.toLowerCase() == parsed.name.toLowerCase(),
+      )) {
         categories.add(parsed.name);
       }
     }
@@ -277,18 +415,33 @@ class OrderCatalogService {
     return list;
   }
 
-  static List<String> getSubcategories([String? firm, String? company, String? category]) {
+  static List<String> getSubcategories([
+    String? firm,
+    String? company,
+    String? category,
+  ]) {
     final bool allFirms = firm == null || firm.isEmpty || firm == 'All';
     final bool allComp =
-        company == null || company.isEmpty || company == 'All' || company == 'All Companies';
+        company == null ||
+        company.isEmpty ||
+        company == 'All' ||
+        company == 'All Companies';
     final bool allCat =
-        category == null || category.isEmpty || category == 'All' || category == 'All Category';
+        category == null ||
+        category.isEmpty ||
+        category == 'All' ||
+        category == 'All Category';
     final Set<String> subcategories = {};
     for (final p in allProducts) {
       final firmMatch = allFirms || p.firm.toLowerCase() == firm.toLowerCase();
-      final compMatch = allComp || p.company.toLowerCase() == company.toLowerCase();
-      final catMatch = allCat || p.category.toLowerCase() == category.toLowerCase();
-      if (firmMatch && compMatch && catMatch && p.subcategory.trim().isNotEmpty) {
+      final compMatch =
+          allComp || p.company.toLowerCase() == company.toLowerCase();
+      final catMatch =
+          allCat || p.category.toLowerCase() == category.toLowerCase();
+      if (firmMatch &&
+          compMatch &&
+          catMatch &&
+          p.subcategory.trim().isNotEmpty) {
         subcategories.add(p.subcategory.trim());
       }
     }
@@ -307,7 +460,9 @@ class OrderCatalogService {
           parsed.company!.toLowerCase() != company.toLowerCase()) {
         continue;
       }
-      if (!subcategories.any((e) => e.toLowerCase() == parsed.name.toLowerCase())) {
+      if (!subcategories.any(
+        (e) => e.toLowerCase() == parsed.name.toLowerCase(),
+      )) {
         subcategories.add(parsed.name);
       }
     }
@@ -317,7 +472,9 @@ class OrderCatalogService {
 
   static final RegExp _digitStartReg = RegExp(r'^\d');
   static final RegExp _pureNumericReg = RegExp(r'^\d+(?:\.\d+)?$');
-  static final RegExp _unitTokenReg = RegExp(r'^(\d+(?:\.\d+)?)(g|gm|ml|ltr|l|kg)$');
+  static final RegExp _unitTokenReg = RegExp(
+    r'^(\d+(?:\.\d+)?)(g|gm|ml|ltr|l|kg)$',
+  );
 
   static const Set<String> _currencyNoiseTokens = {
     'rs',
@@ -389,12 +546,30 @@ class OrderCatalogService {
     s = s
         .replaceAll('₹', ' ')
         .replaceAll('/-', ' ')
-        .replaceAllMapped(RegExp(r'(?:rs\.?|inr|mrp|rupees?)\s*(\d+(?:\.\d+)?)'), (m) => ' ${m[1]} ')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:rs\.?|inr)\b'), (m) => ' ${m[1]} ')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|grams|gr|g)\b'), (m) => ' ${m[1]}g ')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*ml\b'), (m) => ' ${m[1]}ml ')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:ltr|ltrs|litre|litres|l)\b'), (m) => ' ${m[1]}ltr ')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:kg|kgs)\b'), (m) => ' ${m[1]}kg ');
+        .replaceAllMapped(
+          RegExp(r'(?:rs\.?|inr|mrp|rupees?)\s*(\d+(?:\.\d+)?)'),
+          (m) => ' ${m[1]} ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:rs\.?|inr)\b'),
+          (m) => ' ${m[1]} ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|grams|gr|g)\b'),
+          (m) => ' ${m[1]}g ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*ml\b'),
+          (m) => ' ${m[1]}ml ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:ltr|ltrs|litre|litres|l)\b'),
+          (m) => ' ${m[1]}ltr ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:kg|kgs)\b'),
+          (m) => ' ${m[1]}kg ',
+        );
 
     final rawParts = s
         .split(RegExp(r'[^a-z0-9.]+'))
@@ -403,8 +578,9 @@ class OrderCatalogService {
         .toList();
     if (rawParts.isEmpty) return const [];
 
-    final nonNoise =
-        rawParts.where((t) => !_currencyNoiseTokens.contains(t)).toList();
+    final nonNoise = rawParts
+        .where((t) => !_currencyNoiseTokens.contains(t))
+        .toList();
     return nonNoise.isNotEmpty ? nonNoise : rawParts;
   }
 
@@ -414,6 +590,10 @@ class OrderCatalogService {
     CatalogProduct p, {
     ProductPackVariant? variant,
   }) {
+    final cacheKey = (p, variant);
+    final cached = _searchCorpusCache[cacheKey];
+    if (cached != null) return cached;
+
     final coreParts = <String>[
       p.name,
       if (variant != null)
@@ -433,8 +613,7 @@ class OrderCatalogService {
     ];
 
     if (variant != null) {
-      final tName =
-          tallyExactStockItemNames['${p.id}|${variant.label.trim()}'];
+      final tName = tallyExactStockItemNames['${p.id}|${variant.label.trim()}'];
       if (tName != null && tName.isNotEmpty) {
         extraParts.add(tName);
       }
@@ -471,10 +650,19 @@ class OrderCatalogService {
     var coreRaw = coreParts.join(' ').toLowerCase();
     // Normalize space-separated units inside variant/product labels (`500 ml` -> `500ml`, `50 g` -> `50g`)
     coreRaw = coreRaw
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|gr|g)\b'), (m) => '${m[1]}g')
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|gr|g)\b'),
+          (m) => '${m[1]}g',
+        )
         .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*ml\b'), (m) => '${m[1]}ml')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*(?:ltrs?|litres?|l)\b'), (m) => '${m[1]}ltr')
-        .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*kgs?\b'), (m) => '${m[1]}kg');
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:ltrs?|litres?|l)\b'),
+          (m) => '${m[1]}ltr',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*kgs?\b'),
+          (m) => '${m[1]}kg',
+        );
 
     final combinedBase =
         '$coreRaw ${coreParts.join(' ')} ${extraParts.join(' ')}'.toLowerCase();
@@ -494,13 +682,16 @@ class OrderCatalogService {
     if (combinedBase.contains('detergent')) aliases.add('dtg det');
     if (combinedBase.contains('powder')) aliases.add('pwdr pdr');
     if (combinedBase.contains('liquid')) aliases.add('liq ld');
-    if (combinedBase.contains('handwash') || combinedBase.contains('hand wash')) {
+    if (combinedBase.contains('handwash') ||
+        combinedBase.contains('hand wash')) {
       aliases.add('hw handwash');
     }
-    if (combinedBase.contains('bodywash') || combinedBase.contains('body wash')) {
+    if (combinedBase.contains('bodywash') ||
+        combinedBase.contains('body wash')) {
       aliases.add('bw bodywash');
     }
-    if (combinedBase.contains('facewash') || combinedBase.contains('face wash')) {
+    if (combinedBase.contains('facewash') ||
+        combinedBase.contains('face wash')) {
       aliases.add('fw facewash');
     }
     if (combinedBase.contains('hair oil')) aliases.add('ho hairoil');
@@ -511,7 +702,8 @@ class OrderCatalogService {
     if (combinedBase.contains('fena')) aliases.add('fna');
     if (combinedBase.contains('harpic')) aliases.add('hrp har');
     if (combinedBase.contains('dettol')) aliases.add('dtl detl');
-    if (combinedBase.contains('cadbury') || combinedBase.contains('dairy milk')) {
+    if (combinedBase.contains('cadbury') ||
+        combinedBase.contains('dairy milk')) {
       aliases.add('cdm dm');
     }
     if (combinedBase.contains('jasmin') || combinedBase.contains('jaz')) {
@@ -532,25 +724,95 @@ class OrderCatalogService {
 
     final spaced = '$combinedBase ${aliases.join(' ')}';
     final compact = spaced.replaceAll(RegExp(r'[^a-z0-9]'), '');
-    return (
+    final corpus = (
       spaced: spaced,
       compact: compact,
       coreText: '$coreRaw ${coreParts.join(' ').toLowerCase()}',
     );
+    _searchCorpusCache[cacheKey] = corpus;
+    return corpus;
+  }
+
+  static RegExp _cachedTokenPattern(
+    Map<String, RegExp> cache,
+    String token,
+    String pattern,
+  ) {
+    if (cache.length >= 128 && !cache.containsKey(token)) cache.clear();
+    return cache.putIfAbsent(token, () => RegExp(pattern));
   }
 
   static bool _matchesRawToken(String spaced, String compact, String alt) {
     if (_pureNumericReg.hasMatch(alt)) {
       final esc = RegExp.escape(alt);
-      return RegExp('(?<!\\d)$esc(?!\\d|\\.\\d)').hasMatch(spaced);
+      return _cachedTokenPattern(
+        _numericTokenPatternCache,
+        alt,
+        '(?<!\\d)$esc(?!\\d|\\.\\d)',
+      ).hasMatch(spaced);
     }
     if (_digitStartReg.hasMatch(alt)) {
       final esc = RegExp.escape(alt);
-      return RegExp('(?<!\\d)$esc').hasMatch(spaced) ||
-          RegExp('(?<!\\d)$esc').hasMatch(compact);
+      final pattern = _cachedTokenPattern(
+        _digitStartTokenPatternCache,
+        alt,
+        '(?<!\\d)$esc',
+      );
+      return pattern.hasMatch(spaced) || pattern.hasMatch(compact);
     }
     return spaced.contains(alt) || compact.contains(alt);
   }
+
+  static bool _fuzzyMatchesCoreText(String coreText, String token) {
+    if (token.length < 4 ||
+        _pureNumericReg.hasMatch(token) ||
+        _unitTokenReg.hasMatch(token)) {
+      return false;
+    }
+
+    final maxDistance = token.length >= 8 ? 2 : 1;
+    final words = coreText
+        .toLowerCase()
+        .split(RegExp(r'[^a-z]+'))
+        .where((word) => word.length >= 4);
+    return words.any((word) {
+      if ((word.length - token.length).abs() > maxDistance) return false;
+      return _withinEditDistance(token, word, maxDistance);
+    });
+  }
+
+  static bool _withinEditDistance(String left, String right, int limit) {
+    final rows = List<List<int>>.generate(
+      left.length + 1,
+      (i) => List<int>.generate(right.length + 1, (j) => i == 0 ? j : 0),
+    );
+    for (var i = 1; i <= left.length; i++) {
+      rows[i][0] = i;
+      var rowMinimum = rows[i][0];
+      for (var j = 1; j <= right.length; j++) {
+        final substitutionCost = left[i - 1] == right[j - 1] ? 0 : 1;
+        var distance = [
+          rows[i - 1][j] + 1,
+          rows[i][j - 1] + 1,
+          rows[i - 1][j - 1] + substitutionCost,
+        ].reduce((a, b) => a < b ? a : b);
+        if (i > 1 &&
+            j > 1 &&
+            left[i - 1] == right[j - 2] &&
+            left[i - 2] == right[j - 1]) {
+          final transposed = rows[i - 2][j - 2] + 1;
+          if (transposed < distance) distance = transposed;
+        }
+        rows[i][j] = distance;
+        if (distance < rowMinimum) rowMinimum = distance;
+      }
+      if (rowMinimum > limit) return false;
+    }
+    return rows[left.length][right.length] <= limit;
+  }
+
+  static List<String> productSearchAliasesForToken(String token) =>
+      _fmcgShorthandAliases[token] ?? [token];
 
   /// Checks whether one normalized query [token] matches a search corpus,
   /// expanding FMCG shorthand codes and equivalent metric units cleanly.
@@ -588,13 +850,13 @@ class OrderCatalogService {
       }
     }
 
-    final aliases = _fmcgShorthandAliases[token];
-    if (aliases != null) {
-      for (final alt in aliases) {
-        if (_matchesRawToken(corpus.spaced, corpus.compact, alt)) return true;
+    for (final alt in productSearchAliasesForToken(token)) {
+      if (alt != token &&
+          _matchesRawToken(corpus.spaced, corpus.compact, alt)) {
+        return true;
       }
     }
-    return false;
+    return _fuzzyMatchesCoreText(corpus.coreText, token);
   }
 
   static List<CatalogProduct> getProducts({
@@ -604,19 +866,37 @@ class OrderCatalogService {
     String? subcategory,
     String? query,
   }) {
-    final tokens = query != null ? tokenizeProductQuery(query) : const <String>[];
+    final tokens = query != null
+        ? tokenizeProductQuery(query)
+        : const <String>[];
     final cleanQ = query?.toLowerCase().trim() ?? '';
-    final matched = allProducts.where((p) {
-      if (firm != null && firm.isNotEmpty && firm != 'All' && p.firm.toLowerCase() != firm.toLowerCase()) {
+    final matched = _catalogSnapshot.where((p) {
+      if (firm != null &&
+          firm.isNotEmpty &&
+          firm != 'All' &&
+          p.firm.toLowerCase() != firm.toLowerCase()) {
         return false;
       }
-      if (company != null && company.isNotEmpty && company != 'All' && company != 'All Companies' && p.company.toLowerCase() != company.toLowerCase()) {
+      if (company != null &&
+          company.isNotEmpty &&
+          company != 'All' &&
+          company != 'All Companies' &&
+          p.company.toLowerCase() != company.toLowerCase()) {
         return false;
       }
-      if (category != null && category.isNotEmpty && category != 'All' && category != 'All Category' && category != 'All (Category)' && p.category.toLowerCase() != category.toLowerCase()) {
+      if (category != null &&
+          category.isNotEmpty &&
+          category != 'All' &&
+          category != 'All Category' &&
+          category != 'All (Category)' &&
+          p.category.toLowerCase() != category.toLowerCase()) {
         return false;
       }
-      if (subcategory != null && subcategory.isNotEmpty && subcategory != 'All' && subcategory != 'All Subcategory' && p.subcategory.toLowerCase() != subcategory.toLowerCase()) {
+      if (subcategory != null &&
+          subcategory.isNotEmpty &&
+          subcategory != 'All' &&
+          subcategory != 'All Subcategory' &&
+          p.subcategory.toLowerCase() != subcategory.toLowerCase()) {
         return false;
       }
       if (cleanQ.isNotEmpty) {
@@ -648,6 +928,17 @@ class OrderCatalogService {
           score -= 120;
         }
 
+        final coreText = buildSearchCorpus(p).coreText;
+        final coreCorpus = (
+          spaced: coreText,
+          compact: coreText.replaceAll(RegExp(r'[^a-z0-9]'), ''),
+          coreText: coreText,
+        );
+        final coreTokenHits = tokens
+            .where((token) => tokenMatchesCorpus(coreCorpus, token))
+            .length;
+        score -= coreTokenHits * 250;
+
         // Strongly prefer products where a single variant matches every token (+ MRP).
         var hasSingleVariantMatch = !p.hasVariants;
         var hasVariantMrpMatch = false;
@@ -670,7 +961,18 @@ class OrderCatalogService {
 
         var nameTokenHits = 0;
         for (final t in tokens) {
-          if (nameLower.contains(t)) nameTokenHits++;
+          if (nameLower.contains(t)) {
+            nameTokenHits++;
+            continue;
+          }
+          final aliases = productSearchAliasesForToken(t);
+          if (aliases.any(
+            (alias) => alias.contains(' ') && nameLower.contains(alias),
+          )) {
+            nameTokenHits += 3;
+          } else if (aliases.any(nameLower.contains)) {
+            nameTokenHits++;
+          }
         }
         score -= nameTokenHits * 30;
         return score;
@@ -797,7 +1099,8 @@ class OrderCatalogService {
     String hsnCode,
     int unitsPerCase,
     String unit,
-  }) getLivePricing(
+  })
+  getLivePricing(
     String productId, {
     String? variantLabel,
     String? batchNo,
@@ -815,11 +1118,15 @@ class OrderCatalogService {
         unit: 'Pcs',
       );
     }
-    final variantResolved =
-        p.hasVariants ? p.resolveVariant(p.variantByLabel(variantLabel)) : p;
-    final batch = variantResolved.batchByNoOrId(batchNo, batchId: batchId) ??
+    final variantResolved = p.hasVariants
+        ? p.resolveVariant(p.variantByLabel(variantLabel))
+        : p;
+    final batch =
+        variantResolved.batchByNoOrId(batchNo, batchId: batchId) ??
         variantResolved.activeBatchForSale(variantLabel: variantLabel);
-    final resolved = batch != null ? variantResolved.resolveBatch(batch) : variantResolved;
+    final resolved = batch != null
+        ? variantResolved.resolveBatch(batch)
+        : variantResolved;
     return (
       rate: resolved.rate,
       purchaseRate: resolved.purchaseRate,
@@ -833,7 +1140,8 @@ class OrderCatalogService {
 
   /// Resolves which `ProductBatch` should own an inventory adjustment and returns
   /// the updated product + resolved batch (if batch-tracked).
-  static ({CatalogProduct product, ProductBatch? batch}) applyStockAndRatesDetailed({
+  static ({CatalogProduct product, ProductBatch? batch})
+  applyStockAndRatesDetailed({
     required String productId,
     String? variantLabel,
     String? batchId,
@@ -859,21 +1167,28 @@ class OrderCatalogService {
     CatalogProduct updated = base;
     ProductBatch? touchedBatch;
 
+    final batchTrackingAllowed = !_batchTrackingDisabledFor(base);
     final hasExplicitBatchRef =
-        (batchId != null && batchId.trim().isNotEmpty) ||
-        (batchNo != null && batchNo.trim().isNotEmpty);
+        batchTrackingAllowed &&
+        ((batchId != null && batchId.trim().isNotEmpty) ||
+            (batchNo != null && batchNo.trim().isNotEmpty));
 
-    final targetVariant =
-        base.hasVariants ? base.variantByLabel(variantLabel) : null;
+    final targetVariant = base.hasVariants
+        ? base.variantByLabel(variantLabel)
+        : null;
     final String? canonicalVariantLabel = base.hasVariants
         ? targetVariant?.label
         : (variantLabel != null && variantLabel.trim().isNotEmpty
-            ? variantLabel.trim()
-            : null);
-    final String normCanonicalVar =
-        (canonicalVariantLabel ?? '').trim().toLowerCase();
+              ? variantLabel.trim()
+              : null);
+    final String normCanonicalVar = (canonicalVariantLabel ?? '')
+        .trim()
+        .toLowerCase();
 
-    bool batchMatchesVariant(ProductBatch b, {bool allowUnlabeledFallback = false}) {
+    bool batchMatchesVariant(
+      ProductBatch b, {
+      bool allowUnlabeledFallback = false,
+    }) {
       if (normCanonicalVar.isEmpty) {
         return true;
       }
@@ -883,7 +1198,10 @@ class OrderCatalogService {
     }
 
     // 1. Update batch list when batches already exist OR auto-batch purchase mode is enabled
-    if (base.hasBatches || hasExplicitBatchRef || autoCreateBatchOnRateChange) {
+    if (batchTrackingAllowed &&
+        (base.hasBatches ||
+            hasExplicitBatchRef ||
+            autoCreateBatchOnRateChange)) {
       final batches = List<ProductBatch>.from(base.batches);
 
       // Seed legacy single-rate stock into an opening batch before introducing batch inward
@@ -893,23 +1211,30 @@ class OrderCatalogService {
           : base.stock;
       final bool hasBatchesForTarget = base.hasVariants
           ? batches.any(
-              (b) => (b.variantLabel ?? '').trim().toLowerCase() == normCanonicalVar,
+              (b) =>
+                  (b.variantLabel ?? '').trim().toLowerCase() ==
+                  normCanonicalVar,
             )
           : batches.isNotEmpty;
-      final double effBasePRate = (targetVariant != null && targetVariant.purchaseRate > 0)
+      final double effBasePRate =
+          (targetVariant != null && targetVariant.purchaseRate > 0)
           ? targetVariant.purchaseRate
           : base.purchaseRate;
-      final double effBaseSRate = (targetVariant != null && targetVariant.rate > 0)
+      final double effBaseSRate =
+          (targetVariant != null && targetVariant.rate > 0)
           ? targetVariant.rate
           : base.rate;
       final double effBaseMrp = (targetVariant != null && targetVariant.mrp > 0)
           ? targetVariant.mrp
           : base.mrp;
-      final double effBaseGst = (targetVariant != null && targetVariant.gstPercent > 0)
+      final double effBaseGst =
+          (targetVariant != null && targetVariant.gstPercent > 0)
           ? targetVariant.gstPercent
           : base.gstPercent;
 
-      if (!hasBatchesForTarget && seedStock > 0.0001 && autoCreateBatchOnRateChange) {
+      if (!hasBatchesForTarget &&
+          seedStock > 0.0001 &&
+          autoCreateBatchOnRateChange) {
         batches.add(
           ProductBatch(
             id: 'b_${base.id}_seed_${batches.length + 1}',
@@ -937,27 +1262,33 @@ class OrderCatalogService {
             (b) =>
                 (batchId != null && b.id == batchId) ||
                 (batchNo != null &&
-                    b.batchNo.trim().toLowerCase() == batchNo.trim().toLowerCase() &&
+                    b.batchNo.trim().toLowerCase() ==
+                        batchNo.trim().toLowerCase() &&
                     batchMatchesVariant(b, allowUnlabeledFallback: true)),
           );
         }
-        final double targetPRate =
-            (purchaseRate != null && purchaseRate > 0) ? purchaseRate : effBasePRate;
-        final double targetSRate =
-            (saleRate != null && saleRate > 0) ? saleRate : effBaseSRate;
-        final double targetMrp =
-            (mrp != null && mrp > 0) ? mrp : effBaseMrp;
-        final double targetGst =
-            (gstPercent != null && gstPercent >= 0) ? gstPercent : effBaseGst;
+        final double targetPRate = (purchaseRate != null && purchaseRate > 0)
+            ? purchaseRate
+            : effBasePRate;
+        final double targetSRate = (saleRate != null && saleRate > 0)
+            ? saleRate
+            : effBaseSRate;
+        final double targetMrp = (mrp != null && mrp > 0) ? mrp : effBaseMrp;
+        final double targetGst = (gstPercent != null && gstPercent >= 0)
+            ? gstPercent
+            : effBaseGst;
 
         if (matchIdx == -1) {
           matchIdx = batches.indexWhere((b) {
             final sameVar = normCanonicalVar.isEmpty
                 ? (b.variantLabel ?? '').trim().isEmpty
-                : (b.variantLabel ?? '').trim().toLowerCase() == normCanonicalVar;
-            final samePurchase = targetPRate <= 0 ||
+                : (b.variantLabel ?? '').trim().toLowerCase() ==
+                      normCanonicalVar;
+            final samePurchase =
+                targetPRate <= 0 ||
                 (b.purchaseRate - targetPRate).abs() <= 0.005;
-            final sameSale = targetSRate <= 0 ||
+            final sameSale =
+                targetSRate <= 0 ||
                 b.saleRate <= 0 ||
                 (b.saleRate - targetSRate).abs() <= 0.005;
             return sameVar && samePurchase && sameSale;
@@ -966,29 +1297,36 @@ class OrderCatalogService {
 
         if (matchIdx != -1) {
           final existing = batches[matchIdx];
-          final nextBatchStock =
-              (existing.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+          final nextBatchStock = (existing.stock + (stockDeltaUnits ?? 0.0))
+              .clamp(0.0, 1e12)
+              .toDouble();
           touchedBatch = existing.copyWith(
             stock: nextBatchStock,
-            purchaseRate:
-                purchaseRate != null && purchaseRate > 0 ? purchaseRate : existing.purchaseRate,
-            saleRate: saleRate != null && saleRate > 0 ? saleRate : existing.saleRate,
+            purchaseRate: purchaseRate != null && purchaseRate > 0
+                ? purchaseRate
+                : existing.purchaseRate,
+            saleRate: saleRate != null && saleRate > 0
+                ? saleRate
+                : existing.saleRate,
             mrp: mrp != null && mrp > 0 ? mrp : existing.mrp,
-            gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : existing.gstPercent,
+            gstPercent: gstPercent != null && gstPercent >= 0
+                ? gstPercent
+                : existing.gstPercent,
             supplierName: batchSupplier ?? existing.supplierName,
             variantLabel: canonicalVariantLabel ?? existing.variantLabel,
           );
           batches[matchIdx] = touchedBatch;
         } else {
-          final resolvedBatchNo =
-              (batchNo != null && batchNo.trim().isNotEmpty)
-                  ? batchNo.trim()
-                  : ProductBatch.generateBatchNo(
-                      purchaseRate: targetPRate,
-                      saleRate: targetSRate,
-                      existingBatches: batches,
-                    );
-          final nextBatchStock = (stockDeltaUnits ?? 0.0).clamp(0.0, 1e12).toDouble();
+          final resolvedBatchNo = (batchNo != null && batchNo.trim().isNotEmpty)
+              ? batchNo.trim()
+              : ProductBatch.generateBatchNo(
+                  purchaseRate: targetPRate,
+                  saleRate: targetSRate,
+                  existingBatches: batches,
+                );
+          final nextBatchStock = (stockDeltaUnits ?? 0.0)
+              .clamp(0.0, 1e12)
+              .toDouble();
           touchedBatch = ProductBatch(
             id: (batchId != null && batchId.trim().isNotEmpty)
                 ? batchId.trim()
@@ -1010,16 +1348,21 @@ class OrderCatalogService {
         // Explicit batch adjustment, Sales deduction (with FIFO spillover), Stock/Rate edit, or Purchase reversal
         final strictVariantIndices = <int>[
           for (int i = 0; i < batches.length; i++)
-            if (batchMatchesVariant(batches[i], allowUnlabeledFallback: false)) i,
+            if (batchMatchesVariant(batches[i], allowUnlabeledFallback: false))
+              i,
         ];
         final candidateIndices = strictVariantIndices.isNotEmpty
             ? strictVariantIndices
             : (!base.hasVariants
-                ? [for (int i = 0; i < batches.length; i++) i]
-                : [
-                    for (int i = 0; i < batches.length; i++)
-                      if (batchMatchesVariant(batches[i], allowUnlabeledFallback: true)) i,
-                  ]);
+                  ? [for (int i = 0; i < batches.length; i++) i]
+                  : [
+                      for (int i = 0; i < batches.length; i++)
+                        if (batchMatchesVariant(
+                          batches[i],
+                          allowUnlabeledFallback: true,
+                        ))
+                          i,
+                    ]);
 
         int explicitIdx = -1;
         if (hasExplicitBatchRef) {
@@ -1027,14 +1370,16 @@ class OrderCatalogService {
             (b) =>
                 (batchId != null && b.id == batchId) ||
                 (batchNo != null &&
-                    b.batchNo.trim().toLowerCase() == batchNo.trim().toLowerCase() &&
+                    b.batchNo.trim().toLowerCase() ==
+                        batchNo.trim().toLowerCase() &&
                     batchMatchesVariant(b, allowUnlabeledFallback: true)),
           );
         }
 
         if (absoluteStockUnits != null) {
-          final double nextTargetStock =
-              absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits;
+          final double nextTargetStock = absoluteStockUnits < 0
+              ? 0.0
+              : absoluteStockUnits;
           if (explicitIdx != -1) {
             final existing = batches[explicitIdx];
             touchedBatch = existing.copyWith(
@@ -1042,7 +1387,9 @@ class OrderCatalogService {
               purchaseRate: purchaseRate != null && purchaseRate >= 0
                   ? purchaseRate
                   : existing.purchaseRate,
-              saleRate: saleRate != null && saleRate >= 0 ? saleRate : existing.saleRate,
+              saleRate: saleRate != null && saleRate >= 0
+                  ? saleRate
+                  : existing.saleRate,
               mrp: mrp != null && mrp >= 0 ? mrp : existing.mrp,
               gstPercent: gstPercent != null && gstPercent >= 0
                   ? gstPercent
@@ -1081,7 +1428,9 @@ class OrderCatalogService {
 
             if (diff > 0.0001) {
               touchedBatch = updatedRatesBatch.copyWith(
-                stock: (updatedRatesBatch.stock + diff).clamp(0.0, 1e12).toDouble(),
+                stock: (updatedRatesBatch.stock + diff)
+                    .clamp(0.0, 1e12)
+                    .toDouble(),
               );
               batches[activeIdx] = touchedBatch;
             } else if (diff < -0.0001) {
@@ -1101,7 +1450,9 @@ class OrderCatalogService {
           double remainingToDeduct = -stockDeltaUnits;
           if (explicitIdx != -1) {
             final b = batches[explicitIdx];
-            final take = b.stock >= remainingToDeduct ? remainingToDeduct : b.stock;
+            final take = b.stock >= remainingToDeduct
+                ? remainingToDeduct
+                : b.stock;
             if (take > 0) {
               batches[explicitIdx] = b.copyWith(stock: b.stock - take);
               touchedBatch = batches[explicitIdx];
@@ -1114,7 +1465,9 @@ class OrderCatalogService {
             if (idx == explicitIdx) continue;
             final b = batches[idx];
             if (b.stock <= 0) continue;
-            final take = b.stock >= remainingToDeduct ? remainingToDeduct : b.stock;
+            final take = b.stock >= remainingToDeduct
+                ? remainingToDeduct
+                : b.stock;
             batches[idx] = b.copyWith(stock: b.stock - take);
             touchedBatch ??= batches[idx];
             remainingToDeduct -= take;
@@ -1123,11 +1476,15 @@ class OrderCatalogService {
           if (explicitIdx != -1) {
             final existing = batches[explicitIdx];
             touchedBatch = existing.copyWith(
-              stock: (existing.stock + stockDeltaUnits).clamp(0.0, 1e12).toDouble(),
+              stock: (existing.stock + stockDeltaUnits)
+                  .clamp(0.0, 1e12)
+                  .toDouble(),
               purchaseRate: purchaseRate != null && purchaseRate >= 0
                   ? purchaseRate
                   : existing.purchaseRate,
-              saleRate: saleRate != null && saleRate >= 0 ? saleRate : existing.saleRate,
+              saleRate: saleRate != null && saleRate >= 0
+                  ? saleRate
+                  : existing.saleRate,
               mrp: mrp != null && mrp >= 0 ? mrp : existing.mrp,
               gstPercent: gstPercent != null && gstPercent >= 0
                   ? gstPercent
@@ -1141,7 +1498,9 @@ class OrderCatalogService {
             );
             final existing = batches[targetIdx];
             touchedBatch = existing.copyWith(
-              stock: (existing.stock + stockDeltaUnits).clamp(0.0, 1e12).toDouble(),
+              stock: (existing.stock + stockDeltaUnits)
+                  .clamp(0.0, 1e12)
+                  .toDouble(),
             );
             batches[targetIdx] = touchedBatch;
           } else {
@@ -1160,9 +1519,13 @@ class OrderCatalogService {
               purchaseRate: purchaseRate != null && purchaseRate >= 0
                   ? purchaseRate
                   : effBasePRate,
-              saleRate: saleRate != null && saleRate >= 0 ? saleRate : effBaseSRate,
+              saleRate: saleRate != null && saleRate >= 0
+                  ? saleRate
+                  : effBaseSRate,
               mrp: mrp != null && mrp >= 0 ? mrp : effBaseMrp,
-              gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : effBaseGst,
+              gstPercent: gstPercent != null && gstPercent >= 0
+                  ? gstPercent
+                  : effBaseGst,
               stock: stockDeltaUnits.clamp(0.0, 1e12).toDouble(),
               variantLabel: canonicalVariantLabel,
               notes: 'Restored on Sales Bill Edit / Cancellation',
@@ -1176,7 +1539,9 @@ class OrderCatalogService {
             purchaseRate: purchaseRate != null && purchaseRate >= 0
                 ? purchaseRate
                 : existing.purchaseRate,
-            saleRate: saleRate != null && saleRate >= 0 ? saleRate : existing.saleRate,
+            saleRate: saleRate != null && saleRate >= 0
+                ? saleRate
+                : existing.saleRate,
             mrp: mrp != null && mrp >= 0 ? mrp : existing.mrp,
             gstPercent: gstPercent != null && gstPercent >= 0
                 ? gstPercent
@@ -1191,10 +1556,16 @@ class OrderCatalogService {
             ? base.variants.map((v) {
                 final vNorm = v.label.trim().toLowerCase();
                 final vBatches = batches
-                    .where((b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm)
+                    .where(
+                      (b) =>
+                          (b.variantLabel ?? '').trim().toLowerCase() == vNorm,
+                    )
                     .toList();
                 if (vBatches.isNotEmpty) {
-                  final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
+                  final vStock = vBatches.fold<double>(
+                    0.0,
+                    (s, b) => s + b.stock,
+                  );
                   final vActive = vBatches.firstWhere(
                     (b) => b.stock > 0.0001,
                     orElse: () => vBatches.last,
@@ -1208,7 +1579,9 @@ class OrderCatalogService {
                       purchaseRate: purchaseRate != null && purchaseRate >= 0
                           ? purchaseRate
                           : v.purchaseRate,
-                      rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
+                      rate: saleRate != null && saleRate >= 0
+                          ? saleRate
+                          : v.rate,
                       mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
                       gstPercent: gstPercent != null && gstPercent >= 0
                           ? gstPercent
@@ -1218,20 +1591,26 @@ class OrderCatalogService {
                   }
                   return v.copyWith(
                     stock: vStock,
-                    purchaseRate:
-                        vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
+                    purchaseRate: vActive.purchaseRate > 0
+                        ? vActive.purchaseRate
+                        : v.purchaseRate,
                     rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
                     mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
-                    gstPercent:
-                        vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
-                    scheme: (isTargetedVariant && scheme != null) ? scheme : v.scheme,
+                    gstPercent: vActive.gstPercent > 0
+                        ? vActive.gstPercent
+                        : v.gstPercent,
+                    scheme: (isTargetedVariant && scheme != null)
+                        ? scheme
+                        : v.scheme,
                   );
                 }
                 // Unbatched variant in a partially-batched product (e.g. Sales or Quick Edit)
                 if (normCanonicalVar.isNotEmpty && vNorm == normCanonicalVar) {
                   final nextStock = absoluteStockUnits != null
                       ? (absoluteStockUnits < 0 ? 0.0 : absoluteStockUnits)
-                      : (v.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
+                      : (v.stock + (stockDeltaUnits ?? 0.0))
+                            .clamp(0.0, 1e12)
+                            .toDouble();
                   return v.copyWith(
                     stock: nextStock,
                     purchaseRate: purchaseRate != null && purchaseRate >= 0
@@ -1249,37 +1628,66 @@ class OrderCatalogService {
               }).toList()
             : base.variants;
 
-        final batchTotalStock = batches.fold<double>(0.0, (s, b) => s + b.stock);
-        final variantTotalStock =
-            nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+        final batchTotalStock = batches.fold<double>(
+          0.0,
+          (s, b) => s + b.stock,
+        );
+        final variantTotalStock = nextVariants.fold<double>(
+          0.0,
+          (s, v) => s + v.stock,
+        );
         final sumStock = base.hasVariants
-            ? (variantTotalStock > batchTotalStock ? variantTotalStock : batchTotalStock)
+            ? (variantTotalStock > batchTotalStock
+                  ? variantTotalStock
+                  : batchTotalStock)
             : batchTotalStock;
         final active = batches.firstWhere(
           (b) => b.stock > 0.0001,
           orElse: () => batches.last,
         );
-        final editingPrimaryHeader = !base.hasVariants ||
+        final editingPrimaryHeader =
+            !base.hasVariants ||
             normCanonicalVar.isEmpty ||
             (nextVariants.isNotEmpty &&
-                nextVariants.first.label.trim().toLowerCase() == normCanonicalVar);
+                nextVariants.first.label.trim().toLowerCase() ==
+                    normCanonicalVar);
         updated = base.copyWith(
           batches: batches,
           variants: nextVariants,
           stock: sumStock,
-          purchaseRate: (preserveExistingBatchPrices && editingPrimaryHeader && purchaseRate != null && purchaseRate >= 0)
+          purchaseRate:
+              (preserveExistingBatchPrices &&
+                  editingPrimaryHeader &&
+                  purchaseRate != null &&
+                  purchaseRate >= 0)
               ? purchaseRate
-              : (active.purchaseRate > 0 ? active.purchaseRate : base.purchaseRate),
-          rate: (preserveExistingBatchPrices && editingPrimaryHeader && saleRate != null && saleRate >= 0)
+              : (active.purchaseRate > 0
+                    ? active.purchaseRate
+                    : base.purchaseRate),
+          rate:
+              (preserveExistingBatchPrices &&
+                  editingPrimaryHeader &&
+                  saleRate != null &&
+                  saleRate >= 0)
               ? saleRate
               : (active.saleRate > 0 ? active.saleRate : base.rate),
-          mrp: (preserveExistingBatchPrices && editingPrimaryHeader && mrp != null && mrp >= 0)
+          mrp:
+              (preserveExistingBatchPrices &&
+                  editingPrimaryHeader &&
+                  mrp != null &&
+                  mrp >= 0)
               ? mrp
               : (active.mrp > 0 ? active.mrp : base.mrp),
-          gstPercent: (preserveExistingBatchPrices && editingPrimaryHeader && gstPercent != null && gstPercent >= 0)
+          gstPercent:
+              (preserveExistingBatchPrices &&
+                  editingPrimaryHeader &&
+                  gstPercent != null &&
+                  gstPercent >= 0)
               ? gstPercent
               : (active.gstPercent > 0 ? active.gstPercent : base.gstPercent),
-          scheme: (editingPrimaryHeader && scheme != null) ? scheme : base.scheme,
+          scheme: (editingPrimaryHeader && scheme != null)
+              ? scheme
+              : base.scheme,
           availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
         );
         addCustomProduct(updated);
@@ -1288,7 +1696,8 @@ class OrderCatalogService {
     }
 
     if (base.hasVariants) {
-      final targetLabel = (variantLabel != null && variantLabel.trim().isNotEmpty)
+      final targetLabel =
+          (variantLabel != null && variantLabel.trim().isNotEmpty)
           ? variantLabel.trim().toLowerCase()
           : base.variants.first.label.trim().toLowerCase();
       bool matched = false;
@@ -1300,10 +1709,14 @@ class OrderCatalogService {
             : (v.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
         return v.copyWith(
           stock: nextStock,
-          purchaseRate: purchaseRate != null && purchaseRate >= 0 ? purchaseRate : v.purchaseRate,
+          purchaseRate: purchaseRate != null && purchaseRate >= 0
+              ? purchaseRate
+              : v.purchaseRate,
           rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
           mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
-          gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : v.gstPercent,
+          gstPercent: gstPercent != null && gstPercent >= 0
+              ? gstPercent
+              : v.gstPercent,
           scheme: scheme ?? v.scheme,
         );
       }).toList();
@@ -1315,21 +1728,30 @@ class OrderCatalogService {
             : (v.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
         nextVariants[0] = v.copyWith(
           stock: nextStock,
-          purchaseRate: purchaseRate != null && purchaseRate >= 0 ? purchaseRate : v.purchaseRate,
+          purchaseRate: purchaseRate != null && purchaseRate >= 0
+              ? purchaseRate
+              : v.purchaseRate,
           rate: saleRate != null && saleRate >= 0 ? saleRate : v.rate,
           mrp: mrp != null && mrp >= 0 ? mrp : v.mrp,
-          gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : v.gstPercent,
+          gstPercent: gstPercent != null && gstPercent >= 0
+              ? gstPercent
+              : v.gstPercent,
           scheme: scheme ?? v.scheme,
         );
       }
 
-      final totalVariantStock = nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
-      final editingFirstVar = nextVariants.isNotEmpty &&
+      final totalVariantStock = nextVariants.fold<double>(
+        0.0,
+        (s, v) => s + v.stock,
+      );
+      final editingFirstVar =
+          nextVariants.isNotEmpty &&
           nextVariants.first.label.trim().toLowerCase() == targetLabel;
       updated = base.copyWith(
         variants: nextVariants,
         stock: totalVariantStock,
-        purchaseRate: editingFirstVar && purchaseRate != null && purchaseRate >= 0
+        purchaseRate:
+            editingFirstVar && purchaseRate != null && purchaseRate >= 0
             ? purchaseRate
             : base.purchaseRate,
         rate: editingFirstVar && saleRate != null && saleRate >= 0
@@ -1348,10 +1770,14 @@ class OrderCatalogService {
           : (base.stock + (stockDeltaUnits ?? 0.0)).clamp(0.0, 1e12).toDouble();
       updated = base.copyWith(
         stock: nextStock,
-        purchaseRate: purchaseRate != null && purchaseRate >= 0 ? purchaseRate : base.purchaseRate,
+        purchaseRate: purchaseRate != null && purchaseRate >= 0
+            ? purchaseRate
+            : base.purchaseRate,
         rate: saleRate != null && saleRate >= 0 ? saleRate : base.rate,
         mrp: mrp != null && mrp >= 0 ? mrp : base.mrp,
-        gstPercent: gstPercent != null && gstPercent >= 0 ? gstPercent : base.gstPercent,
+        gstPercent: gstPercent != null && gstPercent >= 0
+            ? gstPercent
+            : base.gstPercent,
         scheme: scheme ?? base.scheme,
         availability: nextStock > 0 ? 'In Stock' : 'Out of Stock',
       );
@@ -1411,6 +1837,11 @@ class OrderCatalogService {
   }) {
     final base = findProductById(productId);
     if (base == null) return null;
+    if (_batchTrackingDisabledFor(base)) {
+      final normalized = base.withoutBatchTracking();
+      addCustomProduct(normalized);
+      return normalized;
+    }
     final batches = List<ProductBatch>.from(base.batches);
 
     // Preserve pre-existing unbatched stock as Batch 1 so old-rate inventory is never lost
@@ -1453,7 +1884,9 @@ class OrderCatalogService {
         ? base.variants.map((v) {
             final vNorm = v.label.trim().toLowerCase();
             final vBatches = batches
-                .where((b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm)
+                .where(
+                  (b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm,
+                )
                 .toList();
             if (vBatches.isEmpty) return v;
             final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
@@ -1463,17 +1896,21 @@ class OrderCatalogService {
             );
             return v.copyWith(
               stock: vStock,
-              purchaseRate:
-                  vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
+              purchaseRate: vActive.purchaseRate > 0
+                  ? vActive.purchaseRate
+                  : v.purchaseRate,
               rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
               mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
-              gstPercent:
-                  vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
+              gstPercent: vActive.gstPercent > 0
+                  ? vActive.gstPercent
+                  : v.gstPercent,
             );
           }).toList()
         : base.variants;
-    final variantTotalStock =
-        nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+    final variantTotalStock = nextVariants.fold<double>(
+      0.0,
+      (s, v) => s + v.stock,
+    );
     final resolvedTotal = base.hasVariants && variantTotalStock > totalStock
         ? variantTotalStock
         : totalStock;
@@ -1485,7 +1922,9 @@ class OrderCatalogService {
       batches: batches,
       variants: nextVariants,
       stock: resolvedTotal,
-      purchaseRate: active.purchaseRate > 0 ? active.purchaseRate : base.purchaseRate,
+      purchaseRate: active.purchaseRate > 0
+          ? active.purchaseRate
+          : base.purchaseRate,
       rate: active.saleRate > 0 ? active.saleRate : base.rate,
       mrp: active.mrp > 0 ? active.mrp : base.mrp,
       gstPercent: active.gstPercent > 0 ? active.gstPercent : base.gstPercent,
@@ -1501,13 +1940,20 @@ class OrderCatalogService {
   }) {
     final base = findProductById(productId);
     if (base == null) return null;
+    if (_batchTrackingDisabledFor(base)) {
+      final normalized = base.withoutBatchTracking();
+      addCustomProduct(normalized);
+      return normalized;
+    }
     final batches = base.batches.where((b) => b.id != batchId).toList();
     final totalStock = batches.fold<double>(0.0, (s, b) => s + b.stock);
     final nextVariants = base.hasVariants
         ? base.variants.map((v) {
             final vNorm = v.label.trim().toLowerCase();
             final vBatches = batches
-                .where((b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm)
+                .where(
+                  (b) => (b.variantLabel ?? '').trim().toLowerCase() == vNorm,
+                )
                 .toList();
             if (vBatches.isEmpty) return v;
             final vStock = vBatches.fold<double>(0.0, (s, b) => s + b.stock);
@@ -1517,17 +1963,21 @@ class OrderCatalogService {
             );
             return v.copyWith(
               stock: vStock,
-              purchaseRate:
-                  vActive.purchaseRate > 0 ? vActive.purchaseRate : v.purchaseRate,
+              purchaseRate: vActive.purchaseRate > 0
+                  ? vActive.purchaseRate
+                  : v.purchaseRate,
               rate: vActive.saleRate > 0 ? vActive.saleRate : v.rate,
               mrp: vActive.mrp > 0 ? vActive.mrp : v.mrp,
-              gstPercent:
-                  vActive.gstPercent > 0 ? vActive.gstPercent : v.gstPercent,
+              gstPercent: vActive.gstPercent > 0
+                  ? vActive.gstPercent
+                  : v.gstPercent,
             );
           }).toList()
         : base.variants;
-    final variantTotalStock =
-        nextVariants.fold<double>(0.0, (s, v) => s + v.stock);
+    final variantTotalStock = nextVariants.fold<double>(
+      0.0,
+      (s, v) => s + v.stock,
+    );
     final resolvedTotal = base.hasVariants && variantTotalStock > totalStock
         ? variantTotalStock
         : totalStock;
@@ -1574,8 +2024,10 @@ class OrderCatalogService {
   }
 
   static List<String> get extraCompanies => List.unmodifiable(_extraCompanies);
-  static List<String> get extraCategories => List.unmodifiable(_extraCategories);
-  static List<String> get extraSubcategories => List.unmodifiable(_extraSubcategories);
+  static List<String> get extraCategories =>
+      List.unmodifiable(_extraCategories);
+  static List<String> get extraSubcategories =>
+      List.unmodifiable(_extraSubcategories);
   static Set<String> get hiddenCompanies => Set.unmodifiable(_hiddenCompanies);
 
   static void addExtraCompany(String name, {String? firm}) {
@@ -1585,7 +2037,8 @@ class OrderCatalogService {
       final p = _parseScopedNode(h);
       if (p.name.toLowerCase() != t.toLowerCase()) return false;
       if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
-      return p.firm == null || p.firm!.toLowerCase() == firm.trim().toLowerCase();
+      return p.firm == null ||
+          p.firm!.toLowerCase() == firm.trim().toLowerCase();
     });
     final encoded = encodeScopedNode(t, firm: firm);
     if (!_extraCompanies.any((c) => c.toLowerCase() == encoded.toLowerCase())) {
@@ -1600,7 +2053,8 @@ class OrderCatalogService {
       final p = _parseScopedNode(c);
       if (p.name.toLowerCase() != t.toLowerCase()) return false;
       if (firm == null || firm.trim().isEmpty || firm == 'All') return true;
-      return p.firm == null || p.firm!.toLowerCase() == firm.trim().toLowerCase();
+      return p.firm == null ||
+          p.firm!.toLowerCase() == firm.trim().toLowerCase();
     });
     _hiddenCompanies.add(encodeScopedNode(t, firm: firm));
   }
@@ -1608,12 +2062,18 @@ class OrderCatalogService {
   static void addExtraCategory(String name, {String? firm, String? company}) {
     final encoded = encodeScopedNode(name, firm: firm, company: company);
     if (encoded.isEmpty) return;
-    if (!_extraCategories.any((c) => c.toLowerCase() == encoded.toLowerCase())) {
+    if (!_extraCategories.any(
+      (c) => c.toLowerCase() == encoded.toLowerCase(),
+    )) {
       _extraCategories.add(encoded);
     }
   }
 
-  static void removeExtraCategory(String name, {String? firm, String? company}) {
+  static void removeExtraCategory(
+    String name, {
+    String? firm,
+    String? company,
+  }) {
     final t = name.trim().toLowerCase();
     _extraCategories.removeWhere((c) {
       final p = _parseScopedNode(c);
@@ -1635,15 +2095,25 @@ class OrderCatalogService {
     });
   }
 
-  static void addExtraSubcategory(String name, {String? firm, String? company}) {
+  static void addExtraSubcategory(
+    String name, {
+    String? firm,
+    String? company,
+  }) {
     final encoded = encodeScopedNode(name, firm: firm, company: company);
     if (encoded.isEmpty) return;
-    if (!_extraSubcategories.any((c) => c.toLowerCase() == encoded.toLowerCase())) {
+    if (!_extraSubcategories.any(
+      (c) => c.toLowerCase() == encoded.toLowerCase(),
+    )) {
       _extraSubcategories.add(encoded);
     }
   }
 
-  static void removeExtraSubcategory(String name, {String? firm, String? company}) {
+  static void removeExtraSubcategory(
+    String name, {
+    String? firm,
+    String? company,
+  }) {
     final t = name.trim().toLowerCase();
     _extraSubcategories.removeWhere((c) {
       final p = _parseScopedNode(c);

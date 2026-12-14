@@ -1,6 +1,154 @@
 import 'dart:convert';
 import '../data/tally_stock_names_data.dart';
+import '../services/order_catalog_service.dart';
 import 'order_model.dart';
+
+class FreeQuantityScheme {
+  static final RegExp _offerPattern = RegExp(
+    r'^\s*(?:buy\s*)?(\d+)\s*\+\s*(\d+)(?:\s*(?:free|pcs?|units?))?\s*$',
+    caseSensitive: false,
+  );
+
+  static ({int buy, int free})? parse(String scheme) {
+    final match = _offerPattern.firstMatch(scheme);
+    if (match == null) return null;
+    final buy = int.tryParse(match.group(1) ?? '');
+    final free = int.tryParse(match.group(2) ?? '');
+    if (buy == null || free == null || buy <= 0 || free <= 0) return null;
+    return (buy: buy, free: free);
+  }
+
+  static int freeUnitsFor(String scheme, int purchasedUnits) {
+    final offer = parse(scheme);
+    if (offer == null || purchasedUnits <= 0) return 0;
+    return (purchasedUnits ~/ offer.buy) * offer.free;
+  }
+
+  static bool isCrossProductScheme({
+    required String paidProductId,
+    String? paidVariantLabel,
+    String? freeProductId,
+    String? freeVariantLabel,
+  }) {
+    final fid = freeProductId?.trim() ?? '';
+    if (fid.isEmpty) return false;
+    if (fid != paidProductId) return true;
+    final pVar = (paidVariantLabel ?? '').trim().toLowerCase();
+    final fVar = (freeVariantLabel ?? '').trim().toLowerCase();
+    return fVar.isNotEmpty && fVar != pVar;
+  }
+
+  static int maxPaidUnitsForStock(
+    String scheme,
+    double availableStock, {
+    bool sameItemFree = true,
+  }) {
+    final maxStock = availableStock.floor();
+    final offer = parse(scheme);
+    if (maxStock <= 0) return 0;
+    if (offer == null || !sameItemFree) return maxStock;
+
+    var paidUnits = (maxStock * offer.buy / (offer.buy + offer.free)).floor();
+    while (paidUnits > 0 &&
+        paidUnits + freeUnitsFor(scheme, paidUnits) > availableStock) {
+      paidUnits--;
+    }
+    while (paidUnits < maxStock &&
+        paidUnits + 1 + freeUnitsFor(scheme, paidUnits + 1) <= availableStock) {
+      paidUnits++;
+    }
+    return paidUnits;
+  }
+
+  static List<ErpBillLineItem> expandLineItem(
+    ErpBillLineItem paidItem, {
+    CatalogProduct? Function(String id)? productLookup,
+  }) {
+    if (paidItem.isSchemeFree) return [paidItem];
+    final freeUnits = freeUnitsFor(paidItem.schemeOffer, paidItem.totalUnits);
+    if (freeUnits <= 0) return [paidItem];
+
+    final isCross = isCrossProductScheme(
+      paidProductId: paidItem.productId,
+      paidVariantLabel: paidItem.variantLabel,
+      freeProductId: paidItem.freeProductId,
+      freeVariantLabel: paidItem.freeVariantLabel,
+    );
+    if (!isCross) {
+      final unitsPerCase = paidItem.safeUnitsPerCase;
+      return [
+        paidItem,
+        paidItem.copyWith(
+          cases: freeUnits ~/ unitsPerCase,
+          units: freeUnits % unitsPerCase,
+          rate: 0,
+          discountPercent: 0,
+          gstPercent: 0,
+          isSchemeFree: true,
+          clearFreeProduct: true,
+        ),
+      ];
+    }
+
+    final targetId = paidItem.freeProductId!.trim();
+    final lookup = productLookup ?? OrderCatalogService.findProductById;
+    final freeProd = lookup(targetId);
+    if (freeProd != null) {
+      final freeVar = freeProd.variantByLabel(paidItem.freeVariantLabel);
+      final freeRes = freeProd.resolveVariant(freeVar);
+      final upc = freeRes.unitsPerCase > 0 ? freeRes.unitsPerCase : 1;
+      return [
+        paidItem,
+        ErpBillLineItem(
+          productId: freeProd.id,
+          productName: freeProd.name,
+          variantLabel: freeVar?.label,
+          company: freeProd.company,
+          category: freeProd.category,
+          subcategory: freeProd.subcategory,
+          packing: freeRes.packing,
+          unit: freeRes.defaultUnit,
+          unitsPerCase: upc,
+          cases: freeUnits ~/ upc,
+          units: freeUnits % upc,
+          mrp: freeRes.mrp,
+          rate: 0,
+          discountPercent: 0,
+          gstPercent: 0,
+          hsnCode: freeRes.hsnCode,
+          schemeOffer:
+              'FREE w/ ${paidItem.productName} (${paidItem.schemeOffer})',
+          isSchemeFree: true,
+        ),
+      ];
+    }
+
+    return [
+      paidItem,
+      ErpBillLineItem(
+        productId: targetId,
+        productName: (paidItem.freeProductName ?? '').trim().isNotEmpty
+            ? paidItem.freeProductName!.trim()
+            : 'Free Scheme Item',
+        variantLabel: paidItem.freeVariantLabel,
+        company: paidItem.company,
+        category: paidItem.category,
+        subcategory: paidItem.subcategory,
+        packing: paidItem.freeVariantLabel ?? 'Standard Pack',
+        unit: paidItem.unit,
+        unitsPerCase: 1,
+        cases: 0,
+        units: freeUnits,
+        rate: 0,
+        discountPercent: 0,
+        gstPercent: 0,
+        schemeOffer:
+            'FREE w/ ${paidItem.productName} (${paidItem.schemeOffer})',
+        isSchemeFree: true,
+      ),
+    ];
+  }
+}
 
 /// Shared line-item model for both Purchase Bills and Sales (Tax) Bills.
 class ErpBillLineItem {
@@ -22,6 +170,16 @@ class ErpBillLineItem {
   final String hsnCode;
   final String? batchId;
   final String? batchNo;
+  final String schemeOffer;
+  final String? freeProductId;
+  final String? freeVariantLabel;
+  final String? freeProductName;
+  final bool isSchemeFree;
+
+  /// Units actually taken out of inventory for this line when the bill was
+  /// saved. Null on bills saved before this was tracked; in that case the
+  /// full [totalUnits] is assumed to have been deducted.
+  final int? deductedUnits;
 
   const ErpBillLineItem({
     required this.productId,
@@ -42,6 +200,12 @@ class ErpBillLineItem {
     this.hsnCode = '',
     this.batchId,
     this.batchNo,
+    this.schemeOffer = '',
+    this.freeProductId,
+    this.freeVariantLabel,
+    this.freeProductName,
+    this.isSchemeFree = false,
+    this.deductedUnits,
   });
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
@@ -53,20 +217,23 @@ class ErpBillLineItem {
   /// Canonical Tally stock item description matching Purva / Manas official
   /// Tally Stock Summary & Paper Invoice format (e.g. `FAIR AND HANDSOME 8GM Rs.10 CL432`).
   String get tallyBillDisplayName => formatTallyStockItemName(
-        productId: productId,
-        productName: productName,
-        variantLabel: variantLabel,
-        packing: packing,
-        mrp: mrp,
-        unitsPerCase: unitsPerCase,
-      );
+    productId: productId,
+    productName: productName,
+    variantLabel: variantLabel,
+    packing: packing,
+    mrp: mrp,
+    unitsPerCase: unitsPerCase,
+  );
 
-  String get tallyBillDisplayNameWithBatch =>
-      (batchNo != null && batchNo!.trim().isNotEmpty && batchNo!.trim().toUpperCase() != 'FREE')
-          ? '$tallyBillDisplayName [Batch: ${batchNo!.trim()}]'
-          : (batchNo != null && batchNo!.trim().toUpperCase() == 'FREE'
-              ? '$tallyBillDisplayName (FREE)'
-              : tallyBillDisplayName);
+  String get tallyBillDisplayNameWithBatch => isSchemeFree
+      ? '$tallyBillDisplayName (FREE)'
+      : (batchNo != null &&
+            batchNo!.trim().isNotEmpty &&
+            batchNo!.trim().toUpperCase() != 'FREE')
+      ? '$tallyBillDisplayName [Batch: ${batchNo!.trim()}]'
+      : (batchNo != null && batchNo!.trim().toUpperCase() == 'FREE'
+            ? '$tallyBillDisplayName (FREE)'
+            : tallyBillDisplayName);
 
   static String formatTallyStockItemName({
     required String productId,
@@ -75,23 +242,31 @@ class ErpBillLineItem {
     String packing = '',
     double mrp = 0.0,
     int unitsPerCase = 0,
-  }) =>
-      formatOfficialTallyStockItemName(
-        productId: productId,
-        productName: productName,
-        variantLabel: variantLabel,
-        packing: packing,
-        mrp: mrp,
-        unitsPerCase: unitsPerCase,
-      );
+  }) => formatOfficialTallyStockItemName(
+    productId: productId,
+    productName: productName,
+    variantLabel: variantLabel,
+    packing: packing,
+    mrp: mrp,
+    unitsPerCase: unitsPerCase,
+  );
 
   int get safeUnitsPerCase => unitsPerCase > 0 ? unitsPerCase : 1;
 
   int get totalUnits => (cases * safeUnitsPerCase) + units;
 
+  /// Units to put back into inventory when this line is cancelled or removed:
+  /// exactly what was taken out, never more.
+  int get restoreUnits {
+    final recorded = deductedUnits;
+    if (recorded == null) return totalUnits;
+    return recorded < 0 ? 0 : recorded;
+  }
+
   double get grossAmount => totalUnits * rate;
 
-  double get discountAmount => grossAmount * (discountPercent.clamp(0.0, 100.0) / 100.0);
+  double get discountAmount =>
+      grossAmount * (discountPercent.clamp(0.0, 100.0) / 100.0);
 
   double get taxableAmount => grossAmount - discountAmount;
 
@@ -122,50 +297,79 @@ class ErpBillLineItem {
     String? hsnCode,
     String? batchId,
     String? batchNo,
-  }) =>
-      ErpBillLineItem(
-        productId: productId ?? this.productId,
-        productName: productName ?? this.productName,
-        variantLabel: variantLabel ?? this.variantLabel,
-        company: company ?? this.company,
-        category: category ?? this.category,
-        subcategory: subcategory ?? this.subcategory,
-        packing: packing ?? this.packing,
-        unit: unit ?? this.unit,
-        unitsPerCase: unitsPerCase ?? this.unitsPerCase,
-        cases: cases ?? this.cases,
-        units: units ?? this.units,
-        mrp: mrp ?? this.mrp,
-        rate: rate ?? this.rate,
-        discountPercent: discountPercent ?? this.discountPercent,
-        gstPercent: gstPercent ?? this.gstPercent,
-        hsnCode: hsnCode ?? this.hsnCode,
-        batchId: batchId ?? this.batchId,
-        batchNo: batchNo ?? this.batchNo,
-      );
+    String? schemeOffer,
+    String? freeProductId,
+    String? freeVariantLabel,
+    String? freeProductName,
+    bool clearFreeProduct = false,
+    bool? isSchemeFree,
+    int? deductedUnits,
+  }) => ErpBillLineItem(
+    productId: productId ?? this.productId,
+    productName: productName ?? this.productName,
+    variantLabel: variantLabel ?? this.variantLabel,
+    company: company ?? this.company,
+    category: category ?? this.category,
+    subcategory: subcategory ?? this.subcategory,
+    packing: packing ?? this.packing,
+    unit: unit ?? this.unit,
+    unitsPerCase: unitsPerCase ?? this.unitsPerCase,
+    cases: cases ?? this.cases,
+    units: units ?? this.units,
+    mrp: mrp ?? this.mrp,
+    rate: rate ?? this.rate,
+    discountPercent: discountPercent ?? this.discountPercent,
+    gstPercent: gstPercent ?? this.gstPercent,
+    hsnCode: hsnCode ?? this.hsnCode,
+    batchId: batchId ?? this.batchId,
+    batchNo: batchNo ?? this.batchNo,
+    schemeOffer: schemeOffer ?? this.schemeOffer,
+    freeProductId: clearFreeProduct
+        ? null
+        : (freeProductId ?? this.freeProductId),
+    freeVariantLabel: clearFreeProduct
+        ? null
+        : (freeVariantLabel ?? this.freeVariantLabel),
+    freeProductName: clearFreeProduct
+        ? null
+        : (freeProductName ?? this.freeProductName),
+    isSchemeFree: isSchemeFree ?? this.isSchemeFree,
+    deductedUnits: deductedUnits ?? this.deductedUnits,
+  );
 
   Map<String, dynamic> toJson() => {
-        'productId': productId,
-        'productName': productName,
-        if (variantLabel != null && variantLabel!.isNotEmpty) 'variantLabel': variantLabel,
-        'company': company,
-        'category': category,
-        'subcategory': subcategory,
-        'packing': packing,
-        'unit': unit,
-        'unitsPerCase': unitsPerCase,
-        'cases': cases,
-        'units': units,
-        'mrp': mrp,
-        'rate': rate,
-        'discountPercent': discountPercent,
-        'gstPercent': gstPercent,
-        if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
-        if (batchId != null && batchId!.isNotEmpty) 'batchId': batchId,
-        if (batchNo != null && batchNo!.isNotEmpty) 'batchNo': batchNo,
-      };
+    'productId': productId,
+    'productName': productName,
+    if (variantLabel != null && variantLabel!.isNotEmpty)
+      'variantLabel': variantLabel,
+    'company': company,
+    'category': category,
+    'subcategory': subcategory,
+    'packing': packing,
+    'unit': unit,
+    'unitsPerCase': unitsPerCase,
+    'cases': cases,
+    'units': units,
+    'mrp': mrp,
+    'rate': rate,
+    'discountPercent': discountPercent,
+    'gstPercent': gstPercent,
+    if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
+    if (batchId != null && batchId!.isNotEmpty) 'batchId': batchId,
+    if (batchNo != null && batchNo!.isNotEmpty) 'batchNo': batchNo,
+    if (schemeOffer.isNotEmpty) 'schemeOffer': schemeOffer,
+    if (freeProductId != null && freeProductId!.isNotEmpty)
+      'freeProductId': freeProductId,
+    if (freeVariantLabel != null && freeVariantLabel!.isNotEmpty)
+      'freeVariantLabel': freeVariantLabel,
+    if (freeProductName != null && freeProductName!.isNotEmpty)
+      'freeProductName': freeProductName,
+    if (isSchemeFree) 'isSchemeFree': true,
+    if (deductedUnits != null) 'deductedUnits': deductedUnits,
+  };
 
-  factory ErpBillLineItem.fromJson(Map<String, dynamic> json) => ErpBillLineItem(
+  factory ErpBillLineItem.fromJson(Map<String, dynamic> json) =>
+      ErpBillLineItem(
         productId: json['productId'] as String? ?? '',
         productName: json['productName'] as String? ?? '',
         variantLabel: json['variantLabel'] as String?,
@@ -184,23 +388,29 @@ class ErpBillLineItem {
         hsnCode: json['hsnCode'] as String? ?? '',
         batchId: json['batchId'] as String?,
         batchNo: json['batchNo'] as String?,
+        schemeOffer: json['schemeOffer'] as String? ?? '',
+        freeProductId: json['freeProductId'] as String?,
+        freeVariantLabel: json['freeVariantLabel'] as String?,
+        freeProductName: json['freeProductName'] as String?,
+        isSchemeFree: json['isSchemeFree'] as bool? ?? false,
+        deductedUnits: (json['deductedUnits'] as num?)?.toInt(),
       );
 
   OrderItem toOrderItem() => OrderItem(
-        productId: productId,
-        productName: displayName,
-        company: company,
-        category: category,
-        subcategory: subcategory,
-        packing: packing.isNotEmpty ? packing : (variantLabel ?? unit),
-        rate: rate,
-        quantity: totalUnits,
-        unit: unit,
-        cases: cases,
-        units: units,
-        unitsPerCase: safeUnitsPerCase,
-        variantLabel: variantLabel,
-      );
+    productId: productId,
+    productName: displayName,
+    company: company,
+    category: category,
+    subcategory: subcategory,
+    packing: packing.isNotEmpty ? packing : (variantLabel ?? unit),
+    rate: rate,
+    quantity: totalUnits,
+    unit: unit,
+    cases: cases,
+    units: units,
+    unitsPerCase: safeUnitsPerCase,
+    variantLabel: variantLabel,
+  );
 }
 
 /// Purchase Invoice uploaded/entered by Office Staff to add stock into inventory.
@@ -262,53 +472,55 @@ class PurchaseBillModel {
     String? createdBy,
     bool? stockPosted,
     DateTime? createdAt,
-  }) =>
-      PurchaseBillModel(
-        id: id ?? this.id,
-        billNumber: billNumber ?? this.billNumber,
-        firm: firm ?? this.firm,
-        supplierName: supplierName ?? this.supplierName,
-        supplierGst: supplierGst ?? this.supplierGst,
-        supplierPhone: supplierPhone ?? this.supplierPhone,
-        purchaseDate: purchaseDate ?? this.purchaseDate,
-        items: items ?? this.items,
-        subtotal: subtotal ?? this.subtotal,
-        totalGst: totalGst ?? this.totalGst,
-        roundOff: roundOff ?? this.roundOff,
-        grandTotal: grandTotal ?? this.grandTotal,
-        notes: notes ?? this.notes,
-        createdBy: createdBy ?? this.createdBy,
-        stockPosted: stockPosted ?? this.stockPosted,
-        createdAt: createdAt ?? this.createdAt,
-      );
+  }) => PurchaseBillModel(
+    id: id ?? this.id,
+    billNumber: billNumber ?? this.billNumber,
+    firm: firm ?? this.firm,
+    supplierName: supplierName ?? this.supplierName,
+    supplierGst: supplierGst ?? this.supplierGst,
+    supplierPhone: supplierPhone ?? this.supplierPhone,
+    purchaseDate: purchaseDate ?? this.purchaseDate,
+    items: items ?? this.items,
+    subtotal: subtotal ?? this.subtotal,
+    totalGst: totalGst ?? this.totalGst,
+    roundOff: roundOff ?? this.roundOff,
+    grandTotal: grandTotal ?? this.grandTotal,
+    notes: notes ?? this.notes,
+    createdBy: createdBy ?? this.createdBy,
+    stockPosted: stockPosted ?? this.stockPosted,
+    createdAt: createdAt ?? this.createdAt,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'billNumber': billNumber,
-        'firm': firm,
-        'supplierName': supplierName,
-        'supplierGst': supplierGst,
-        'supplierPhone': supplierPhone,
-        'purchaseDate': purchaseDate.toIso8601String(),
-        'items': items.map((e) => e.toJson()).toList(),
-        'subtotal': subtotal,
-        'totalGst': totalGst,
-        'roundOff': roundOff,
-        'grandTotal': grandTotal,
-        'notes': notes,
-        'createdBy': createdBy,
-        'stockPosted': stockPosted,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'id': id,
+    'billNumber': billNumber,
+    'firm': firm,
+    'supplierName': supplierName,
+    'supplierGst': supplierGst,
+    'supplierPhone': supplierPhone,
+    'purchaseDate': purchaseDate.toIso8601String(),
+    'items': items.map((e) => e.toJson()).toList(),
+    'subtotal': subtotal,
+    'totalGst': totalGst,
+    'roundOff': roundOff,
+    'grandTotal': grandTotal,
+    'notes': notes,
+    'createdBy': createdBy,
+    'stockPosted': stockPosted,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
-  factory PurchaseBillModel.fromJson(Map<String, dynamic> json) => PurchaseBillModel(
+  factory PurchaseBillModel.fromJson(Map<String, dynamic> json) =>
+      PurchaseBillModel(
         id: json['id'] as String,
         billNumber: json['billNumber'] as String? ?? '',
         firm: json['firm'] as String? ?? 'Purva Enterprises',
         supplierName: json['supplierName'] as String? ?? '',
         supplierGst: json['supplierGst'] as String? ?? '',
         supplierPhone: json['supplierPhone'] as String? ?? '',
-        purchaseDate: DateTime.tryParse(json['purchaseDate'] as String? ?? '') ?? DateTime.now(),
+        purchaseDate:
+            DateTime.tryParse(json['purchaseDate'] as String? ?? '') ??
+            DateTime.now(),
         items: (json['items'] as List<dynamic>? ?? const [])
             .whereType<Map>()
             .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))
@@ -320,18 +532,20 @@ class PurchaseBillModel {
         notes: json['notes'] as String?,
         createdBy: json['createdBy'] as String? ?? 'Office Staff',
         stockPosted: json['stockPosted'] as bool? ?? true,
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+            DateTime.now(),
       );
 
   Map<String, dynamic> toSupabaseRow() => {
-        'id': 'pbill_$id',
-        'name': supplierName,
-        'role': 'purchase_bill',
-        'phone': billNumber,
-        'password': jsonEncode(toJson()),
-        'isActive': true,
-        'createdAt': purchaseDate.toIso8601String(),
-      };
+    'id': 'pbill_$id',
+    'name': supplierName,
+    'role': 'purchase_bill',
+    'phone': billNumber,
+    'password': jsonEncode(toJson()),
+    'isActive': true,
+    'createdAt': purchaseDate.toIso8601String(),
+  };
 }
 
 /// GST Sales Bill created directly or by converting a field Sales Order.
@@ -348,6 +562,7 @@ class SalesBillModel {
   final String shopMobile;
   final String shopAddress;
   final String salesmanName;
+  final String salesmanPhone;
   final DateTime billDate;
   final List<ErpBillLineItem> items;
   final double subtotal;
@@ -373,6 +588,7 @@ class SalesBillModel {
     this.shopMobile = '',
     this.shopAddress = '',
     this.salesmanName = 'Office Staff',
+    this.salesmanPhone = '',
     required this.billDate,
     required this.items,
     required this.subtotal,
@@ -403,6 +619,7 @@ class SalesBillModel {
     String? shopMobile,
     String? shopAddress,
     String? salesmanName,
+    String? salesmanPhone,
     DateTime? billDate,
     List<ErpBillLineItem>? items,
     double? subtotal,
@@ -414,97 +631,101 @@ class SalesBillModel {
     String? notes,
     String? createdBy,
     DateTime? createdAt,
-  }) =>
-      SalesBillModel(
-        id: id ?? this.id,
-        billNumber: billNumber ?? this.billNumber,
-        firm: firm ?? this.firm,
-        orderId: orderId ?? this.orderId,
-        orderNumber: orderNumber ?? this.orderNumber,
-        routeId: routeId ?? this.routeId,
-        routeName: routeName ?? this.routeName,
-        shopId: shopId ?? this.shopId,
-        shopName: shopName ?? this.shopName,
-        shopMobile: shopMobile ?? this.shopMobile,
-        shopAddress: shopAddress ?? this.shopAddress,
-        salesmanName: salesmanName ?? this.salesmanName,
-        billDate: billDate ?? this.billDate,
-        items: items ?? this.items,
-        subtotal: subtotal ?? this.subtotal,
-        totalGst: totalGst ?? this.totalGst,
-        roundOff: roundOff ?? this.roundOff,
-        grandTotal: grandTotal ?? this.grandTotal,
-        pendingBillId: pendingBillId ?? this.pendingBillId,
-        status: status ?? this.status,
-        notes: notes ?? this.notes,
-        createdBy: createdBy ?? this.createdBy,
-        createdAt: createdAt ?? this.createdAt,
-      );
+  }) => SalesBillModel(
+    id: id ?? this.id,
+    billNumber: billNumber ?? this.billNumber,
+    firm: firm ?? this.firm,
+    orderId: orderId ?? this.orderId,
+    orderNumber: orderNumber ?? this.orderNumber,
+    routeId: routeId ?? this.routeId,
+    routeName: routeName ?? this.routeName,
+    shopId: shopId ?? this.shopId,
+    shopName: shopName ?? this.shopName,
+    shopMobile: shopMobile ?? this.shopMobile,
+    shopAddress: shopAddress ?? this.shopAddress,
+    salesmanName: salesmanName ?? this.salesmanName,
+    salesmanPhone: salesmanPhone ?? this.salesmanPhone,
+    billDate: billDate ?? this.billDate,
+    items: items ?? this.items,
+    subtotal: subtotal ?? this.subtotal,
+    totalGst: totalGst ?? this.totalGst,
+    roundOff: roundOff ?? this.roundOff,
+    grandTotal: grandTotal ?? this.grandTotal,
+    pendingBillId: pendingBillId ?? this.pendingBillId,
+    status: status ?? this.status,
+    notes: notes ?? this.notes,
+    createdBy: createdBy ?? this.createdBy,
+    createdAt: createdAt ?? this.createdAt,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'billNumber': billNumber,
-        'firm': firm,
-        if (orderId != null) 'orderId': orderId,
-        if (orderNumber != null) 'orderNumber': orderNumber,
-        'routeId': routeId,
-        'routeName': routeName,
-        'shopId': shopId,
-        'shopName': shopName,
-        'shopMobile': shopMobile,
-        'shopAddress': shopAddress,
-        'salesmanName': salesmanName,
-        'billDate': billDate.toIso8601String(),
-        'items': items.map((e) => e.toJson()).toList(),
-        'subtotal': subtotal,
-        'totalGst': totalGst,
-        'roundOff': roundOff,
-        'grandTotal': grandTotal,
-        'pendingBillId': pendingBillId,
-        'status': status,
-        'notes': notes,
-        'createdBy': createdBy,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'id': id,
+    'billNumber': billNumber,
+    'firm': firm,
+    if (orderId != null) 'orderId': orderId,
+    if (orderNumber != null) 'orderNumber': orderNumber,
+    'routeId': routeId,
+    'routeName': routeName,
+    'shopId': shopId,
+    'shopName': shopName,
+    'shopMobile': shopMobile,
+    'shopAddress': shopAddress,
+    'salesmanName': salesmanName,
+    'salesmanPhone': salesmanPhone,
+    'billDate': billDate.toIso8601String(),
+    'items': items.map((e) => e.toJson()).toList(),
+    'subtotal': subtotal,
+    'totalGst': totalGst,
+    'roundOff': roundOff,
+    'grandTotal': grandTotal,
+    'pendingBillId': pendingBillId,
+    'status': status,
+    'notes': notes,
+    'createdBy': createdBy,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory SalesBillModel.fromJson(Map<String, dynamic> json) => SalesBillModel(
-        id: json['id'] as String,
-        billNumber: json['billNumber'] as String? ?? '',
-        firm: json['firm'] as String? ?? 'Purva Enterprises',
-        orderId: json['orderId'] as String?,
-        orderNumber: json['orderNumber'] as String?,
-        routeId: json['routeId'] as String? ?? '',
-        routeName: json['routeName'] as String? ?? '',
-        shopId: json['shopId'] as String? ?? '',
-        shopName: json['shopName'] as String? ?? '',
-        shopMobile: json['shopMobile'] as String? ?? '',
-        shopAddress: json['shopAddress'] as String? ?? '',
-        salesmanName: json['salesmanName'] as String? ?? 'Office Staff',
-        billDate: DateTime.tryParse(json['billDate'] as String? ?? '') ?? DateTime.now(),
-        items: (json['items'] as List<dynamic>? ?? const [])
-            .whereType<Map>()
-            .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))
-            .toList(),
-        subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
-        totalGst: (json['totalGst'] as num?)?.toDouble() ?? 0.0,
-        roundOff: (json['roundOff'] as num?)?.toDouble() ?? 0.0,
-        grandTotal: (json['grandTotal'] as num?)?.toDouble() ?? 0.0,
-        pendingBillId: json['pendingBillId'] as String? ?? '',
-        status: json['status'] as String? ?? 'Billed',
-        notes: json['notes'] as String?,
-        createdBy: json['createdBy'] as String? ?? 'Office Staff',
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
-      );
+    id: json['id'] as String,
+    billNumber: json['billNumber'] as String? ?? '',
+    firm: json['firm'] as String? ?? 'Purva Enterprises',
+    orderId: json['orderId'] as String?,
+    orderNumber: json['orderNumber'] as String?,
+    routeId: json['routeId'] as String? ?? '',
+    routeName: json['routeName'] as String? ?? '',
+    shopId: json['shopId'] as String? ?? '',
+    shopName: json['shopName'] as String? ?? '',
+    shopMobile: json['shopMobile'] as String? ?? '',
+    shopAddress: json['shopAddress'] as String? ?? '',
+    salesmanName: json['salesmanName'] as String? ?? 'Office Staff',
+    salesmanPhone: json['salesmanPhone'] as String? ?? '',
+    billDate:
+        DateTime.tryParse(json['billDate'] as String? ?? '') ?? DateTime.now(),
+    items: (json['items'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => ErpBillLineItem.fromJson(Map<String, dynamic>.from(e)))
+        .toList(),
+    subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
+    totalGst: (json['totalGst'] as num?)?.toDouble() ?? 0.0,
+    roundOff: (json['roundOff'] as num?)?.toDouble() ?? 0.0,
+    grandTotal: (json['grandTotal'] as num?)?.toDouble() ?? 0.0,
+    pendingBillId: json['pendingBillId'] as String? ?? '',
+    status: json['status'] as String? ?? 'Billed',
+    notes: json['notes'] as String?,
+    createdBy: json['createdBy'] as String? ?? 'Office Staff',
+    createdAt:
+        DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+  );
 
   Map<String, dynamic> toSupabaseRow() => {
-        'id': 'sbill_$id',
-        'name': shopName,
-        'role': 'sales_bill',
-        'phone': billNumber,
-        'password': jsonEncode(toJson()),
-        'isActive': true,
-        'createdAt': billDate.toIso8601String(),
-      };
+    'id': 'sbill_$id',
+    'name': shopName,
+    'role': 'sales_bill',
+    'phone': billNumber,
+    'password': jsonEncode(toJson()),
+    'isActive': true,
+    'createdAt': billDate.toIso8601String(),
+  };
 }
 
 /// Assignment linking one specific PendingBill to a Delivery Driver for a dispatch run.
@@ -523,7 +744,8 @@ class DeliveryDispatchModel {
   final String driverId;
   final String driverName;
   final String vehicleNo;
-  final String status; // 'assigned', 'delivered_paid', 'delivered_pending', 'pending_redelivery', 'cancelled'
+  final String
+  status; // 'assigned', 'delivered_paid', 'delivered_pending', 'pending_redelivery', 'cancelled'
   final String assignedBy;
   final DateTime assignedAt;
   final DateTime? completedAt;
@@ -580,48 +802,47 @@ class DeliveryDispatchModel {
     DateTime? assignedAt,
     DateTime? completedAt,
     String? note,
-  }) =>
-      DeliveryDispatchModel(
-        pendingBillId: pendingBillId ?? this.pendingBillId,
-        salesBillId: salesBillId ?? this.salesBillId,
-        billNumber: billNumber ?? this.billNumber,
-        businessName: businessName ?? this.businessName,
-        shopId: shopId ?? this.shopId,
-        shopName: shopName ?? this.shopName,
-        routeId: routeId ?? this.routeId,
-        routeName: routeName ?? this.routeName,
-        billDate: billDate ?? this.billDate,
-        dispatchDate: dispatchDate ?? this.dispatchDate,
-        driverId: driverId ?? this.driverId,
-        driverName: driverName ?? this.driverName,
-        vehicleNo: vehicleNo ?? this.vehicleNo,
-        status: status ?? this.status,
-        assignedBy: assignedBy ?? this.assignedBy,
-        assignedAt: assignedAt ?? this.assignedAt,
-        completedAt: completedAt ?? this.completedAt,
-        note: note ?? this.note,
-      );
+  }) => DeliveryDispatchModel(
+    pendingBillId: pendingBillId ?? this.pendingBillId,
+    salesBillId: salesBillId ?? this.salesBillId,
+    billNumber: billNumber ?? this.billNumber,
+    businessName: businessName ?? this.businessName,
+    shopId: shopId ?? this.shopId,
+    shopName: shopName ?? this.shopName,
+    routeId: routeId ?? this.routeId,
+    routeName: routeName ?? this.routeName,
+    billDate: billDate ?? this.billDate,
+    dispatchDate: dispatchDate ?? this.dispatchDate,
+    driverId: driverId ?? this.driverId,
+    driverName: driverName ?? this.driverName,
+    vehicleNo: vehicleNo ?? this.vehicleNo,
+    status: status ?? this.status,
+    assignedBy: assignedBy ?? this.assignedBy,
+    assignedAt: assignedAt ?? this.assignedAt,
+    completedAt: completedAt ?? this.completedAt,
+    note: note ?? this.note,
+  );
 
   Map<String, dynamic> toJson() => {
-        'pendingBillId': pendingBillId,
-        if (salesBillId != null) 'salesBillId': salesBillId,
-        'billNumber': billNumber,
-        'businessName': businessName,
-        'shopId': shopId,
-        'shopName': shopName,
-        'routeId': routeId,
-        'routeName': routeName,
-        'billDate': billDate.toIso8601String(),
-        'dispatchDate': dispatchDate.toIso8601String(),
-        'driverId': driverId,
-        'driverName': driverName,
-        'vehicleNo': vehicleNo,
-        'status': status,
-        'assignedBy': assignedBy,
-        'assignedAt': assignedAt.toIso8601String(),
-        if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
-        if (note != null && note!.isNotEmpty) 'note': note,
-      };
+    'pendingBillId': pendingBillId,
+    if (salesBillId != null) 'salesBillId': salesBillId,
+    'billNumber': billNumber,
+    'businessName': businessName,
+    'shopId': shopId,
+    'shopName': shopName,
+    'routeId': routeId,
+    'routeName': routeName,
+    'billDate': billDate.toIso8601String(),
+    'dispatchDate': dispatchDate.toIso8601String(),
+    'driverId': driverId,
+    'driverName': driverName,
+    'vehicleNo': vehicleNo,
+    'status': status,
+    'assignedBy': assignedBy,
+    'assignedAt': assignedAt.toIso8601String(),
+    if (completedAt != null) 'completedAt': completedAt!.toIso8601String(),
+    if (note != null && note!.isNotEmpty) 'note': note,
+  };
 
   factory DeliveryDispatchModel.fromJson(Map<String, dynamic> json) =>
       DeliveryDispatchModel(
@@ -633,27 +854,33 @@ class DeliveryDispatchModel {
         shopName: json['shopName'] as String? ?? '',
         routeId: json['routeId'] as String? ?? '',
         routeName: json['routeName'] as String? ?? '',
-        billDate: DateTime.tryParse(json['billDate'] as String? ?? '') ?? DateTime.now(),
-        dispatchDate: DateTime.tryParse(json['dispatchDate'] as String? ?? '') ?? DateTime.now(),
+        billDate:
+            DateTime.tryParse(json['billDate'] as String? ?? '') ??
+            DateTime.now(),
+        dispatchDate:
+            DateTime.tryParse(json['dispatchDate'] as String? ?? '') ??
+            DateTime.now(),
         driverId: json['driverId'] as String? ?? '',
         driverName: json['driverName'] as String? ?? '',
         vehicleNo: json['vehicleNo'] as String? ?? '',
         status: json['status'] as String? ?? 'assigned',
         assignedBy: json['assignedBy'] as String? ?? 'Office Staff',
-        assignedAt: DateTime.tryParse(json['assignedAt'] as String? ?? '') ?? DateTime.now(),
+        assignedAt:
+            DateTime.tryParse(json['assignedAt'] as String? ?? '') ??
+            DateTime.now(),
         completedAt: DateTime.tryParse(json['completedAt'] as String? ?? ''),
         note: json['note'] as String?,
       );
 
   Map<String, dynamic> toSupabaseRow() => {
-        'id': 'disp_$pendingBillId',
-        'name': shopName,
-        'role': 'delivery_dispatch',
-        'phone': driverId,
-        'password': jsonEncode(toJson()),
-        'isActive': true,
-        'createdAt': assignedAt.toIso8601String(),
-      };
+    'id': 'disp_$pendingBillId',
+    'name': shopName,
+    'role': 'delivery_dispatch',
+    'phone': driverId,
+    'password': jsonEncode(toJson()),
+    'isActive': true,
+    'createdAt': assignedAt.toIso8601String(),
+  };
 }
 
 /// Saved Purchase Supplier / Creditor party master created directly in Billing ERP.
@@ -684,26 +911,25 @@ class PurchasePartyModel {
     String? mobileNumber,
     String? address,
     DateTime? createdAt,
-  }) =>
-      PurchasePartyModel(
-        id: id ?? this.id,
-        name: name ?? this.name,
-        firm: firm ?? this.firm,
-        gstin: gstin ?? this.gstin,
-        mobileNumber: mobileNumber ?? this.mobileNumber,
-        address: address ?? this.address,
-        createdAt: createdAt ?? this.createdAt,
-      );
+  }) => PurchasePartyModel(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    firm: firm ?? this.firm,
+    gstin: gstin ?? this.gstin,
+    mobileNumber: mobileNumber ?? this.mobileNumber,
+    address: address ?? this.address,
+    createdAt: createdAt ?? this.createdAt,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'firm': firm,
-        'gstin': gstin,
-        'mobileNumber': mobileNumber,
-        'address': address,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'id': id,
+    'name': name,
+    'firm': firm,
+    'gstin': gstin,
+    'mobileNumber': mobileNumber,
+    'address': address,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory PurchasePartyModel.fromJson(Map<String, dynamic> json) =>
       PurchasePartyModel(
@@ -713,7 +939,8 @@ class PurchasePartyModel {
         gstin: json['gstin'] as String? ?? '',
         mobileNumber: json['mobileNumber'] as String? ?? '',
         address: json['address'] as String? ?? '',
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+        createdAt:
+            DateTime.tryParse(json['createdAt'] as String? ?? '') ??
             DateTime.now(),
       );
 }
@@ -955,10 +1182,10 @@ class TallyLedgerModel {
     this.routeId,
     this.routeName,
     DateTime? createdAt,
-  })  : mailingName = mailingName ?? name,
-        openingBalanceDrCr =
-            openingBalanceDrCr ?? TallyLedgerGroups.defaultDrCr(groupName),
-        createdAt = createdAt ?? DateTime.now();
+  }) : mailingName = mailingName ?? name,
+       openingBalanceDrCr =
+           openingBalanceDrCr ?? TallyLedgerGroups.defaultDrCr(groupName),
+       createdAt = createdAt ?? DateTime.now();
 
   TallyLedgerModel copyWith({
     String? id,
@@ -990,76 +1217,72 @@ class TallyLedgerModel {
     String? routeId,
     String? routeName,
     DateTime? createdAt,
-  }) =>
-      TallyLedgerModel(
-        id: id ?? this.id,
-        name: name ?? this.name,
-        alias: alias ?? this.alias,
-        firm: firm ?? this.firm,
-        groupName: groupName ?? this.groupName,
-        mailingName: mailingName ?? this.mailingName,
-        address: address ?? this.address,
-        state: state ?? this.state,
-        country: country ?? this.country,
-        pincode: pincode ?? this.pincode,
-        mobileNumber: mobileNumber ?? this.mobileNumber,
-        panNo: panNo ?? this.panNo,
-        gstRegistrationType: gstRegistrationType ?? this.gstRegistrationType,
-        gstin: gstin ?? this.gstin,
-        maintainBillByBill: maintainBillByBill ?? this.maintainBillByBill,
-        defaultCreditPeriod: defaultCreditPeriod ?? this.defaultCreditPeriod,
-        checkCreditDays: checkCreditDays ?? this.checkCreditDays,
-        provideBankDetails: provideBankDetails ?? this.provideBankDetails,
-        bankName: bankName ?? this.bankName,
-        bankAccountNo: bankAccountNo ?? this.bankAccountNo,
-        bankIfsc: bankIfsc ?? this.bankIfsc,
-        setAlterAdditionalGst:
-            setAlterAdditionalGst ?? this.setAlterAdditionalGst,
-        openingBalance: openingBalance ?? this.openingBalance,
-        openingBalanceDrCr: openingBalanceDrCr ?? this.openingBalanceDrCr,
-        linkedShopId: linkedShopId ?? this.linkedShopId,
-        linkedPurchasePartyId:
-            linkedPurchasePartyId ?? this.linkedPurchasePartyId,
-        routeId: routeId ?? this.routeId,
-        routeName: routeName ?? this.routeName,
-        createdAt: createdAt ?? this.createdAt,
-      );
+  }) => TallyLedgerModel(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    alias: alias ?? this.alias,
+    firm: firm ?? this.firm,
+    groupName: groupName ?? this.groupName,
+    mailingName: mailingName ?? this.mailingName,
+    address: address ?? this.address,
+    state: state ?? this.state,
+    country: country ?? this.country,
+    pincode: pincode ?? this.pincode,
+    mobileNumber: mobileNumber ?? this.mobileNumber,
+    panNo: panNo ?? this.panNo,
+    gstRegistrationType: gstRegistrationType ?? this.gstRegistrationType,
+    gstin: gstin ?? this.gstin,
+    maintainBillByBill: maintainBillByBill ?? this.maintainBillByBill,
+    defaultCreditPeriod: defaultCreditPeriod ?? this.defaultCreditPeriod,
+    checkCreditDays: checkCreditDays ?? this.checkCreditDays,
+    provideBankDetails: provideBankDetails ?? this.provideBankDetails,
+    bankName: bankName ?? this.bankName,
+    bankAccountNo: bankAccountNo ?? this.bankAccountNo,
+    bankIfsc: bankIfsc ?? this.bankIfsc,
+    setAlterAdditionalGst: setAlterAdditionalGst ?? this.setAlterAdditionalGst,
+    openingBalance: openingBalance ?? this.openingBalance,
+    openingBalanceDrCr: openingBalanceDrCr ?? this.openingBalanceDrCr,
+    linkedShopId: linkedShopId ?? this.linkedShopId,
+    linkedPurchasePartyId: linkedPurchasePartyId ?? this.linkedPurchasePartyId,
+    routeId: routeId ?? this.routeId,
+    routeName: routeName ?? this.routeName,
+    createdAt: createdAt ?? this.createdAt,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        if (alias.isNotEmpty) 'alias': alias,
-        'firm': firm,
-        'groupName': groupName,
-        if (mailingName.isNotEmpty && mailingName != name)
-          'mailingName': mailingName,
-        if (address.isNotEmpty) 'address': address,
-        if (state != 'Maharashtra') 'state': state,
-        if (country != 'India') 'country': country,
-        if (pincode.isNotEmpty) 'pincode': pincode,
-        if (mobileNumber.isNotEmpty) 'mobileNumber': mobileNumber,
-        if (panNo.isNotEmpty) 'panNo': panNo,
-        'gstRegistrationType': gstRegistrationType,
-        if (gstin.isNotEmpty) 'gstin': gstin,
-        'maintainBillByBill': maintainBillByBill,
-        if (defaultCreditPeriod.isNotEmpty)
-          'defaultCreditPeriod': defaultCreditPeriod,
-        if (checkCreditDays) 'checkCreditDays': checkCreditDays,
-        if (provideBankDetails) 'provideBankDetails': provideBankDetails,
-        if (bankName.isNotEmpty) 'bankName': bankName,
-        if (bankAccountNo.isNotEmpty) 'bankAccountNo': bankAccountNo,
-        if (bankIfsc.isNotEmpty) 'bankIfsc': bankIfsc,
-        if (setAlterAdditionalGst)
-          'setAlterAdditionalGst': setAlterAdditionalGst,
-        if (openingBalance != 0) 'openingBalance': openingBalance,
-        'openingBalanceDrCr': openingBalanceDrCr,
-        if (linkedShopId != null) 'linkedShopId': linkedShopId,
-        if (linkedPurchasePartyId != null)
-          'linkedPurchasePartyId': linkedPurchasePartyId,
-        if (routeId != null) 'routeId': routeId,
-        if (routeName != null) 'routeName': routeName,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'id': id,
+    'name': name,
+    if (alias.isNotEmpty) 'alias': alias,
+    'firm': firm,
+    'groupName': groupName,
+    if (mailingName.isNotEmpty && mailingName != name)
+      'mailingName': mailingName,
+    if (address.isNotEmpty) 'address': address,
+    if (state != 'Maharashtra') 'state': state,
+    if (country != 'India') 'country': country,
+    if (pincode.isNotEmpty) 'pincode': pincode,
+    if (mobileNumber.isNotEmpty) 'mobileNumber': mobileNumber,
+    if (panNo.isNotEmpty) 'panNo': panNo,
+    'gstRegistrationType': gstRegistrationType,
+    if (gstin.isNotEmpty) 'gstin': gstin,
+    'maintainBillByBill': maintainBillByBill,
+    if (defaultCreditPeriod.isNotEmpty)
+      'defaultCreditPeriod': defaultCreditPeriod,
+    if (checkCreditDays) 'checkCreditDays': checkCreditDays,
+    if (provideBankDetails) 'provideBankDetails': provideBankDetails,
+    if (bankName.isNotEmpty) 'bankName': bankName,
+    if (bankAccountNo.isNotEmpty) 'bankAccountNo': bankAccountNo,
+    if (bankIfsc.isNotEmpty) 'bankIfsc': bankIfsc,
+    if (setAlterAdditionalGst) 'setAlterAdditionalGst': setAlterAdditionalGst,
+    if (openingBalance != 0) 'openingBalance': openingBalance,
+    'openingBalanceDrCr': openingBalanceDrCr,
+    if (linkedShopId != null) 'linkedShopId': linkedShopId,
+    if (linkedPurchasePartyId != null)
+      'linkedPurchasePartyId': linkedPurchasePartyId,
+    if (routeId != null) 'routeId': routeId,
+    if (routeName != null) 'routeName': routeName,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   factory TallyLedgerModel.fromJson(Map<String, dynamic> json) {
     final name = json['name'] as String? ?? '';
@@ -1078,8 +1301,7 @@ class TallyLedgerModel {
       pincode: json['pincode'] as String? ?? '',
       mobileNumber: json['mobileNumber'] as String? ?? '',
       panNo: json['panNo'] as String? ?? '',
-      gstRegistrationType:
-          json['gstRegistrationType'] as String? ?? 'Regular',
+      gstRegistrationType: json['gstRegistrationType'] as String? ?? 'Regular',
       gstin: json['gstin'] as String? ?? '',
       maintainBillByBill: json['maintainBillByBill'] as bool? ?? true,
       defaultCreditPeriod: json['defaultCreditPeriod'] as String? ?? '',
@@ -1090,13 +1312,15 @@ class TallyLedgerModel {
       bankIfsc: json['bankIfsc'] as String? ?? '',
       setAlterAdditionalGst: json['setAlterAdditionalGst'] as bool? ?? false,
       openingBalance: (json['openingBalance'] as num?)?.toDouble() ?? 0.0,
-      openingBalanceDrCr: json['openingBalanceDrCr'] as String? ??
+      openingBalanceDrCr:
+          json['openingBalanceDrCr'] as String? ??
           TallyLedgerGroups.defaultDrCr(group),
       linkedShopId: json['linkedShopId'] as String?,
       linkedPurchasePartyId: json['linkedPurchasePartyId'] as String?,
       routeId: json['routeId'] as String?,
       routeName: json['routeName'] as String?,
-      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+      createdAt:
+          DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
     );
   }

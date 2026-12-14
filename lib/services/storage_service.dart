@@ -9,6 +9,8 @@ import '../models/order_model.dart';
 import '../models/erp_billing_models.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
+import '../models/debit_credit_note.dart';
+import '../models/purchase_order_model.dart';
 import '../models/location_timeline_entry.dart';
 
 class StorageService {
@@ -20,6 +22,10 @@ class StorageService {
   static const String _keyCustomProducts = 'app_custom_products_v1';
   static const String _keyPurchaseBills = 'app_purchase_bills_v1';
   static const String _keySalesBills = 'app_sales_bills_v1';
+  static const String _keyCreditNotes = 'app_credit_notes_v1';
+  static const String _keyDebitNotes = 'app_debit_notes_v1';
+  static const String _keyPurchaseOrders = 'app_purchase_orders_v1';
+  static const String _keyPoThresholds = 'app_po_thresholds_v1';
   static const String _keyDeliveryDispatches = 'app_delivery_dispatches_v1';
   static const String _keyBusinesses = 'app_businesses_v1';
   static const String _keySalesman = 'app_salesman_name_v1';
@@ -30,6 +36,10 @@ class StorageService {
   static const String _keyDeletedCollectionIds = 'deleted_collection_ids_v1';
   static const String _keyDeletedShopIds = 'deleted_shop_ids_v1';
   static const String _keyDeletedRouteIds = 'deleted_route_ids_v1';
+  static const String _keyDeletedCreditNoteIds = 'deleted_credit_note_ids_v1';
+  static const String _keyDeletedDebitNoteIds = 'deleted_debit_note_ids_v1';
+  static const String _keyDirtyCreditNotes = 'dirty_credit_note_ids_v1';
+  static const String _keyDirtyDebitNotes = 'dirty_debit_note_ids_v1';
   static const String _keyCashHandovers = 'app_cash_handovers_v1';
   static const String _keyVehicleCollections = 'app_vehicle_collections_v1';
   static const String _keyVehicles = 'app_managed_vehicles_v1';
@@ -37,6 +47,34 @@ class StorageService {
   static const String _keyPurchaseParties = 'app_purchase_parties_v1';
   static const String _keyTallyLedgers = 'app_tally_ledgers_v1';
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
+  static const String _keyEnglishNameAliases =
+      'app_english_name_aliases_v1';
+
+  Future<Map<String, String>> loadEnglishNameAliases() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyEnglishNameAliases);
+    if (raw == null || raw.trim().isEmpty) return {};
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('English name aliases must be a JSON map.');
+    }
+    return {
+      for (final entry in decoded.entries)
+        if (entry.key is String && entry.value is String)
+          entry.key as String: entry.value as String,
+    };
+  }
+
+  Future<void> saveEnglishNameAliases(Map<String, String> aliases) async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = await prefs.setString(
+      _keyEnglishNameAliases,
+      jsonEncode(aliases),
+    );
+    if (!saved) {
+      throw StateError('Failed to save English name aliases locally.');
+    }
+  }
 
   Future<bool> isFirstLaunch() async {
     final prefs = await SharedPreferences.getInstance();
@@ -314,6 +352,97 @@ class StorageService {
 
   Future<void> saveSalesBills(List<SalesBillModel> bills) =>
       _saveJsonEntityList(_keySalesBills, bills, (b) => b.toJson());
+
+  // --- Credit / Debit Notes ---
+  Future<List<DebitCreditNoteModel>> loadCreditNotes() =>
+      _loadJsonEntityList(_keyCreditNotes, DebitCreditNoteModel.fromJson);
+
+  Future<void> saveCreditNotes(List<DebitCreditNoteModel> notes) =>
+      _saveJsonEntityList(_keyCreditNotes, notes, (b) => b.toJson());
+
+  Future<List<DebitCreditNoteModel>> loadDebitNotes() =>
+      _loadJsonEntityList(_keyDebitNotes, DebitCreditNoteModel.fromJson);
+
+  Future<void> saveDebitNotes(List<DebitCreditNoteModel> notes) =>
+      _saveJsonEntityList(_keyDebitNotes, notes, (b) => b.toJson());
+
+  // --- Purchase Orders & Auto-PO minimum stock thresholds ---
+  Future<List<PurchaseOrderModel>> loadPurchaseOrders() =>
+      _loadJsonEntityList(_keyPurchaseOrders, PurchaseOrderModel.fromJson);
+
+  Future<void> savePurchaseOrders(List<PurchaseOrderModel> orders) =>
+      _saveJsonEntityList(_keyPurchaseOrders, orders, (o) => o.toJson());
+
+  Future<Map<String, int>> loadPoThresholds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_keyPoThresholds);
+      if (raw == null || raw.trim().isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      return {
+        for (final e in decoded.entries)
+          if (e.key is String && e.value is num)
+            e.key as String: (e.value as num).toInt(),
+      };
+    } catch (e) {
+      debugPrint('LocalStorage PO thresholds load notice: $e');
+      return {};
+    }
+  }
+
+  Future<void> savePoThresholds(Map<String, int> thresholds) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyPoThresholds, jsonEncode(thresholds));
+    } catch (e) {
+      debugPrint('LocalStorage PO thresholds save notice: $e');
+    }
+  }
+
+  Future<Set<String>> loadDeletedCreditNoteIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyDeletedCreditNoteIds) ?? [];
+    return list.toSet();
+  }
+
+  Future<void> saveDeletedCreditNoteIds(Set<String> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_keyDeletedCreditNoteIds, ids.toList());
+  }
+
+  Future<Set<String>> loadDeletedDebitNoteIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyDeletedDebitNoteIds) ?? [];
+    return list.toSet();
+  }
+
+  Future<void> saveDeletedDebitNoteIds(Set<String> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_keyDeletedDebitNoteIds, ids.toList());
+  }
+
+  Future<Set<String>> loadDirtyCreditNoteIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyDirtyCreditNotes) ?? [];
+    return list.toSet();
+  }
+
+  Future<void> saveDirtyCreditNoteIds(Set<String> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_keyDirtyCreditNotes, ids.toList());
+  }
+
+  Future<Set<String>> loadDirtyDebitNoteIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_keyDirtyDebitNotes) ?? [];
+    return list.toSet();
+  }
+
+  Future<void> saveDirtyDebitNoteIds(Set<String> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_keyDirtyDebitNotes, ids.toList());
+  }
 
   Future<List<DeliveryDispatchModel>> loadDeliveryDispatches() =>
       _loadJsonEntityList(_keyDeliveryDispatches, DeliveryDispatchModel.fromJson);

@@ -15,9 +15,11 @@ import '../services/location_service.dart';
 import '../services/location_tracking_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/shop_proximity_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/assign_routes_dialog.dart';
+import '../widgets/nearby_proximity_trigger.dart';
 import '../widgets/outlet_activity_log_section.dart';
 import 'add_shop_screen.dart';
 import 'admin_products_screen.dart';
@@ -47,7 +49,8 @@ class OrderDashboardScreen extends StatefulWidget {
 class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     with TickerProviderStateMixin {
   int _currentBottomNavIndex = 0; // 0: Retailers, 1: Route Map, 2: Transactions
-  late TabController _retailerStatusTabController; // 0: Pending, 1: Completed, 2: All
+  late TabController
+  _retailerStatusTabController; // 0: Pending, 1: Completed, 2: All
 
   final DateTime _selectedDate = DateTime.now();
   String? _selectedRouteId;
@@ -73,10 +76,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           auth: auth,
           collectionProvider: provider,
         );
+        LocationTrackingService().ensureFreshPosition();
       }
-      // Pull latest cloud stock, orders, and billed deductions only if stale (>45s).
+      // Pull latest cloud stock, catalog rates/GST/schemes, orders, and billed deductions if stale (>20s).
       provider.syncLightweightOperationalIfStale(
-        minAge: const Duration(seconds: 45),
+        minAge: const Duration(seconds: 20),
         notify: false,
       );
     });
@@ -109,9 +113,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   Future<void> _openAddShop(String? routeId) async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => AddShopScreen(initialRouteId: routeId),
-      ),
+      MaterialPageRoute(builder: (_) => AddShopScreen(initialRouteId: routeId)),
     );
     if (mounted) setState(() {});
   }
@@ -131,7 +133,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     if (mounted) setState(() {});
   }
 
-  Future<void> _openOutletOrder(ShopModel shop, {SalesOrderModel? existingOrder}) async {
+  Future<void> _openOutletOrder(
+    ShopModel shop, {
+    SalesOrderModel? existingOrder,
+  }) async {
     final result = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -147,38 +152,56 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     }
   }
 
-  void _confirmDeleteOrder(SalesOrderModel order) {
+  void _confirmCancelOrder(SalesOrderModel order) {
+    if (order.status.trim().toLowerCase() == 'cancelled') return;
     showDialog(
       context: context,
       builder: (dlgCtx) => AlertDialog(
-        title: const Text('Delete Order?'),
-        content: Text('Are you sure you want to delete order #${order.orderNumber} for ${order.shopName}?'),
+        title: const Text('Cancel Order?'),
+        content: Text(
+          'Cancel order #${order.orderNumber} for ${order.shopName}? A linked unpaid invoice will also be canceled and its stock restored. Orders with received payments cannot be canceled.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dlgCtx),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
             onPressed: () async {
               Navigator.pop(dlgCtx);
-              final provider = Provider.of<CollectionProvider>(context, listen: false);
+              final provider = Provider.of<CollectionProvider>(
+                context,
+                listen: false,
+              );
               final messenger = ScaffoldMessenger.of(context);
-              final deletedCloud = await provider.deleteSalesOrder(order.id);
+              final result = await provider.cancelSalesOrder(order.id);
               if (mounted) {
                 setState(() {});
                 messenger.showSnackBar(
                   SnackBar(
-                    content: Text(deletedCloud
-                        ? 'Deleted order #${order.orderNumber}'
-                        : 'Deleted locally (will sync when online)'),
+                    content: Text(switch (result) {
+                      SalesCancellationResult.cancelled =>
+                        'Order #${order.orderNumber} canceled.',
+                      SalesCancellationResult.alreadyCancelled =>
+                        'Order #${order.orderNumber} is already canceled.',
+                      SalesCancellationResult.paymentReceived =>
+                        'Cannot cancel order #${order.orderNumber}: payment has been received.',
+                      SalesCancellationResult.notFound =>
+                        'Order #${order.orderNumber} was not found.',
+                    }),
                     backgroundColor: const Color(0xFF0F172A),
                     duration: const Duration(seconds: 2),
                   ),
                 );
               }
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Cancel Order',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -188,14 +211,20 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   Future<void> _shareOrderWhatsApp(SalesOrderModel order) async {
     final buf = StringBuffer()
       ..writeln('*${order.firm.toUpperCase()} - STORE ORDER*')
-      ..writeln('Order #${order.orderNumber} • ${DateFormat('dd MMM yyyy').format(order.orderDate)}')
+      ..writeln(
+        'Order #${order.orderNumber} • ${DateFormat('dd MMM yyyy').format(order.orderDate)}',
+      )
       ..writeln('Store: ${order.shopName} (${order.routeName})');
     for (int i = 0; i < order.items.length; i++) {
       final it = order.items[i];
       if (it.subtotal > 0) {
-        buf.writeln('${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT (${CurrencyFormatter.format(it.subtotal)})');
+        buf.writeln(
+          '${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT (${CurrencyFormatter.format(it.subtotal)})',
+        );
       } else {
-        buf.writeln('${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT');
+        buf.writeln(
+          '${i + 1}. ${it.displayName} - ${it.cases} CS, ${it.units} UT',
+        );
       }
     }
     buf.writeln(
@@ -206,7 +235,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     if (order.notes != null && order.notes!.isNotEmpty) {
       buf.writeln('Notes: ${order.notes}');
     }
-    final url = Uri.parse('https://api.whatsapp.com/send?text=${Uri.encodeComponent(buf.toString())}');
+    final url = Uri.parse(
+      'https://api.whatsapp.com/send?text=${Uri.encodeComponent(buf.toString())}',
+    );
     try {
       await launchUrl(url, mode: LaunchMode.externalApplication);
     } catch (_) {}
@@ -215,7 +246,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
   void _showCompletedShopSheet(ShopModel shop, SalesOrderModel order) {
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -227,11 +260,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 Expanded(
                   child: Text(
                     shop.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: order.status == 'Cancelled'
                         ? const Color(0xFFFEF2F2)
@@ -260,14 +299,22 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               order.totalAmount > 0
                   ? 'Amount: ${CurrencyFormatter.format(order.totalAmount)} • ${order.totalCases} CS, ${order.totalLooseUnits} UT (${order.items.length} lines)'
                   : '${order.totalCases} CS, ${order.totalLooseUnits} UT • ${order.items.length} lines',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+                color: Color(0xFF0F172A),
+              ),
             ),
             const SizedBox(height: 14),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.picture_as_pdf_rounded, size: 16, color: Color(0xFFDC2626)),
+                    icon: const Icon(
+                      Icons.picture_as_pdf_rounded,
+                      size: 16,
+                      color: Color(0xFFDC2626),
+                    ),
                     label: const Text('Godown Slip'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFFDC2626),
@@ -287,8 +334,18 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 const SizedBox(width: 8),
                 Expanded(
                   child: ElevatedButton.icon(
-                    icon: const Icon(Icons.edit_note_rounded, size: 16, color: Colors.white),
-                    label: const Text('Edit Order', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    icon: const Icon(
+                      Icons.edit_note_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    label: const Text(
+                      'Edit Order',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _bizomBlue,
                       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -306,23 +363,37 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.delete_outline, size: 16, color: Colors.red),
-                    label: const Text('Delete Order', style: TextStyle(color: Colors.red)),
+                    icon: const Icon(
+                      Icons.cancel_outlined,
+                      size: 16,
+                      color: Colors.red,
+                    ),
+                    label: const Text(
+                      'Cancel Order',
+                      style: TextStyle(color: Colors.red),
+                    ),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Colors.red),
                       padding: const EdgeInsets.symmetric(vertical: 10),
                     ),
                     onPressed: () {
                       Navigator.pop(ctx);
-                      _confirmDeleteOrder(order);
+                      _confirmCancelOrder(order);
                     },
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    icon: const Icon(Icons.add_shopping_cart, size: 16, color: Color(0xFF16A34A)),
-                    label: const Text('Book Additional', style: TextStyle(color: Color(0xFF16A34A))),
+                    icon: const Icon(
+                      Icons.add_shopping_cart,
+                      size: 16,
+                      color: Color(0xFF16A34A),
+                    ),
+                    label: const Text(
+                      'Book Additional',
+                      style: TextStyle(color: Color(0xFF16A34A)),
+                    ),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: Color(0xFF16A34A)),
                       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -363,8 +434,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     final String? effectiveRouteId = availableRoutes.isEmpty
         ? null
         : (availableRoutes.any((r) => r.id == _selectedRouteId)
-            ? _selectedRouteId
-            : availableRoutes.first.id);
+              ? _selectedRouteId
+              : availableRoutes.first.id);
     _selectedRouteId = effectiveRouteId;
 
     final selectedRoute = availableRoutes.firstWhere(
@@ -373,7 +444,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           ? availableRoutes.first
           : RouteModel(
               id: '',
-              name: hasFullRouteAccess ? 'No Route Available' : 'No Route Assigned',
+              name: hasFullRouteAccess
+                  ? 'No Route Available'
+                  : 'No Route Assigned',
             ),
     );
 
@@ -381,14 +454,15 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     final allRouteShops = effectiveRouteId == null
         ? <ShopModel>[]
         : provider.allShops
-            .where((s) => s.routeId == effectiveRouteId)
-            .toList();
+              .where((s) => s.routeId == effectiveRouteId)
+              .toList();
 
     // Selected-date orders (newest first so lookup matches latest order)
-    final allDateOrders = provider.salesOrders
-        .where((o) => _isSameDay(o.orderDate, _selectedDate))
-        .toList()
-      ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
+    final allDateOrders =
+        provider.salesOrders
+            .where((o) => _isSameDay(o.orderDate, _selectedDate))
+            .toList()
+          ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
 
     // Staff visibility: non-admin/office/Akash see own orders on Transactions tab
     final userDateOrders = (user != null && !user.bypassRouteScoping)
@@ -402,10 +476,15 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     final bookedShopIds = allDateOrders.map((o) => o.shopId).toSet();
 
     // Group shops: Completed vs Pending
-    final completedShops = allRouteShops.where((s) => bookedShopIds.contains(s.id)).toList();
-    final pendingShops = allRouteShops.where((s) => !bookedShopIds.contains(s.id)).toList();
+    final completedShops = allRouteShops
+        .where((s) => bookedShopIds.contains(s.id))
+        .toList();
+    final pendingShops = allRouteShops
+        .where((s) => !bookedShopIds.contains(s.id))
+        .toList();
 
-    final bool canGoBack = widget.onBackToOverview != null || Navigator.canPop(context);
+    final bool canGoBack =
+        widget.onBackToOverview != null || Navigator.canPop(context);
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -443,7 +522,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.isEmbedded) ...[
-                  const Icon(Icons.store_mall_directory_rounded, size: 18, color: _bizomBlue),
+                  const Icon(
+                    Icons.store_mall_directory_rounded,
+                    size: 18,
+                    color: _bizomBlue,
+                  ),
                   const SizedBox(width: 6),
                 ],
                 Flexible(
@@ -455,7 +538,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       fontWeight: FontWeight.w800,
                       fontSize: 16.5,
                       letterSpacing: 0.4,
-                      color: widget.isEmbedded ? AppTheme.primary : Colors.white,
+                      color: widget.isEmbedded
+                          ? AppTheme.primary
+                          : Colors.white,
                     ),
                   ),
                 ),
@@ -484,7 +569,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           if (_currentBottomNavIndex == 0)
             IconButton(
               visualDensity: VisualDensity.compact,
-              icon: Icon(_showSearchBar ? Icons.search_off_rounded : Icons.search_rounded),
+              icon: Icon(
+                _showSearchBar
+                    ? Icons.search_off_rounded
+                    : Icons.search_rounded,
+              ),
               tooltip: 'Search Retailers',
               onPressed: () {
                 setState(() {
@@ -519,7 +608,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 onPressed: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => AllOrdersScreen(initialDate: _selectedDate)),
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          AllOrdersScreen(initialDate: _selectedDate),
+                    ),
                   );
                 },
               ),
@@ -531,7 +623,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 onPressed: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const AdminProductsScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const AdminProductsScreen(),
+                    ),
                   );
                 },
               ),
@@ -560,12 +654,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 } else if (val == 'all_orders') {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => AllOrdersScreen(initialDate: _selectedDate)),
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          AllOrdersScreen(initialDate: _selectedDate),
+                    ),
                   );
                 } else if (val == 'products_admin') {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const AdminProductsScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const AdminProductsScreen(),
+                    ),
                   );
                 } else if (val == 'logout') {
                   auth.logout();
@@ -573,11 +672,20 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               },
               itemBuilder: (_) => [
                 if (user?.canAssignRoutes == true)
-                  const PopupMenuItem(value: 'assign_routes', child: Text('Assign Routes')),
+                  const PopupMenuItem(
+                    value: 'assign_routes',
+                    child: Text('Assign Routes'),
+                  ),
                 if (user?.isOrder != true)
-                  const PopupMenuItem(value: 'all_orders', child: Text('All Booked Orders')),
+                  const PopupMenuItem(
+                    value: 'all_orders',
+                    child: Text('All Booked Orders'),
+                  ),
                 if (user?.isSuperAdmin == true)
-                  const PopupMenuItem(value: 'products_admin', child: Text('Products, Stock & Schemes')),
+                  const PopupMenuItem(
+                    value: 'products_admin',
+                    child: Text('Products, Stock & Schemes'),
+                  ),
                 if (!widget.isEmbedded)
                   const PopupMenuItem(value: 'logout', child: Text('Sign Out')),
               ],
@@ -591,7 +699,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     color: Colors.white,
                     border: Border(top: BorderSide(color: AppTheme.border)),
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   child: Row(
                     children: [
                       _buildHeaderTabChip(
@@ -635,11 +746,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               provider,
             ),
           ),
-          _buildOrderMapTab(
-            allRouteShops,
-            completedShops,
-            bookedShopIds,
-          ),
+          _buildOrderMapTab(allRouteShops, completedShops, bookedShopIds),
           ResponsiveContent(
             maxWidth: 860,
             child: _buildTransactionsTab(userDateOrders),
@@ -650,7 +757,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           ? null
           : NavigationBar(
               selectedIndex: _currentBottomNavIndex,
-              onDestinationSelected: (idx) => setState(() => _currentBottomNavIndex = idx),
+              onDestinationSelected: (idx) =>
+                  setState(() => _currentBottomNavIndex = idx),
               indicatorColor: _bizomBlue.withValues(alpha: 0.12),
               destinations: [
                 NavigationDestination(
@@ -665,7 +773,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 ),
                 NavigationDestination(
                   icon: const Icon(Icons.receipt_long_outlined),
-                  selectedIcon: const Icon(Icons.receipt_long, color: _bizomBlue),
+                  selectedIcon: const Icon(
+                    Icons.receipt_long,
+                    color: _bizomBlue,
+                  ),
                   label: 'Transactions (${userDateOrders.length})',
                 ),
               ],
@@ -738,7 +849,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           child: Text(
             isToday ? 'Today' : DateFormat('EEEE').format(_selectedDate),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12.5),
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.bold,
+              fontSize: 12.5,
+            ),
           ),
         ),
 
@@ -750,11 +865,18 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.calendar_today_outlined, size: 13, color: _bizomBlue),
+                      const Icon(
+                        Icons.calendar_today_outlined,
+                        size: 13,
+                        color: _bizomBlue,
+                      ),
                       const SizedBox(width: 5),
                       Text(
                         DateFormat('dd MMMM yyyy').format(_selectedDate),
@@ -770,12 +892,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 if (availableRoutes.length > 1)
                   DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
-                      value: availableRoutes.any((r) => r.id == _selectedRouteId)
+                      value:
+                          availableRoutes.any((r) => r.id == _selectedRouteId)
                           ? _selectedRouteId
                           : availableRoutes.first.id,
                       isDense: true,
                       alignment: Alignment.center,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, color: _bizomBlue, size: 18),
+                      icon: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: _bizomBlue,
+                        size: 18,
+                      ),
                       items: availableRoutes.map((r) {
                         return DropdownMenuItem(
                           value: r.id,
@@ -812,6 +939,14 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
         ),
 
         // 3 Status Tabs: Pending (X) | Completed (Y) | All (Z) + Add Shop Button
+        NearbyProximityTrigger(
+          auth: context.read<AuthProvider>(),
+          provider: provider,
+          hintWhenNearby:
+              'Location on • Nearby stores move to the top & turn green',
+          hintWhenOffline:
+              'Location off • Refresh so nearby stores can move to the top',
+        ),
         Container(
           color: Colors.white,
           padding: const EdgeInsets.only(right: 10),
@@ -825,7 +960,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                   labelColor: _bizomBlue,
                   unselectedLabelColor: const Color(0xFF64748B),
                   labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                  labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                  labelStyle: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                  ),
                   tabs: [
                     Tab(text: 'Pending (${pendingShops.length})'),
                     Tab(text: 'Completed (${completedShops.length})'),
@@ -834,7 +972,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 ),
               ),
               InkWell(
-                onTap: () => _openAddShop(selectedRoute.id.isNotEmpty ? selectedRoute.id : null),
+                onTap: () => _openAddShop(
+                  selectedRoute.id.isNotEmpty ? selectedRoute.id : null,
+                ),
                 borderRadius: BorderRadius.circular(8),
                 child: Tooltip(
                   message: 'Add New Retailer / Outlet',
@@ -843,9 +983,15 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     decoration: BoxDecoration(
                       color: const Color(0xFFEFF6FF),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: _bizomBlue.withValues(alpha: 0.3)),
+                      border: Border.all(
+                        color: _bizomBlue.withValues(alpha: 0.3),
+                      ),
                     ),
-                    child: const Icon(Icons.add_business_outlined, size: 18, color: _bizomBlue),
+                    child: const Icon(
+                      Icons.add_business_outlined,
+                      size: 18,
+                      color: _bizomBlue,
+                    ),
                   ),
                 ),
               ),
@@ -869,8 +1015,15 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 autofocus: _showSearchBar && _searchQuery.isEmpty,
                 decoration: InputDecoration(
                   hintText: 'Search outlet name, ID or address...',
-                  hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                  prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF64748B)),
+                  hintStyle: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF94A3B8),
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.search,
+                    size: 18,
+                    color: Color(0xFF64748B),
+                  ),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(
                           icon: const Icon(Icons.clear, size: 16),
@@ -921,7 +1074,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
 
     if (filtered.isEmpty) {
       final authUser = context.read<AuthProvider>().currentUser;
-      final isUnassignedFieldStaff = authUser != null &&
+      final isUnassignedFieldStaff =
+          authUser != null &&
           !authUser.bypassRouteScoping &&
           authUser.effectiveAssignedRouteIds.isEmpty;
       return Center(
@@ -934,8 +1088,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 isUnassignedFieldStaff
                     ? Icons.route_outlined
                     : (isCompletedFilter == true
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.storefront_outlined),
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.storefront_outlined),
                 size: 56,
                 color: isUnassignedFieldStaff
                     ? Colors.amber.shade700
@@ -946,9 +1100,13 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 isUnassignedFieldStaff
                     ? 'No Route Assigned Today'
                     : (isCompletedFilter == true
-                        ? 'No orders booked yet today on this route.'
-                        : 'No outlets found.'),
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF64748B), fontSize: 14),
+                          ? 'No orders booked yet today on this route.'
+                          : 'No outlets found.'),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF64748B),
+                  fontSize: 14,
+                ),
                 textAlign: TextAlign.center,
               ),
               if (isUnassignedFieldStaff) ...[
@@ -966,60 +1124,107 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     }
 
     // Two-month activity badges (matching OCT NOV in reference screenshot 1)
-    final prevMonthDate = DateTime(_selectedDate.year, _selectedDate.month - 1, 1);
-    final currMonthLabel = DateFormat('MMM').format(_selectedDate).toUpperCase();
-    final prevMonthLabel = DateFormat('MMM').format(prevMonthDate).toUpperCase();
+    final prevMonthDate = DateTime(
+      _selectedDate.year,
+      _selectedDate.month - 1,
+      1,
+    );
+    final currMonthLabel = DateFormat(
+      'MMM',
+    ).format(_selectedDate).toUpperCase();
+    final prevMonthLabel = DateFormat(
+      'MMM',
+    ).format(prevMonthDate).toUpperCase();
 
-    return ListView.separated(
-      padding: const EdgeInsets.all(10),
-      itemCount: filtered.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 8),
-      itemBuilder: (ctx, index) {
-        final shop = filtered[index];
-        final orderForShop = dateOrders.where((o) => o.shopId == shop.id).firstOrNull;
-        final hasOrder = orderForShop != null;
-
-        final allShopHistory = provider.getPreviousOrdersForShop(shop.id, limit: 25);
-        final lastVisitDate = allShopHistory.isNotEmpty
-            ? DateFormat('dd MMMM yyyy').format(allShopHistory.first.orderDate)
-            : 'Not visited';
-        final hasPrevMonth = allShopHistory.any(
-          (o) => o.orderDate.year == prevMonthDate.year && o.orderDate.month == prevMonthDate.month,
+    return ValueListenableBuilder<({double latitude, double longitude})?>(
+      valueListenable: LocationTrackingService().livePositionNotifier,
+      builder: (ctx, livePos, _) {
+        final sortedFiltered = ShopProximityHelper.sortByProximity(
+          filtered,
+          shopFor: (s) => s,
+          currentPosition: livePos,
         );
-        final hasCurrMonth = hasOrder ||
-            allShopHistory.any(
-              (o) => o.orderDate.year == _selectedDate.year && o.orderDate.month == _selectedDate.month,
+
+        return ListView.separated(
+          padding: const EdgeInsets.all(10),
+          itemCount: sortedFiltered.length,
+          separatorBuilder: (context, index) => const SizedBox(height: 8),
+          itemBuilder: (ctx, index) {
+            final shop = sortedFiltered[index];
+            final distMeters = ShopProximityHelper.distanceMeters(
+              shop: shop,
+              currentPosition: livePos,
             );
+            final isNearby = ShopProximityHelper.isWithinRadius(distMeters);
+            final orderForShop = dateOrders
+                .where((o) => o.shopId == shop.id)
+                .firstOrNull;
+            final hasOrder = orderForShop != null;
 
-        final shortId = shop.id.length > 6 ? shop.id.substring(shop.id.length - 6) : shop.id;
+            final allShopHistory = provider.getPreviousOrdersForShop(
+              shop.id,
+              limit: 25,
+            );
+            final lastVisitDate = allShopHistory.isNotEmpty
+                ? DateFormat('dd MMMM yyyy').format(allShopHistory.first.orderDate)
+                : 'Not visited';
+            final hasPrevMonth = allShopHistory.any(
+              (o) =>
+                  o.orderDate.year == prevMonthDate.year &&
+                  o.orderDate.month == prevMonthDate.month,
+            );
+            final hasCurrMonth =
+                hasOrder ||
+                allShopHistory.any(
+                  (o) =>
+                      o.orderDate.year == _selectedDate.year &&
+                      o.orderDate.month == _selectedDate.month,
+                );
 
-        return Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: hasOrder ? const Color(0xFF86EFAC) : const Color(0xFFE2E8F0),
-              width: hasOrder ? 1.3 : 1.0,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.025),
-                blurRadius: 4,
-                offset: const Offset(0, 1),
+            final shortId = shop.id.length > 6
+                ? shop.id.substring(shop.id.length - 6)
+                : shop.id;
+
+            return Container(
+              key: ValueKey('order_shop_card_${shop.id}'),
+              decoration: BoxDecoration(
+                color: isNearby
+                    ? ShopProximityHelper.nearbyFillColor
+                    : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isNearby
+                      ? ShopProximityHelper.nearbyBorderColor
+                      : (hasOrder
+                            ? const Color(0xFF86EFAC)
+                            : const Color(0xFFE2E8F0)),
+                  width: (isNearby || hasOrder) ? 1.4 : 1.0,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.025),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
               ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => hasOrder ? _showCompletedShopSheet(shop, orderForShop) : _openOutletOrder(shop),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 11, 6, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => hasOrder
+                    ? _showCompletedShopSheet(shop, orderForShop)
+                    : _openOutletOrder(shop),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 11, 6, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (isNearby) ...[
+                            NearbyStoreBadge(distanceMeters: distMeters!),
+                            const SizedBox(height: 6),
+                          ],
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1028,12 +1233,16 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             width: 44,
                             height: 44,
                             decoration: BoxDecoration(
-                              color: hasOrder ? const Color(0xFFECFDF5) : const Color(0xFFF1F5F9),
+                              color: hasOrder
+                                  ? const Color(0xFFECFDF5)
+                                  : const Color(0xFFF1F5F9),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Icon(
                               Icons.storefront_rounded,
-                              color: hasOrder ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
+                              color: hasOrder
+                                  ? const Color(0xFF16A34A)
+                                  : const Color(0xFF94A3B8),
                               size: 24,
                             ),
                           ),
@@ -1051,24 +1260,32 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
-                                        color: hasOrder ? const Color(0xFF16A34A) : const Color(0xFF64748B),
+                                        color: hasOrder
+                                            ? const Color(0xFF16A34A)
+                                            : const Color(0xFF64748B),
                                       ),
                                     ),
                                     const SizedBox(width: 6),
                                     Icon(
                                       Icons.verified_rounded,
                                       size: 12.5,
-                                      color: shop.hasLocation ? const Color(0xFF16A34A) : const Color(0xFFCBD5E1),
+                                      color: shop.hasLocation
+                                          ? const Color(0xFF16A34A)
+                                          : const Color(0xFFCBD5E1),
                                     ),
                                     const SizedBox(width: 3),
                                     Flexible(
                                       child: Text(
-                                        shop.hasLocation ? 'Verified' : 'GPS Unset',
+                                        shop.hasLocation
+                                            ? 'Verified'
+                                            : 'GPS Unset',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 10.5,
-                                          color: shop.hasLocation ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
+                                          color: shop.hasLocation
+                                              ? const Color(0xFF16A34A)
+                                              : const Color(0xFF94A3B8),
                                           fontWeight: FontWeight.w500,
                                         ),
                                       ),
@@ -1077,7 +1294,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  provider.formatOutletDisplay(shop.name).toUpperCase(),
+                                  provider
+                                      .formatOutletDisplay(shop.name)
+                                      .toUpperCase(),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -1091,7 +1310,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                   'ID: $shortId${shop.address.trim().isNotEmpty ? ' • ${shop.address.trim()}' : ''}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF64748B),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1104,9 +1326,13 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               Padding(
                                 padding: const EdgeInsets.only(right: 2),
                                 child: Icon(
-                                  shop.hasLocation ? Icons.location_on_rounded : Icons.location_off_outlined,
+                                  shop.hasLocation
+                                      ? Icons.location_on_rounded
+                                      : Icons.location_off_outlined,
                                   size: 18,
-                                  color: shop.hasLocation ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
+                                  color: shop.hasLocation
+                                      ? const Color(0xFF16A34A)
+                                      : const Color(0xFF94A3B8),
                                 ),
                               ),
                               InkWell(
@@ -1114,48 +1340,40 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                 borderRadius: BorderRadius.circular(14),
                                 child: const Padding(
                                   padding: EdgeInsets.all(4),
-                                  child: Icon(Icons.info_outline_rounded, size: 19, color: Color(0xFF334155)),
+                                  child: Icon(
+                                    Icons.info_outline_rounded,
+                                    size: 19,
+                                    color: Color(0xFF334155),
+                                  ),
                                 ),
                               ),
-                              PopupMenuButton<String>(
+                              IconButton(
+                                tooltip: 'Edit Store Information',
                                 padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                icon: const Icon(Icons.more_vert, size: 19, color: Color(0xFF64748B)),
-                                onSelected: (val) {
-                                  if (val == 'info') {
-                                    _openOutletInfo(shop);
-                                  } else if (val == 'call' && shop.mobileNumber.isNotEmpty) {
-                                    launchUrl(Uri.parse('tel:${shop.mobileNumber}'));
-                                  } else if (val == 'navigate' && shop.mapsUrl != null) {
-                                    launchUrl(Uri.parse(shop.mapsUrl!), mode: LaunchMode.externalApplication);
-                                  } else if (val == 'order') {
-                                    _openOutletOrder(shop);
-                                  } else if (val == 'edit_order' && orderForShop != null) {
-                                    _openOutletOrder(shop, existingOrder: orderForShop);
-                                  } else if (val == 'delete_order' && orderForShop != null) {
-                                    _confirmDeleteOrder(orderForShop);
-                                  } else if (val == 'pdf' && orderForShop != null) {
-                                    GodownBillingPdfService.previewOrSharePdf(
-                                      context,
-                                      orders: [orderForShop],
-                                      salesmanName: orderForShop.salesmanName,
-                                    );
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                icon: const Icon(
+                                  Icons.edit_outlined,
+                                  size: 19,
+                                  color: Color(0xFF64748B),
+                                ),
+                                onPressed: () async {
+                                  final edited =
+                                      await Navigator.push<ShopModel>(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => AddShopScreen(
+                                            existingShop: shop,
+                                            allowDeleteShop: false,
+                                          ),
+                                        ),
+                                      );
+                                  if (edited != null && mounted) {
+                                    setState(() {});
                                   }
                                 },
-                                itemBuilder: (_) => [
-                                  const PopupMenuItem(value: 'info', child: Text('Outlet Info')),
-                                  if (hasOrder) ...[
-                                    const PopupMenuItem(value: 'edit_order', child: Text('Edit Booked Order')),
-                                    const PopupMenuItem(value: 'order', child: Text('Book Additional Order')),
-                                    const PopupMenuItem(value: 'pdf', child: Text('Godown Slip PDF')),
-                                    const PopupMenuItem(value: 'delete_order', child: Text('Delete Order', style: TextStyle(color: Colors.red))),
-                                  ] else
-                                    const PopupMenuItem(value: 'order', child: Text('Book Order')),
-                                  if (shop.mobileNumber.isNotEmpty)
-                                    const PopupMenuItem(value: 'call', child: Text('Call Store')),
-                                  if (shop.hasLocation)
-                                    const PopupMenuItem(value: 'navigate', child: Text('Navigate on Map')),
-                                ],
                               ),
                             ],
                           ),
@@ -1171,7 +1389,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             child: Text(
                               'Last Visited: $lastVisitDate',
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: Color(0xFF475569),
+                              ),
                             ),
                           ),
                           Padding(
@@ -1184,7 +1405,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w800,
-                                    color: hasPrevMonth ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
+                                    color: hasPrevMonth
+                                        ? const Color(0xFF16A34A)
+                                        : const Color(0xFF94A3B8),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
@@ -1193,7 +1416,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w800,
-                                    color: hasCurrMonth ? const Color(0xFF16A34A) : const Color(0xFF94A3B8),
+                                    color: hasCurrMonth
+                                        ? const Color(0xFF16A34A)
+                                        : const Color(0xFF94A3B8),
                                   ),
                                 ),
                               ],
@@ -1208,11 +1433,18 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 // Bottom Green Strip on Completed Cards (matching Image 1)
                 if (hasOrder)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
                     color: const Color(0xFFECFDF5),
                     child: Row(
                       children: [
-                        const Icon(Icons.check_rounded, size: 15, color: Color(0xFF15803D)),
+                        const Icon(
+                          Icons.check_rounded,
+                          size: 15,
+                          color: Color(0xFF15803D),
+                        ),
                         const SizedBox(width: 6),
                         Text(
                           'Orders',
@@ -1242,6 +1474,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
         );
       },
     );
+      },
+    );
   }
 
   Widget _buildOrderMapTab(
@@ -1252,15 +1486,22 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     final provider = context.watch<CollectionProvider>();
     final authUser = context.watch<AuthProvider>().currentUser;
     final shopsWithLoc = allRouteShops.where((s) => s.hasLocation).toList();
-    final isUnassignedFieldStaff = authUser != null &&
+    final isUnassignedFieldStaff =
+        authUser != null &&
         !authUser.bypassRouteScoping &&
         authUser.effectiveAssignedRouteIds.isEmpty;
 
-    LatLng initialCenter = const LatLng(18.8567, 73.8847); // Default Khed / Pune
+    LatLng initialCenter = const LatLng(
+      18.8567,
+      73.8847,
+    ); // Default Khed / Pune
     if (authUser != null && authUser.hasLocation) {
       initialCenter = LatLng(authUser.latitude!, authUser.longitude!);
     } else if (shopsWithLoc.isNotEmpty) {
-      initialCenter = LatLng(shopsWithLoc.first.latitude!, shopsWithLoc.first.longitude!);
+      initialCenter = LatLng(
+        shopsWithLoc.first.latitude!,
+        shopsWithLoc.first.longitude!,
+      );
     }
 
     return Stack(
@@ -1310,7 +1551,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                   width: 1.2,
                                 ),
                                 boxShadow: const [
-                                  BoxShadow(color: Colors.black26, blurRadius: 3),
+                                  BoxShadow(
+                                    color: Colors.black26,
+                                    blurRadius: 3,
+                                  ),
                                 ],
                               ),
                               child: Text(
@@ -1391,7 +1635,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                   const SizedBox(width: 8),
                   Builder(
                     builder: (topCtx) {
-                      final isCompactHeight = MediaQuery.sizeOf(topCtx).height < 520;
+                      final isCompactHeight =
+                          MediaQuery.sizeOf(topCtx).height < 520;
                       final buttons = <Widget>[
                         FloatingActionButton.small(
                           heroTag: 'map_recenter',
@@ -1399,13 +1644,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           foregroundColor: const Color(0xFF1A73E8),
                           tooltip: 'My GPS Location',
                           onPressed: () async {
-                            final fix = await LocationService.getCurrentLocationWithStatus();
+                            final fix =
+                                await LocationService.getCurrentLocationWithStatus();
                             if (!mounted) return;
                             if (fix.hasLocation) {
                               smoothAnimatedMapMove(
                                 controller: _mapController,
                                 vsync: this,
-                                destLocation: LatLng(fix.latitude!, fix.longitude!),
+                                destLocation: LatLng(
+                                  fix.latitude!,
+                                  fix.longitude!,
+                                ),
                                 destZoom: 15.5,
                                 minZoom: 6.0,
                               );
@@ -1413,14 +1662,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               smoothAnimatedMapMove(
                                 controller: _mapController,
                                 vsync: this,
-                                destLocation: LatLng(shopsWithLoc.first.latitude!, shopsWithLoc.first.longitude!),
+                                destLocation: LatLng(
+                                  shopsWithLoc.first.latitude!,
+                                  shopsWithLoc.first.longitude!,
+                                ),
                                 destZoom: 14.0,
                                 minZoom: 6.0,
                               );
                             } else {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: Text(fix.errorMessage ?? 'Could not fetch GPS.'),
+                                  content: Text(
+                                    fix.errorMessage ?? 'Could not fetch GPS.',
+                                  ),
                                   behavior: SnackBarBehavior.floating,
                                 ),
                               );
@@ -1428,16 +1682,27 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           },
                           child: const Icon(Icons.my_location_rounded),
                         ),
-                        if (shopsWithLoc.any((s) => !bookedShopIds.contains(s.id))) ...[
-                          SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                        if (shopsWithLoc.any(
+                          (s) => !bookedShopIds.contains(s.id),
+                        )) ...[
+                          SizedBox(
+                            width: isCompactHeight ? 8 : 0,
+                            height: isCompactHeight ? 0 : 8,
+                          ),
                           FloatingActionButton.small(
                             heroTag: 'map_nearest_pending',
-                            backgroundColor: Colors.white.withValues(alpha: 0.94),
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.94,
+                            ),
                             foregroundColor: const Color(0xFF0F172A),
                             tooltip: 'Nearest Pending Outlet',
                             onPressed: () {
-                              final origin = (authUser != null && authUser.hasLocation)
-                                  ? LatLng(authUser.latitude!, authUser.longitude!)
+                              final origin =
+                                  (authUser != null && authUser.hasLocation)
+                                  ? LatLng(
+                                      authUser.latitude!,
+                                      authUser.longitude!,
+                                    )
                                   : initialCenter;
                               final pendingWithLoc = shopsWithLoc
                                   .where((s) => !bookedShopIds.contains(s.id))
@@ -1445,10 +1710,14 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               final nearest = findNearestShop(
                                 origin: origin,
                                 candidates: pendingWithLoc,
-                                getLatLng: (s) => LatLng(s.latitude!, s.longitude!),
+                                getLatLng: (s) =>
+                                    LatLng(s.latitude!, s.longitude!),
                               );
                               if (nearest == null) return;
-                              final pos = LatLng(nearest.shop.latitude!, nearest.shop.longitude!);
+                              final pos = LatLng(
+                                nearest.shop.latitude!,
+                                nearest.shop.longitude!,
+                              );
                               smoothAnimatedMapMove(
                                 controller: _mapController,
                                 vsync: this,
@@ -1456,15 +1725,25 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                 destZoom: 16.5,
                                 minZoom: 6.0,
                               );
-                              _showShopMapBottomSheet(nearest.shop, false, distanceKm: nearest.distanceKm);
+                              _showShopMapBottomSheet(
+                                nearest.shop,
+                                false,
+                                distanceKm: nearest.distanceKm,
+                              );
                             },
                             child: const Icon(Icons.near_me_rounded),
                           ),
                         ],
                       ];
                       return isCompactHeight
-                          ? Row(mainAxisSize: MainAxisSize.min, children: buttons)
-                          : Column(mainAxisSize: MainAxisSize.min, children: buttons);
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: buttons,
+                            )
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: buttons,
+                            );
                     },
                   ),
                 ],
@@ -1504,24 +1783,37 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 ),
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.94),
                     borderRadius: BorderRadius.circular(12),
-                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)],
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black12, blurRadius: 6),
+                    ],
                   ),
                   child: isUnassignedFieldStaff
                       ? const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.route_outlined, size: 15, color: Color(0xFFD97706)),
+                            Icon(
+                              Icons.route_outlined,
+                              size: 15,
+                              color: Color(0xFFD97706),
+                            ),
                             SizedBox(width: 6),
                             Flexible(
                               child: Text(
                                 'No Route Assigned Today (Active until 10:00 PM once assigned)',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF92400E)),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF92400E),
+                                ),
                               ),
                             ),
                           ],
@@ -1533,14 +1825,24 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF16A34A), shape: BoxShape.circle)),
+                                  Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF16A34A),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
                                   const SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
                                       'Completed (${completedShops.length})',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1551,14 +1853,24 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFF1A73E8), shape: BoxShape.circle)),
+                                  Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF1A73E8),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
                                   const SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
                                       'Pending (${allRouteShops.length - completedShops.length})',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1575,16 +1887,24 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     );
   }
 
-  void _showShopMapBottomSheet(ShopModel shop, bool hasOrder, {double? distanceKm}) {
+  void _showShopMapBottomSheet(
+    ShopModel shop,
+    bool hasOrder, {
+    double? distanceKm,
+  }) {
     final provider = Provider.of<CollectionProvider>(context, listen: false);
     final orderForShop = provider.salesOrders
-        .where((o) => o.shopId == shop.id && _isSameDay(o.orderDate, _selectedDate))
+        .where(
+          (o) => o.shopId == shop.id && _isSameDay(o.orderDate, _selectedDate),
+        )
         .firstOrNull;
     final hasLatLng = shop.hasLocation;
 
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -1596,13 +1916,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 Expanded(
                   child: Text(
                     shop.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
                   ),
                 ),
                 if (distanceKm != null) ...[
                   Container(
                     margin: const EdgeInsets.only(right: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFEFF6FF),
                       borderRadius: BorderRadius.circular(6),
@@ -1620,9 +1946,14 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                   ),
                 ],
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
-                    color: hasOrder ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                    color: hasOrder
+                        ? const Color(0xFFDCFCE7)
+                        : const Color(0xFFFEF3C7),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
@@ -1630,21 +1961,30 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
-                      color: hasOrder ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                      color: hasOrder
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFFB45309),
                     ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            Text(shop.address, style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+            Text(
+              shop.address,
+              style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
+            ),
             if (orderForShop != null) ...[
               const SizedBox(height: 6),
               Text(
                 orderForShop.totalAmount > 0
                     ? 'Booked: ${CurrencyFormatter.format(orderForShop.totalAmount)} (${orderForShop.totalCases} CS, ${orderForShop.totalLooseUnits} UT)'
                     : 'Booked: ${orderForShop.totalCases} CS, ${orderForShop.totalLooseUnits} UT (${orderForShop.items.length} items)',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF15803D)),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12.5,
+                  color: Color(0xFF15803D),
+                ),
               ),
             ],
             const SizedBox(height: 14),
@@ -1675,8 +2015,20 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 ],
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: _bizomBlue),
-                  icon: Icon(hasOrder ? Icons.edit_note_rounded : Icons.add_shopping_cart, size: 16, color: Colors.white),
-                  label: Text(hasOrder ? 'Edit Order' : 'Book Order', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  icon: Icon(
+                    hasOrder
+                        ? Icons.edit_note_rounded
+                        : Icons.add_shopping_cart,
+                    size: 16,
+                    color: Colors.white,
+                  ),
+                  label: Text(
+                    hasOrder ? 'Edit Order' : 'Book Order',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   onPressed: () {
                     Navigator.pop(ctx);
                     _openOutletOrder(shop, existingOrder: orderForShop);
@@ -1700,11 +2052,25 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.receipt_long_outlined, size: 56, color: Color(0xFFCBD5E1)),
+              const Icon(
+                Icons.receipt_long_outlined,
+                size: 56,
+                color: Color(0xFFCBD5E1),
+              ),
               const SizedBox(height: 10),
-              const Text('No orders booked for this date.', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF64748B))),
+              const Text(
+                'No orders booked for this date.',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  color: Color(0xFF64748B),
+                ),
+              ),
               const SizedBox(height: 4),
-              const Text('Orders placed from the Retailers tab will appear here.', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+              const Text(
+                'Orders placed from the Retailers tab will appear here.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              ),
             ],
           ),
         ),
@@ -1726,9 +2092,18 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
       }
     }).toList();
 
-    final totalDayAmount = filteredOrders.fold(0.0, (sum, o) => sum + o.totalAmount);
-    final totalDayCases = filteredOrders.fold(0, (sum, o) => sum + o.totalCases);
-    final totalDayUnits = filteredOrders.fold(0, (sum, o) => sum + o.totalLooseUnits);
+    final totalDayAmount = filteredOrders.fold(
+      0.0,
+      (sum, o) => sum + o.totalAmount,
+    );
+    final totalDayCases = filteredOrders.fold(
+      0,
+      (sum, o) => sum + o.totalCases,
+    );
+    final totalDayUnits = filteredOrders.fold(
+      0,
+      (sum, o) => sum + o.totalLooseUnits,
+    );
 
     return Column(
       children: [
@@ -1739,7 +2114,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: ['All', 'Purva', 'Manas', 'Booked', 'Billed'].map((chip) {
+              children: ['All', 'Purva', 'Manas', 'Booked', 'Billed'].map((
+                chip,
+              ) {
                 final isSelected = _txnFilter == chip;
                 return Padding(
                   padding: const EdgeInsets.only(right: 6),
@@ -1747,12 +2124,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     onTap: () => setState(() => _txnFilter = chip),
                     borderRadius: BorderRadius.circular(18),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
-                        color: isSelected ? const Color(0xFFE0E7FF) : Colors.white,
+                        color: isSelected
+                            ? const Color(0xFFE0E7FF)
+                            : Colors.white,
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
-                          color: isSelected ? _bizomBlue : const Color(0xFFCBD5E1),
+                          color: isSelected
+                              ? _bizomBlue
+                              : const Color(0xFFCBD5E1),
                         ),
                       ),
                       child: Text(
@@ -1760,7 +2144,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: isSelected ? _bizomBlue : const Color(0xFF334155),
+                          color: isSelected
+                              ? _bizomBlue
+                              : const Color(0xFF334155),
                         ),
                       ),
                     ),
@@ -1782,7 +2168,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               _buildTransactionStat('Total Cases', '$totalDayCases CS'),
               _buildTransactionStat('Total Units', '$totalDayUnits UT'),
               if (totalDayAmount > 0)
-                _buildTransactionStat('Total Amount', CurrencyFormatter.format(totalDayAmount)),
+                _buildTransactionStat(
+                  'Total Amount',
+                  CurrencyFormatter.format(totalDayAmount),
+                ),
             ],
           ),
         ),
@@ -1794,12 +2183,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => AllOrdersScreen(initialDate: _selectedDate)),
+                  MaterialPageRoute(
+                    builder: (_) => AllOrdersScreen(initialDate: _selectedDate),
+                  ),
                 );
               },
               borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFEFF6FF),
                   borderRadius: BorderRadius.circular(8),
@@ -1808,11 +2202,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 child: const Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.filter_list_rounded, size: 16, color: _bizomBlue),
+                    Icon(
+                      Icons.filter_list_rounded,
+                      size: 16,
+                      color: _bizomBlue,
+                    ),
                     SizedBox(width: 6),
                     Text(
                       'All Booked Orders Master',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _bizomBlue),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: _bizomBlue,
+                      ),
                     ),
                   ],
                 ),
@@ -1830,7 +2232,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
             itemBuilder: (ctx, index) {
               final order = filteredOrders[index];
               final showAmountCol = order.totalAmount > 0;
-              final shop = provider.allShops.where((s) => s.id == order.shopId).firstOrNull ??
+              final shop =
+                  provider.allShops
+                      .where((s) => s.id == order.shopId)
+                      .firstOrNull ??
                   ShopModel(
                     id: order.shopId,
                     name: order.shopName,
@@ -1856,18 +2261,31 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         Expanded(
                           child: Text(
                             order.shopName,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF0F172A)),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF3E8FF),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            order.status == 'Booked' ? 'Fulfilled' : order.status,
-                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF6B21A8)),
+                            order.status == 'Booked'
+                                ? 'Fulfilled'
+                                : order.status,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF6B21A8),
+                            ),
                           ),
                         ),
                       ],
@@ -1877,19 +2295,29 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       children: [
                         Text(
                           'Order ID: ${order.orderNumber}',
-                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569), fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF475569),
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           '• ${order.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'} • ${DateFormat('hh:mm a').format(order.orderDate)}',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF64748B),
+                          ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 2),
                     Text(
                       'Staff: ${order.salesmanName} (${provider.formatOutletDisplay(order.routeName)})',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     const Divider(height: 1),
@@ -1900,20 +2328,51 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       children: [
                         const Expanded(
                           flex: 5,
-                          child: Text('Sku Name', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                          child: Text(
+                            'Sku Name',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
                         ),
                         const Expanded(
                           flex: 2,
-                          child: Text('Case/Bags', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                          child: Text(
+                            'Case/Bags',
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
                         ),
                         const Expanded(
                           flex: 2,
-                          child: Text('Unit', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                          child: Text(
+                            'Unit',
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
                         ),
                         if (showAmountCol)
                           const Expanded(
                             flex: 2,
-                            child: Text('Amount', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF64748B))),
+                            child: Text(
+                              'Amount',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
                           ),
                       ],
                     ),
@@ -1932,7 +2391,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                 it.discountPercent > 0
                                     ? '${it.displayName} (${OrderItem.formatDiscountPercent(it.discountPercent)} Sch)'
                                     : it.displayName,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF0F172A),
+                                ),
                               ),
                             ),
                             Expanded(
@@ -1940,7 +2403,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               child: Text(
                                 '${it.cases}',
                                 textAlign: TextAlign.right,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                             Expanded(
@@ -1948,16 +2414,24 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               child: Text(
                                 '${it.units}',
                                 textAlign: TextAlign.right,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                             if (showAmountCol)
                               Expanded(
                                 flex: 2,
                                 child: Text(
-                                  it.subtotal > 0 ? it.subtotal.toStringAsFixed(2) : '-',
+                                  it.subtotal > 0
+                                      ? it.subtotal.toStringAsFixed(2)
+                                      : '-',
                                   textAlign: TextAlign.right,
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                           ],
@@ -1974,14 +2448,25 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       children: [
                         const Expanded(
                           flex: 5,
-                          child: Text('Total', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                          child: Text(
+                            'Total',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
                         ),
                         Expanded(
                           flex: 2,
                           child: Text(
                             '${order.totalCases}',
                             textAlign: TextAlign.right,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
                         Expanded(
@@ -1989,7 +2474,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           child: Text(
                             '${order.totalLooseUnits}',
                             textAlign: TextAlign.right,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
                         if (showAmountCol)
@@ -1998,7 +2487,11 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             child: Text(
                               order.totalAmount.toStringAsFixed(0),
                               textAlign: TextAlign.right,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
                           ),
                       ],
@@ -2010,25 +2503,40 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            icon: const Icon(Icons.picture_as_pdf_rounded, size: 15, color: Color(0xFFDC2626)),
-                            label: const Text('Slip', style: TextStyle(fontSize: 12)),
+                            icon: const Icon(
+                              Icons.picture_as_pdf_rounded,
+                              size: 15,
+                              color: Color(0xFFDC2626),
+                            ),
+                            label: const Text(
+                              'Slip',
+                              style: TextStyle(fontSize: 12),
+                            ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: const Color(0xFFDC2626),
                               side: const BorderSide(color: Color(0xFFDC2626)),
                               padding: const EdgeInsets.symmetric(vertical: 8),
                             ),
-                            onPressed: () => GodownBillingPdfService.previewOrSharePdf(
-                              context,
-                              orders: [order],
-                              salesmanName: order.salesmanName,
-                            ),
+                            onPressed: () =>
+                                GodownBillingPdfService.previewOrSharePdf(
+                                  context,
+                                  orders: [order],
+                                  salesmanName: order.salesmanName,
+                                ),
                           ),
                         ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: ElevatedButton.icon(
-                            icon: const Icon(Icons.send_rounded, size: 15, color: Colors.white),
-                            label: const Text('WhatsApp', style: TextStyle(fontSize: 12)),
+                            icon: const Icon(
+                              Icons.send_rounded,
+                              size: 15,
+                              color: Colors.white,
+                            ),
+                            label: const Text(
+                              'WhatsApp',
+                              style: TextStyle(fontSize: 12),
+                            ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF25D366),
                               foregroundColor: Colors.white,
@@ -2040,13 +2548,22 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         const SizedBox(width: 4),
                         IconButton(
                           tooltip: 'Edit Order',
-                          icon: const Icon(Icons.edit_note_rounded, color: _bizomBlue, size: 22),
-                          onPressed: () => _openOutletOrder(shop, existingOrder: order),
+                          icon: const Icon(
+                            Icons.edit_note_rounded,
+                            color: _bizomBlue,
+                            size: 22,
+                          ),
+                          onPressed: () =>
+                              _openOutletOrder(shop, existingOrder: order),
                         ),
                         IconButton(
-                          tooltip: 'Delete Order',
-                          icon: const Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
-                          onPressed: () => _confirmDeleteOrder(order),
+                          tooltip: 'Cancel Order',
+                          icon: const Icon(
+                            Icons.cancel_outlined,
+                            color: Colors.red,
+                            size: 20,
+                          ),
+                          onPressed: () => _confirmCancelOrder(order),
                         ),
                       ],
                     ),
@@ -2064,9 +2581,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+        ),
         const SizedBox(height: 2),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+        Text(
+          value,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 13,
+            color: Color(0xFF0F172A),
+          ),
+        ),
       ],
     );
   }
@@ -2089,10 +2616,14 @@ class _OutletInfoDetailScreen extends StatelessWidget {
     final provider = context.watch<CollectionProvider>();
     final pendingDue = provider.getTotalBalanceForShop(shop.id);
     final history = provider.getPreviousOrdersForShop(shop.id, limit: 15);
-    final todayOrder = history.where((o) =>
-        o.orderDate.year == selectedDate.year &&
-        o.orderDate.month == selectedDate.month &&
-        o.orderDate.day == selectedDate.day).firstOrNull;
+    final todayOrder = history
+        .where(
+          (o) =>
+              o.orderDate.year == selectedDate.year &&
+              o.orderDate.month == selectedDate.month &&
+              o.orderDate.day == selectedDate.day,
+        )
+        .firstOrNull;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -2102,7 +2633,14 @@ class _OutletInfoDetailScreen extends StatelessWidget {
         iconTheme: const IconThemeData(color: Colors.white, size: 22),
         actionsIconTheme: const IconThemeData(color: Colors.white, size: 22),
         elevation: 0,
-        title: const Text('Outlet Info', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: Colors.white)),
+        title: const Text(
+          'Outlet Info',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 17,
+            color: Colors.white,
+          ),
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.edit_outlined),
@@ -2110,7 +2648,10 @@ class _OutletInfoDetailScreen extends StatelessWidget {
             onPressed: () async {
               await Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => AddShopScreen(existingShop: shop)),
+                MaterialPageRoute(
+                  builder: (_) =>
+                      AddShopScreen(existingShop: shop, allowDeleteShop: false),
+                ),
               );
             },
           ),
@@ -2148,7 +2689,11 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                               color: const Color(0xFFF1F5F9),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Icon(Icons.storefront_rounded, color: _bizomBlue, size: 26),
+                            child: const Icon(
+                              Icons.storefront_rounded,
+                              color: _bizomBlue,
+                              size: 26,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -2157,13 +2702,21 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                               children: [
                                 Text(
                                   shop.name.toUpperCase(),
-                                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                                  style: const TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0F172A),
+                                  ),
                                 ),
                                 const SizedBox(height: 2),
-                                if (shop.ownerName != null && shop.ownerName!.isNotEmpty)
+                                if (shop.ownerName != null &&
+                                    shop.ownerName!.isNotEmpty)
                                   Text(
                                     'Owner: ${shop.ownerName}',
-                                    style: const TextStyle(fontSize: 12.5, color: Color(0xFF475569)),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: Color(0xFF475569),
+                                    ),
                                   ),
                                 const SizedBox(height: 6),
                                 Wrap(
@@ -2171,26 +2724,44 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                                   runSpacing: 4,
                                   children: [
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
                                       decoration: BoxDecoration(
                                         color: const Color(0xFFFEF3C7),
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
-                                        provider.formatOutletDisplay(shop.routeName).toUpperCase(),
-                                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF92400E)),
+                                        provider
+                                            .formatOutletDisplay(shop.routeName)
+                                            .toUpperCase(),
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF92400E),
+                                        ),
                                       ),
                                     ),
                                     if (shop.address.isNotEmpty)
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFFF1F5F9),
-                                          borderRadius: BorderRadius.circular(6),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
                                         ),
                                         child: Text(
                                           shop.address,
-                                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF475569),
+                                          ),
                                         ),
                                       ),
                                   ],
@@ -2212,7 +2783,10 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                             enabled: shop.mapsUrl != null,
                             onTap: () {
                               if (shop.mapsUrl != null) {
-                                launchUrl(Uri.parse(shop.mapsUrl!), mode: LaunchMode.externalApplication);
+                                launchUrl(
+                                  Uri.parse(shop.mapsUrl!),
+                                  mode: LaunchMode.externalApplication,
+                                );
                               }
                             },
                           ),
@@ -2223,7 +2797,12 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                             onTap: () async {
                               await Navigator.push(
                                 context,
-                                MaterialPageRoute(builder: (_) => AddShopScreen(existingShop: shop)),
+                                MaterialPageRoute(
+                                  builder: (_) => AddShopScreen(
+                                    existingShop: shop,
+                                    allowDeleteShop: false,
+                                  ),
+                                ),
                               );
                             },
                           ),
@@ -2232,16 +2811,26 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                             label: 'WhatsApp',
                             enabled: shop.mobileNumber.isNotEmpty,
                             onTap: () {
-                              final clean = shop.mobileNumber.replaceAll(RegExp(r'[^0-9]'), '');
-                              final phone = clean.length == 10 ? '91$clean' : clean;
-                              launchUrl(Uri.parse('https://wa.me/$phone'), mode: LaunchMode.externalApplication);
+                              final clean = shop.mobileNumber.replaceAll(
+                                RegExp(r'[^0-9]'),
+                                '',
+                              );
+                              final phone = clean.length == 10
+                                  ? '91$clean'
+                                  : clean;
+                              launchUrl(
+                                Uri.parse('https://wa.me/$phone'),
+                                mode: LaunchMode.externalApplication,
+                              );
                             },
                           ),
                           _buildActionIconBtn(
                             icon: Icons.call_outlined,
                             label: 'Call',
                             enabled: shop.mobileNumber.isNotEmpty,
-                            onTap: () => launchUrl(Uri.parse('tel:${shop.mobileNumber}')),
+                            onTap: () => launchUrl(
+                              Uri.parse('tel:${shop.mobileNumber}'),
+                            ),
                           ),
                         ],
                       ),
@@ -2252,7 +2841,10 @@ class _OutletInfoDetailScreen extends StatelessWidget {
 
                 // Pending Due Line
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(10),
@@ -2263,14 +2855,20 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                     children: [
                       const Text(
                         'Pending Balance Due',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF475569),
+                        ),
                       ),
                       Text(
                         CurrencyFormatter.format(pendingDue),
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w800,
-                          color: pendingDue > 0 ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+                          color: pendingDue > 0
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF16A34A),
                         ),
                       ),
                     ],
@@ -2306,7 +2904,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                     backgroundColor: _bizomBlue,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   onPressed: () {
                     Navigator.pop(context);
@@ -2314,7 +2914,10 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                   },
                   child: Text(
                     todayOrder != null ? 'Edit Today\'s Order' : 'Book Order',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                    ),
                   ),
                 ),
               ),
@@ -2339,7 +2942,11 @@ class _OutletInfoDetailScreen extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           child: Column(
             children: [
-              Icon(icon, size: 22, color: enabled ? _bizomBlue : const Color(0xFFCBD5E1)),
+              Icon(
+                icon,
+                size: 22,
+                color: enabled ? _bizomBlue : const Color(0xFFCBD5E1),
+              ),
               const SizedBox(height: 4),
               Text(
                 label,
@@ -2349,7 +2956,9 @@ class _OutletInfoDetailScreen extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: enabled ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                  color: enabled
+                      ? const Color(0xFF475569)
+                      : const Color(0xFFCBD5E1),
                 ),
               ),
             ],

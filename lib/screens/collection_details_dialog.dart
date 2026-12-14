@@ -32,14 +32,27 @@ class CollectionDetailsDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final billSummary = provider.getBillSummary(collection.shopId, collection.billNumber);
-    final overallPending = billSummary != null ? billSummary.isPending : collection.isPartial;
-    final balanceDue = billSummary != null ? billSummary.balanceDue : collection.balanceAmount;
-    final totalBill = billSummary != null ? billSummary.billTotal : collection.billAmount;
-    final totalCollectedOnBill = billSummary != null ? billSummary.totalCollected : collection.collectedAmount;
+    final billSummary = provider.getBillSummary(
+      collection.shopId,
+      collection.billNumber,
+    );
+    final overallPending = billSummary != null
+        ? billSummary.isPending
+        : collection.isPartial;
+    final balanceDue = billSummary != null
+        ? billSummary.balanceDue
+        : collection.balanceAmount;
+    final totalBill = billSummary != null
+        ? billSummary.billTotal
+        : collection.billAmount;
+    final totalCollectedOnBill = billSummary != null
+        ? billSummary.totalCollected
+        : collection.collectedAmount;
 
     final modeColor = _getModeColor(collection.paymentMode);
-    final timeStr = DateFormat('hh:mm a, dd MMM yyyy').format(collection.collectedAt);
+    final timeStr = DateFormat(
+      'hh:mm a, dd MMM yyyy',
+    ).format(collection.collectedAt);
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -58,16 +71,27 @@ class CollectionDetailsDialog extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
                       decoration: BoxDecoration(
-                        color: AppTheme.getBusinessLightColor(collection.businessName),
+                        color: AppTheme.getBusinessLightColor(
+                          collection.businessName,
+                        ),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: AppTheme.getBusinessBorderColor(collection.businessName)),
+                        border: Border.all(
+                          color: AppTheme.getBusinessBorderColor(
+                            collection.businessName,
+                          ),
+                        ),
                       ),
                       child: Text(
                         collection.businessName,
                         style: TextStyle(
-                          color: AppTheme.getBusinessTextColor(collection.businessName),
+                          color: AppTheme.getBusinessTextColor(
+                            collection.businessName,
+                          ),
                           fontWeight: FontWeight.w800,
                           fontSize: 12,
                         ),
@@ -94,18 +118,34 @@ class CollectionDetailsDialog extends StatelessWidget {
                 const SizedBox(height: 4),
                 Row(
                   children: [
-                    const Icon(Icons.location_on_outlined, size: 15, color: Colors.blueGrey),
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 15,
+                      color: Colors.blueGrey,
+                    ),
                     const SizedBox(width: 4),
                     Text(
-                      collection.routeName.isNotEmpty ? collection.routeName : 'General Beat',
-                      style: TextStyle(color: Colors.blueGrey.shade700, fontSize: 13),
+                      collection.routeName.isNotEmpty
+                          ? collection.routeName
+                          : 'General Beat',
+                      style: TextStyle(
+                        color: Colors.blueGrey.shade700,
+                        fontSize: 13,
+                      ),
                     ),
                     const SizedBox(width: 12),
-                    const Icon(Icons.access_time, size: 15, color: Colors.blueGrey),
+                    const Icon(
+                      Icons.access_time,
+                      size: 15,
+                      color: Colors.blueGrey,
+                    ),
                     const SizedBox(width: 4),
                     Text(
                       timeStr,
-                      style: TextStyle(color: Colors.blueGrey.shade700, fontSize: 13),
+                      style: TextStyle(
+                        color: Colors.blueGrey.shade700,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
                 ),
@@ -113,7 +153,10 @@ class CollectionDetailsDialog extends StatelessWidget {
 
                 // Overall Invoice Status Banner
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: overallPending
                         ? AppTheme.chequeColor.withValues(alpha: 0.08)
@@ -131,9 +174,13 @@ class CollectionDetailsDialog extends StatelessWidget {
                       Row(
                         children: [
                           Icon(
-                            overallPending ? Icons.pending_outlined : Icons.check_circle_outline,
+                            overallPending
+                                ? Icons.pending_outlined
+                                : Icons.check_circle_outline,
                             size: 18,
-                            color: overallPending ? AppTheme.chequeColor : AppTheme.cashColor,
+                            color: overallPending
+                                ? AppTheme.chequeColor
+                                : AppTheme.cashColor,
                           ),
                           const SizedBox(width: 8),
                           Text(
@@ -141,7 +188,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 13,
-                              color: overallPending ? AppTheme.chequeColor : AppTheme.cashColor,
+                              color: overallPending
+                                  ? AppTheme.chequeColor
+                                  : AppTheme.cashColor,
                             ),
                           ),
                         ],
@@ -153,7 +202,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13,
-                          color: overallPending ? AppTheme.balanceDueColor : AppTheme.cashColor,
+                          color: overallPending
+                              ? AppTheme.balanceDueColor
+                              : AppTheme.cashColor,
                         ),
                       ),
                     ],
@@ -177,10 +228,18 @@ class CollectionDetailsDialog extends StatelessWidget {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Received', style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                              const Text(
+                                'Received',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.blueGrey,
+                                ),
+                              ),
                               const SizedBox(height: 2),
                               Text(
-                                CurrencyFormatter.format(collection.collectedAmount),
+                                CurrencyFormatter.format(
+                                  collection.collectedAmount,
+                                ),
                                 style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w900,
@@ -190,16 +249,25 @@ class CollectionDetailsDialog extends StatelessWidget {
                             ],
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
                             decoration: BoxDecoration(
                               color: modeColor.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: modeColor.withValues(alpha: 0.3)),
+                              border: Border.all(
+                                color: modeColor.withValues(alpha: 0.3),
+                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(collection.paymentMode.icon, size: 14, color: modeColor),
+                                Icon(
+                                  collection.paymentMode.icon,
+                                  size: 14,
+                                  color: modeColor,
+                                ),
                                 const SizedBox(width: 6),
                                 Text(
                                   collection.paymentMode.label,
@@ -220,19 +288,38 @@ class CollectionDetailsDialog extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              const Text('Bill Total: ', style: TextStyle(fontSize: 13, color: Colors.blueGrey)),
+                              const Text(
+                                'Bill Total: ',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.blueGrey,
+                                ),
+                              ),
                               Text(
                                 CurrencyFormatter.format(totalBill),
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ],
                           ),
                           Row(
                             children: [
-                              const Text('Collected: ', style: TextStyle(fontSize: 13, color: Colors.blueGrey)),
+                              const Text(
+                                'Collected: ',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.blueGrey,
+                                ),
+                              ),
                               Text(
                                 CurrencyFormatter.format(totalCollectedOnBill),
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.primary,
+                                ),
                               ),
                             ],
                           ),
@@ -244,21 +331,67 @@ class CollectionDetailsDialog extends StatelessWidget {
                 const SizedBox(height: 16),
 
                 // Details Table
-                _buildInfoRow('Invoice No.', collection.billNumber.isNotEmpty ? collection.billNumber : 'N/A', Icons.receipt_outlined),
-                _buildInfoRow('Bill Date', DateFormat('dd MMM yyyy').format(collection.billDate), Icons.calendar_today_outlined),
-                _buildInfoRow('Collected On', DateFormat('hh:mm a, dd MMM yyyy').format(collection.collectedAt), Icons.event_available_outlined),
-                if (collection.chequeNumber != null && collection.chequeNumber!.isNotEmpty)
-                  _buildInfoRow('Cheque No.', collection.chequeNumber!, Icons.numbers_outlined),
-                if (collection.bankName != null && collection.bankName!.isNotEmpty)
-                  _buildInfoRow('Bank Name', collection.bankName!, Icons.account_balance_outlined),
-                if (collection.referenceNumber != null && collection.referenceNumber!.isNotEmpty)
-                  _buildInfoRow('Ref / UTR', collection.referenceNumber!, Icons.tag_outlined),
-                _buildInfoRow('Collected By', collection.salesmanName, Icons.person_outline),
-                if (collection.remarks != null && collection.remarks!.isNotEmpty)
-                  _buildInfoRow('Remarks', collection.remarks!, Icons.notes_outlined),
+                _buildInfoRow(
+                  'Invoice No.',
+                  collection.billNumber.isNotEmpty
+                      ? collection.billNumber
+                      : 'N/A',
+                  Icons.receipt_outlined,
+                ),
+                _buildInfoRow(
+                  'Bill Date',
+                  DateFormat('dd MMM yyyy').format(collection.billDate),
+                  Icons.calendar_today_outlined,
+                ),
+                _buildInfoRow(
+                  'Collected On',
+                  DateFormat(
+                    'hh:mm a, dd MMM yyyy',
+                  ).format(collection.collectedAt),
+                  Icons.event_available_outlined,
+                ),
+                if (collection.chequeNumber != null &&
+                    collection.chequeNumber!.isNotEmpty)
+                  _buildInfoRow(
+                    'Cheque No.',
+                    collection.chequeNumber!,
+                    Icons.numbers_outlined,
+                  ),
+                if (collection.bankName != null &&
+                    collection.bankName!.isNotEmpty)
+                  _buildInfoRow(
+                    'Bank Name',
+                    collection.bankName!,
+                    Icons.account_balance_outlined,
+                  ),
+                if (collection.referenceNumber != null &&
+                    collection.referenceNumber!.isNotEmpty)
+                  _buildInfoRow(
+                    'Ref / UTR',
+                    collection.referenceNumber!,
+                    Icons.tag_outlined,
+                  ),
+                _buildInfoRow(
+                  'Collected By',
+                  collection.salesmanName,
+                  Icons.person_outline,
+                ),
+                if (collection.remarks != null &&
+                    collection.remarks!.isNotEmpty)
+                  _buildInfoRow(
+                    'Remarks',
+                    collection.remarks!,
+                    Icons.notes_outlined,
+                  ),
+                if (collection.paymentMode == PaymentMode.cash &&
+                    collection.cashDenominations?.isNotEmpty == true) ...[
+                  const SizedBox(height: 14),
+                  _buildCashCounterBreakdown(),
+                ],
 
                 // Multi-Installment History if more than 1 payment
-                if (billSummary != null && billSummary.collections.length > 1) ...[
+                if (billSummary != null &&
+                    billSummary.collections.length > 1) ...[
                   const SizedBox(height: 14),
                   const Text(
                     'PAYMENT HISTORY FOR THIS INVOICE',
@@ -280,38 +413,60 @@ class CollectionDetailsDialog extends StatelessWidget {
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: billSummary.collections.length,
-                      separatorBuilder: (context, index) => const Divider(height: 1),
+                      separatorBuilder: (context, index) =>
+                          const Divider(height: 1),
                       itemBuilder: (ctx, idx) {
                         final hist = billSummary.collections[idx];
-                        final histTime = DateFormat('dd MMM, hh:mm a').format(hist.collectedAt);
+                        final histTime = DateFormat(
+                          'dd MMM, hh:mm a',
+                        ).format(hist.collectedAt);
                         final isCurrent = hist.id == collection.id;
                         return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Row(
                                 children: [
-                                  Icon(hist.paymentMode.icon, size: 15, color: _getModeColor(hist.paymentMode)),
+                                  Icon(
+                                    hist.paymentMode.icon,
+                                    size: 15,
+                                    color: _getModeColor(hist.paymentMode),
+                                  ),
                                   const SizedBox(width: 8),
                                   Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         '${hist.paymentMode.label} ${isCurrent ? "(This Entry)" : ""}',
                                         style: TextStyle(
                                           fontSize: 12,
-                                          fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600,
+                                          fontWeight: isCurrent
+                                              ? FontWeight.bold
+                                              : FontWeight.w600,
                                         ),
                                       ),
-                                      Text(histTime, style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade600)),
+                                      Text(
+                                        histTime,
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: Colors.blueGrey.shade600,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ],
                               ),
                               Text(
                                 CurrencyFormatter.format(hist.collectedAmount),
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ],
                           ),
@@ -326,17 +481,28 @@ class CollectionDetailsDialog extends StatelessWidget {
                   builder: (ctx) {
                     final docPhotos = collection.allPhotoSources.isNotEmpty
                         ? collection.allPhotoSources
-                        : provider.getPhotosForBill(collection.billNumber, shopId: collection.shopId, shopName: collection.shopName);
+                        : provider.getPhotosForBill(
+                            collection.billNumber,
+                            shopId: collection.shopId,
+                            shopName: collection.shopName,
+                          );
                     final firstPhoto = docPhotos.isNotEmpty
                         ? docPhotos.first
-                        : (collection.photoBase64 ?? provider.getPhotoForBill(collection.billNumber, shopId: collection.shopId, shopName: collection.shopName));
+                        : (collection.photoBase64 ??
+                              provider.getPhotoForBill(
+                                collection.billNumber,
+                                shopId: collection.shopId,
+                                shopName: collection.shopName,
+                              ));
 
                     if (firstPhoto == null || firstPhoto.trim().isEmpty) {
                       return const SizedBox.shrink();
                     }
 
                     final hasMultiple = docPhotos.length > 1;
-                    final isUrl = firstPhoto.trim().startsWith('http://') || firstPhoto.trim().startsWith('https://');
+                    final isUrl =
+                        firstPhoto.trim().startsWith('http://') ||
+                        firstPhoto.trim().startsWith('https://');
 
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -360,11 +526,16 @@ class CollectionDetailsDialog extends StatelessWidget {
                                 if (hasMultiple) ...[
                                   const SizedBox(width: 8),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: Colors.amber.shade100,
                                       borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: Colors.amber.shade400),
+                                      border: Border.all(
+                                        color: Colors.amber.shade400,
+                                      ),
                                     ),
                                     child: Text(
                                       '${docPhotos.length} Photos',
@@ -384,8 +555,11 @@ class CollectionDetailsDialog extends StatelessWidget {
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => FullScreenImageViewer(
-                                      imagesBase64: docPhotos.isNotEmpty ? docPhotos : [firstPhoto],
-                                      title: 'Bill Photo - Bill No: ${collection.billNumber}',
+                                      imagesBase64: docPhotos.isNotEmpty
+                                          ? docPhotos
+                                          : [firstPhoto],
+                                      title:
+                                          'Bill Photo - Bill No: ${collection.billNumber}',
                                       subtitle: hasMultiple
                                           ? '${docPhotos.length} Photos Attached • ${collection.shopName}'
                                           : '${collection.shopName} • ${collection.businessName}',
@@ -396,7 +570,11 @@ class CollectionDetailsDialog extends StatelessWidget {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: const [
-                                  Icon(Icons.fullscreen, size: 16, color: AppTheme.primary),
+                                  Icon(
+                                    Icons.fullscreen,
+                                    size: 16,
+                                    color: AppTheme.primary,
+                                  ),
                                   SizedBox(width: 4),
                                   Text(
                                     'Full Screen Zoom',
@@ -418,8 +596,11 @@ class CollectionDetailsDialog extends StatelessWidget {
                               context,
                               MaterialPageRoute(
                                 builder: (_) => FullScreenImageViewer(
-                                  imagesBase64: docPhotos.isNotEmpty ? docPhotos : [firstPhoto],
-                                  title: 'Bill Photo - Bill No: ${collection.billNumber}',
+                                  imagesBase64: docPhotos.isNotEmpty
+                                      ? docPhotos
+                                      : [firstPhoto],
+                                  title:
+                                      'Bill Photo - Bill No: ${collection.billNumber}',
                                   subtitle: hasMultiple
                                       ? '${docPhotos.length} Photos Attached • ${collection.shopName}'
                                       : '${collection.shopName} • ${collection.businessName}',
@@ -452,7 +633,10 @@ class CollectionDetailsDialog extends StatelessWidget {
                                 bottom: 8,
                                 right: 8,
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: Colors.black.withValues(alpha: 0.75),
                                     borderRadius: BorderRadius.circular(6),
@@ -460,10 +644,16 @@ class CollectionDetailsDialog extends StatelessWidget {
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(Icons.zoom_in, size: 14, color: Colors.white),
+                                      const Icon(
+                                        Icons.zoom_in,
+                                        size: 14,
+                                        color: Colors.white,
+                                      ),
                                       const SizedBox(width: 4),
                                       Text(
-                                        hasMultiple ? 'Tap to View All ${docPhotos.length} Photos' : 'Tap to Zoom & Enlarge',
+                                        hasMultiple
+                                            ? 'Tap to View All ${docPhotos.length} Photos'
+                                            : 'Tap to Zoom & Enlarge',
                                         style: const TextStyle(
                                           color: Colors.white,
                                           fontSize: 11,
@@ -489,13 +679,18 @@ class CollectionDetailsDialog extends StatelessWidget {
                     icon: const Icon(Icons.add_card_outlined, size: 17),
                     label: Text(
                       'Collect Remaining Balance (${CurrencyFormatter.format(balanceDue)})',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.primary,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 13),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                     onPressed: () {
                       Navigator.pop(context);
@@ -516,15 +711,25 @@ class CollectionDetailsDialog extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.notifications_active_outlined, size: 16, color: AppTheme.chequeColor),
+                    icon: const Icon(
+                      Icons.notifications_active_outlined,
+                      size: 16,
+                      color: AppTheme.chequeColor,
+                    ),
                     label: Text(
                       'Send Payment Reminder (${CurrencyFormatter.format(balanceDue)})',
-                      style: const TextStyle(color: AppTheme.chequeColor, fontWeight: FontWeight.bold, fontSize: 12),
+                      style: const TextStyle(
+                        color: AppTheme.chequeColor,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
                     ),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: AppTheme.chequeColor),
                       padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                     onPressed: () {
                       final shop = provider.getShopById(collection.shopId);
@@ -557,7 +762,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                     backgroundColor: const Color(0xFF0F172A),
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                   onPressed: () {
                     final shop = provider.getShopById(collection.shopId);
@@ -584,11 +791,20 @@ class CollectionDetailsDialog extends StatelessWidget {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 18),
-                        label: const Text('Delete Entry', style: TextStyle(color: AppTheme.balanceDueColor)),
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: AppTheme.balanceDueColor,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'Delete Entry',
+                          style: TextStyle(color: AppTheme.balanceDueColor),
+                        ),
                         style: OutlinedButton.styleFrom(
                           side: const BorderSide(color: AppTheme.border),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         onPressed: () async {
                           final confirm = await showDialog<bool>(
@@ -602,7 +818,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                                   child: const Text('Cancel'),
                                 ),
                                 ElevatedButton(
-                                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppTheme.balanceDueColor,
+                                  ),
                                   onPressed: () => Navigator.pop(ctx, true),
                                   child: const Text('Delete'),
                                 ),
@@ -610,7 +828,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                             ),
                           );
                           if (confirm == true && context.mounted) {
-                            await context.read<CollectionProvider>().deleteCollection(collection.id);
+                            await context
+                                .read<CollectionProvider>()
+                                .deleteCollection(collection.id);
                             if (context.mounted) Navigator.pop(context);
                           }
                         },
@@ -621,7 +841,9 @@ class CollectionDetailsDialog extends StatelessWidget {
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.primary,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         onPressed: () => Navigator.pop(context),
                         child: const Text('Close'),
@@ -633,6 +855,106 @@ class CollectionDetailsDialog extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildCashCounterBreakdown() {
+    final counts = collection.cashDenominations!.entries.toList()
+      ..sort((a, b) => b.key.compareTo(a.key));
+
+    return Container(
+      key: const ValueKey('collection_cash_counter_details'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        border: Border.all(color: AppTheme.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.price_check_outlined,
+                color: Color(0xFF15803D),
+                size: 18,
+              ),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'CASH COUNTER',
+                  style: TextStyle(
+                    color: Color(0xFF334155),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              Text(
+                CurrencyFormatter.format(
+                  collection.cashCountedTotal.toDouble(),
+                ),
+                style: const TextStyle(
+                  color: Color(0xFF15803D),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 18),
+          for (final entry in counts)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${entry.value} × ${CurrencyFormatter.format(entry.key.toDouble())}',
+                    style: const TextStyle(
+                      color: Color(0xFF475569),
+                      fontSize: 12,
+                    ),
+                  ),
+                  Text(
+                    CurrencyFormatter.format(
+                      (entry.key * entry.value).toDouble(),
+                    ),
+                    style: const TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const Divider(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Cash received',
+                style: TextStyle(
+                  color: Color(0xFF334155),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                CurrencyFormatter.format(collection.collectedAmount),
+                style: const TextStyle(
+                  color: Color(0xFF0F172A),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

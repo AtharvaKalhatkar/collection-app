@@ -99,7 +99,11 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
 
   BillSummary? _getExistingBill(CollectionProvider provider) {
     if (_selectedShopId == null || _billNoController.text.trim().isEmpty) return null;
-    return provider.getBillSummary(_selectedShopId!, _billNoController.text.trim());
+    return provider.getBillSummary(
+      _selectedShopId!,
+      _billNoController.text.trim(),
+      businessName: _selectedBusiness,
+    );
   }
 
   void _applyFullPayment(CollectionProvider provider) {
@@ -348,9 +352,17 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
     }
 
     final billNo = _billNoController.text.trim();
-    final existingBill = provider.getBillSummary(shop.id, billNo);
+    final existingBill = provider.getBillSummary(
+      shop.id,
+      billNo,
+      businessName: _selectedBusiness,
+    );
     final priorCollected = existingBill?.totalCollected ?? 0.0;
-    final effectiveBillTotal = existingBill != null && existingBill.billTotal > billAmt ? existingBill.billTotal : billAmt;
+    // The invoice's own total is the authority; a larger amount typed into an
+    // earlier collection must not raise the cap on this one.
+    final effectiveBillTotal = existingBill != null
+        ? existingBill.billTotal
+        : billAmt;
     final remainingBeforeThis = existingBill != null
         ? (effectiveBillTotal - priorCollected).clamp(0.0, effectiveBillTotal).toDouble()
         : effectiveBillTotal;

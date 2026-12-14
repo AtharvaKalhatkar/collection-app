@@ -2587,16 +2587,16 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                       ? null
                       : () async {
                           await TallyIntegrationService
-                              .exportSalesAndPurchaseRegisterExcel(
-                            purchaseBills: bills,
-                            fileNamePrefix: 'Purchase_Register',
-                            sheetTitle: 'Purchase_Register',
+                              .exportPurchaseBillsToTallyExcel(
+                            bills: bills,
+                            companyName: activeFirm ??
+                                (_regFirm == 'ALL' ? 'Purva_Manas' : _regFirm),
                           );
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
-                                'Exported ${bills.length} Purchase vouchers to Excel',
+                                'Exported ${bills.length} Purchase vouchers to Tally Excel (Accounting Voucher template)',
                               ),
                             ),
                           );

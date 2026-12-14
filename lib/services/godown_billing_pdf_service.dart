@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 
 import '../models/order_model.dart';
 import '../utils/file_download/file_download.dart';
+import '../utils/pdf_devanagari_renderer.dart';
 
 class GodownBillingPdfService {
   /// Generates a consolidated PDF for godown picking and billing staff.
@@ -74,6 +75,62 @@ class GodownBillingPdfService {
       routeGroups.putIfAbsent(rName, () => []).add(order);
     }
 
+    final devanagariSpecs = <
+      ({
+        String text,
+        double fontSize,
+        FontWeight fontWeight,
+        Color color,
+        double maxWidthPt,
+      })
+    >[
+      (
+        text: 'ORDER DISPATCH SHEET (ऑर्डर डिस्पॅच यादी)',
+        fontSize: 10,
+        fontWeight: FontWeight.w700,
+        color: const Color(0xFF283593),
+        maxWidthPt: 340,
+      ),
+      if (salesmanName.trim().isNotEmpty)
+        (
+          text: 'Booked By Salesman: $salesmanName',
+          fontSize: 8.5,
+          fontWeight: FontWeight.w700,
+          color: Colors.black,
+          maxWidthPt: 340,
+        ),
+    ];
+    for (final rName in routeGroups.keys) {
+      devanagariSpecs.add((
+        text: 'ROUTE: $rName',
+        fontSize: 10,
+        fontWeight: FontWeight.w700,
+        color: const Color(0xFF1A237E),
+        maxWidthPt: 320,
+      ));
+    }
+    for (final order in orders) {
+      devanagariSpecs.add((
+        text: order.shopName,
+        fontSize: 9.5,
+        fontWeight: FontWeight.w700,
+        color: const Color(0xFF1A237E),
+        maxWidthPt: 260,
+      ));
+      if (order.notes != null && order.notes!.trim().isNotEmpty) {
+        devanagariSpecs.add((
+          text: 'Note: ${order.notes}',
+          fontSize: 7.5,
+          fontWeight: FontWeight.w400,
+          color: const Color(0xFFE65100),
+          maxWidthPt: 480,
+        ));
+      }
+    }
+    final shapedImages = await PdfDevanagariTextRenderer.prerenderAll(
+      devanagariSpecs,
+    );
+
     final doc = pw.Document();
 
     doc.addPage(
@@ -99,12 +156,19 @@ class GodownBillingPdfService {
                     children: [
                       pw.Text(filterTag.toUpperCase(), style: titleStyle),
                       pw.SizedBox(height: 3),
-                      pw.Text(
+                      PdfDevanagariTextRenderer.buildPdfText(
                         'ORDER DISPATCH SHEET (ऑर्डर डिस्पॅच यादी)',
                         style: subTitleStyle,
+                        shapedImages: shapedImages,
+                        maxWidthPt: 340,
                       ),
                       pw.SizedBox(height: 4),
-                      pw.Text('Booked By Salesman: $salesmanName', style: boldStyle),
+                      PdfDevanagariTextRenderer.buildPdfText(
+                        'Booked By Salesman: $salesmanName',
+                        style: boldStyle,
+                        shapedImages: shapedImages,
+                        maxWidthPt: 340,
+                      ),
                     ],
                   ),
                   pw.Column(
@@ -257,7 +321,14 @@ class GodownBillingPdfService {
                   child: pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
-                      pw.Text('ROUTE: $rName', style: pw.TextStyle(font: devanagariBoldFont, fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900)),
+                      pw.Expanded(
+                        child: PdfDevanagariTextRenderer.buildPdfText(
+                          'ROUTE: $rName',
+                          style: pw.TextStyle(font: devanagariBoldFont, fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
+                          shapedImages: shapedImages,
+                          maxWidthPt: 320,
+                        ),
+                      ),
                       pw.Text('${rOrders.length} Orders • $rUnits units • INR ${rTotal.toStringAsFixed(0)}', style: pw.TextStyle(font: devanagariBoldFont, fontSize: 8.5, color: PdfColors.indigo900, fontWeight: pw.FontWeight.bold)),
                     ],
                   ),
@@ -294,9 +365,13 @@ class GodownBillingPdfService {
                                     child: pw.Text(order.orderNumber, style: pw.TextStyle(font: devanagariBoldFont, fontSize: 8, color: PdfColors.white, fontWeight: pw.FontWeight.bold)),
                                   ),
                                   pw.SizedBox(width: 8),
-                                  pw.Text(
-                                    order.shopName,
-                                    style: pw.TextStyle(font: devanagariBoldFont, fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
+                                  pw.Expanded(
+                                    child: PdfDevanagariTextRenderer.buildPdfText(
+                                      order.shopName,
+                                      style: pw.TextStyle(font: devanagariBoldFont, fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
+                                      shapedImages: shapedImages,
+                                      maxWidthPt: 260,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -312,7 +387,12 @@ class GodownBillingPdfService {
                         ),
                         if (order.notes != null && order.notes!.isNotEmpty) ...[
                           pw.SizedBox(height: 3),
-                          pw.Text('Note: ${order.notes}', style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.orange900, fontStyle: pw.FontStyle.italic)),
+                          PdfDevanagariTextRenderer.buildPdfText(
+                            'Note: ${order.notes}',
+                            style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.orange900, fontStyle: pw.FontStyle.italic),
+                            shapedImages: shapedImages,
+                            maxWidthPt: 480,
+                          ),
                         ],
                         pw.SizedBox(height: 6),
 

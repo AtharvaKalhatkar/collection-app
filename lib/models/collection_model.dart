@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 export 'payment_mode.dart';
 import 'payment_mode.dart';
 
 class CollectionModel {
+  static const String _cashCounterCloudPrefix = '__CASH_COUNTER_V1__:';
+
   final String id;
   final String businessName; // 'Purva Enterprises' or 'Manas Sales'
   final String shopId;
@@ -21,6 +25,7 @@ class CollectionModel {
   final String? bankName;
   final String? referenceNumber;
   final String? remarks;
+  final Map<int, int>? cashDenominations;
   final String salesmanName;
   final DateTime collectedAt;
   final DateTime billDate;
@@ -45,28 +50,38 @@ class CollectionModel {
     this.bankName,
     this.referenceNumber,
     this.remarks,
+    Map<int, int>? cashDenominations,
     this.salesmanName = 'Akash',
     DateTime? collectedAt,
     DateTime? billDate,
-  })  : photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
-            ? List.unmodifiable(photosBase64)
-            : (photoBase64 != null && photoBase64.isNotEmpty ? List.unmodifiable([photoBase64]) : const []),
-        photoBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
-            ? photosBase64.first
-            : photoBase64,
-        collectedAt = collectedAt ?? DateTime.now(),
-        billDate = billDate ?? (collectedAt ?? DateTime.now());
+  }) : cashDenominations = _normalizeCashDenominations(cashDenominations),
+       photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
+           ? List.unmodifiable(photosBase64)
+           : (photoBase64 != null && photoBase64.isNotEmpty
+                 ? List.unmodifiable([photoBase64])
+                 : const []),
+       photoBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
+           ? photosBase64.first
+           : photoBase64,
+       collectedAt = collectedAt ?? DateTime.now(),
+       billDate = billDate ?? (collectedAt ?? DateTime.now());
 
   // Alias for backward compatibility
   double get amount => collectedAmount;
 
-  double get balanceAmount => balanceRemaining ?? ((billAmount - collectedAmount) > 0 ? (billAmount - collectedAmount) : 0.0);
+  double get balanceAmount =>
+      balanceRemaining ??
+      ((billAmount - collectedAmount) > 0
+          ? (billAmount - collectedAmount)
+          : 0.0);
 
   bool get isPartial => balanceAmount > 0;
 
   List<String> get allPhotos => photosBase64.isNotEmpty
       ? photosBase64
-      : (photoBase64 != null && photoBase64!.isNotEmpty ? [photoBase64!] : const []);
+      : (photoBase64 != null && photoBase64!.isNotEmpty
+            ? [photoBase64!]
+            : const []);
 
   /// Ordered photo sources (inline base64 or cloud storage URL) for viewers.
   List<String> get allPhotoSources {
@@ -76,8 +91,26 @@ class CollectionModel {
     return const [];
   }
 
-  bool get hasPhoto => allPhotos.isNotEmpty || (photoUrl != null && photoUrl!.trim().isNotEmpty);
+  bool get hasPhoto =>
+      allPhotos.isNotEmpty || (photoUrl != null && photoUrl!.trim().isNotEmpty);
   int get photosCount => allPhotoSources.length;
+  int get cashCountedTotal =>
+      cashDenominations?.entries.fold<int>(
+        0,
+        (total, entry) => total + entry.key * entry.value,
+      ) ??
+      0;
+
+  static Map<int, int>? _normalizeCashDenominations(
+    Map<int, int>? denominations,
+  ) {
+    if (denominations == null) return null;
+    final normalized = <int, int>{
+      for (final entry in denominations.entries)
+        if (entry.key > 0 && entry.value > 0) entry.key: entry.value,
+    };
+    return normalized.isEmpty ? null : Map.unmodifiable(normalized);
+  }
 
   Map<String, dynamic> toJson() {
     return {
@@ -93,7 +126,8 @@ class CollectionModel {
       'balanceRemaining': balanceRemaining,
       'amount': collectedAmount,
       'paymentMode': paymentMode.name,
-      'photoBase64': null, // Avoid duplicating large base64 strings (allPhotos holds canonical list)
+      'photoBase64':
+          null, // Avoid duplicating large base64 strings (allPhotos holds canonical list)
       'photosBase64': allPhotos,
       'photoPath': photoPath,
       'photoUrl': photoUrl,
@@ -101,15 +135,36 @@ class CollectionModel {
       'bankName': bankName,
       'referenceNumber': referenceNumber,
       'remarks': remarks,
+      'cashDenominations': cashDenominations?.map(
+        (denomination, count) => MapEntry(denomination.toString(), count),
+      ),
       'salesmanName': salesmanName,
       'collectedAt': collectedAt.toIso8601String(),
       'billDate': billDate.toIso8601String(),
     };
   }
 
+  Map<String, dynamic> toSupabaseJson() {
+    final json = toJson()..remove('cashDenominations');
+    final denominations = cashDenominations;
+    if (denominations != null) {
+      final payload = jsonEncode({
+        'remarks': remarks,
+        'cashDenominations': denominations.map(
+          (denomination, count) => MapEntry(denomination.toString(), count),
+        ),
+      });
+      json['remarks'] =
+          '$_cashCounterCloudPrefix${base64Url.encode(utf8.encode(payload))}';
+    }
+    return json;
+  }
+
   factory CollectionModel.fromJson(Map<String, dynamic> json) {
     final collected = (json['collectedAmount'] ?? json['amount'] ?? 0.0) as num;
     final bill = (json['billAmount'] ?? collected) as num;
+    final rawRemarks = json['remarks'] as String?;
+    final cloudCashCounter = _decodeCloudCashCounter(rawRemarks);
 
     final collDate = json['collectedAt'] != null
         ? DateTime.tryParse(json['collectedAt'] as String) ?? DateTime.now()
@@ -120,7 +175,10 @@ class CollectionModel {
         : collDate;
 
     final rawPhotos = json['photosBase64'] as List<dynamic>?;
-    final parsedPhotos = rawPhotos?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+    final parsedPhotos = rawPhotos
+        ?.map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
     final singlePhoto = json['photoBase64'] as String?;
 
     return CollectionModel(
@@ -134,7 +192,9 @@ class CollectionModel {
       billAmount: bill.toDouble(),
       collectedAmount: collected.toDouble(),
       balanceRemaining: (json['balanceRemaining'] as num?)?.toDouble(),
-      paymentMode: PaymentMode.fromString(json['paymentMode'] as String? ?? 'cash'),
+      paymentMode: PaymentMode.fromString(
+        json['paymentMode'] as String? ?? 'cash',
+      ),
       photoBase64: singlePhoto,
       photosBase64: parsedPhotos,
       photoPath: json['photoPath'] as String?,
@@ -142,11 +202,51 @@ class CollectionModel {
       chequeNumber: json['chequeNumber'] as String?,
       bankName: json['bankName'] as String?,
       referenceNumber: json['referenceNumber'] as String?,
-      remarks: json['remarks'] as String?,
+      remarks: cloudCashCounter != null ? cloudCashCounter.remarks : rawRemarks,
+      cashDenominations:
+          _parseCashDenominations(json['cashDenominations']) ??
+          cloudCashCounter?.cashDenominations,
       salesmanName: json['salesmanName'] as String? ?? 'Akash',
       collectedAt: collDate,
       billDate: bDate,
     );
+  }
+
+  static Map<int, int>? _parseCashDenominations(dynamic value) {
+    if (value is! Map) return null;
+    final denominations = <int, int>{};
+    for (final entry in value.entries) {
+      final denomination = int.tryParse(entry.key.toString());
+      final rawCount = entry.value;
+      if (denomination == null || denomination <= 0 || rawCount is! num) {
+        continue;
+      }
+      final count = rawCount.toInt();
+      if (count > 0 && rawCount == count) denominations[denomination] = count;
+    }
+    return _normalizeCashDenominations(denominations);
+  }
+
+  static ({String? remarks, Map<int, int> cashDenominations})?
+  _decodeCloudCashCounter(String? value) {
+    if (value == null || !value.startsWith(_cashCounterCloudPrefix)) {
+      return null;
+    }
+    try {
+      final encoded = value.substring(_cashCounterCloudPrefix.length);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(encoded)));
+      if (payload is! Map) return null;
+      final denominations = _parseCashDenominations(
+        payload['cashDenominations'],
+      );
+      final remarks = payload['remarks'];
+      if (denominations == null || (remarks != null && remarks is! String)) {
+        return null;
+      }
+      return (remarks: remarks as String?, cashDenominations: denominations);
+    } on FormatException {
+      return null;
+    }
   }
 
   CollectionModel copyWith({
@@ -170,13 +270,16 @@ class CollectionModel {
     String? bankName,
     String? referenceNumber,
     String? remarks,
+    Map<int, int>? cashDenominations,
+    bool clearCashDenominations = false,
     String? salesmanName,
     DateTime? collectedAt,
     DateTime? billDate,
   }) {
     final newPhotos = clearPhoto
         ? const <String>[]
-        : (photosBase64 ?? (photoBase64 != null ? [photoBase64] : this.photosBase64));
+        : (photosBase64 ??
+              (photoBase64 != null ? [photoBase64] : this.photosBase64));
 
     return CollectionModel(
       id: id ?? this.id,
@@ -190,7 +293,11 @@ class CollectionModel {
       collectedAmount: collectedAmount ?? this.collectedAmount,
       balanceRemaining: balanceRemaining ?? this.balanceRemaining,
       paymentMode: paymentMode ?? this.paymentMode,
-      photoBase64: clearPhoto ? null : (newPhotos.isNotEmpty ? newPhotos.first : (photoBase64 ?? this.photoBase64)),
+      photoBase64: clearPhoto
+          ? null
+          : (newPhotos.isNotEmpty
+                ? newPhotos.first
+                : (photoBase64 ?? this.photoBase64)),
       photosBase64: newPhotos,
       photoPath: clearPhoto ? null : (photoPath ?? this.photoPath),
       photoUrl: clearPhoto ? null : (photoUrl ?? this.photoUrl),
@@ -198,6 +305,9 @@ class CollectionModel {
       bankName: bankName ?? this.bankName,
       referenceNumber: referenceNumber ?? this.referenceNumber,
       remarks: remarks ?? this.remarks,
+      cashDenominations: clearCashDenominations
+          ? null
+          : (cashDenominations ?? this.cashDenominations),
       salesmanName: salesmanName ?? this.salesmanName,
       collectedAt: collectedAt ?? this.collectedAt,
       billDate: billDate ?? this.billDate,

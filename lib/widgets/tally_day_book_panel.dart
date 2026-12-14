@@ -10,6 +10,7 @@ import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
+import 'tally_cancel_sales_bill_dialog.dart';
 import 'divide_sales_bill_dialog.dart';
 import 'erp_sales_invoice_editor_dialog.dart';
 
@@ -76,10 +77,9 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
   DateTime? _localDateFilter; // null = All Dates
   int _selectedIdx = 0;
 
-  DateTime? get _effectiveDate =>
-      widget.dateFilterNotifier != null
-          ? widget.dateFilterNotifier!.value
-          : _localDateFilter;
+  DateTime? get _effectiveDate => widget.dateFilterNotifier != null
+      ? widget.dateFilterNotifier!.value
+      : _localDateFilter;
 
   void _setDateFilter(DateTime? d) {
     if (widget.dateFilterNotifier != null) {
@@ -306,7 +306,10 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                     ),
                   ),
                   ChoiceChip(
-                    label: const Text('All Dates', style: TextStyle(fontSize: 11.5)),
+                    label: const Text(
+                      'All Dates',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
                     selected: allDates,
                     onSelected: (v) =>
                         _setDateFilter(v ? null : DateTime.now()),
@@ -380,52 +383,54 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                   ),
                   Wrap(
                     spacing: 5,
-                    children: [
-                      (DayBookVoucherType.all, 'All Bills'),
-                      (DayBookVoucherType.sales, 'Sales (F8)'),
-                      (DayBookVoucherType.purchase, 'Purchase (F9)'),
-                    ]
-                        .map(
-                          (item) => ChoiceChip(
-                            label: Text(
-                              item.$2,
-                              style: const TextStyle(fontSize: 11.5),
-                            ),
-                            selected: _typeFilter == item.$1,
-                            onSelected: (_) =>
-                                setState(() => _typeFilter = item.$1),
-                          ),
-                        )
-                        .toList(),
+                    children:
+                        [
+                              (DayBookVoucherType.all, 'All Bills'),
+                              (DayBookVoucherType.sales, 'Sales (F8)'),
+                              (DayBookVoucherType.purchase, 'Purchase (F9)'),
+                            ]
+                            .map(
+                              (item) => ChoiceChip(
+                                label: Text(
+                                  item.$2,
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                selected: _typeFilter == item.$1,
+                                onSelected: (_) =>
+                                    setState(() => _typeFilter = item.$1),
+                              ),
+                            )
+                            .toList(),
                   ),
                   if (widget.firmNotifier == null)
                     Wrap(
                       spacing: 5,
-                      children: [
-                        ('ALL', 'All Firms'),
-                        (OrderCatalogService.purva, 'Purva'),
-                        (OrderCatalogService.manas, 'Manas'),
-                      ]
-                          .map(
-                            (f) => ChoiceChip(
-                              label: Text(
-                                f.$2,
-                                style: const TextStyle(fontSize: 11.5),
-                              ),
-                              selected: _firmFilter == f.$1,
-                              onSelected: (_) =>
-                                  setState(() => _firmFilter = f.$1),
-                            ),
-                          )
-                          .toList(),
+                      children:
+                          [
+                                ('ALL', 'All Firms'),
+                                (OrderCatalogService.purva, 'Purva'),
+                                (OrderCatalogService.manas, 'Manas'),
+                              ]
+                              .map(
+                                (f) => ChoiceChip(
+                                  label: Text(
+                                    f.$2,
+                                    style: const TextStyle(fontSize: 11.5),
+                                  ),
+                                  selected: _firmFilter == f.$1,
+                                  onSelected: (_) =>
+                                      setState(() => _firmFilter = f.$1),
+                                ),
+                              )
+                              .toList(),
                     ),
                   OutlinedButton.icon(
                     key: const ValueKey('daybook_export_excel_btn'),
-                    onPressed: (filteredSales.isEmpty && filteredPurchases.isEmpty)
+                    onPressed:
+                        (filteredSales.isEmpty && filteredPurchases.isEmpty)
                         ? null
                         : () async {
-                            await TallyIntegrationService
-                                .exportSalesAndPurchaseRegisterExcel(
+                            await TallyIntegrationService.exportSalesAndPurchaseRegisterExcel(
                               salesBills: filteredSales,
                               purchaseBills: filteredPurchases,
                               fileNamePrefix: 'Bill_DayBook',
@@ -441,7 +446,10 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                             );
                           },
                     icon: const Icon(Icons.table_view_outlined, size: 15),
-                    label: const Text('Export Excel', style: TextStyle(fontSize: 11.5)),
+                    label: const Text(
+                      'Export Excel',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       foregroundColor: const Color(0xFF0F766E),
@@ -535,8 +543,7 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                         final k = event.logicalKey;
                         if (k == LogicalKeyboardKey.arrowDown) {
                           setState(() {
-                            _selectedIdx =
-                                (_selectedIdx + 1) % filtered.length;
+                            _selectedIdx = (_selectedIdx + 1) % filtered.length;
                           });
                           return KeyEventResult.handled;
                         }
@@ -544,12 +551,15 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                           setState(() {
                             _selectedIdx =
                                 (_selectedIdx - 1 + filtered.length) %
-                                    filtered.length;
+                                filtered.length;
                           });
                           return KeyEventResult.handled;
                         }
-                        final picked = filtered[
-                            _selectedIdx.clamp(0, filtered.length - 1)];
+                        final picked =
+                            filtered[_selectedIdx.clamp(
+                              0,
+                              filtered.length - 1,
+                            )];
                         if (k == LogicalKeyboardKey.enter ||
                             k == LogicalKeyboardKey.numpadEnter) {
                           if (picked.salesBill != null) {
@@ -566,14 +576,12 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                         if (k == LogicalKeyboardKey.keyP &&
                             HardwareKeyboard.instance.isControlPressed) {
                           if (picked.salesBill != null) {
-                            SalesInvoicePdfService
-                                .showSalesInvoicePreviewDialog(
+                            SalesInvoicePdfService.showSalesInvoicePreviewDialog(
                               context,
                               picked.salesBill!,
                             );
                           } else if (picked.purchaseBill != null) {
-                            SalesInvoicePdfService
-                                .showPurchaseVoucherPreviewDialog(
+                            SalesInvoicePdfService.showPurchaseVoucherPreviewDialog(
                               context,
                               picked.purchaseBill!,
                             );
@@ -583,373 +591,411 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                         return KeyEventResult.ignored;
                       },
                       child: ListView.separated(
-                      padding: const EdgeInsets.all(10),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 6),
-                      itemBuilder: (context, idx) {
-                        final e = filtered[idx];
-                        final isKeyboardSelected =
-                            _listFocusNode.hasFocus &&
-                            idx == _selectedIdx.clamp(0, filtered.length - 1);
-                        final badgeColor = switch (e.type) {
-                          DayBookVoucherType.sales => const Color(0xFF0F766E),
-                          DayBookVoucherType.purchase => const Color(0xFF1D4ED8),
-                          DayBookVoucherType.all => const Color(0xFF334155),
-                        };
-                        return InkWell(
-                          onTap: () {
-                            setState(() => _selectedIdx = idx);
-                            _listFocusNode.requestFocus();
-                          },
-                          borderRadius: BorderRadius.circular(9),
-                          child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isKeyboardSelected
-                                ? const Color(0xFFFEF3C7)
-                                : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(9),
-                            border: Border.all(
-                              color: isKeyboardSelected
-                                  ? const Color(0xFFD97706)
-                                  : AppTheme.border,
-                              width: isKeyboardSelected ? 1.5 : 1.0,
+                        padding: const EdgeInsets.all(10),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (context, idx) {
+                          final e = filtered[idx];
+                          final isKeyboardSelected =
+                              _listFocusNode.hasFocus &&
+                              idx == _selectedIdx.clamp(0, filtered.length - 1);
+                          final badgeColor = switch (e.type) {
+                            DayBookVoucherType.sales => const Color(0xFF0F766E),
+                            DayBookVoucherType.purchase => const Color(
+                              0xFF1D4ED8,
                             ),
-                          ),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 88,
-                                child: Text(
-                                  TallyIntegrationService.formatDisplayDate(e.date),
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF475569),
-                                  ),
+                            DayBookVoucherType.all => const Color(0xFF334155),
+                          };
+                          return InkWell(
+                            onTap: () {
+                              setState(() => _selectedIdx = idx);
+                              _listFocusNode.requestFocus();
+                            },
+                            borderRadius: BorderRadius.circular(9),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isKeyboardSelected
+                                    ? const Color(0xFFFEF3C7)
+                                    : const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(
+                                  color: isKeyboardSelected
+                                      ? const Color(0xFFD97706)
+                                      : AppTheme.border,
+                                  width: isKeyboardSelected ? 1.5 : 1.0,
                                 ),
                               ),
-                              Container(
-                                width: 78,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: badgeColor.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(5),
-                                  border: Border.all(
-                                    color: badgeColor.withValues(alpha: 0.4),
-                                  ),
-                                ),
-                                child: Text(
-                                  '${e.vchKeyLabel} ${e.vchTypeName}',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: badgeColor,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${e.partyName} • #${e.voucherNo}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 88,
+                                    child: Text(
+                                      TallyIntegrationService.formatDisplayDate(
+                                        e.date,
+                                      ),
                                       style: const TextStyle(
-                                        fontSize: 12.5,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    width: 78,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: badgeColor.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(5),
+                                      border: Border.all(
+                                        color: badgeColor.withValues(
+                                          alpha: 0.4,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '${e.vchKeyLabel} ${e.vchTypeName}',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
                                         fontWeight: FontWeight.w800,
-                                        color: Color(0xFF0F172A),
+                                        color: badgeColor,
                                       ),
                                     ),
-                                    Text(
-                                      '${e.firm} • ${e.particulars}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Color(0xFF64748B),
-                                      ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${e.partyName} • #${e.voucherNo}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                        Text(
+                                          '${e.firm} • ${e.particulars}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              SizedBox(
-                                width: 92,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    if (e.debit > 0)
-                                      Text(
-                                        'Dr ${CurrencyFormatter.format(e.debit)}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF0F766E),
-                                        ),
-                                      ),
-                                    if (e.credit > 0)
-                                      Text(
-                                        'Cr ${CurrencyFormatter.format(e.credit)}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF1E3A8A),
-                                        ),
-                                      ),
-                                    if (e.debit == 0 && e.credit == 0)
-                                      const Text(
-                                        '₹0',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF64748B),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              if (e.salesBill != null) ...[
-                                const SizedBox(width: 6),
-                                IconButton(
-                                  tooltip: 'Preview Tax Invoice',
-                                  icon: const Icon(
-                                    Icons.visibility_outlined,
-                                    size: 18,
-                                    color: Color(0xFF334155),
                                   ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => SalesInvoicePdfService
-                                      .showSalesInvoicePreviewDialog(
-                                    context,
-                                    e.salesBill!,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Print 2-Up Tax Invoice PDF',
-                                  icon: const Icon(
-                                    Icons.print_outlined,
-                                    size: 18,
-                                    color: Color(0xFF0F766E),
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => SalesInvoicePdfService
-                                      .printSalesInvoice(
-                                    context,
-                                    e.salesBill!,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Edit Sales Bill',
-                                  icon: const Icon(
-                                    Icons.edit_outlined,
-                                    size: 18,
-                                    color: AppTheme.purvaPrimary,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () =>
-                                      ErpSalesInvoiceEditorDialog.show(
-                                    context,
-                                    existingBill: e.salesBill!,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Delete Sales Bill & Restore Stock',
-                                  icon: const Icon(
-                                    Icons.delete_outline,
-                                    size: 18,
-                                    color: AppTheme.balanceDueColor,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () async {
-                                    final sb = e.salesBill!;
-                                    final ok = await showDialog<bool>(
-                                      context: context,
-                                      builder: (dCtx) => AlertDialog(
-                                        title: const Text('Delete Sales Bill?'),
-                                        content: Text(
-                                          'Delete Sales Bill #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)}) and restore ${sb.totalUnits} UT back to stock?',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(dCtx, false),
-                                            child: const Text('Cancel'),
-                                          ),
-                                          FilledButton(
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor:
-                                                  AppTheme.balanceDueColor,
-                                            ),
-                                            onPressed: () =>
-                                                Navigator.pop(dCtx, true),
-                                            child: const Text(
-                                              'Delete & Restore Stock',
+                                  const SizedBox(width: 10),
+                                  SizedBox(
+                                    width: 92,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        if (e.debit > 0)
+                                          Text(
+                                            'Dr ${CurrencyFormatter.format(e.debit)}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF0F766E),
                                             ),
                                           ),
-                                        ],
+                                        if (e.credit > 0)
+                                          Text(
+                                            'Cr ${CurrencyFormatter.format(e.credit)}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                              color: Color(0xFF1E3A8A),
+                                            ),
+                                          ),
+                                        if (e.debit == 0 && e.credit == 0)
+                                          const Text(
+                                            '₹0',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF64748B),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (e.salesBill != null) ...[
+                                    const SizedBox(width: 6),
+                                    IconButton(
+                                      tooltip: 'Preview Tax Invoice',
+                                      icon: const Icon(
+                                        Icons.visibility_outlined,
+                                        size: 18,
+                                        color: Color(0xFF334155),
                                       ),
-                                    );
-                                      if (ok == true) {
-                                        await provider.deleteSalesBill(
-                                          sb.id,
-                                          restoreStock: true,
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          SalesInvoicePdfService.showSalesInvoicePreviewDialog(
+                                            context,
+                                            e.salesBill!,
+                                          ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Print 2-Up Tax Invoice PDF',
+                                      icon: const Icon(
+                                        Icons.print_outlined,
+                                        size: 18,
+                                        color: Color(0xFF0F766E),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          SalesInvoicePdfService.printSalesInvoice(
+                                            context,
+                                            e.salesBill!,
+                                          ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Edit Sales Bill',
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 18,
+                                        color: AppTheme.purvaPrimary,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed:
+                                          e.salesBill!.status
+                                                  .trim()
+                                                  .toLowerCase() ==
+                                              'cancelled'
+                                          ? null
+                                          : () =>
+                                                ErpSalesInvoiceEditorDialog.show(
+                                                  context,
+                                                  existingBill: e.salesBill!,
+                                                ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Cancel Sales Bill',
+                                      icon: const Icon(
+                                        Icons.cancel_outlined,
+                                        size: 18,
+                                        color: AppTheme.balanceDueColor,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed:
+                                          e.salesBill!.status
+                                                  .trim()
+                                                  .toLowerCase() ==
+                                              'cancelled'
+                                          ? null
+                                          : () async {
+                                              final sb = e.salesBill!;
+                                              final ok =
+                                                  await TallyCancelSalesBillDialog.show(
+                                                    context,
+                                                    billNumber: sb.billNumber,
+                                                    outletName: provider
+                                                        .formatBillingDisplay(
+                                                          sb.shopName,
+                                                        ),
+                                                    stockUnits: sb.totalUnits,
+                                                    consequenceNote:
+                                                        'A linked sales order will also be canceled. Bills with received payments cannot be canceled.',
+                                                  );
+                                              if (ok == true) {
+                                                final result = await provider
+                                                    .cancelSalesBill(sb.id);
+                                                if (context.mounted &&
+                                                    result ==
+                                                        SalesCancellationResult
+                                                            .paymentReceived) {
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    const SnackBar(
+                                                      content: Text(
+                                                        'This invoice has received payment and cannot be canceled.',
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
+                                              }
+                                            },
+                                    ),
+                                    PopupMenuButton<String>(
+                                      key: ValueKey(
+                                        'daybook_more_sales_bill_${e.salesBill!.id}',
+                                      ),
+                                      tooltip: 'More Actions (Divide Bill)',
+                                      icon: const Icon(
+                                        Icons.more_vert,
+                                        size: 18,
+                                        color: Color(0xFF475569),
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      onSelected: (action) async {
+                                        if (action != 'divide') return;
+                                        final sb = e.salesBill!;
+                                        final messenger = ScaffoldMessenger.of(
+                                          context,
                                         );
-                                      }
-                                    },
-                                  ),
-                                  PopupMenuButton<String>(
-                                    key: ValueKey('daybook_more_sales_bill_${e.salesBill!.id}'),
-                                    tooltip: 'More Actions (Divide Bill)',
-                                    icon: const Icon(
-                                      Icons.more_vert,
-                                      size: 18,
-                                      color: Color(0xFF475569),
-                                    ),
-                                    padding: EdgeInsets.zero,
-                                    onSelected: (action) async {
-                                      if (action != 'divide') return;
-                                      final sb = e.salesBill!;
-                                      final messenger = ScaffoldMessenger.of(context);
-                                      final res = await DivideSalesBillDialog.show(
-                                        context,
-                                        bill: sb,
-                                      );
-                                      if (res != null && mounted) {
-                                        messenger.showSnackBar(
-                                          SnackBar(
-                                            backgroundColor: const Color(0xFF15803D),
-                                            content: Text(
-                                              'Divided #${res.updatedOriginal.billNumber} -> New Bill #${res.createdNew.billNumber}!',
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    itemBuilder: (_) => [
-                                      PopupMenuItem<String>(
-                                        key: ValueKey('daybook_divide_sales_bill_${e.salesBill!.id}'),
-                                        value: 'divide',
-                                        child: const Row(
-                                          children: [
-                                            Icon(Icons.call_split_rounded, size: 16, color: Color(0xFF0F766E)),
-                                            SizedBox(width: 8),
-                                            Expanded(
-                                              child: Text(
-                                                'Divide Bill (By Company)',
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                        final res =
+                                            await DivideSalesBillDialog.show(
+                                              context,
+                                              bill: sb,
+                                            );
+                                        if (res != null && mounted) {
+                                          messenger.showSnackBar(
+                                            SnackBar(
+                                              backgroundColor: const Color(
+                                                0xFF15803D,
+                                              ),
+                                              content: Text(
+                                                'Divided #${res.updatedOriginal.billNumber} -> New Bill #${res.createdNew.billNumber}!',
                                               ),
                                             ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ] else if (e.purchaseBill != null) ...[
-                                const SizedBox(width: 6),
-                                IconButton(
-                                  tooltip: 'Preview Purchase Voucher',
-                                  icon: const Icon(
-                                    Icons.visibility_outlined,
-                                    size: 18,
-                                    color: Color(0xFF334155),
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => SalesInvoicePdfService
-                                      .showPurchaseVoucherPreviewDialog(
-                                    context,
-                                    e.purchaseBill!,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Print Purchase Voucher',
-                                  icon: const Icon(
-                                    Icons.print_outlined,
-                                    size: 18,
-                                    color: Color(0xFF0F766E),
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () => SalesInvoicePdfService
-                                      .printPurchaseVoucher(
-                                    context,
-                                    e.purchaseBill!,
-                                  ),
-                                ),
-                                if (widget.onEditPurchaseBill != null)
-                                  IconButton(
-                                    tooltip: 'Edit Purchase Bill',
-                                    icon: const Icon(
-                                      Icons.edit_outlined,
-                                      size: 18,
-                                      color: Color(0xFF1D4ED8),
-                                    ),
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () => widget.onEditPurchaseBill!(
-                                      e.purchaseBill!,
-                                    ),
-                                  ),
-                                IconButton(
-                                  tooltip: 'Delete Purchase Bill & Reverse Stock',
-                                  icon: const Icon(
-                                    Icons.delete_outline,
-                                    size: 18,
-                                    color: AppTheme.balanceDueColor,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onPressed: () async {
-                                    final pb = e.purchaseBill!;
-                                    final ok = await showDialog<bool>(
-                                      context: context,
-                                      builder: (dCtx) => AlertDialog(
-                                        title: const Text('Delete Purchase Bill?'),
-                                        content: Text(
-                                          'Delete Purchase #${pb.billNumber} (${provider.formatBillingDisplay(pb.supplierName)}) and reverse ${pb.totalUnits} UT from stock?',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(dCtx, false),
-                                            child: const Text('Cancel'),
+                                          );
+                                        }
+                                      },
+                                      itemBuilder: (_) => [
+                                        PopupMenuItem<String>(
+                                          key: ValueKey(
+                                            'daybook_divide_sales_bill_${e.salesBill!.id}',
                                           ),
-                                          FilledButton(
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor:
-                                                  AppTheme.balanceDueColor,
-                                            ),
-                                            onPressed: () =>
-                                                Navigator.pop(dCtx, true),
-                                            child: const Text(
-                                              'Delete & Reverse Stock',
-                                            ),
+                                          value: 'divide',
+                                          child: const Row(
+                                            children: [
+                                              Icon(
+                                                Icons.call_split_rounded,
+                                                size: 16,
+                                                color: Color(0xFF0F766E),
+                                              ),
+                                              SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  'Divide Bill (By Company)',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        ],
+                                        ),
+                                      ],
+                                    ),
+                                  ] else if (e.purchaseBill != null) ...[
+                                    const SizedBox(width: 6),
+                                    IconButton(
+                                      tooltip: 'Preview Purchase Voucher',
+                                      icon: const Icon(
+                                        Icons.visibility_outlined,
+                                        size: 18,
+                                        color: Color(0xFF334155),
                                       ),
-                                    );
-                                    if (ok == true) {
-                                      await provider.deletePurchaseBill(
-                                        pb.id,
-                                        reverseStock: true,
-                                      );
-                                    }
-                                  },
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        );
-                      },
-                    ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          SalesInvoicePdfService.showPurchaseVoucherPreviewDialog(
+                                            context,
+                                            e.purchaseBill!,
+                                          ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Print Purchase Voucher',
+                                      icon: const Icon(
+                                        Icons.print_outlined,
+                                        size: 18,
+                                        color: Color(0xFF0F766E),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () =>
+                                          SalesInvoicePdfService.printPurchaseVoucher(
+                                            context,
+                                            e.purchaseBill!,
+                                          ),
+                                    ),
+                                    if (widget.onEditPurchaseBill != null)
+                                      IconButton(
+                                        tooltip: 'Edit Purchase Bill',
+                                        icon: const Icon(
+                                          Icons.edit_outlined,
+                                          size: 18,
+                                          color: Color(0xFF1D4ED8),
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () =>
+                                            widget.onEditPurchaseBill!(
+                                              e.purchaseBill!,
+                                            ),
+                                      ),
+                                    IconButton(
+                                      tooltip:
+                                          'Delete Purchase Bill & Reverse Stock',
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                        color: AppTheme.balanceDueColor,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        final pb = e.purchaseBill!;
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (dCtx) => AlertDialog(
+                                            title: const Text(
+                                              'Delete Purchase Bill?',
+                                            ),
+                                            content: Text(
+                                              'Delete Purchase #${pb.billNumber} (${provider.formatBillingDisplay(pb.supplierName)}) and reverse ${pb.totalUnits} UT from stock?',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(dCtx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor:
+                                                      AppTheme.balanceDueColor,
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(dCtx, true),
+                                                child: const Text(
+                                                  'Delete & Reverse Stock',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          await provider.deletePurchaseBill(
+                                            pb.id,
+                                            reverseStock: true,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ),
             ),
           ],

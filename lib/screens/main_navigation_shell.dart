@@ -47,6 +47,11 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           auth: auth,
           collectionProvider: provider,
         );
+        if (mounted &&
+            u.isOffice &&
+            MediaQuery.sizeOf(context).width >= 960) {
+          _navigateToTab(3);
+        }
       }
     });
   }
@@ -101,13 +106,9 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
     if (isOfficeLaptop) {
       screens = [
-        OfficeBillingHubScreen(
-          isEmbedded: true,
-          onOpenOverview: () => _navigateToTab(1),
-        ),
         HomeDashboardScreen(
-          onNavigateToRoutes: () => _navigateToTab(3),
-          onNavigateToCollections: () => _navigateToTab(2),
+          onNavigateToRoutes: () => _navigateToTab(2),
+          onNavigateToCollections: () => _navigateToTab(1),
           onNavigateToOrders: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
@@ -116,21 +117,20 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
           onNavigateToTracking: null,
         ),
         CollectionsListScreen(
-          onBackToOverview: () => _navigateToTab(1),
+          onBackToOverview: () => _navigateToTab(0),
         ),
         RoutesShopsScreen(
-          onBackToOverview: () => _navigateToTab(1),
+          onBackToOverview: () => _navigateToTab(0),
+        ),
+        OfficeBillingHubScreen(
+          isEmbedded: true,
+          onOpenOverview: () => _navigateToTab(0),
         ),
         ProfileScreen(
-          onBackToOverview: () => _navigateToTab(1),
+          onBackToOverview: () => _navigateToTab(0),
         ),
       ];
       railDestinations = const [
-        NavigationRailDestination(
-          icon: Icon(Icons.point_of_sale_outlined),
-          selectedIcon: Icon(Icons.point_of_sale_rounded, color: AppTheme.primary),
-          label: Text('Billing ERP'),
-        ),
         NavigationRailDestination(
           icon: Icon(Icons.analytics_outlined),
           selectedIcon: Icon(Icons.analytics, color: AppTheme.primary),
@@ -138,13 +138,18 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         ),
         NavigationRailDestination(
           icon: Icon(Icons.receipt_long_outlined),
-          selectedIcon: Icon(Icons.receipt_long, color: AppTheme.primary),
+          selectedIcon: Icon(Icons.receipt, color: AppTheme.primary),
           label: Text('Ledger'),
         ),
         NavigationRailDestination(
           icon: Icon(Icons.storefront_outlined),
           selectedIcon: Icon(Icons.storefront, color: AppTheme.primary),
           label: Text('Outlets'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.point_of_sale_outlined),
+          selectedIcon: Icon(Icons.point_of_sale_rounded, color: AppTheme.primary),
+          label: Text('Billing ERP'),
         ),
         NavigationRailDestination(
           icon: Icon(Icons.person_outline),
@@ -189,7 +194,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
         ),
         NavigationRailDestination(
           icon: Icon(Icons.receipt_long_outlined),
-          selectedIcon: Icon(Icons.receipt_long, color: AppTheme.primary),
+          selectedIcon: Icon(Icons.receipt, color: AppTheme.primary),
           label: Text('Ledger'),
         ),
         NavigationRailDestination(

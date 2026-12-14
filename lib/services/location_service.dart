@@ -63,7 +63,7 @@ class LocationService {
       return AndroidSettings(
         accuracy: LocationAccuracy.high,
         distanceFilter: 40,
-        intervalDuration: const Duration(seconds: 30),
+        intervalDuration: const Duration(seconds: 20),
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'Purva Route Tracking Active',
           notificationText: 'Live field route & delivery tracking enabled',

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
+import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -58,7 +59,8 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       } else {
         setState(() {
-          _errorMessage = auth.errorMessage ?? 'Invalid mobile number or password.';
+          _errorMessage =
+              auth.errorMessage ?? 'Invalid mobile number or password.';
           _isLoading = false;
         });
       }
@@ -67,7 +69,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _fillQuickCredentials(String phone, String name, [String? password]) {
     _phoneController.text = phone;
-    _passwordController.text = (password != null && password.isNotEmpty) ? password : 'pass123';
+    _passwordController.text = (password != null && password.isNotEmpty)
+        ? password
+        : 'pass123';
     setState(() {
       _errorMessage = null;
     });
@@ -181,7 +185,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         if (_errorMessage != null) ...[
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.red.shade50,
                               borderRadius: BorderRadius.circular(10),
@@ -189,7 +196,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             child: Row(
                               children: [
-                                Icon(Icons.error_outline, color: Colors.red.shade700, size: 18),
+                                Icon(
+                                  Icons.error_outline,
+                                  color: Colors.red.shade700,
+                                  size: 18,
+                                ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
@@ -214,20 +225,30 @@ class _LoginScreenState extends State<LoginScreen> {
                           decoration: InputDecoration(
                             labelText: 'Mobile Number',
                             hintText: 'e.g. 76209 95547',
-                            prefixIcon: const Icon(Icons.phone_android_rounded, color: AppTheme.secondary),
+                            prefixIcon: const Icon(
+                              Icons.phone_android_rounded,
+                              color: AppTheme.secondary,
+                            ),
                             filled: true,
                             fillColor: AppTheme.background,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppTheme.border),
+                              borderSide: const BorderSide(
+                                color: AppTheme.border,
+                              ),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppTheme.border),
+                              borderSide: const BorderSide(
+                                color: AppTheme.border,
+                              ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppTheme.purvaPrimary, width: 1.6),
+                              borderSide: const BorderSide(
+                                color: AppTheme.purvaPrimary,
+                                width: 1.6,
+                              ),
                             ),
                           ),
                         ),
@@ -240,10 +261,15 @@ class _LoginScreenState extends State<LoginScreen> {
                           decoration: InputDecoration(
                             labelText: 'Password',
                             hintText: 'Enter password',
-                            prefixIcon: const Icon(Icons.lock_outline_rounded, color: AppTheme.secondary),
+                            prefixIcon: const Icon(
+                              Icons.lock_outline_rounded,
+                              color: AppTheme.secondary,
+                            ),
                             suffixIcon: IconButton(
                               icon: Icon(
-                                _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                _obscurePassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
                                 color: AppTheme.textSecondary,
                               ),
                               onPressed: () {
@@ -256,15 +282,22 @@ class _LoginScreenState extends State<LoginScreen> {
                             fillColor: AppTheme.background,
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppTheme.border),
+                              borderSide: const BorderSide(
+                                color: AppTheme.border,
+                              ),
                             ),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppTheme.border),
+                              borderSide: const BorderSide(
+                                color: AppTheme.border,
+                              ),
                             ),
                             focusedBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: AppTheme.purvaPrimary, width: 1.6),
+                              borderSide: const BorderSide(
+                                color: AppTheme.purvaPrimary,
+                                width: 1.6,
+                              ),
                             ),
                           ),
                           onSubmitted: (_) => _handleLogin(),
@@ -286,7 +319,10 @@ class _LoginScreenState extends State<LoginScreen> {
                               ? const SizedBox(
                                   height: 20,
                                   width: 20,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
                                 )
                               : const Text(
                                   'Log In to Dashboard',
@@ -306,31 +342,53 @@ class _LoginScreenState extends State<LoginScreen> {
                   Builder(
                     builder: (context) {
                       final auth = context.watch<AuthProvider>();
-                      final List<UserModel> staffList = (auth.users.isNotEmpty
-                          ? auth.users.where((u) =>
-                              u.isActive &&
-                              !u.id.startsWith('so_') &&
-                              !u.id.startsWith('cp_') &&
-                              !u.id.startsWith('pbill_') &&
-                              !u.id.startsWith('sbill_') &&
-                              !u.id.startsWith('disp_') &&
-                              !u.id.startsWith('att_') &&
-                              !u.id.startsWith('tl_') &&
-                              !u.id.startsWith('timeline_') &&
-                              !u.id.startsWith('route_order_') &&
-                              u.id != 'config_gemini_api' &&
-                              !u.name.toLowerCase().contains('mart') &&
-                              !u.name.toLowerCase().contains('store')).toList()
-                          : UserModel.getInitialUsers()).toList();
+                      final List<UserModel> staffList =
+                          (auth.users.isNotEmpty
+                                  ? auth.users
+                                        .where(
+                                          (u) =>
+                                              u.isActive &&
+                                              !u.id.startsWith('so_') &&
+                                              !u.id.startsWith('cp_') &&
+                                              !u.id.startsWith('pbill_') &&
+                                              !u.id.startsWith('sbill_') &&
+                                              !u.id.startsWith('disp_') &&
+                                              !u.id.startsWith('att_') &&
+                                              !u.id.startsWith('tl_') &&
+                                              !u.id.startsWith('timeline_') &&
+                                              !u.id.startsWith(
+                                                'route_order_',
+                                              ) &&
+                                              u.id != 'config_gemini_api' &&
+                                              !u.name.toLowerCase().contains(
+                                                'mart',
+                                              ) &&
+                                              !u.name.toLowerCase().contains(
+                                                'store',
+                                              ),
+                                        )
+                                        .toList()
+                                  : UserModel.getInitialUsers())
+                              .toList();
+                      staffList.removeWhere(
+                        (u) => MarathiSearchHelper.matches(
+                          '${u.name} ${u.plainName} ${u.id}',
+                          'satish',
+                        ),
+                      );
 
-                      if (!staffList.any((u) => u.phone == 'order1' || u.role == UserRole.order)) {
-                        staffList.add(UserModel(
-                          id: 'user_order_1',
-                          phone: 'order1',
-                          name: 'Order 1',
-                          role: UserRole.order,
-                          password: 'pass123',
-                        ));
+                      if (!staffList.any(
+                        (u) => u.phone == 'order1' || u.role == UserRole.order,
+                      )) {
+                        staffList.add(
+                          UserModel(
+                            id: 'user_order_1',
+                            phone: 'order1',
+                            name: 'Order 1',
+                            role: UserRole.order,
+                            password: 'pass123',
+                          ),
+                        );
                       }
 
                       return Container(
@@ -345,7 +403,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             Row(
                               children: [
-                                const Icon(Icons.badge_outlined, color: AppTheme.textSecondary, size: 16),
+                                const Icon(
+                                  Icons.badge_outlined,
+                                  color: AppTheme.textSecondary,
+                                  size: 16,
+                                ),
                                 const SizedBox(width: 8),
                                 const Expanded(
                                   child: Text(
@@ -361,7 +423,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                   const SizedBox(
                                     width: 12,
                                     height: 12,
-                                    child: CircularProgressIndicator(strokeWidth: 1.5, color: AppTheme.textSecondary),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 1.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
                                   ),
                               ],
                             ),
@@ -373,7 +438,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                 IconData roleIcon;
                                 Color chipColor;
                                 if (u.isSuperAdmin) {
-                                  roleIcon = Icons.admin_panel_settings_outlined;
+                                  roleIcon =
+                                      Icons.admin_panel_settings_outlined;
                                   chipColor = AppTheme.purvaPrimary;
                                 } else if (u.isOffice) {
                                   roleIcon = Icons.business_center_outlined;

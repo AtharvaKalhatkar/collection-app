@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xml/xml.dart' as xml;
 
+import 'package:daily_collection_app/data/purva_catalog_data.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/models/location_timeline_entry.dart';
@@ -37,6 +38,7 @@ import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ocr_parser.dart';
 import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/utils/marathi_search_helper.dart';
+import 'package:daily_collection_app/utils/pdf_devanagari_renderer.dart';
 import 'package:daily_collection_app/services/sales_invoice_pdf_service.dart';
 import 'package:daily_collection_app/services/storage_service.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
@@ -68,75 +70,118 @@ void main() {
     OrderCatalogService.setTaxonomyOverrides();
   });
 
-  group('Office Laptop ERP: Purchase, Stock Allocation & Billing Conversion', () {
-    test('Purchase Bill adds stock + updates rates across Dabur pack variants, and edits adjust net delta', () async {
-      SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+  test(
+    '25 + 2 sales scheme bills free units at zero and deducts their stock',
+    () async {
+      expect(FreeQuantityScheme.freeUnitsFor('25 + 2', 50), 4);
+      expect(FreeQuantityScheme.maxPaidUnitsForStock('25 + 2', 26), 24);
+      expect(FreeQuantityScheme.maxPaidUnitsForStock('25 + 2', 27), 25);
+      expect(FreeQuantityScheme.freeUnitsFor('5%', 25), 0);
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+      });
       final provider = CollectionProvider();
       await provider.initialize();
       addTearDown(provider.dispose);
 
-      // Start variant stock at 0 to verify Purchase Inward addition accurately
-      await provider.adjustProductVariantStock(
-        productId: 'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹10 • 30ML (432/CS)',
-        newStockUnits: 0.0,
+      const productId = 'scheme_free_stock_test';
+      OrderCatalogService.addCustomProduct(
+        const CatalogProduct(
+          id: productId,
+          name: 'Wipro Bulb Scheme Test',
+          category: 'Lighting',
+          company: 'Wipro',
+          firm: OrderCatalogService.purva,
+          rate: 10,
+          stock: 27,
+          unitsPerCase: 1,
+          scheme: '25 + 2',
+        ),
       );
+      final paidLine = ErpBillLineItem(
+        productId: productId,
+        productName: 'Wipro Bulb Scheme Test',
+        company: 'Wipro',
+        category: 'Lighting',
+        packing: 'Pcs',
+        unit: 'Pcs',
+        unitsPerCase: 1,
+        units: 25,
+        rate: 10,
+        schemeOffer: '25 + 2',
+      );
+      final billItems = FreeQuantityScheme.expandLineItem(paidLine);
+
+      expect(billItems, hasLength(2));
+      expect(billItems.first.totalUnits, 25);
+      expect(billItems.last.totalUnits, 2);
+      expect(billItems.last.isSchemeFree, isTrue);
+      expect(billItems.last.rate, 0);
+      expect(billItems.last.gstPercent, 0);
       expect(
-        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
-        equals(0.0),
+        ErpBillLineItem.fromJson(billItems.last.toJson()).isSchemeFree,
+        isTrue,
       );
 
-      final purchase = PurchaseBillModel(
-        id: 'pur_test_1',
-        billNumber: 'INV-PUR-001',
-        firm: OrderCatalogService.manas,
-        supplierName: 'Dabur India Ltd',
-        purchaseDate: DateTime(2026, 11, 13),
-        items: const [
-          ErpBillLineItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil',
+      final bill = await provider.createSalesBill(
+        SalesBillModel(
+          id: 'sb_scheme_free_test',
+          billNumber: 'SCHEME-FREE-001',
+          firm: OrderCatalogService.purva,
+          routeId: 'route-scheme-test',
+          routeName: 'Scheme Test',
+          shopId: 'shop-scheme-test',
+          shopName: 'Scheme Test Outlet',
+          billDate: DateTime(2026, 6, 1),
+          items: billItems,
+          subtotal: 250,
+          totalGst: 0,
+          grandTotal: 250,
+          pendingBillId: 'pb_scheme_free_test',
+        ),
+      );
+
+      expect(bill.totalUnits, 27);
+      expect(OrderCatalogService.getLiveStock(productId), 0);
+      final pdf = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+        bill,
+      );
+      expect(pdf.take(4).toList(), [37, 80, 68, 70]);
+    },
+  );
+
+  group('Office Laptop ERP: Purchase, Stock Allocation & Billing Conversion', () {
+    test(
+      'Purchase Bill adds stock + updates rates across Dabur pack variants, and edits adjust net delta',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        // Start variant stock at 0 to verify Purchase Inward addition accurately
+        await provider.adjustProductVariantStock(
+          productId: 'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹10 • 30ML (432/CS)',
+          newStockUnits: 0.0,
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
             variantLabel: '₹10 • 30ML (432/CS)',
-            company: 'Dabur',
-            category: 'Hair Care',
-            subcategory: 'Hair Oils',
-            packing: '₹10 • 30ML (432/CS)',
-            unit: 'Pcs',
-            unitsPerCase: 432,
-            cases: 1,
-            units: 18, // 432 + 18 = 450 units
-            mrp: 35.0,
-            rate: 22.0,
-            gstPercent: 18.0,
           ),
-        ],
-        subtotal: 450 * 22.0,
-        totalGst: 450 * 22.0 * 0.18,
-        grandTotal: 450 * 22.0 * 1.18,
-      );
+          equals(0.0),
+        );
 
-      await provider.savePurchaseBill(
-        purchase,
-        saleRateOverridesByItemKey: {'manas_dabur_dabur_amla_hair_oil__₹10 • 30ML (432/CS)': 28.0},
-      );
-
-      expect(provider.purchaseBills.length, 1);
-      expect(
-        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
-        equals(450.0),
-      );
-      final pricing = OrderCatalogService.getLivePricing(
-        'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹10 • 30ML (432/CS)',
-      );
-      expect(pricing.purchaseRate, equals(22.0));
-      expect(pricing.rate, equals(28.0));
-      expect(pricing.mrp, equals(35.0));
-      expect(pricing.gstPercent, equals(18.0));
-
-      // Edit same Purchase Bill from 450 -> 500 units: delta must be +50 (total 500, NOT 950)
-      await provider.savePurchaseBill(
-        purchase.copyWith(
+        final purchase = PurchaseBillModel(
+          id: 'pur_test_1',
+          billNumber: 'INV-PUR-001',
+          firm: OrderCatalogService.manas,
+          supplierName: 'Dabur India Ltd',
+          purchaseDate: DateTime(2026, 11, 13),
           items: const [
             ErpBillLineItem(
               productId: 'manas_dabur_dabur_amla_hair_oil',
@@ -149,2440 +194,3009 @@ void main() {
               unit: 'Pcs',
               unitsPerCase: 432,
               cases: 1,
-              units: 68, // 500 units
+              units: 18, // 432 + 18 = 450 units
               mrp: 35.0,
               rate: 22.0,
               gstPercent: 18.0,
             ),
           ],
-        ),
-      );
-      expect(
-        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
-        equals(500.0),
-      );
+          subtotal: 450 * 22.0,
+          totalGst: 450 * 22.0 * 0.18,
+          grandTotal: 450 * 22.0 * 1.18,
+        );
 
-      // Delete & reverse stock -> returns cleanly to 0
-      await provider.deletePurchaseBill('pur_test_1', reverseStock: true);
-      expect(provider.purchaseBills, isEmpty);
-      expect(
-        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'),
-        equals(0.0),
-      );
-    });
+        await provider.savePurchaseBill(
+          purchase,
+          saleRateOverridesByItemKey: {
+            'manas_dabur_dabur_amla_hair_oil__₹10 • 30ML (432/CS)': 28.0,
+          },
+        );
 
-    test('Remove Zeros + 1000 vs 1200 Shortage Allocation + Batch Bill Conversion + GST PDF generation', () async {
-      SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
+        expect(provider.purchaseBills.length, 1);
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(450.0),
+        );
+        final pricing = OrderCatalogService.getLivePricing(
+          'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹10 • 30ML (432/CS)',
+        );
+        expect(pricing.purchaseRate, equals(22.0));
+        expect(pricing.rate, equals(28.0));
+        expect(pricing.mrp, equals(35.0));
+        expect(pricing.gstPercent, equals(18.0));
 
-      // Stock: 180ML has 1000 units @ Rs.50 GST 12%; 30ML has 0 stock
-      await provider.adjustProductVariantStock(
-        productId: 'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹10 • 30ML (432/CS)',
-        newStockUnits: 0,
-      );
-      await provider.adjustProductVariantStock(
-        productId: 'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹92 • 180ML New (48/CS)',
-        newStockUnits: 1000,
-        saleRate: 50.0,
-        mrp: 65.0,
-        gstPercent: 12.0,
-      );
+        // Edit same Purchase Bill from 450 -> 500 units: delta must be +50 (total 500, NOT 950)
+        await provider.savePurchaseBill(
+          purchase.copyWith(
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                company: 'Dabur',
+                category: 'Hair Care',
+                subcategory: 'Hair Oils',
+                packing: '₹10 • 30ML (432/CS)',
+                unit: 'Pcs',
+                unitsPerCase: 432,
+                cases: 1,
+                units: 68, // 500 units
+                mrp: 35.0,
+                rate: 22.0,
+                gstPercent: 18.0,
+              ),
+            ],
+          ),
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(500.0),
+        );
 
-      final ordA = SalesOrderModel(
-        id: 'ord_A',
-        orderNumber: 'ORD-A',
-        firm: OrderCatalogService.manas,
-        routeId: 'r1',
-        routeName: 'Chakan',
-        shopId: 'sA',
-        shopName: 'Shop Alpha',
-        shopMobile: '9999900001',
-        salesmanName: 'Akash',
-        orderDate: DateTime(2026, 11, 13),
-        items: [
-          OrderItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
-            company: 'Dabur',
-            category: 'Hair Care',
-            subcategory: 'Hair Oils',
-            packing: '₹92 • 180ML New (48/CS)',
-            rate: 50,
-            quantity: 500,
-            cases: 10,
-            units: 20,
-            unitsPerCase: 48,
+        // Delete & reverse stock -> returns cleanly to 0
+        await provider.deletePurchaseBill('pur_test_1', reverseStock: true);
+        expect(provider.purchaseBills, isEmpty);
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(0.0),
+        );
+      },
+    );
+
+    test(
+      'Remove Zeros + 1000 vs 1200 Shortage Allocation + Batch Bill Conversion + GST PDF generation',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        // Stock: 180ML has 1000 units @ Rs.50 GST 12%; 30ML has 0 stock
+        await provider.adjustProductVariantStock(
+          productId: 'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹10 • 30ML (432/CS)',
+          newStockUnits: 0,
+        );
+        await provider.adjustProductVariantStock(
+          productId: 'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹92 • 180ML New (48/CS)',
+          newStockUnits: 1000,
+          saleRate: 50.0,
+          mrp: 65.0,
+          gstPercent: 12.0,
+        );
+
+        final ordA = SalesOrderModel(
+          id: 'ord_A',
+          orderNumber: 'ORD-A',
+          firm: OrderCatalogService.manas,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 'sA',
+          shopName: 'Shop Alpha',
+          shopMobile: '9999900001',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 11, 13),
+          items: [
+            OrderItem(
+              productId: 'manas_dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹92 • 180ML New (48/CS)',
+              rate: 50,
+              quantity: 500,
+              cases: 10,
+              units: 20,
+              unitsPerCase: 48,
+              variantLabel: '₹92 • 180ML New (48/CS)',
+            ),
+            OrderItem(
+              productId: 'manas_dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil (₹10 • 30ML (432/CS))',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹10 • 30ML (432/CS)',
+              rate: 28,
+              quantity: 10,
+              cases: 0,
+              units: 10,
+              unitsPerCase: 432,
+              variantLabel: '₹10 • 30ML (432/CS)', // 0 stock!
+            ),
+          ],
+          totalAmount: 25280,
+          totalQuantity: 510,
+        );
+        final ordB = SalesOrderModel(
+          id: 'ord_B',
+          orderNumber: 'ORD-B',
+          firm: OrderCatalogService.manas,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 'sB',
+          shopName: 'Shop Beta',
+          shopMobile: '9999900002',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 11, 13),
+          items: [
+            OrderItem(
+              productId: 'manas_dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹92 • 180ML New (48/CS)',
+              rate: 50,
+              quantity: 400,
+              cases: 8,
+              units: 16,
+              unitsPerCase: 48,
+              variantLabel: '₹92 • 180ML New (48/CS)',
+            ),
+          ],
+          totalAmount: 20000,
+          totalQuantity: 400,
+        );
+        final ordC = SalesOrderModel(
+          id: 'ord_C',
+          orderNumber: 'ORD-C',
+          firm: OrderCatalogService.manas,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 'sC',
+          shopName: 'Shop Gamma',
+          shopMobile: '9999900003',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 11, 13),
+          items: [
+            OrderItem(
+              productId: 'manas_dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹92 • 180ML New (48/CS)',
+              rate: 50,
+              quantity: 300,
+              cases: 6,
+              units: 12,
+              unitsPerCase: 48,
+              variantLabel: '₹92 • 180ML New (48/CS)',
+            ),
+          ],
+          totalAmount: 15000,
+          totalQuantity: 300,
+        );
+
+        await provider.addSalesOrder(ordA);
+        await provider.addSalesOrder(ordB);
+        await provider.addSalesOrder(ordC);
+
+        // 1. Remove Zeros strips the out-of-stock 30ML item from ordA
+        final removedCount = await provider.removeZeroStockItemsFromOrders([
+          'ord_A',
+          'ord_B',
+          'ord_C',
+        ]);
+        expect(removedCount, equals(1));
+        final updatedOrdA = provider.salesOrders.firstWhere(
+          (o) => o.id == 'ord_A',
+        );
+        expect(updatedOrdA.items.length, equals(1));
+        expect(
+          updatedOrdA.items.first.variantLabel,
+          equals('₹92 • 180ML New (48/CS)'),
+        );
+
+        // 2. Allocate 1000 stock across 1200 demand -> 400 / 350 / 250
+        final createdBills = await provider.convertOrdersBatchToBills(
+          orders: [
+            provider.salesOrders.firstWhere((o) => o.id == 'ord_A'),
+            ordB,
+            ordC,
+          ],
+          allocatedUnitsByOrderAndItemKey: {
+            'ord_A': {
+              'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 400,
+            },
+            'ord_B': {
+              'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 350,
+            },
+            'ord_C': {
+              'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 250,
+            },
+          },
+        );
+
+        expect(createdBills.length, equals(3));
+        expect(provider.salesBills.length, equals(3));
+        expect(provider.allPendingBills.length, equals(3));
+        // Source orders marked Billed
+        for (final id in ['ord_A', 'ord_B', 'ord_C']) {
+          expect(
+            provider.salesOrders.firstWhere((o) => o.id == id).status,
+            equals('Billed'),
+          );
+        }
+        // Total stock 1000 deducted cleanly to 0
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
             variantLabel: '₹92 • 180ML New (48/CS)',
           ),
-          OrderItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (₹10 • 30ML (432/CS))',
-            company: 'Dabur',
-            category: 'Hair Care',
-            subcategory: 'Hair Oils',
-            packing: '₹10 • 30ML (432/CS)',
-            rate: 28,
-            quantity: 10,
-            cases: 0,
-            units: 10,
-            unitsPerCase: 432,
-            variantLabel: '₹10 • 30ML (432/CS)', // 0 stock!
-          ),
-        ],
-        totalAmount: 25280,
-        totalQuantity: 510,
-      );
-      final ordB = SalesOrderModel(
-        id: 'ord_B',
-        orderNumber: 'ORD-B',
-        firm: OrderCatalogService.manas,
-        routeId: 'r1',
-        routeName: 'Chakan',
-        shopId: 'sB',
-        shopName: 'Shop Beta',
-        shopMobile: '9999900002',
-        salesmanName: 'Akash',
-        orderDate: DateTime(2026, 11, 13),
-        items: [
-          OrderItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
-            company: 'Dabur',
-            category: 'Hair Care',
-            subcategory: 'Hair Oils',
-            packing: '₹92 • 180ML New (48/CS)',
-            rate: 50,
-            quantity: 400,
-            cases: 8,
-            units: 16,
-            unitsPerCase: 48,
-            variantLabel: '₹92 • 180ML New (48/CS)',
-          ),
-        ],
-        totalAmount: 20000,
-        totalQuantity: 400,
-      );
-      final ordC = SalesOrderModel(
-        id: 'ord_C',
-        orderNumber: 'ORD-C',
-        firm: OrderCatalogService.manas,
-        routeId: 'r1',
-        routeName: 'Chakan',
-        shopId: 'sC',
-        shopName: 'Shop Gamma',
-        shopMobile: '9999900003',
-        salesmanName: 'Akash',
-        orderDate: DateTime(2026, 11, 13),
-        items: [
-          OrderItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
-            company: 'Dabur',
-            category: 'Hair Care',
-            subcategory: 'Hair Oils',
-            packing: '₹92 • 180ML New (48/CS)',
-            rate: 50,
-            quantity: 300,
-            cases: 6,
-            units: 12,
-            unitsPerCase: 48,
-            variantLabel: '₹92 • 180ML New (48/CS)',
-          ),
-        ],
-        totalAmount: 15000,
-        totalQuantity: 300,
-      );
+          equals(0.0),
+        );
+        // Shop A invoice: 400 * 50 = 20000 taxable + 12% GST = 22400
+        final billA = createdBills.firstWhere((b) => b.shopId == 'sA');
+        expect(billA.subtotal, closeTo(20000.0, 0.01));
+        expect(billA.totalGst, closeTo(2400.0, 0.01));
+        expect(billA.grandTotal, closeTo(22400.0, 0.01));
 
-      await provider.addSalesOrder(ordA);
-      await provider.addSalesOrder(ordB);
-      await provider.addSalesOrder(ordC);
+        // Verify GST Invoice PDF bytes generate offline cleanly
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(billA);
+        expect(pdfBytes.length, greaterThan(500));
+        expect(utf8.decode(pdfBytes.sublist(0, 4)), equals('%PDF'));
+      },
+    );
 
-      // 1. Remove Zeros strips the out-of-stock 30ML item from ordA
-      final removedCount = await provider.removeZeroStockItemsFromOrders(['ord_A', 'ord_B', 'ord_C']);
-      expect(removedCount, equals(1));
-      final updatedOrdA = provider.salesOrders.firstWhere((o) => o.id == 'ord_A');
-      expect(updatedOrdA.items.length, equals(1));
-      expect(updatedOrdA.items.first.variantLabel, equals('₹92 • 180ML New (48/CS)'));
+    test(
+      'AuthService filters out ERP document prefixes pbill_, sbill_, disp_',
+      () async {
+        final office = UserModel(
+          id: 'user_office_1',
+          phone: '7620995547',
+          name: 'Office Staff 1',
+          role: UserRole.office,
+          password: 'pass',
+        );
+        final fakeErpDoc = UserModel(
+          id: 'pbill_123',
+          phone: 'PUR-001',
+          name: 'Dabur India',
+          role: UserRole.salesman,
+          password: '{}',
+        );
+        final fakeDispDoc = UserModel(
+          id: 'disp_pb_1',
+          phone: 'user1',
+          name: 'Shop 1',
+          role: UserRole.salesman,
+          password: '{}',
+        );
 
-      // 2. Allocate 1000 stock across 1200 demand -> 400 / 350 / 250
-      final createdBills = await provider.convertOrdersBatchToBills(
-        orders: [
-          provider.salesOrders.firstWhere((o) => o.id == 'ord_A'),
-          ordB,
-          ordC,
-        ],
-        allocatedUnitsByOrderAndItemKey: {
-          'ord_A': {'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 400},
-          'ord_B': {'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 350},
-          'ord_C': {'manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)': 250},
-        },
-      );
+        SharedPreferences.setMockInitialValues({
+          'app_users_cache_v1': jsonEncode([
+            office.toJson(),
+            fakeErpDoc.toJson(),
+            fakeDispDoc.toJson(),
+          ]),
+        });
 
-      expect(createdBills.length, equals(3));
-      expect(provider.salesBills.length, equals(3));
-      expect(provider.allPendingBills.length, equals(3));
-      // Source orders marked Billed
-      for (final id in ['ord_A', 'ord_B', 'ord_C']) {
-        expect(provider.salesOrders.firstWhere((o) => o.id == id).status, equals('Billed'));
-      }
-      // Total stock 1000 deducted cleanly to 0
-      expect(
-        OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹92 • 180ML New (48/CS)'),
-        equals(0.0),
-      );
-      // Shop A invoice: 400 * 50 = 20000 taxable + 12% GST = 22400
-      final billA = createdBills.firstWhere((b) => b.shopId == 'sA');
-      expect(billA.subtotal, closeTo(20000.0, 0.01));
-      expect(billA.totalGst, closeTo(2400.0, 0.01));
-      expect(billA.grandTotal, closeTo(22400.0, 0.01));
-
-      // Verify GST Invoice PDF bytes generate offline cleanly
-      final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(billA);
-      expect(pdfBytes.length, greaterThan(500));
-      expect(utf8.decode(pdfBytes.sublist(0, 4)), equals('%PDF'));
-    });
-
-    test('AuthService filters out ERP document prefixes pbill_, sbill_, disp_', () async {
-      final office = UserModel(
-        id: 'user_office_1',
-        phone: '7620995547',
-        name: 'Office Staff 1',
-        role: UserRole.office,
-        password: 'pass',
-      );
-      final fakeErpDoc = UserModel(
-        id: 'pbill_123',
-        phone: 'PUR-001',
-        name: 'Dabur India',
-        role: UserRole.salesman,
-        password: '{}',
-      );
-      final fakeDispDoc = UserModel(
-        id: 'disp_pb_1',
-        phone: 'user1',
-        name: 'Shop 1',
-        role: UserRole.salesman,
-        password: '{}',
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_users_cache_v1': jsonEncode([
-          office.toJson(),
-          fakeErpDoc.toJson(),
-          fakeDispDoc.toJson(),
-        ]),
-      });
-
-      final loaded = await AuthService().loadUsers();
-      expect(loaded.length, equals(1));
-      expect(loaded.first.id, equals('user_office_1'));
-    });
+        final loaded = await AuthService().loadUsers();
+        expect(loaded.length, equals(1));
+        expect(loaded.first.id, equals('user_office_1'));
+      },
+    );
   });
 
   group('Delivery Dispatch & Driver Strict Ticked-Bills + Paid/Pending Flow', () {
-    testWidgets('Driver ONLY sees ticked dispatched bills & outlets on screen and can mark Paid vs Pending',
-        (tester) async {
-      final route = RouteModel(id: 'r_chakan', name: 'Chakan');
-      final shopA = ShopModel(
-        id: 's_ticked',
-        name: 'Omkar Super Market',
-        address: 'Chakan Chowk',
-        mobileNumber: '9800000001',
-        routeId: route.id,
-        routeName: route.name,
-        latitude: 18.7565,
-        longitude: 73.8550,
-      );
-      final shopB = ShopModel(
-        id: 's_unticked',
-        name: 'Unassigned Unticked Store',
-        address: 'Far End',
-        mobileNumber: '9800000002',
-        routeId: route.id,
-        routeName: route.name,
-        latitude: 18.7600,
-        longitude: 73.8600,
-      );
-      final billTicked = PendingBillModel(
-        id: 'pb_tick_1',
-        businessName: OrderCatalogService.purva,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shopA.id,
-        shopName: shopA.name,
-        invoiceDate: DateTime(2026, 11, 13),
-        deliveryDate: DateTime(2026, 11, 13),
-        billNumber: 'PE-1301',
-        totalAmount: 1500,
-      );
-      final billUnticked = PendingBillModel(
-        id: 'pb_untick_2',
-        businessName: OrderCatalogService.purva,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shopB.id,
-        shopName: shopB.name,
-        invoiceDate: DateTime(2026, 11, 13),
-        deliveryDate: DateTime(2026, 11, 13),
-        billNumber: 'PE-1302',
-        totalAmount: 2500,
-      );
-      // Even though route IS assigned, Driver strictly sees ONLY ticked/dispatched bills!
-      final driver = UserModel(
-        id: 'user_driver_user1',
-        phone: 'user1',
-        name: 'Driver',
-        role: UserRole.driver,
-        password: 'p',
-        assignedRouteIds: [route.id],
-      );
+    testWidgets(
+      'Driver ONLY sees ticked dispatched bills & outlets on screen and can mark Paid vs Pending',
+      (tester) async {
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shopA = ShopModel(
+          id: 's_ticked',
+          name: 'Omkar Super Market',
+          address: 'Chakan Chowk',
+          mobileNumber: '9800000001',
+          routeId: route.id,
+          routeName: route.name,
+          latitude: 18.7565,
+          longitude: 73.8550,
+        );
+        final shopB = ShopModel(
+          id: 's_unticked',
+          name: 'Unassigned Unticked Store',
+          address: 'Far End',
+          mobileNumber: '9800000002',
+          routeId: route.id,
+          routeName: route.name,
+          latitude: 18.7600,
+          longitude: 73.8600,
+        );
+        final billTicked = PendingBillModel(
+          id: 'pb_tick_1',
+          businessName: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shopA.id,
+          shopName: shopA.name,
+          invoiceDate: DateTime(2026, 11, 13),
+          deliveryDate: DateTime(2026, 11, 13),
+          billNumber: 'PE-1301',
+          totalAmount: 1500,
+        );
+        final billUnticked = PendingBillModel(
+          id: 'pb_untick_2',
+          businessName: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shopB.id,
+          shopName: shopB.name,
+          invoiceDate: DateTime(2026, 11, 13),
+          deliveryDate: DateTime(2026, 11, 13),
+          billNumber: 'PE-1302',
+          totalAmount: 2500,
+        );
+        // Even though route IS assigned, Driver strictly sees ONLY ticked/dispatched bills!
+        final driver = UserModel(
+          id: 'user_driver_user1',
+          phone: 'user1',
+          name: 'Driver',
+          role: UserRole.driver,
+          password: 'p',
+          assignedRouteIds: [route.id],
+        );
 
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([driver.toJson()]),
-        'current_logged_in_user_id_v1': driver.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shopA.toJson()), jsonEncode(shopB.toJson())],
-        'app_pending_bills_v1': [
-          jsonEncode(billTicked.toJson()),
-          jsonEncode(billUnticked.toJson()),
-        ],
-      });
-
-      final auth = AuthProvider();
-      final collection = CollectionProvider();
-      await auth.initialize();
-      await collection.initialize();
-      addTearDown(collection.dispose);
-      collection.setCurrentUser(driver);
-
-      // Dispatch ONLY billTicked to driver
-      await collection.dispatchBillsToDriver(
-        bills: [billTicked],
-        driver: driver,
-        dispatchDate: DateTime(2026, 11, 13),
-      );
-
-      expect(collection.getDispatchedBillsForDriver(driver).map((b) => b.id), equals(['pb_tick_1']));
-      expect(collection.getDispatchedShopsForDriver(driver).map((s) => s.id), equals(['s_ticked']));
-
-      // Verify Trip Sheet PDF generates cleanly for ticked bills
-      final tripPdf = await SalesInvoicePdfService.generateDriverTripSheetPdfBytes(
-        driverName: driver.plainName,
-        dispatchDate: DateTime(2026, 11, 13),
-        bills: [billTicked],
-        shops: [shopA],
-      );
-      expect(utf8.decode(tripPdf.sublist(0, 4)), equals('%PDF'));
-
-      tester.view.physicalSize = const Size(412, 892);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: collection),
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([driver.toJson()]),
+          'current_logged_in_user_id_v1': driver.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [
+            jsonEncode(shopA.toJson()),
+            jsonEncode(shopB.toJson()),
           ],
-          child: const MaterialApp(home: DriverDashboardScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Only ticked Shop A bill appears; unticked Shop B is hidden!
-      expect(find.text('Omkar Super Market'), findsOneWidget);
-      expect(find.text('Unassigned Unticked Store'), findsNothing);
-      expect(find.text('Paid'), findsOneWidget);
-      expect(find.text('Pending'), findsOneWidget);
-
-      // Tap Pending -> Confirm -> bill remains in pending_bills for Collection, dispatch completed
-      await tester.tap(find.text('Pending'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Mark Pending for Collection'));
-      await tester.pumpAndSettle();
-
-      expect(collection.allPendingBills.firstWhere((b) => b.id == 'pb_tick_1').isPaid, isFalse);
-      expect(collection.getDispatchForBill('pb_tick_1')?.status, equals('delivered_pending'));
-      expect(collection.getDispatchedBillsForDriver(driver), isEmpty);
-    });
-
-    testWidgets('Office Staff opens directly into Laptop Billing ERP inside desktop NavigationRail without overflow',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r1', name: 'Chakan');
-      final shop = ShopModel(
-        id: 's1',
-        name: 'Omkar Mart',
-        address: 'Chakan',
-        mobileNumber: '9822001122',
-        routeId: route.id,
-        routeName: route.name,
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
-
-      final auth = AuthProvider();
-      final collection = CollectionProvider();
-      await auth.initialize();
-      await collection.initialize();
-      addTearDown(collection.dispose);
-      collection.setCurrentUser(office);
-
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: collection),
+          'app_pending_bills_v1': [
+            jsonEncode(billTicked.toJson()),
+            jsonEncode(billUnticked.toJson()),
           ],
-          child: const MaterialApp(home: MainNavigationShell()),
-        ),
-      );
-      await tester.pumpAndSettle();
+        });
 
-      expect(find.byType(NavigationRail), findsOneWidget);
-      expect(find.byType(OfficeBillingHubScreen), findsOneWidget);
-      expect(find.text('Accounting & Billing ERP'), findsOneWidget);
-      expect(find.byKey(const ValueKey('erp_active_firm_dropdown')), findsOneWidget);
-      expect(find.text('Purchase (0)'), findsOneWidget);
-      expect(find.text('Delivery Dispatch (0 Active)'), findsOneWidget);
-      expect(find.byKey(const ValueKey('outlet_language_toggle_button')), findsOneWidget);
-    });
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+        addTearDown(collection.dispose);
+        collection.setCurrentUser(driver);
 
-    testWidgets('Office Laptop ERP Tabs render Sales (Order->Bill & Manual Catalog), Purchase (Manual & Import), & Dispatch on 1280x800',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
-      final route = RouteModel(id: 'r1', name: 'Chakan');
-      final shop = ShopModel(
-        id: 's1',
-        name: 'Omkar Mart',
-        address: 'Chakan',
-        mobileNumber: '9822001122',
-        routeId: route.id,
-        routeName: route.name,
-      );
-      final bill = PendingBillModel(
-        id: 'pb_disp_1',
-        businessName: OrderCatalogService.manas,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shop.id,
-        shopName: shop.name,
-        invoiceDate: DateTime.now(),
-        deliveryDate: DateTime.now(),
-        billNumber: 'MS-2611-001',
-        totalAmount: 1200,
-        status: 'awaiting_delivery',
-      );
-      final order = SalesOrderModel(
-        id: 'ord_erp_ui',
-        orderNumber: 'ORD-ERP-1',
-        firm: OrderCatalogService.manas,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shop.id,
-        shopName: shop.name,
-        shopMobile: shop.mobileNumber,
-        salesmanName: 'Akash',
-        orderDate: DateTime.now(),
-        items: [
-          OrderItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
-            company: 'Dabur',
-            category: 'Hair Care',
-            subcategory: 'Hair Oils',
-            packing: '₹92 • 180ML New (48/CS)',
-            rate: 50,
-            quantity: 48,
-            cases: 1,
-            units: 0,
-            unitsPerCase: 48,
-            variantLabel: '₹92 • 180ML New (48/CS)',
+        // Dispatch ONLY billTicked to driver
+        await collection.dispatchBillsToDriver(
+          bills: [billTicked],
+          driver: driver,
+          dispatchDate: DateTime(2026, 11, 13),
+        );
+
+        expect(
+          collection.getDispatchedBillsForDriver(driver).map((b) => b.id),
+          equals(['pb_tick_1']),
+        );
+        expect(
+          collection.getDispatchedShopsForDriver(driver).map((s) => s.id),
+          equals(['s_ticked']),
+        );
+
+        // Verify Trip Sheet PDF generates cleanly for ticked bills
+        final tripPdf =
+            await SalesInvoicePdfService.generateDriverTripSheetPdfBytes(
+              driverName: driver.plainName,
+              dispatchDate: DateTime(2026, 11, 13),
+              bills: [billTicked],
+              shops: [shopA],
+            );
+        expect(utf8.decode(tripPdf.sublist(0, 4)), equals('%PDF'));
+
+        tester.view.physicalSize = const Size(412, 892);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: const MaterialApp(home: DriverDashboardScreen()),
           ),
-        ],
-        totalAmount: 1800,
-        totalQuantity: 36,
-      );
+        );
+        await tester.pumpAndSettle();
 
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-        'app_pending_bills_v1': [jsonEncode(bill.toJson())],
-        'app_sales_orders_v1': [jsonEncode(order.toJson())],
-      });
+        // Only ticked Shop A bill appears; unticked Shop B is hidden!
+        expect(find.text('Omkar Super Market'), findsOneWidget);
+        expect(find.text('Unassigned Unticked Store'), findsNothing);
+        expect(find.text('Paid'), findsOneWidget);
+        expect(find.text('Pending'), findsOneWidget);
 
-      final auth = AuthProvider();
-      final collection = CollectionProvider();
-      await auth.initialize();
-      await collection.initialize();
-      addTearDown(collection.dispose);
-      collection.setCurrentUser(office);
+        // Tap Pending -> Confirm -> bill remains in pending_bills for Collection, dispatch completed
+        await tester.tap(find.text('Pending'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Mark Pending for Collection'));
+        await tester.pumpAndSettle();
 
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+        expect(
+          collection.allPendingBills
+              .firstWhere((b) => b.id == 'pb_tick_1')
+              .isPaid,
+          isFalse,
+        );
+        expect(
+          collection.getDispatchForBill('pb_tick_1')?.status,
+          equals('delivered_pending'),
+        );
+        expect(collection.getDispatchedBillsForDriver(driver), isEmpty);
+      },
+    );
 
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: collection),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await switchErpFirm(tester, OrderCatalogService.manas);
+    testWidgets(
+      'Office Staff opens directly into Laptop Billing ERP inside desktop NavigationRail without overflow',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r1', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's1',
+          name: 'Omkar Mart',
+          address: 'Chakan',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
 
-      // Tab 0: Sales Billing -> Order -> Bill (no per-row Convert Order to Bill; top select-then-convert button)
-      expect(find.text('Convert Order to Bill'), findsNothing);
-      expect(find.byKey(const ValueKey('order_to_bill_select_all_checkbox')), findsOneWidget);
-      expect(find.byKey(const ValueKey('order_to_bill_convert_selected_btn')), findsOneWidget);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
 
-      // Switch Sales inner mode to Manual Sales Bill -> docked Product Catalog & List of Stock Items removed; Alt+S opens complete Stock List with single search bar!
-      await tester.tap(find.text('Manual Sales Bill').last);
-      await tester.pumpAndSettle();
-      expect(find.byType(ErpCatalogBrowserPane), findsNothing);
-      expect(find.text('List of Stock Items'), findsNothing);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsOneWidget);
-      await tester.enterText(
-        find.byKey(const ValueKey('alt_s_stock_search_field')),
-        'Fena Detergent Powder',
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Fena Detergent Powder'), findsWidgets);
-      await tester.enterText(
-        find.byKey(const ValueKey('alt_s_stock_search_field')),
-        'Dabur Amla Hair Oil',
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Dabur Amla Hair Oil'), findsWidgets);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+        addTearDown(collection.dispose);
+        collection.setCurrentUser(office);
 
-      // Tab 1: Purchase (Manual & Import Excel) — also clean without docked catalog/stock list
-      await tester.tap(find.text('Purchase (0)'));
-      await tester.pumpAndSettle();
-      expect(find.text('Purchase Invoice Entry (Manual)'), findsOneWidget);
-      expect(find.byType(ErpCatalogBrowserPane), findsNothing);
-      expect(find.text('List of Stock Items'), findsNothing);
-      await tester.tap(find.text('Import Excel'));
-      await tester.pumpAndSettle();
-      expect(find.text('Bulk Import Purchase Register (.xlsx)'), findsOneWidget);
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      // Tab 2: Delivery Dispatch (1 Ready) -> tick & Assign -> Assigned Popup opens
-      await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('dispatch_assign_btn')), findsOneWidget);
-      expect(find.text('Assign'), findsOneWidget);
-      expect(find.text('Omkar Mart'), findsOneWidget);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: const MaterialApp(home: MainNavigationShell()),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Omkar Mart'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('dispatch_assign_btn')));
-      await tester.pumpAndSettle();
+        expect(find.byType(NavigationRail), findsOneWidget);
+        expect(find.byType(OfficeBillingHubScreen), findsOneWidget);
+        expect(find.text('Accounting & Billing ERP'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('erp_active_firm_dropdown')),
+          findsOneWidget,
+        );
+        expect(find.text('Purchase (0)'), findsOneWidget);
+        expect(find.text('Delivery Dispatch (0 Active)'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('outlet_language_toggle_button')),
+          findsOneWidget,
+        );
+      },
+    );
 
-      // Popup window automatically shows assigned bills per driver & allows deleting back to Assign queue
-      expect(find.text('Assigned Delivery Bills'), findsOneWidget);
-      expect(find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')), findsOneWidget);
-      expect(collection.getDispatchedBillsForDriver(driver).map((b) => b.id), equals(['pb_disp_1']));
-
-      // Delete inside popup -> immediately returns bill to Unassigned queue
-      await tester.tap(find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')));
-      await tester.pumpAndSettle();
-      expect(collection.getDispatchedBillsForDriver(driver), isEmpty);
-      await tester.tap(find.text('Done'));
-      await tester.pumpAndSettle();
-      expect(find.text('Omkar Mart'), findsOneWidget);
-
-      // Re-assign so final dispatched expectation stands
-      await tester.tap(find.text('Omkar Mart'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('dispatch_assign_btn')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Done'));
-      await tester.pumpAndSettle();
-
-      expect(collection.getDispatchedBillsForDriver(driver).map((b) => b.id), equals(['pb_disp_1']));
-    });
-
-    test('Real Purchase-with-2026.xlsx parses 14 vouchers / 350 rows / 133 new SKUs & posts batch stock', () async {
-      final sampleFile = File('/home/aathu/Documents/Purva Enterprises/resource/Purchase-with-2026.xlsx');
-      expect(sampleFile.existsSync(), isTrue);
-
-      SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-
-      final parsed = TallyIntegrationService.parsePurchaseBillsFromExcel(
-        bytes: sampleFile.readAsBytesSync(),
-        defaultFirm: OrderCatalogService.purva,
-      );
-
-      expect(parsed.success, isTrue, reason: parsed.message);
-      expect(parsed.bills.length, equals(14));
-      expect(parsed.totalRowsParsed, equals(350));
-      expect(parsed.newCreatedSkus, equals(133));
-
-      final imported = await provider.importPurchaseVouchersBatch(
-        bills: parsed.bills,
-        newCatalogProducts: parsed.newProducts,
-        defaultSaleMarkupPercent: 10.0,
-      );
-
-      expect(imported.length, equals(14));
-      expect(provider.purchaseBills.length, equals(14));
-      final companies = OrderCatalogService.getCompanies();
-      expect(companies, containsAll(['Suhana', 'Dabur']));
-      // Verify stock posted on a known imported SKU
-      final suhanaSku = parsed.newProducts.first;
-      expect(OrderCatalogService.getLiveStock(suhanaSku.id), greaterThan(0));
-    });
-
-    testWidgets('Zero-rupee Sales Bill stays Dispatch-ready and appears in Delivery Dispatch tab',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r1', name: 'चाकण');
-      final shop = ShopModel(
-        id: 's1',
-        name: 'तुषार प्रोव्हिजन स्टोअर्स',
-        address: 'चाकण',
-        mobileNumber: '9921976285',
-        routeId: route.id,
-        routeName: route.name,
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
-
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
-
-      await provider.createSalesBill(
-        SalesBillModel(
-          id: 'sb_zero_1',
+    testWidgets(
+      'Office Laptop ERP Tabs render Sales (Order->Bill & Manual Catalog), Purchase (Manual & Import), & Dispatch on 1280x800',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
+        final route = RouteModel(id: 'r1', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's1',
+          name: 'Omkar Mart',
+          address: 'Chakan',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final bill = PendingBillModel(
+          id: 'pb_disp_1',
+          businessName: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: DateTime.now(),
+          deliveryDate: DateTime.now(),
           billNumber: 'MS-2611-001',
+          totalAmount: 1200,
+          status: 'awaiting_delivery',
+        );
+        final order = SalesOrderModel(
+          id: 'ord_erp_ui',
+          orderNumber: 'ORD-ERP-1',
           firm: OrderCatalogService.manas,
           routeId: route.id,
           routeName: route.name,
           shopId: shop.id,
           shopName: shop.name,
-          billDate: DateTime.now(),
-          items: const [
-            ErpBillLineItem(
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime.now(),
+          items: [
+            OrderItem(
               productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
+              productName: 'Dabur Amla Hair Oil (₹92 • 180ML New (48/CS))',
+              company: 'Dabur',
+              category: 'Hair Care',
+              subcategory: 'Hair Oils',
+              packing: '₹92 • 180ML New (48/CS)',
+              rate: 50,
+              quantity: 48,
               cases: 1,
-              rate: 0.0,
+              units: 0,
+              unitsPerCase: 48,
+              variantLabel: '₹92 • 180ML New (48/CS)',
             ),
           ],
-          subtotal: 0.0,
-          totalGst: 0.0,
-          grandTotal: 0.0,
-          pendingBillId: 'pb_zero_1',
-        ),
-        deductStock: false,
-      );
+          totalAmount: 1800,
+          totalQuantity: 36,
+        );
 
-      final linkedPending = provider.allPendingBills.firstWhere((b) => b.id == 'pb_zero_1');
-      expect(linkedPending.isPaid, isFalse);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_pending_bills_v1': [jsonEncode(bill.toJson())],
+          'app_sales_orders_v1': [jsonEncode(order.toJson())],
+        });
 
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+        addTearDown(collection.dispose);
+        collection.setCurrentUser(office);
 
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await switchErpFirm(tester, OrderCatalogService.manas);
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
-      await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
-      await tester.pumpAndSettle();
-      expect(find.text('Tushar Provision Stores'), findsOneWidget);
-      expect(find.textContaining('Route: Chakan'), findsOneWidget);
-      expect(find.textContaining('Bill #MS-2611-001'), findsOneWidget);
-    });
-
-    testWidgets('Corner EN/MR toggle converts ONLY Marathi outlet names to English across RoutesShopsScreen',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r_chakan', name: 'चाकण');
-      final shops = [
-        ShopModel(id: 's_1', name: 'तुषार प्रोव्हिजन स्टोअर्स', address: 'मार्केट यार्ड चाकण', mobileNumber: '9921976285', routeId: route.id, routeName: route.name),
-        ShopModel(id: 's_2', name: 'राहुल प्रोव्हिजन स्टोअर्स', address: 'मार्केट यार्ड चाकण', mobileNumber: '8975780504', routeId: route.id, routeName: route.name),
-        ShopModel(id: 's_3', name: 'निलेश सुपर मार्केट', address: 'मार्केट यार्ड चाकण', mobileNumber: '9822533499', routeId: route.id, routeName: route.name),
-        ShopModel(id: 's_4', name: 'हरी ओम ट्रेडर्स', address: 'चाकण', mobileNumber: '9921089092', routeId: route.id, routeName: route.name),
-        ShopModel(id: 's_5', name: 'जावेद किराणा स्टोअर्स', address: 'राक्षेवाडी रोड चाकण', mobileNumber: '9665787881', routeId: route.id, routeName: route.name),
-      ];
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': shops.map((s) => jsonEncode(s.toJson())).toList(),
-      });
-
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
-
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: RoutesShopsScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('outlet_language_toggle_button')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Tushar Provision Stores'), findsOneWidget);
-      expect(find.text('Rahul Provision Stores'), findsOneWidget);
-      expect(find.text('Nilesh Super Market'), findsOneWidget);
-      expect(find.text('Hari Om Traders'), findsOneWidget);
-      expect(find.text('Javed Kirana Stores'), findsOneWidget);
-      // Route & address stay in original Marathi while outlet names convert cleanly
-      expect(find.text('मार्केट यार्ड चाकण'), findsWidgets);
-      // Underlying model stays untouched in DB
-      expect(provider.allShops.first.name, equals('तुषार प्रोव्हिजन स्टोअर्स'));
-
-      // Toggle back to Marathi
-      await tester.tap(find.byKey(const ValueKey('outlet_language_toggle_button')));
-      await tester.pumpAndSettle();
-      expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
-    });
-
-    testWidgets('Undelivered Sales Bills stay out of Pending Bills / Collection until Driver marks Pending, and deleteSalesBill restores stock',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
-      final route = RouteModel(id: 'r_chakan', name: 'चाकण');
-      final shop = ShopModel(
-        id: 's_rahul',
-        name: 'राहुल प्रोव्हिजन स्टोअर्स',
-        address: 'चाकण',
-        mobileNumber: '8975780504',
-        routeId: route.id,
-        routeName: route.name,
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
-
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
-
-      // Seed 0 stock -> Purchase inward 50 units -> Sales Bill 20 units -> delete restores stock
-      await provider.adjustProductVariantStock(
-        productId: 'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹10 • 30ML (432/CS)',
-        newStockUnits: 0.0,
-      );
-      await provider.savePurchaseBill(
-        PurchaseBillModel(
-          id: 'pur_gate_1',
-          billNumber: 'PUR-GATE-1',
-          firm: OrderCatalogService.manas,
-          supplierName: 'Dabur',
-          purchaseDate: DateTime.now(),
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 50,
-              rate: 25.0,
-            ),
-          ],
-          subtotal: 1250,
-          totalGst: 0,
-          grandTotal: 1250,
-        ),
-      );
-
-      // Create Sales Bill (MS-GATE-001 for ₹1000) -> status starts as awaiting_delivery
-      final sb = await provider.createSalesBill(
-        SalesBillModel(
-          id: 'sb_gate_1',
-          billNumber: 'MS-GATE-001',
-          firm: OrderCatalogService.manas,
-          routeId: route.id,
-          routeName: route.name,
-          shopId: shop.id,
-          shopName: shop.name,
-          billDate: DateTime.now(),
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 20,
-              rate: 50.0,
-            ),
-          ],
-          subtotal: 1000,
-          totalGst: 0,
-          grandTotal: 1000,
-          pendingBillId: 'pb_sb_gate_1',
-        ),
-      );
-      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(30.0));
-
-      // Before delivery: NOT in collection getters or PendingBillsListScreen!
-      expect(provider.pendingBills, isEmpty);
-      expect(provider.getTotalBalanceForShop(shop.id), equals(0.0));
-      expect(provider.getPendingBalanceForBusiness(OrderCatalogService.manas), equals(0.0));
-      expect(provider.getAllBillSummaries(), isEmpty);
-
-      // Visible in Dispatch (allPendingBills)
-      expect(provider.allPendingBills.map((b) => b.billNumber), equals(['MS-GATE-001']));
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(
-            home: PendingBillsListScreen(initialFirm: 'Manas Sales'),
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('MS-GATE-001'), findsNothing);
+        );
+        await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
-      // Assign to Driver & Driver clicks PENDING -> NOW promotes into Collection!
-      final dispatchBill = provider.allPendingBills.first;
-      await provider.dispatchBillsToDriver(bills: [dispatchBill], driver: driver);
-      await provider.markDeliveryPending(bill: dispatchBill, driver: driver);
-      await tester.pumpAndSettle();
+        // Tab 0: Sales Billing -> Order -> Bill (no per-row Convert Order to Bill; top select-then-convert button)
+        expect(find.text('Convert Order to Bill'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('order_to_bill_select_all_checkbox')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('order_to_bill_convert_selected_btn')),
+          findsOneWidget,
+        );
 
-      expect(provider.pendingBills.map((b) => b.billNumber), equals(['MS-GATE-001']));
-      expect(provider.getTotalBalanceForShop(shop.id), equals(1000.0));
-      expect(provider.getAllBillSummaries().map((b) => b.billNumber), equals(['MS-GATE-001']));
-      expect(find.textContaining('MS-GATE-001'), findsOneWidget);
+        // Switch Sales inner mode to Manual Sales Bill -> docked Product Catalog & List of Stock Items removed; Alt+S opens complete Stock List with single search bar!
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.byType(ErpCatalogBrowserPane), findsNothing);
+        expect(find.text('List of Stock Items'), findsNothing);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          'Fena Detergent Powder',
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Fena Detergent Powder'), findsWidgets);
+        await tester.enterText(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          'Dabur Amla Hair Oil',
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Dabur Amla Hair Oil'), findsWidgets);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
 
-      // Delete Sales Bill -> restores 20 units back (30 -> 50) & cleans up Pending + Dispatch
-      await provider.deleteSalesBill(sb.id, restoreStock: true);
-      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(50.0));
-      expect(provider.pendingBills, isEmpty);
-      expect(provider.allPendingBills, isEmpty);
-      expect(provider.salesBills, isEmpty);
-    });
+        // Tab 1: Purchase (Manual & Import Excel) — also clean without docked catalog/stock list
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Purchase Invoice Entry (Manual)'), findsOneWidget);
+        expect(find.byType(ErpCatalogBrowserPane), findsNothing);
+        expect(find.text('List of Stock Items'), findsNothing);
+        await tester.tap(find.text('Import Excel'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Bulk Import Purchase Register (.xlsx)'),
+          findsOneWidget,
+        );
 
-    testWidgets('Sales & Purchase Registers show Edit, Delete, and Date Filters, and updateSalesBill adjusts net stock',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r1', name: 'चाकण');
-      final shop = ShopModel(
-        id: 's_edit',
-        name: 'तुषार प्रोव्हिजन स्टोअर्स',
-        address: 'चाकण',
-        mobileNumber: '9921976285',
-        routeId: route.id,
-        routeName: route.name,
-      );
+        // Tab 2: Delivery Dispatch (1 Ready) -> tick & Assign -> Assigned Popup opens
+        await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('dispatch_assign_btn')),
+          findsOneWidget,
+        );
+        expect(find.text('Assign'), findsOneWidget);
+        expect(find.text('Omkar Mart'), findsOneWidget);
 
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
+        await tester.tap(find.text('Omkar Mart'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('dispatch_assign_btn')));
+        await tester.pumpAndSettle();
 
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
+        // Popup window automatically shows assigned bills per driver & allows deleting back to Assign queue
+        expect(find.text('Assigned Delivery Bills'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('assigned_vehicle_filter_dropdown')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('assigned_vehicle_filter_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('All Vehicles'), findsWidgets);
+        expect(find.textContaining('MH 14'), findsWidgets);
+        await tester.tap(find.textContaining('MH 14').last);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')),
+          findsOneWidget,
+        );
+        expect(
+          collection.getDispatchedBillsForDriver(driver).map((b) => b.id),
+          equals(['pb_disp_1']),
+        );
 
-      await provider.adjustProductVariantStock(
-        productId: 'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹10 • 30ML (432/CS)',
-        newStockUnits: 0.0,
-      );
-      await provider.savePurchaseBill(
-        PurchaseBillModel(
-          id: 'pur_edit_1',
-          billNumber: 'PUR-ED-1',
-          firm: OrderCatalogService.manas,
-          supplierName: 'Dabur',
-          purchaseDate: DateTime(2026, 11, 29),
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 100,
-              rate: 20.0,
-            ),
-          ],
-          subtotal: 2000,
-          totalGst: 0,
-          grandTotal: 2000,
-        ),
-      );
+        // Delete inside popup -> immediately returns bill to Unassigned queue
+        await tester.tap(
+          find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')),
+        );
+        await tester.pumpAndSettle();
+        expect(collection.getDispatchedBillsForDriver(driver), isEmpty);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+        expect(find.text('Omkar Mart'), findsOneWidget);
 
-      final sb = await provider.createSalesBill(
-        SalesBillModel(
-          id: 'sb_edit_1',
-          billNumber: 'MS-ED-001',
-          firm: OrderCatalogService.manas,
+        // Re-assign so final dispatched expectation stands
+        await tester.tap(find.text('Omkar Mart'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('dispatch_assign_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+
+        expect(
+          collection.getDispatchedBillsForDriver(driver).map((b) => b.id),
+          equals(['pb_disp_1']),
+        );
+      },
+    );
+
+    test(
+      'Real Purchase-with-2026.xlsx parses 14 vouchers / 350 rows / 133 new SKUs & posts batch stock',
+      () async {
+        final sampleFile = File(
+          '/home/aathu/Documents/Purva Enterprises/resource/Purchase-with-2026.xlsx',
+        );
+        expect(sampleFile.existsSync(), isTrue);
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        final parsed = TallyIntegrationService.parsePurchaseBillsFromExcel(
+          bytes: sampleFile.readAsBytesSync(),
+          defaultFirm: OrderCatalogService.purva,
+        );
+
+        expect(parsed.success, isTrue, reason: parsed.message);
+        expect(parsed.bills.length, equals(14));
+        expect(parsed.totalRowsParsed, equals(350));
+        expect(parsed.newCreatedSkus, equals(133));
+
+        final imported = await provider.importPurchaseVouchersBatch(
+          bills: parsed.bills,
+          newCatalogProducts: parsed.newProducts,
+          defaultSaleMarkupPercent: 10.0,
+        );
+
+        expect(imported.length, equals(14));
+        expect(provider.purchaseBills.length, equals(14));
+        final companies = OrderCatalogService.getCompanies();
+        expect(companies, containsAll(['Suhana', 'Dabur']));
+        // Verify stock posted on a known imported SKU
+        final suhanaSku = parsed.newProducts.first;
+        expect(OrderCatalogService.getLiveStock(suhanaSku.id), greaterThan(0));
+      },
+    );
+
+    testWidgets(
+      'Zero-rupee Sales Bill stays Dispatch-ready and appears in Delivery Dispatch tab',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r1', name: 'चाकण');
+        final shop = ShopModel(
+          id: 's1',
+          name: 'तुषार प्रोव्हिजन स्टोअर्स',
+          address: 'चाकण',
+          mobileNumber: '9921976285',
           routeId: route.id,
           routeName: route.name,
-          shopId: shop.id,
-          shopName: shop.name,
-          billDate: DateTime(2026, 11, 30),
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 30,
-              rate: 40.0,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_zero_1',
+            billNumber: 'MS-2611-001',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime.now(),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                cases: 1,
+                rate: 0.0,
+              ),
+            ],
+            subtotal: 0.0,
+            totalGst: 0.0,
+            grandTotal: 0.0,
+            pendingBillId: 'pb_zero_1',
+          ),
+          deductStock: false,
+        );
+
+        final linkedPending = provider.allPendingBills.firstWhere(
+          (b) => b.id == 'pb_zero_1',
+        );
+        expect(linkedPending.isPaid, isFalse);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
+
+        expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
+        await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tushar Provision Stores'), findsOneWidget);
+        expect(find.textContaining('Route: Chakan'), findsOneWidget);
+        expect(find.textContaining('Bill #MS-2611-001'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Corner EN/MR toggle converts ONLY Marathi outlet names to English across RoutesShopsScreen',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r_chakan', name: 'चाकण');
+        final shops = [
+          ShopModel(
+            id: 's_1',
+            name: 'तुषार प्रोव्हिजन स्टोअर्स',
+            address: 'मार्केट यार्ड चाकण',
+            mobileNumber: '9921976285',
+            routeId: route.id,
+            routeName: route.name,
+          ),
+          ShopModel(
+            id: 's_2',
+            name: 'राहुल प्रोव्हिजन स्टोअर्स',
+            address: 'मार्केट यार्ड चाकण',
+            mobileNumber: '8975780504',
+            routeId: route.id,
+            routeName: route.name,
+          ),
+          ShopModel(
+            id: 's_3',
+            name: 'निलेश सुपर मार्केट',
+            address: 'मार्केट यार्ड चाकण',
+            mobileNumber: '9822533499',
+            routeId: route.id,
+            routeName: route.name,
+          ),
+          ShopModel(
+            id: 's_4',
+            name: 'हरी ओम ट्रेडर्स',
+            address: 'चाकण',
+            mobileNumber: '9921089092',
+            routeId: route.id,
+            routeName: route.name,
+          ),
+          ShopModel(
+            id: 's_5',
+            name: 'जावेद किराणा स्टोअर्स',
+            address: 'राक्षेवाडी रोड चाकण',
+            mobileNumber: '9665787881',
+            routeId: route.id,
+            routeName: route.name,
+          ),
+        ];
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': shops.map((s) => jsonEncode(s.toJson())).toList(),
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: RoutesShopsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('outlet_language_toggle_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Tushar Provision Stores'), findsOneWidget);
+        expect(find.text('Rahul Provision Stores'), findsOneWidget);
+        expect(find.text('Nilesh Super Market'), findsOneWidget);
+        expect(find.text('Hari Om Traders'), findsOneWidget);
+        expect(find.text('Javed Kirana Stores'), findsOneWidget);
+        // Route & address stay in original Marathi while outlet names convert cleanly
+        expect(find.text('मार्केट यार्ड चाकण'), findsWidgets);
+        // Underlying model stays untouched in DB
+        expect(
+          provider.allShops.first.name,
+          equals('तुषार प्रोव्हिजन स्टोअर्स'),
+        );
+
+        // Toggle back to Marathi
+        await tester.tap(
+          find.byKey(const ValueKey('outlet_language_toggle_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('तुषार प्रोव्हिजन स्टोअर्स'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Undelivered Sales Bills stay out of Pending Bills / Collection until Driver marks Pending, and cancellation restores stock without deleting history',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
+        final route = RouteModel(id: 'r_chakan', name: 'चाकण');
+        final shop = ShopModel(
+          id: 's_rahul',
+          name: 'राहुल प्रोव्हिजन स्टोअर्स',
+          address: 'चाकण',
+          mobileNumber: '8975780504',
+          routeId: route.id,
+          routeName: route.name,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        // Seed 0 stock -> Purchase inward 50 units -> Sales Bill 20 units -> delete restores stock
+        await provider.adjustProductVariantStock(
+          productId: 'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹10 • 30ML (432/CS)',
+          newStockUnits: 0.0,
+        );
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pur_gate_1',
+            billNumber: 'PUR-GATE-1',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Dabur',
+            purchaseDate: DateTime.now(),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 50,
+                rate: 25.0,
+              ),
+            ],
+            subtotal: 1250,
+            totalGst: 0,
+            grandTotal: 1250,
+          ),
+        );
+
+        // Create Sales Bill (MS-GATE-001 for ₹1000) -> status starts as awaiting_delivery
+        final sb = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_gate_1',
+            billNumber: 'MS-GATE-001',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime.now(),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 20,
+                rate: 50.0,
+              ),
+            ],
+            subtotal: 1000,
+            totalGst: 0,
+            grandTotal: 1000,
+            pendingBillId: 'pb_sb_gate_1',
+          ),
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(30.0),
+        );
+
+        // Before delivery: NOT in collection getters or PendingBillsListScreen!
+        expect(provider.pendingBills, isEmpty);
+        expect(provider.getTotalBalanceForShop(shop.id), equals(0.0));
+        expect(
+          provider.getPendingBalanceForBusiness(OrderCatalogService.manas),
+          equals(0.0),
+        );
+        expect(provider.getAllBillSummaries(), isEmpty);
+
+        // Visible in Dispatch (allPendingBills)
+        expect(
+          provider.allPendingBills.map((b) => b.billNumber),
+          equals(['MS-GATE-001']),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: PendingBillsListScreen(initialFirm: 'Manas Sales'),
             ),
-          ],
-          subtotal: 1200,
-          totalGst: 0,
-          grandTotal: 1200,
-          pendingBillId: 'pb_sb_edit_1',
-        ),
-      );
-      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(70.0));
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('MS-GATE-001'), findsNothing);
 
-      // Edit Sales Bill from 30 units -> 10 units (should restore +20 units => 90 live stock)
-      final updatedSb = await provider.updateSalesBill(
-        existingBill: sb,
-        updatedDraft: sb.copyWith(
-          billNumber: 'MS-ED-001A',
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 10,
-              rate: 45.0,
-            ),
-          ],
-          subtotal: 450,
-          totalGst: 0,
-          grandTotal: 450,
-        ),
-      );
-      expect(OrderCatalogService.getLiveStock('manas_dabur_dabur_amla_hair_oil', variantLabel: '₹10 • 30ML (432/CS)'), equals(90.0));
-      expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').totalAmount, equals(450.0));
-      expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').billNumber, equals('MS-ED-001A'));
-      expect(provider.allPendingBills.firstWhere((b) => b.id == 'pb_sb_edit_1').isAwaitingDelivery, isTrue);
+        // Assign to Driver & Driver clicks PENDING -> NOW promotes into Collection!
+        final dispatchBill = provider.allPendingBills.first;
+        await provider.dispatchBillsToDriver(
+          bills: [dispatchBill],
+          driver: driver,
+        );
+        await provider.markDeliveryPending(bill: dispatchBill, driver: driver);
+        await tester.pumpAndSettle();
 
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+        expect(
+          provider.pendingBills.map((b) => b.billNumber),
+          equals(['MS-GATE-001']),
+        );
+        expect(provider.getTotalBalanceForShop(shop.id), equals(1000.0));
+        expect(
+          provider.getAllBillSummaries().map((b) => b.billNumber),
+          equals(['MS-GATE-001']),
+        );
+        expect(find.textContaining('MS-GATE-001'), findsOneWidget);
 
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await switchErpFirm(tester, OrderCatalogService.manas);
+        // Cancellation restores stock, keeps the invoice number/history, and does not restore twice.
+        expect(
+          await provider.cancelSalesBill(sb.id),
+          SalesCancellationResult.cancelled,
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(50.0),
+        );
+        expect(provider.pendingBills, isEmpty);
+        expect(provider.allPendingBills, isEmpty);
+        expect(provider.salesBills.single.status, equals('Cancelled'));
+        expect(provider.salesBills.single.billNumber, equals('MS-GATE-001'));
+        expect(
+          await provider.cancelSalesBill(sb.id),
+          SalesCancellationResult.alreadyCancelled,
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(50.0),
+        );
 
-      // Open Sales Register -> verify Date filter, Edit button, and Delete button
-      await tester.tap(find.text('Register (1)'));
-      await tester.pumpAndSettle();
-      expect(find.text('Pick Date'), findsOneWidget);
-      expect(find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')), findsOneWidget);
-      expect(find.byKey(ValueKey('delete_sales_bill_${updatedSb.id}')), findsOneWidget);
+        final paidBill = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_payment_guard',
+            billNumber: 'MS-PAYMENT-GUARD',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime.now(),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 5,
+                rate: 10.0,
+              ),
+            ],
+            subtotal: 50.0,
+            totalGst: 0.0,
+            grandTotal: 50.0,
+            pendingBillId: 'pb_payment_guard',
+          ),
+        );
+        final paidPending = provider.allPendingBills.singleWhere(
+          (bill) => bill.id == paidBill.pendingBillId,
+        );
+        await provider.recordCollectionForPendingBill(
+          pendingBill: paidPending,
+          collectedAmount: 5.0,
+          paymentMode: PaymentMode.cash,
+          collectionDate: DateTime.now(),
+        );
+        expect(
+          await provider.cancelSalesBill(paidBill.id),
+          SalesCancellationResult.paymentReceived,
+        );
+        expect(
+          provider.salesBills
+              .singleWhere((bill) => bill.id == paidBill.id)
+              .status,
+          equals('Billed'),
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(45.0),
+        );
+      },
+    );
 
-      // Tap Edit Sales Bill -> dialog opens prefilled with MS-ED-001A
-      await tester.tap(find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')));
-      await tester.pumpAndSettle();
-      expect(find.text('Edit Sales Bill #MS-ED-001A'), findsOneWidget);
-      expect(find.text('Update'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.close));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'Sales & Purchase Registers show Edit, Cancel, and Date Filters, and updateSalesBill adjusts net stock',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r1', name: 'चाकण');
+        final shop = ShopModel(
+          id: 's_edit',
+          name: 'तुषार प्रोव्हिजन स्टोअर्स',
+          address: 'चाकण',
+          mobileNumber: '9921976285',
+          routeId: route.id,
+          routeName: route.name,
+        );
 
-      // Open Purchase -> Register -> verify Date filter, Edit button & Delete button
-      await tester.tap(find.text('Purchase (1)'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Register (1)').last);
-      await tester.pumpAndSettle();
-      expect(find.text('Pick Date'), findsOneWidget);
-      expect(find.byKey(const ValueKey('edit_purchase_bill_pur_edit_1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('delete_purchase_bill_pur_edit_1')), findsOneWidget);
-    });
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        await provider.adjustProductVariantStock(
+          productId: 'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹10 • 30ML (432/CS)',
+          newStockUnits: 0.0,
+        );
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pur_edit_1',
+            billNumber: 'PUR-ED-1',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Dabur',
+            purchaseDate: DateTime(2026, 11, 29),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 100,
+                rate: 20.0,
+              ),
+            ],
+            subtotal: 2000,
+            totalGst: 0,
+            grandTotal: 2000,
+          ),
+        );
+
+        final sb = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_edit_1',
+            billNumber: 'MS-ED-001',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime(2026, 11, 30),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 30,
+                rate: 40.0,
+              ),
+            ],
+            subtotal: 1200,
+            totalGst: 0,
+            grandTotal: 1200,
+            pendingBillId: 'pb_sb_edit_1',
+          ),
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(70.0),
+        );
+
+        // Edit Sales Bill from 30 units -> 10 units (should restore +20 units => 90 live stock)
+        final updatedSb = await provider.updateSalesBill(
+          existingBill: sb,
+          updatedDraft: sb.copyWith(
+            billNumber: 'MS-ED-001A',
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 10,
+                rate: 45.0,
+              ),
+            ],
+            subtotal: 450,
+            totalGst: 0,
+            grandTotal: 450,
+          ),
+        );
+        expect(
+          OrderCatalogService.getLiveStock(
+            'manas_dabur_dabur_amla_hair_oil',
+            variantLabel: '₹10 • 30ML (432/CS)',
+          ),
+          equals(90.0),
+        );
+        expect(
+          provider.allPendingBills
+              .firstWhere((b) => b.id == 'pb_sb_edit_1')
+              .totalAmount,
+          equals(450.0),
+        );
+        expect(
+          provider.allPendingBills
+              .firstWhere((b) => b.id == 'pb_sb_edit_1')
+              .billNumber,
+          equals('MS-ED-001A'),
+        );
+        expect(
+          provider.allPendingBills
+              .firstWhere((b) => b.id == 'pb_sb_edit_1')
+              .isAwaitingDelivery,
+          isTrue,
+        );
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
+
+        // Open Sales Register -> verify Date filter, Edit button, and Cancel button
+        await tester.tap(find.text('Register (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Pick Date'), findsOneWidget);
+        expect(
+          find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(ValueKey('cancel_sales_bill_${updatedSb.id}')),
+          findsOneWidget,
+        );
+
+        // Tap Edit Sales Bill -> dialog opens prefilled with MS-ED-001A
+        await tester.tap(
+          find.byKey(ValueKey('edit_sales_bill_${updatedSb.id}')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Edit Sales Bill #MS-ED-001A'), findsOneWidget);
+        expect(find.text('Update'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        // Open Purchase -> Register -> verify Date filter, Edit button & Delete button
+        await tester.tap(find.text('Purchase (1)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Register (1)').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Pick Date'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('edit_purchase_bill_pur_edit_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('delete_purchase_bill_pur_edit_1')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 
   group('Tally Prime Billing Mode, XML/Excel Exports, Day Book & Stock Summary', () {
-    test('CurrencyFormatter.toIndianWords converts INR Crores/Lakhs/Thousands & Paise cleanly', () {
-      expect(CurrencyFormatter.toIndianWords(0), equals('INR Zero Only'));
-      expect(
-        CurrencyFormatter.toIndianWords(1250),
-        equals('INR One Thousand Two Hundred Fifty Only'),
-      );
-      expect(
-        CurrencyFormatter.toIndianWords(123456),
-        equals('INR One Lakh Twenty Three Thousand Four Hundred Fifty Six Only'),
-      );
-      expect(
-        CurrencyFormatter.toIndianWords(10000000),
-        equals('INR One Crore Only'),
-      );
-      expect(
-        CurrencyFormatter.toIndianWords(150.50),
-        equals('INR One Hundred Fifty and Fifty Paise Only'),
-      );
-      expect(
-        CurrencyFormatter.toIndianWords(-500),
-        equals('Minus INR Five Hundred Only'),
-      );
-    });
-
-    test('TallyIntegrationService generates valid Sales/Purchase XML & 12-col Excel register', () {
-      final salesBill = SalesBillModel(
-        id: 'sb_xml_1',
-        billNumber: 'PE-2611-001',
-        firm: 'Purva Enterprises',
-        routeId: 'r_ckn',
-        routeName: 'चाकण',
-        shopId: 's_rahul',
-        shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
-        billDate: DateTime(2026, 11, 30),
-        items: const [
-          ErpBillLineItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil',
-            variantLabel: '₹10 • 30ML (432/CS)',
-            unit: 'Pcs',
-            unitsPerCase: 24,
-            cases: 1,
-            units: 0,
-            rate: 100.0,
-            gstPercent: 18.0,
+    test(
+      'CurrencyFormatter.toIndianWords converts INR Crores/Lakhs/Thousands & Paise cleanly',
+      () {
+        expect(CurrencyFormatter.toIndianWords(0), equals('INR Zero Only'));
+        expect(
+          CurrencyFormatter.toIndianWords(1250),
+          equals('INR One Thousand Two Hundred Fifty Only'),
+        );
+        expect(
+          CurrencyFormatter.toIndianWords(123456),
+          equals(
+            'INR One Lakh Twenty Three Thousand Four Hundred Fifty Six Only',
           ),
-        ],
-        subtotal: 2400.0,
-        totalGst: 432.0,
-        roundOff: 0.0,
-        grandTotal: 2832.0,
-        pendingBillId: 'pb_xml_1',
-      );
+        );
+        expect(
+          CurrencyFormatter.toIndianWords(10000000),
+          equals('INR One Crore Only'),
+        );
+        expect(
+          CurrencyFormatter.toIndianWords(150.50),
+          equals('INR One Hundred Fifty and Fifty Paise Only'),
+        );
+        expect(
+          CurrencyFormatter.toIndianWords(-500),
+          equals('Minus INR Five Hundred Only'),
+        );
+      },
+    );
 
-      final purchaseBill = PurchaseBillModel(
-        id: 'pb_xml_1',
-        billNumber: 'PUR-001',
-        firm: 'Purva Enterprises',
-        supplierName: 'Dabur India Ltd',
-        purchaseDate: DateTime(2026, 11, 29),
-        items: const [
-          ErpBillLineItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil',
-            variantLabel: '₹10 • 30ML (432/CS)',
-            unit: 'Pcs',
-            unitsPerCase: 24,
-            cases: 2,
-            units: 0,
-            rate: 80.0,
-            gstPercent: 18.0,
-          ),
-        ],
-        subtotal: 3840.0,
-        totalGst: 691.2,
-        roundOff: -0.2,
-        grandTotal: 4531.0,
-      );
+    test(
+      'TallyIntegrationService generates valid Sales/Purchase XML & 12-col Excel register',
+      () {
+        final salesBill = SalesBillModel(
+          id: 'sb_xml_1',
+          billNumber: 'PE-2611-001',
+          firm: 'Purva Enterprises',
+          routeId: 'r_ckn',
+          routeName: 'चाकण',
+          shopId: 's_rahul',
+          shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
+          billDate: DateTime(2026, 11, 30),
+          items: const [
+            ErpBillLineItem(
+              productId: 'manas_dabur_dabur_amla_hair_oil',
+              productName: 'Dabur Amla Hair Oil',
+              variantLabel: '₹10 • 30ML (432/CS)',
+              unit: 'Pcs',
+              unitsPerCase: 24,
+              cases: 1,
+              units: 0,
+              rate: 100.0,
+              gstPercent: 18.0,
+            ),
+          ],
+          subtotal: 2400.0,
+          totalGst: 432.0,
+          roundOff: 0.0,
+          grandTotal: 2832.0,
+          pendingBillId: 'pb_xml_1',
+        );
 
-      final salesXml = TallyIntegrationService.generateSalesBillsXml(
-        bills: [salesBill],
-        companyName: 'Purva Enterprises',
-      );
-      final salesDoc = xml.XmlDocument.parse(salesXml);
-      expect(salesDoc.findAllElements('VOUCHER').first.getAttribute('VCHTYPE'), equals('Sales'));
-      expect(salesXml, contains('<LEDGERNAME>Output CGST</LEDGERNAME>'));
-      expect(salesXml, contains('<LEDGERNAME>Output SGST</LEDGERNAME>'));
-      expect(salesXml, contains('<LEDGERNAME>Sales GST 18%</LEDGERNAME>'));
-      expect(salesXml, contains('<AMOUNT>-2832.00</AMOUNT>'));
-
-      final purchaseXml = TallyIntegrationService.generatePurchaseBillsXml(
-        bills: [purchaseBill],
-        companyName: 'Purva Enterprises',
-      );
-      final purchaseDoc = xml.XmlDocument.parse(purchaseXml);
-      expect(purchaseDoc.findAllElements('VOUCHER').first.getAttribute('VCHTYPE'), equals('Purchase'));
-      expect(purchaseXml, contains('<LEDGERNAME>Input CGST</LEDGERNAME>'));
-      expect(purchaseXml, contains('<LEDGERNAME>Input SGST</LEDGERNAME>'));
-      expect(purchaseXml, contains('<LEDGERNAME>Purchases GST 18 %</LEDGERNAME>'));
-      expect(purchaseXml, contains('<LEDGERNAME>Round Off</LEDGERNAME>'));
-
-      final excelBytes = TallyIntegrationService.buildSalesAndPurchaseRegisterExcelBytes(
-        salesBills: [salesBill],
-        purchaseBills: [purchaseBill],
-        sheetTitle: 'Day_Book',
-      );
-      final decoded = xl.Excel.decodeBytes(excelBytes);
-      final rows = decoded['Day_Book'].rows;
-      expect(rows.length, equals(4)); // Header + Sales + Purchase + Purchase Round Off (-0.2)
-      expect(rows[0][0]?.value.toString(), equals('INVOICE DATE'));
-      expect(rows[0][11]?.value.toString(), equals('Total Amt'));
-      expect(rows[1][1]?.value.toString(), equals('PE-2611-001'));
-      expect(rows[2][1]?.value.toString(), equals('PUR-001'));
-      expect(rows[3][4]?.value.toString(), equals('Round Off'));
-      expect(rows[3][11]?.value.toString(), equals('-0.2'));
-    });
-
-    testWidgets('OfficeBillingHubScreen renders Tally Gateway Keys, F8 Item Autocomplete, Day Book (F10) & Stock Summary', (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r_ckn', name: 'चाकण');
-      final shop = ShopModel(
-        id: 's_rahul',
-        name: 'राहुल प्रोव्हिजन स्टोअर्स',
-        address: 'चाकण',
-        mobileNumber: '9999999999',
-        routeId: route.id,
-        routeName: route.name,
-      );
-      final existingBalBill = PendingBillModel(
-        id: 'pb_open_bal',
-        businessName: 'Purva Enterprises',
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shop.id,
-        shopName: shop.name,
-        invoiceDate: DateTime(2026, 11, 25),
-        deliveryDate: DateTime(2026, 11, 26),
-        billNumber: 'PE-OPEN-1',
-        totalAmount: 2500.0,
-        collectedAmount: 0.0,
-        status: 'pending',
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-        'app_pending_bills_v1': [jsonEncode(existingBalBill.toJson())],
-      });
-
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
-
-      await provider.savePurchaseBill(
-        PurchaseBillModel(
-          id: 'pb_tally_1',
-          billNumber: 'PUR-T1',
-          firm: OrderCatalogService.manas,
-          supplierName: 'Dabur Depot',
+        final purchaseBill = PurchaseBillModel(
+          id: 'pb_xml_1',
+          billNumber: 'PUR-001',
+          firm: 'Purva Enterprises',
+          supplierName: 'Dabur India Ltd',
           purchaseDate: DateTime(2026, 11, 29),
           items: const [
             ErpBillLineItem(
               productId: 'manas_dabur_dabur_amla_hair_oil',
               productName: 'Dabur Amla Hair Oil',
               variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 100,
-              rate: 38.0,
+              unit: 'Pcs',
+              unitsPerCase: 24,
+              cases: 2,
+              units: 0,
+              rate: 80.0,
               gstPercent: 18.0,
             ),
           ],
-          subtotal: 3800,
-          totalGst: 684,
-          grandTotal: 4484,
-        ),
-      );
+          subtotal: 3840.0,
+          totalGst: 691.2,
+          roundOff: -0.2,
+          grandTotal: 4531.0,
+        );
 
-      await provider.createSalesBill(
-        SalesBillModel(
-          id: 'sb_tally_1',
-          billNumber: 'PE-T1',
-          firm: OrderCatalogService.manas,
-          routeId: route.id,
-          routeName: route.name,
-          shopId: shop.id,
-          shopName: shop.name,
-          billDate: DateTime(2026, 11, 30),
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 20,
-              rate: 45.0,
-              gstPercent: 18.0,
-            ),
-          ],
-          subtotal: 900,
-          totalGst: 162,
-          grandTotal: 1062,
-          pendingBillId: 'pb_sb_tally_1',
-        ),
-      );
+        final salesXml = TallyIntegrationService.generateSalesBillsXml(
+          bills: [salesBill],
+          companyName: 'Purva Enterprises',
+        );
+        final salesDoc = xml.XmlDocument.parse(salesXml);
+        expect(
+          salesDoc.findAllElements('VOUCHER').first.getAttribute('VCHTYPE'),
+          equals('Sales'),
+        );
+        expect(salesXml, contains('<LEDGERNAME>CGST</LEDGERNAME>'));
+        expect(salesXml, contains('<LEDGERNAME>SGST</LEDGERNAME>'));
+        expect(salesXml, contains('<LEDGERNAME>SALES</LEDGERNAME>'));
+        expect(salesXml, contains('<AMOUNT>-2832.00</AMOUNT>'));
 
-      await provider.addCollection(
-        CollectionModel(
-          id: 'col_tally_1',
-          businessName: OrderCatalogService.manas,
-          shopId: shop.id,
-          shopName: shop.name,
-          routeId: route.id,
-          routeName: route.name,
-          billNumber: 'PE-OLD-1',
-          billAmount: 500,
-          collectedAmount: 500,
-          paymentMode: PaymentMode.cash,
-          salesmanName: 'Akash',
-          collectedAt: DateTime(2026, 11, 30),
-        ),
-      );
+        final purchaseXml = TallyIntegrationService.generatePurchaseBillsXml(
+          bills: [purchaseBill],
+          companyName: 'Purva Enterprises',
+        );
+        final purchaseDoc = xml.XmlDocument.parse(purchaseXml);
+        expect(
+          purchaseDoc.findAllElements('VOUCHER').first.getAttribute('VCHTYPE'),
+          equals('Purchase'),
+        );
+        expect(purchaseXml, contains('<LEDGERNAME>CGST</LEDGERNAME>'));
+        expect(purchaseXml, contains('<LEDGERNAME>SGST</LEDGERNAME>'));
+        expect(
+          purchaseXml,
+          contains('<LEDGERNAME>PURCHASE</LEDGERNAME>'),
+        );
+        expect(purchaseXml, contains('<LEDGERNAME>ROUNDING OFF</LEDGERNAME>'));
 
-      OrderCatalogService.applyStockAndRates(
-        productId: 'manas_dabur_dabur_amla_hair_oil',
-        variantLabel: '₹10 • 30ML (432/CS)',
-        absoluteStockUnits: 80,
-        purchaseRate: 38.0,
-        saleRate: 45.0,
-      );
-
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await switchErpFirm(tester, OrderCatalogService.manas);
-
-      // Verify Tally Gateway Key strip & Day Book tab exist cleanly
-      expect(find.text('GATEWAY:'), findsOneWidget);
-      expect(find.text('Day Book (F10)'), findsOneWidget);
-
-      // Switch to Manual Sales Bill (F8)
-      await tester.tap(find.text('Manual Sales Bill').last);
-      await tester.pumpAndSettle();
-      expect(find.text('F8 : SALES'), findsOneWidget);
-      expect(find.textContaining('Cur Bal: ₹2,500'), findsOneWidget);
-      expect(find.byKey(const ValueKey('tally_sales_item_search')), findsOneWidget);
-
-      // Type stock item into Tally inline autocomplete and select from overlay
-      await tester.enterText(
-        find.byKey(const ValueKey('tally_sales_item_search')),
-        'Dabur Amla Hair Oil 30ML',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last);
-      await tester.pumpAndSettle();
-
-      // Confirm Allocation Popup cleanly via entering CS (> 0) + confirm button
-      expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
-      await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
-      await tester.pumpAndSettle();
-
-      // Line should be added with live units & Indian words footer updated
-      expect(find.text('432'), findsOneWidget);
-      expect(find.textContaining('INR '), findsWidgets);
-
-      // Open Tally Day Book (F10) — Bills only (no F6 Receipt payment collections)
-      await tester.ensureVisible(find.text('Day Book (F10)'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Day Book (F10)'));
-      await tester.pumpAndSettle();
-      expect(find.text('F10 : DAY BOOK'), findsOneWidget);
-      expect(find.text('All Bills (Sales F8 • Purchase F9)'), findsOneWidget);
-      expect(find.textContaining('Total Sales (Dr): ₹1,062'), findsOneWidget);
-      expect(find.textContaining('Total Purchase (Cr): ₹4,484'), findsOneWidget);
-      expect(find.text('F8 Sales'), findsOneWidget);
-      expect(find.text('F9 Purchase'), findsOneWidget);
-      expect(find.text('F6 Receipt'), findsNothing);
-      expect(find.text('Receipt (F6)'), findsNothing);
-      expect(find.textContaining('PE-OLD-1'), findsNothing);
-
-      // Open Stock Summary tab
-      await tester.ensureVisible(find.text('Stock & Catalog'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Stock & Catalog'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Stock Summary •'), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Search SKU stock & rates...'),
-        '₹10 • 30ML',
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('In 100 | Out 20'), findsOneWidget);
-    });
-
-    testWidgets('Collection-only August bills stay out of Delivery Dispatch while ERP Sales Bills dispatch & unassign cleanly',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
-      final route = RouteModel(id: 'r_dawadi', name: 'दावडी निमगाव');
-      final augShop = ShopModel(
-        id: 's_chaudhary',
-        name: 'Chaudhary Traders',
-        address: 'Dawadi Nimgaon',
-        mobileNumber: '9800000111',
-        routeId: route.id,
-        routeName: route.name,
-      );
-      final erpShop = ShopModel(
-        id: 's_omkar',
-        name: 'Omkar Super Store',
-        address: 'Chakan',
-        mobileNumber: '9800000222',
-        routeId: route.id,
-        routeName: route.name,
-      );
-      final augCollectionOnlyBill = PendingBillModel(
-        id: 'pb_aug_col_only',
-        businessName: 'Purva Enterprises',
-        routeId: route.id,
-        routeName: route.name,
-        shopId: augShop.id,
-        shopName: augShop.name,
-        invoiceDate: DateTime(2026, 8, 18),
-        deliveryDate: DateTime(2026, 8, 18),
-        billNumber: 'P262703966',
-        totalAmount: 2767.0,
-        status: 'pending',
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [
-          jsonEncode(augShop.toJson()),
-          jsonEncode(erpShop.toJson()),
-        ],
-        'app_pending_bills_v1': [jsonEncode(augCollectionOnlyBill.toJson())],
-      });
-
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
-
-      // Create an ERP Sales Bill that SHOULD appear in Delivery Dispatch
-      final sb = await provider.createSalesBill(
-        SalesBillModel(
-          id: 'sb_dispatch_only_1',
-          billNumber: 'PE-2611-009',
-          firm: 'Purva Enterprises',
-          routeId: route.id,
-          routeName: route.name,
-          shopId: erpShop.id,
-          shopName: erpShop.name,
-          billDate: DateTime(2026, 11, 30),
-          items: const [
-            ErpBillLineItem(
-              productId: 'manas_dabur_dabur_amla_hair_oil',
-              productName: 'Dabur Amla Hair Oil',
-              variantLabel: '₹10 • 30ML (432/CS)',
-              unitsPerCase: 432,
-              units: 10,
-              rate: 150.0,
-            ),
-          ],
-          subtotal: 1500,
-          totalGst: 0,
-          grandTotal: 1500,
-          pendingBillId: 'pb_sb_dispatch_only_1',
-        ),
-        deductStock: false,
-      );
-
-      final erpPending = provider.allPendingBills
-          .firstWhere((b) => b.id == sb.pendingBillId);
-
-      // Assert strict separation between Collection-only bills and Delivery Dispatch bills
-      expect(provider.isBillForDeliveryDispatch(augCollectionOnlyBill), isFalse);
-      expect(provider.isBillForDeliveryDispatch(erpPending), isTrue);
-      expect(provider.pendingBills.map((b) => b.id), equals(['pb_aug_col_only']));
-
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Only the 1 ERP Sales Bill should count as Ready for Dispatch (NOT Chaudhary Traders!)
-      expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
-      await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Omkar Super Store'), findsOneWidget);
-      expect(find.textContaining('Bill #PE-2611-009'), findsOneWidget);
-      expect(find.text('Chaudhary Traders'), findsNothing);
-      expect(find.textContaining('P262703966'), findsNothing);
-
-      // Dispatch ERP Sales Bill -> mark Delivered Pending -> then unassign -> reverts to awaiting_delivery cleanly
-      await provider.dispatchBillsToDriver(bills: [erpPending], driver: driver);
-      await provider.markDeliveryPending(bill: erpPending, driver: driver);
-      expect(
-        provider.allPendingBills.firstWhere((b) => b.id == sb.pendingBillId).isAwaitingDelivery,
-        isFalse,
-      );
-      await provider.unassignDispatch(sb.pendingBillId);
-      expect(
-        provider.allPendingBills.firstWhere((b) => b.id == sb.pendingBillId).isAwaitingDelivery,
-        isTrue,
-      );
-    });
-
-    testWidgets('Billing ERP provides Add Party (Outlet & Purchase Supplier) and dedicated Add Item buttons across F8 Sales, F9 Purchase & Stock',
-        (tester) async {
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r_chakan', name: 'चाकण');
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-      });
-
-      final auth = AuthProvider();
-      final provider = CollectionProvider();
-      await auth.initialize();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      provider.setCurrentUser(office);
-
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: auth),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // 1. From Gateway Bar: tap Add Party -> create Sundry Creditors Supplier master in Tally format
-      expect(find.byKey(const ValueKey('erp_add_party_btn')), findsOneWidget);
-      expect(find.byKey(const ValueKey('erp_add_item_btn')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('erp_add_party_btn')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Sundry Creditors').last);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('add_party_name_field')),
-        'Balaji Distributors',
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('add_party_gstin_field')),
-        '27balaj1234f1z2',
-      );
-      await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
-      await tester.pumpAndSettle();
-
-      expect(
-        provider.purchaseParties.any(
-          (p) => p.name == 'Balaji Distributors' && p.gstin == '27BALAJ1234F1Z2',
-        ),
-        isTrue,
-      );
-
-      // 2. Switch to Manual Sales Bill -> test inline + Outlet & dedicated + Add Item
-      await tester.tap(find.text('Manual Sales Bill').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('sales_add_outlet_btn')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('add_party_name_field')),
-        'Shree Laxmi Mart',
-      );
-      await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
-      await tester.pumpAndSettle();
-
-      expect(provider.allShops.any((s) => s.name == 'Shree Laxmi Mart'), isTrue);
-      expect(find.textContaining('Shree Laxmi Mart'), findsWidgets);
-
-      // Tap dedicated + Add Item inside Sales Voucher
-      await tester.tap(find.byKey(const ValueKey('sales_add_item_btn')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('add_prod_name_field')),
-        'Dabur Protein Bar',
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('add_prod_pur_rate')),
-        '40',
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('add_prod_sale_rate')),
-        '55',
-      );
-      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
-      await tester.pumpAndSettle();
-
-      expect(
-        OrderCatalogService.allProducts.any((p) => p.name == 'Dabur Protein Bar'),
-        isTrue,
-      );
-      // Verify newly created item auto-added to Sales Voucher lines!
-      expect(find.textContaining('Dabur Protein Bar'), findsWidgets);
-
-      // 3. Switch to Purchase tab -> test inline + Party & dedicated + Add Item presence
-      await tester.tap(find.text('Purchase (0)'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('purchase_add_supplier_btn')), findsOneWidget);
-      expect(find.byKey(const ValueKey('purchase_add_item_btn')), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('purchase_add_supplier_btn')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('add_party_name_field')),
-        'Suhana Spices Agency',
-      );
-      await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
-      await tester.pumpAndSettle();
-      expect(
-        provider.purchaseParties.any((p) => p.name == 'Suhana Spices Agency'),
-        isTrue,
-      );
-
-      // 4. Stock & Catalog tab also exposes dedicated Add New Item button
-      await tester.ensureVisible(find.text('Stock & Catalog'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Stock & Catalog'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('stock_tab_add_item_btn')), findsOneWidget);
-
-      // 5. Cross-login persistence check: item added by Super Admin syncs into fresh Office login
-      final superAdmin = UserModel.getInitialUsers().firstWhere((u) => u.isSuperAdmin);
-      provider.setCurrentUser(superAdmin);
-      await provider.addCustomProduct(
-        const CatalogProduct(
-          id: 'cust_superadmin_sync_1',
-          name: 'SuperAdmin Mango Juice 1L',
-          company: 'Funfoods',
-          category: 'Sauces & Spreads',
-          subcategory: 'Mayo',
-          firm: OrderCatalogService.purva,
-          purchaseRate: 72.0,
-          rate: 88.0,
-          mrp: 110.0,
-          gstPercent: 12.0,
-          stock: 60.0,
-          defaultUnit: 'Pcs',
-          unitsPerCase: 12,
-        ),
-      );
-
-      // Simulate fresh provider session initialized as Office Staff
-      OrderCatalogService.setCustomProducts(const []);
-      final officeProvider = CollectionProvider();
-      await officeProvider.initialize();
-      addTearDown(officeProvider.dispose);
-      officeProvider.setCurrentUser(office);
-
-      expect(
-        OrderCatalogService.allProducts.any((p) => p.name == 'SuperAdmin Mango Juice 1L'),
-        isTrue,
-      );
-      final syncedPricing = OrderCatalogService.getLivePricing('cust_superadmin_sync_1');
-      expect(syncedPricing.purchaseRate, equals(72.0));
-      expect(syncedPricing.rate, equals(88.0));
-      expect(syncedPricing.gstPercent, equals(12.0));
-      expect(OrderCatalogService.getLiveStock('cust_superadmin_sync_1'), equals(60.0));
-      expect(
-        officeProvider.purchaseParties.any((p) => p.name == 'Balaji Distributors'),
-        isTrue,
-      );
-    });
+        final excelBytes =
+            TallyIntegrationService.buildSalesAndPurchaseRegisterExcelBytes(
+              salesBills: [salesBill],
+              purchaseBills: [purchaseBill],
+              sheetTitle: 'Day_Book',
+            );
+        final decoded = xl.Excel.decodeBytes(excelBytes);
+        final rows = decoded['Day_Book'].rows;
+        expect(
+          rows.length,
+          equals(4),
+        ); // Header + Sales + Purchase + Purchase Round Off (-0.2)
+        expect(rows[0][0]?.value.toString(), equals('INVOICE DATE'));
+        expect(rows[0][11]?.value.toString(), equals('Total Amt'));
+        expect(rows[1][1]?.value.toString(), equals('PE-2611-001'));
+        expect(rows[2][1]?.value.toString(), equals('PUR-001'));
+        expect(rows[3][4]?.value.toString(), equals('Round Off'));
+        expect(rows[3][11]?.value.toString(), equals('-0.2'));
+      },
+    );
 
     testWidgets(
-        'Paise-settled PARTIAL bill heals to PAID on initialize, Overview Laptop shows All Firms & Pending Due without CollectionsListScreen hijack',
-        (tester) async {
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-      });
-      final storage = StorageService();
-      await storage.saveRoutes([
-        RouteModel(id: 'r_chakan', name: 'Chakan'),
-      ]);
-      await storage.saveShops([
-        ShopModel(
+      'OfficeBillingHubScreen renders Tally Gateway Keys, F8 Item Autocomplete, Day Book (F10) & Stock Summary',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r_ckn', name: 'चाकण');
+        final shop = ShopModel(
           id: 's_rahul',
-          name: 'Rahul Provision Stores',
-          address: 'Chakan',
-          mobileNumber: '9999999901',
-          routeId: 'r_chakan',
-          routeName: 'Chakan',
-        ),
-        ShopModel(
-          id: 's_purva_due',
-          name: 'Balaji Super Market',
-          address: 'Chakan',
-          mobileNumber: '9999999902',
-          routeId: 'r_chakan',
-          routeName: 'Chakan',
-        ),
-      ]);
-      await storage.savePendingBills([
-        // Bug reproduction: 17400.40 total vs 17400 collected -> <= ₹0.50 residual stuck as 'partial'
-        PendingBillModel(
-          id: 'pb_ms_003',
-          businessName: OrderCatalogService.manas,
-          shopId: 's_rahul',
-          shopName: 'Rahul Provision Stores',
-          routeId: 'r_chakan',
-          routeName: 'Chakan',
-          billNumber: 'MS-2611-003',
-          invoiceDate: DateTime(2026, 11, 30),
-          deliveryDate: DateTime(2026, 11, 30),
-          totalAmount: 17400.40,
-          collectedAmount: 17400.0,
-          status: 'partial',
-        ),
-        PendingBillModel(
-          id: 'pb_purva_due',
-          businessName: OrderCatalogService.purva,
-          shopId: 's_purva_due',
-          shopName: 'Balaji Super Market',
-          routeId: 'r_chakan',
-          routeName: 'Chakan',
-          billNumber: 'PE-2611-010',
-          invoiceDate: DateTime(2026, 11, 30),
-          deliveryDate: DateTime(2026, 11, 30),
-          totalAmount: 5000.0,
+          name: 'राहुल प्रोव्हिजन स्टोअर्स',
+          address: 'चाकण',
+          mobileNumber: '9999999999',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final existingBalBill = PendingBillModel(
+          id: 'pb_open_bal',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: DateTime(2026, 11, 25),
+          deliveryDate: DateTime(2026, 11, 26),
+          billNumber: 'PE-OPEN-1',
+          totalAmount: 2500.0,
           collectedAmount: 0.0,
           status: 'pending',
-        ),
-      ]);
-      await storage.saveCollections([
-        CollectionModel(
-          id: 'col_ms_003',
-          businessName: OrderCatalogService.manas,
-          shopId: 's_rahul',
-          shopName: 'Rahul Provision Stores',
-          routeId: 'r_chakan',
-          routeName: 'Chakan',
-          billNumber: 'MS-2611-003',
-          billAmount: 17400.40,
-          collectedAmount: 17400.0,
-          balanceRemaining: 0.40,
-          paymentMode: PaymentMode.upi,
-          salesmanName: 'Office Staff 1',
-          collectedAt: DateTime.now(),
-          billDate: DateTime(2026, 11, 30),
-        ),
-        CollectionModel(
-          id: 'col_ms_001',
-          businessName: OrderCatalogService.manas,
-          shopId: 's_rahul',
-          shopName: 'Rahul Provision Stores',
-          routeId: 'r_chakan',
-          routeName: 'Chakan',
-          billNumber: 'MS-2611-001',
-          billAmount: 2.0,
-          collectedAmount: 2.0,
-          balanceRemaining: 0.0,
-          paymentMode: PaymentMode.cash,
-          salesmanName: 'Driver',
-          collectedAt: DateTime.now(),
-          billDate: DateTime(2026, 11, 30),
-        ),
-      ]);
+        );
 
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      final authProvider = AuthProvider();
-      await authProvider.initialize();
-      provider.setCurrentUser(office);
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_pending_bills_v1': [jsonEncode(existingBalBill.toJson())],
+        });
 
-      // 1. MS-2611-003 automatically healed to PAID on startup!
-      final healed = provider.getPendingBillById('pb_ms_003')!;
-      expect(healed.isPaid, isTrue);
-      expect(healed.isPartial, isFalse);
-      expect(healed.status, equals('paid'));
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
 
-      // 2. Mount CollectionsListScreen alongside HomeDashboardScreen (like NavigationShell)
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: MaterialApp(
-            home: IndexedStack(
-              index: 0,
-              children: [
-                HomeDashboardScreen(
-                  onNavigateToRoutes: () {},
-                  onNavigateToCollections: () {},
-                ),
-                const CollectionsListScreen(),
-                const PendingBillsListScreen(),
-              ],
-            ),
+        await provider.savePurchaseBill(
+          PurchaseBillModel(
+            id: 'pb_tally_1',
+            billNumber: 'PUR-T1',
+            firm: OrderCatalogService.manas,
+            supplierName: 'Dabur Depot',
+            purchaseDate: DateTime(2026, 11, 29),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 100,
+                rate: 38.0,
+                gstPercent: 18.0,
+              ),
+            ],
+            subtotal: 3800,
+            totalGst: 684,
+            grandTotal: 4484,
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
 
-      // CollectionsListScreen MUST NOT hijack filterBusiness away from null (All Firms)
-      expect(provider.filterBusiness, isNull);
-      // Overview shows total across All firms (₹17,402), non-zero Pending Due (₹5,000), & both cards
-      expect(find.textContaining('TOTAL COLLECTION TODAY'), findsOneWidget);
-      expect(find.textContaining('17,402'), findsWidgets);
-      expect(find.textContaining('5,000'), findsWidgets);
-      expect(find.text('PURVA'), findsWidgets);
-      expect(find.text('MANAS'), findsWidgets);
-      expect(find.text('OPERATIONS & MODULES'), findsOneWidget);
-
-      // 3. PendingBillsListScreen defaults to Pending Only: MS-2611-003 hidden, PE-2611-010 visible
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: PendingBillsListScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('PE-2611-010'), findsOneWidget);
-      expect(find.textContaining('MS-2611-003'), findsNothing);
-    });
-
-    testWidgets(
-        'Tally / Marg Enter-key chain in F8 Sales selects item & advances CS -> UT -> Rate -> Disc -> Search',
-        (tester) async {
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r_key', name: 'Route K');
-      final shop = ShopModel(
-        id: 's_key',
-        name: 'Sharma Store',
-        address: 'Main Market',
-        mobileNumber: '9888888888',
-        routeId: 'r_key',
-        routeName: 'Route K',
-      );
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      final authProvider = AuthProvider();
-      await authProvider.initialize();
-      provider.setCurrentUser(office);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Switch to Manual Sales Bill workspace
-      await tester.tap(find.text('Manual Sales Bill').last);
-      await tester.pumpAndSettle();
-
-      // Type 'Dabur Amla' in F8 Item Entry and press Enter -> opens Tally Item Allocation Popup!
-      final searchFinder = find.byKey(const ValueKey('tally_sales_item_search'));
-      await tester.tap(searchFinder);
-      await tester.enterText(searchFinder, 'Dabur Amla');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
-      expect(find.textContaining('AMLA HAIR OIL'), findsWidgets);
-      await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
-      await tester.pumpAndSettle();
-
-      // Step via Enter across Allocation Popup (CS -> UT -> Rate -> Disc -> Submit & refocus Item Search)
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
-      expect(find.text('UT'), findsWidgets);
-
-      // Search box regains primary focus ready for next item entry
-      final searchEditable = tester.widget<EditableText>(
-        find.descendant(of: searchFinder, matching: find.byType(EditableText)),
-      );
-      expect(searchEditable.focusNode.hasFocus, isTrue);
-    });
-
-    testWidgets(
-        'QR uses Current A/c without QR 1/QR 2, Office sees Assign Routes, Order hides Add Item & date arrows',
-        (tester) async {
-      // 1. FirmDetailsHelper & PaymentQrDialog show Current A/c cleanly without QR 1 / QR 2
-      expect(FirmDetailsHelper.manasCurrent.accountType, equals('Current A/c'));
-      expect(FirmDetailsHelper.manasCurrent.gstin, equals('27AMMPJ7659L1Z7'));
-      expect(FirmDetailsHelper.manasCurrent.fssaiNumbers, contains('21521189001081'));
-
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: PaymentQrDialog(initialFirm: 'Manas Sales'),
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_tally_1',
+            billNumber: 'PE-T1',
+            firm: OrderCatalogService.manas,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime(2026, 11, 30),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 20,
+                rate: 45.0,
+                gstPercent: 18.0,
+              ),
+            ],
+            subtotal: 900,
+            totalGst: 162,
+            grandTotal: 1062,
+            pendingBillId: 'pb_sb_tally_1',
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('CC A/c'), findsWidgets);
-      expect(find.text('Current A/c'), findsOneWidget);
-      expect(find.textContaining('QR 1'), findsNothing);
-      expect(find.textContaining('QR 2'), findsNothing);
-      expect(find.textContaining('Central A/c'), findsNothing);
+        );
 
-      // 2. Office Billing ERP shows Assign Routes button; OrderDashboard locks to today & hides Add Item for Order role
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final orderUser = UserModel.getInitialUsers().firstWhere((u) => u.isOrder);
-      final route = RouteModel(id: 'r_ch', name: 'Chakan');
-      final shop = ShopModel(
-        id: 's_ash',
-        name: 'Shree Ashapura Traders',
-        address: 'Kadachiwadi',
-        mobileNumber: '9888888888',
-        routeId: 'r_ch',
-        routeName: 'Chakan',
-      );
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson(), orderUser.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      final authProvider = AuthProvider();
-      await authProvider.initialize();
-      provider.setCurrentUser(office);
-
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('erp_assign_routes_btn')), findsOneWidget);
-
-      // Switch to dedicated Order login -> OrderDashboard hides Add Item & date arrows
-      await authProvider.logout();
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
-        'current_logged_in_user_id_v1': orderUser.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-      });
-      await authProvider.initialize();
-      provider.setCurrentUser(orderUser);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OrderDashboardScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.add_box_outlined), findsNothing);
-      expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
-      expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
-    });
-
-    testWidgets(
-        'Timeline shows Store Name for GPS stops near shop, Notification Bell clears to 0 on click, and Outlet Info accordion shows itemized table',
-        (tester) async {
-      // 1. Timeline spatial shop resolution overrides road names cleanly
-      final ashapura = ShopModel(
-        id: 's_ashapura',
-        name: 'Shree Ashapura Traders',
-        address: 'Kadachiwadi',
-        mobileNumber: '9888888881',
-        routeId: 'r_ch',
-        routeName: 'Chakan',
-        latitude: 18.7510,
-        longitude: 73.8510,
-      );
-      final pingAtShop = LocationTimelineEntry(
-        id: 'tl_gps_1',
-        userId: 'u_akash',
-        staffName: 'Akash',
-        staffRole: 'salesman',
-        timestamp: DateTime(2026, 12, 2, 10, 15),
-        latitude: 18.7515, // ~55m from shop!
-        longitude: 73.8512,
-        landmark: 'Kharphodi Road, Pune',
-        eventType: 'gpsPing',
-        details: 'Active in Beat',
-      );
-      final summary = TimelineSegmentBuilder.build([pingAtShop], shops: [ashapura]);
-      expect(summary.stops.length, equals(1));
-      expect(summary.stops.first.placeTitle, equals('Shree Ashapura Traders'));
-      expect(summary.stops.first.shopName, equals('Shree Ashapura Traders'));
-
-      // 2. Notification Alert Bell resets counter to 0 cleanly on click + starts fresh on subsequent collections
-      final superAdmin = UserModel.getInitialUsers().firstWhere((u) => u.isSuperAdmin);
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([superAdmin.toJson()]),
-        'current_logged_in_user_id_v1': superAdmin.id,
-        'app_routes_v1': [jsonEncode(RouteModel(id: 'r_ch', name: 'Chakan').toJson())],
-        'app_shops_v1': [jsonEncode(ashapura.toJson())],
-      });
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      final authProvider = AuthProvider();
-      await authProvider.initialize();
-      provider.setCurrentUser(superAdmin);
-
-      await provider.addCollection(
-        CollectionModel(
-          id: 'c_bell_1',
-          businessName: OrderCatalogService.manas,
-          shopId: ashapura.id,
-          shopName: ashapura.name,
-          routeId: 'r_ch',
-          routeName: 'Chakan',
-          billNumber: 'M262706056',
-          billAmount: 4316.0,
-          collectedAmount: 4316.0,
-          balanceRemaining: 0.0,
-          paymentMode: PaymentMode.cash,
-          salesmanName: 'Akash',
-          collectedAt: DateTime.now(),
-        ),
-      );
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: MaterialApp(
-            home: HomeDashboardScreen(
-              onNavigateToRoutes: () {},
-              onNavigateToCollections: () {},
-            ),
+        await provider.addCollection(
+          CollectionModel(
+            id: 'col_tally_1',
+            businessName: OrderCatalogService.manas,
+            shopId: shop.id,
+            shopName: shop.name,
+            routeId: route.id,
+            routeName: route.name,
+            billNumber: 'PE-OLD-1',
+            billAmount: 500,
+            collectedAmount: 500,
+            paymentMode: PaymentMode.cash,
+            salesmanName: 'Akash',
+            collectedAt: DateTime(2026, 11, 30),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
 
-      expect(find.byIcon(Icons.notifications_active_rounded), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.notifications_active_rounded));
-      await tester.pumpAndSettle();
-      // Close sheet and confirm bell counter reset to 0!
-      await tester.tap(find.byIcon(Icons.close));
-      await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.notifications_active_rounded), findsNothing);
+        OrderCatalogService.applyStockAndRates(
+          productId: 'manas_dabur_dabur_amla_hair_oil',
+          variantLabel: '₹10 • 30ML (432/CS)',
+          absoluteStockUnits: 80,
+          purchaseRate: 38.0,
+          saleRate: 45.0,
+        );
 
-      // 3. Outlet Info Activity Log accordion renders filter pills & itemized order table
-      final orderUser = UserModel.getInitialUsers().firstWhere((u) => u.isOrder);
-      provider.setCurrentUser(orderUser);
-      await authProvider.logout();
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
-        'current_logged_in_user_id_v1': orderUser.id,
-      });
-      await authProvider.initialize();
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      await provider.addSalesOrder(
-        SalesOrderModel(
-          id: 'ord_hist_1',
-          orderNumber: 'ORD-261118-01',
-          routeId: 'r_ch',
-          routeName: 'Chakan',
-          shopId: ashapura.id,
-          shopName: ashapura.name,
-          shopMobile: ashapura.mobileNumber,
-          salesmanName: 'Akash',
-          firm: OrderCatalogService.manas,
-          orderDate: DateTime(2026, 11, 18, 9, 42),
-          status: 'Billed',
-          totalQuantity: 112,
-          items: [
-            OrderItem(
-              productId: 'cadbury_dm_10',
-              productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
-              company: 'Cadbury',
-              category: 'Chocolate',
-              packing: '24 PCS',
-              rate: 8.65,
-              quantity: 112,
-              unit: 'Pcs',
-              cases: 3,
-              units: 40,
-              unitsPerCase: 24,
-            ),
-          ],
-          totalAmount: 968.80,
-        ),
-      );
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: MaterialApp(
-            home: OutletOrderBookingScreen(
-              shop: ashapura,
-              selectedDate: DateTime.now(),
-            ),
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      // Outlet Info tab should show filter chips, collapsible date arrow & itemized table!
-      await tester.tap(find.text('Outlet Info'));
-      await tester.pumpAndSettle();
-      expect(find.text('All'), findsOneWidget);
-      expect(find.text('Order'), findsWidgets);
-      expect(find.text('Rs'), findsOneWidget);
-      // Scroll/expand the 2026-11-18 accordion arrow to reveal its SKU item table
-      final oldDateArrow = find.byKey(const ValueKey('outlet_date_arrow_2026-11-18'));
-      await tester.ensureVisible(oldDateArrow);
-      await tester.tap(oldDateArrow);
-      await tester.pumpAndSettle();
-      expect(find.text('Sku Name'), findsOneWidget);
-      expect(find.textContaining('CADBURY DAIRY MILK 13.2G Rs.10'), findsOneWidget);
-      expect(find.text('Fulfilled'), findsOneWidget);
-    });
-
-    test('Zero-rupee collected bill MS-2611-001 counts as PAID, deleteSalesBill cleans matching orphans & 2-Up Tally Tax Invoice PDF renders cleanly',
-        () async {
-      // 1. Zero-rupee bill with collected payment counts as paid (exits Delivery Dispatch!)
-      final settledZero = PendingBillModel(
-        id: 'pb_sb_ms001',
-        businessName: OrderCatalogService.manas,
-        routeId: 'r1',
-        routeName: 'Chakan',
-        shopId: 's1',
-        shopName: 'Tushar Provision',
-        invoiceDate: DateTime(2026, 11, 30),
-        deliveryDate: DateTime(2026, 11, 30),
-        billNumber: 'MS-2611-001',
-        totalAmount: 0.0,
-        collectedAmount: 1.0,
-        status: 'awaiting_delivery',
-      );
-      expect(settledZero.isPaid, isTrue);
-
-      // 2. Authentic Tally Prime 2-Up Landscape Tax Invoice PDF (Screenshot #5 exact math)
-      final sampleBill = SalesBillModel(
-        id: 'sb_m262706056',
-        billNumber: 'M262706056',
-        firm: OrderCatalogService.manas,
-        routeId: 'r1',
-        routeName: 'Kadachiwadi',
-        shopId: 's1',
-        shopName: 'SHREE ASHAPURA TRADERS',
-        shopAddress: 'KADACHIWADI',
-        billDate: DateTime(2026, 10, 27),
-        subtotal: 4110.52,
-        totalGst: 205.54,
-        roundOff: -0.06,
-        grandTotal: 4316.0,
-        pendingBillId: 'pb_sb_m262706056',
-        items: const [
-          ErpBillLineItem(
-            productId: 'cad10',
-            productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
-            hsnCode: '18063200',
-            gstPercent: 5,
-            unitsPerCase: 24,
-            cases: 4,
-            units: 16,
-            rate: 8.65,
-            unit: 'PCS',
-          ),
-          ErpBillLineItem(
-            productId: 'perk5',
-            productName: 'PERK 12G 96X10U Rs.5',
-            hsnCode: '19053211',
-            gstPercent: 5,
-            unitsPerCase: 96,
-            cases: 1,
-            units: 0,
-            rate: 4.32,
-            unit: 'PCS',
-          ),
-        ],
-      );
-      final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
-        sampleBill,
-        twoUpLandscape: true,
-      );
-      expect(pdfBytes.length, greaterThan(500));
-      expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
-    });
-
-    testWidgets(
-        'Select All in Order->Bill, English-only Tax Invoice PDF & Preview Dialog, Register Preview/Print/Edit/Delete, Tally Empty-Enter Accept & Hidden Catalog Delete Sync',
-        (tester) async {
-      // 1. Marathi outlet/address/route transliteration for billing PDFs
-      expect(
-        MarathiSearchHelper.toEnglishDisplay('राहुल प्रोव्हिजन स्टोअर्स'),
-        equals('Rahul Provision Stores'),
-      );
-      expect(
-        MarathiSearchHelper.toEnglishDisplay('राजगुरुनगर वाडा चाकण'),
-        equals('Rajgurunagar Wada Chakan'),
-      );
-
-      final mrBill = SalesBillModel(
-        id: 'sb_mr_pdf',
-        billNumber: 'MS-2612-002',
-        firm: OrderCatalogService.manas,
-        routeId: 'r_ch',
-        routeName: 'चाकण',
-        shopId: 's_rahul',
-        shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
-        shopAddress: 'राजगुरुनगर वाडा चाकण',
-        billDate: DateTime(2026, 12, 2),
-        subtotal: 2066.40,
-        totalGst: 103.32,
-        roundOff: 0.28,
-        grandTotal: 2170.0,
-        pendingBillId: 'pb_sb_mr_pdf',
-        items: const [
-          ErpBillLineItem(
-            productId: 'db_amla_35',
-            productName: 'Dabur Badam Amla Hair Oil (35 ml)',
-            gstPercent: 5,
-            unitsPerCase: 24,
-            cases: 10,
-            units: 0,
-            rate: 8.61,
-            unit: 'PCS',
-          ),
-        ],
-      );
-      final mrPdf = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(mrBill);
-      expect(mrPdf.length, greaterThan(500));
-      expect(String.fromCharCodes(mrPdf.take(4)), equals('%PDF'));
-
-      // 2. Setup ERP Office workspace with Booked Orders + Sales Bill
-      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-      final route = RouteModel(id: 'r_ch', name: 'चाकण');
-      final shop = ShopModel(
-        id: 's_rahul',
-        name: 'राहुल प्रोव्हिजन स्टोअर्स',
-        address: 'राजगुरुनगर वाडा चाकण',
-        mobileNumber: '9876543210',
-        routeId: route.id,
-        routeName: route.name,
-      );
-      final bookedOrder1 = SalesOrderModel(
-        id: 'ord_sel_1',
-        orderNumber: 'ORD-001',
-        firm: OrderCatalogService.manas,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shop.id,
-        shopName: shop.name,
-        shopMobile: shop.mobileNumber,
-        orderDate: DateTime.now(),
-        salesmanName: 'Akash',
-        items: const [],
-        totalAmount: 1000,
-        totalQuantity: 24,
-        status: 'Booked',
-      );
-      final bookedOrder2 = SalesOrderModel(
-        id: 'ord_sel_2',
-        orderNumber: 'ORD-002',
-        firm: OrderCatalogService.manas,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shop.id,
-        shopName: shop.name,
-        shopMobile: shop.mobileNumber,
-        orderDate: DateTime.now(),
-        salesmanName: 'Akash',
-        items: const [],
-        totalAmount: 500,
-        totalQuantity: 12,
-        status: 'Booked',
-      );
-
-      SharedPreferences.setMockInitialValues({
-        'app_sample_data_initialized_v1': true,
-        'app_users_cache_v1': jsonEncode([office.toJson()]),
-        'current_logged_in_user_id_v1': office.id,
-        'app_routes_v1': [jsonEncode(route.toJson())],
-        'app_shops_v1': [jsonEncode(shop.toJson())],
-        'app_sales_orders_v1': [
-          jsonEncode(bookedOrder1.toJson()),
-          jsonEncode(bookedOrder2.toJson()),
-        ],
-        'app_sales_bills_v1': [jsonEncode(mrBill.toJson())],
-      });
-      final provider = CollectionProvider();
-      await provider.initialize();
-      addTearDown(provider.dispose);
-      final authProvider = AuthProvider();
-      await authProvider.initialize();
-      provider.setCurrentUser(office);
-
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      await tester.pumpWidget(
-        MultiProvider(
-          providers: [
-            ChangeNotifierProvider.value(value: authProvider),
-            ChangeNotifierProvider.value(value: provider),
-          ],
-          child: const MaterialApp(home: OfficeBillingHubScreen()),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await switchErpFirm(tester, OrderCatalogService.manas);
-
-      // Verify Select All checkbox in Order -> Bill
-      final selectAllFinder =
-          find.byKey(const ValueKey('order_to_bill_select_all_checkbox'));
-      expect(selectAllFinder, findsOneWidget);
-      await tester.tap(selectAllFinder);
-      await tester.pumpAndSettle();
-      expect(find.textContaining('2 Selected'), findsOneWidget);
-
-      // Verify Gateway Bar Tally sequence (F8 Sales before Alt+P Add Party)
-      expect(find.text('Alt+P'), findsOneWidget);
-      expect(find.text('Alt+I'), findsOneWidget);
-
-      // Verify Register has Preview, Print, Edit & Delete and Preview shows English name
-      await tester.tap(find.text('Register (1)'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('preview_sales_bill_sb_mr_pdf')), findsOneWidget);
-      expect(find.byKey(const ValueKey('print_sales_bill_sb_mr_pdf')), findsOneWidget);
-      expect(find.byKey(const ValueKey('edit_sales_bill_sb_mr_pdf')), findsOneWidget);
-      expect(find.byKey(const ValueKey('delete_sales_bill_sb_mr_pdf')), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('preview_sales_bill_sb_mr_pdf')));
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Tax Invoice Preview • #MS-2612-002 • Rahul Provision Stores'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Buyer (Bill to): RAHUL PROVISION STORES'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.close));
-      await tester.pumpAndSettle();
-
-      // Switch to Manual Sales Bill -> add item via Allocation Popup -> Empty Enter -> Save / Save & Print!
-      await tester.tap(find.text('Manual Sales Bill').last);
-      await tester.pumpAndSettle();
-      final itemSearch = find.byKey(const ValueKey('tally_sales_item_search'));
-      await tester.enterText(itemSearch, 'Dabur Amla');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
-      await tester.pumpAndSettle();
-
-      // Item search already holds focus with popup closed -> Empty Enter opens Accept Sales Voucher?
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      expect(find.text('Accept Sales Voucher?'), findsOneWidget);
-      expect(find.byKey(const ValueKey('accept_voucher_save_btn')), findsOneWidget);
-      expect(find.byKey(const ValueKey('accept_voucher_save_print_btn')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('accept_voucher_save_btn')));
-      await tester.pumpAndSettle();
-      if (find.text('Save ₹0 Bill').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Save ₹0 Bill'));
+        );
         await tester.pumpAndSettle();
-      }
-      expect(provider.salesBills.length, equals(2));
-      expect(find.text('No items added'), findsOneWidget);
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
-      // Verify deleting a built-in catalog item hides it cleanly & can be restored
-      final builtInSample = OrderCatalogService.catalog.first;
-      expect(
-        OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
-        isTrue,
-      );
-      await provider.deleteCustomProduct(builtInSample.id);
-      expect(
-        OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
-        isFalse,
-      );
-      OrderCatalogService.setHiddenProductIds(const []);
-      expect(
-        OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
-        isTrue,
-      );
-    });
+        // Verify Tally Gateway Key strip & Day Book tab exist cleanly
+        expect(find.text('GATEWAY:'), findsOneWidget);
+        expect(find.text('Day Book (F10)'), findsOneWidget);
+
+        // Switch to Manual Sales Bill (F8)
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.text('F8 : SALES'), findsOneWidget);
+        expect(find.textContaining('Cur Bal: ₹2,500'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('tally_sales_item_search')),
+          findsOneWidget,
+        );
+
+        // Type stock item into Tally inline autocomplete and select from overlay
+        await tester.enterText(
+          find.byKey(const ValueKey('tally_sales_item_search')),
+          'Dabur Amla Hair Oil 30ML',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last,
+        );
+        await tester.pumpAndSettle();
+
+        // Confirm Allocation Popup cleanly via entering CS (> 0) + confirm button
+        expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
+
+        // Line should be added with live units & Indian words footer updated
+        expect(find.text('432'), findsOneWidget);
+        expect(find.textContaining('INR '), findsWidgets);
+
+        // Open Tally Day Book (F10) — Bills only (no F6 Receipt payment collections)
+        await tester.ensureVisible(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        expect(find.text('F10 : DAY BOOK'), findsOneWidget);
+        expect(find.text('All Bills (Sales F8 • Purchase F9)'), findsOneWidget);
+        expect(find.textContaining('Total Sales (Dr): ₹1,062'), findsOneWidget);
+        expect(
+          find.textContaining('Total Purchase (Cr): ₹4,484'),
+          findsOneWidget,
+        );
+        expect(find.text('F8 Sales'), findsOneWidget);
+        expect(find.text('F9 Purchase'), findsOneWidget);
+        expect(find.text('F6 Receipt'), findsNothing);
+        expect(find.text('Receipt (F6)'), findsNothing);
+        expect(find.textContaining('PE-OLD-1'), findsNothing);
+
+        // Open Stock Summary tab
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Stock Summary •'), findsOneWidget);
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search SKU stock & rates...'),
+          '₹10 • 30ML',
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('In 100 | Out 20'), findsOneWidget);
+
+        await switchErpFirm(tester, OrderCatalogService.purva);
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Search SKU stock & rates...'),
+          'fena rs 90',
+        );
+        await tester.pumpAndSettle();
+        final stockList = find.byType(ListView).last;
+        final firstStockLabel = tester
+            .widgetList<Text>(
+              find.descendant(of: stockList, matching: find.byType(Text)),
+            )
+            .first
+            .data;
+        expect(firstStockLabel?.toUpperCase(), contains('RS.90 CL25'));
+        expect(find.textContaining('RS.10 CL72'), findsNothing);
+        expect(find.textContaining('(1/1)'), findsOneWidget);
+      },
+    );
 
     testWidgets(
-      'Short Save/No-items labels, Register Select-All Download/Print/Delete, and Driver tap inline bill sheet',
+      'Collection-only August bills stay out of Delivery Dispatch while ERP Sales Bills dispatch & unassign cleanly',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
+        final route = RouteModel(id: 'r_dawadi', name: 'दावडी निमगाव');
+        final augShop = ShopModel(
+          id: 's_chaudhary',
+          name: 'Chaudhary Traders',
+          address: 'Dawadi Nimgaon',
+          mobileNumber: '9800000111',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final erpShop = ShopModel(
+          id: 's_omkar',
+          name: 'Omkar Super Store',
+          address: 'Chakan',
+          mobileNumber: '9800000222',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final augCollectionOnlyBill = PendingBillModel(
+          id: 'pb_aug_col_only',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: augShop.id,
+          shopName: augShop.name,
+          invoiceDate: DateTime(2026, 8, 18),
+          deliveryDate: DateTime(2026, 8, 18),
+          billNumber: 'P262703966',
+          totalAmount: 2767.0,
+          status: 'pending',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [
+            jsonEncode(augShop.toJson()),
+            jsonEncode(erpShop.toJson()),
+          ],
+          'app_pending_bills_v1': [jsonEncode(augCollectionOnlyBill.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        // Create an ERP Sales Bill that SHOULD appear in Delivery Dispatch
+        final sb = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_dispatch_only_1',
+            billNumber: 'PE-2611-009',
+            firm: 'Purva Enterprises',
+            routeId: route.id,
+            routeName: route.name,
+            shopId: erpShop.id,
+            shopName: erpShop.name,
+            billDate: DateTime(2026, 11, 30),
+            items: const [
+              ErpBillLineItem(
+                productId: 'manas_dabur_dabur_amla_hair_oil',
+                productName: 'Dabur Amla Hair Oil',
+                variantLabel: '₹10 • 30ML (432/CS)',
+                unitsPerCase: 432,
+                units: 10,
+                rate: 150.0,
+              ),
+            ],
+            subtotal: 1500,
+            totalGst: 0,
+            grandTotal: 1500,
+            pendingBillId: 'pb_sb_dispatch_only_1',
+          ),
+          deductStock: false,
+        );
+
+        final erpPending = provider.allPendingBills.firstWhere(
+          (b) => b.id == sb.pendingBillId,
+        );
+
+        // Assert strict separation between Collection-only bills and Delivery Dispatch bills
+        expect(
+          provider.isBillForDeliveryDispatch(augCollectionOnlyBill),
+          isFalse,
+        );
+        expect(provider.isBillForDeliveryDispatch(erpPending), isTrue);
+        expect(
+          provider.pendingBills.map((b) => b.id),
+          equals(['pb_aug_col_only']),
+        );
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Only the 1 ERP Sales Bill should count as Ready for Dispatch (NOT Chaudhary Traders!)
+        expect(find.text('Delivery Dispatch (1 Ready)'), findsOneWidget);
+        await tester.tap(find.text('Delivery Dispatch (1 Ready)'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Omkar Super Store'), findsOneWidget);
+        expect(find.textContaining('Bill #PE-2611-009'), findsOneWidget);
+        expect(find.text('Chaudhary Traders'), findsNothing);
+        expect(find.textContaining('P262703966'), findsNothing);
+
+        // Dispatch ERP Sales Bill -> mark Delivered Pending -> then unassign -> reverts to awaiting_delivery cleanly
+        await provider.dispatchBillsToDriver(
+          bills: [erpPending],
+          driver: driver,
+        );
+        await provider.markDeliveryPending(bill: erpPending, driver: driver);
+        expect(
+          provider.allPendingBills
+              .firstWhere((b) => b.id == sb.pendingBillId)
+              .isAwaitingDelivery,
+          isFalse,
+        );
+        await provider.unassignDispatch(sb.pendingBillId);
+        expect(
+          provider.allPendingBills
+              .firstWhere((b) => b.id == sb.pendingBillId)
+              .isAwaitingDelivery,
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Billing ERP provides Add Party (Outlet & Purchase Supplier) and dedicated Add Item buttons across F8 Sales, F9 Purchase & Stock',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r_chakan', name: 'चाकण');
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. From Gateway Bar: tap Add Party -> create Sundry Creditors Supplier master in Tally format
+        expect(find.byKey(const ValueKey('erp_add_party_btn')), findsOneWidget);
+        expect(find.byKey(const ValueKey('erp_add_item_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('erp_add_party_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Sundry Creditors').last);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_name_field')),
+          'Balaji Distributors',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_gstin_field')),
+          '27balaj1234f1z2',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          provider.purchaseParties.any(
+            (p) =>
+                p.name == 'Balaji Distributors' && p.gstin == '27BALAJ1234F1Z2',
+          ),
+          isTrue,
+        );
+
+        // 2. Switch to Manual Sales Bill -> test inline + Outlet & dedicated + Add Item
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('sales_add_outlet_btn')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_name_field')),
+          'Shree Laxmi Mart',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          provider.allShops.any((s) => s.name == 'Shree Laxmi Mart'),
+          isTrue,
+        );
+        expect(find.textContaining('Shree Laxmi Mart'), findsWidgets);
+
+        // Tap dedicated + Add Item inside Sales Voucher
+        await tester.tap(find.byKey(const ValueKey('sales_add_item_btn')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_name_field')),
+          'Dabur Protein Bar',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_pur_rate')),
+          '40',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_sale_rate')),
+          '55',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          OrderCatalogService.allProducts.any(
+            (p) => p.name == 'Dabur Protein Bar',
+          ),
+          isTrue,
+        );
+        // Verify newly created item auto-added to Sales Voucher lines!
+        expect(find.textContaining('Dabur Protein Bar'), findsWidgets);
+
+        // 3. Switch to Purchase tab -> test inline + Party & dedicated + Add Item presence
+        await tester.tap(find.text('Purchase (0)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('purchase_add_supplier_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('purchase_add_item_btn')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('purchase_add_supplier_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('add_party_name_field')),
+          'Suhana Spices Agency',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_party_save_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          provider.purchaseParties.any((p) => p.name == 'Suhana Spices Agency'),
+          isTrue,
+        );
+
+        // 4. Stock & Catalog tab also exposes dedicated Add New Item button
+        await tester.ensureVisible(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Stock & Catalog'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('stock_tab_add_item_btn')),
+          findsOneWidget,
+        );
+
+        // 5. Cross-login persistence check: item added by Super Admin syncs into fresh Office login
+        final superAdmin = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        provider.setCurrentUser(superAdmin);
+        await provider.addCustomProduct(
+          const CatalogProduct(
+            id: 'cust_superadmin_sync_1',
+            name: 'SuperAdmin Mango Juice 1L',
+            company: 'Funfoods',
+            category: 'Sauces & Spreads',
+            subcategory: 'Mayo',
+            firm: OrderCatalogService.purva,
+            purchaseRate: 72.0,
+            rate: 88.0,
+            mrp: 110.0,
+            gstPercent: 12.0,
+            stock: 60.0,
+            defaultUnit: 'Pcs',
+            unitsPerCase: 12,
+          ),
+        );
+
+        // Simulate fresh provider session initialized as Office Staff
+        OrderCatalogService.setCustomProducts(const []);
+        final officeProvider = CollectionProvider();
+        await officeProvider.initialize();
+        addTearDown(officeProvider.dispose);
+        officeProvider.setCurrentUser(office);
+
+        expect(
+          OrderCatalogService.allProducts.any(
+            (p) => p.name == 'SuperAdmin Mango Juice 1L',
+          ),
+          isTrue,
+        );
+        final syncedPricing = OrderCatalogService.getLivePricing(
+          'cust_superadmin_sync_1',
+        );
+        expect(syncedPricing.purchaseRate, equals(72.0));
+        expect(syncedPricing.rate, equals(88.0));
+        expect(syncedPricing.gstPercent, equals(12.0));
+        expect(
+          OrderCatalogService.getLiveStock('cust_superadmin_sync_1'),
+          equals(60.0),
+        );
+        expect(
+          officeProvider.purchaseParties.any(
+            (p) => p.name == 'Balaji Distributors',
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Paise-settled PARTIAL bill heals to PAID on initialize, Overview Laptop shows All Firms & Pending Due without CollectionsListScreen hijack',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+        });
+        final storage = StorageService();
+        await storage.saveRoutes([RouteModel(id: 'r_chakan', name: 'Chakan')]);
+        await storage.saveShops([
+          ShopModel(
+            id: 's_rahul',
+            name: 'Rahul Provision Stores',
+            address: 'Chakan',
+            mobileNumber: '9999999901',
+            routeId: 'r_chakan',
+            routeName: 'Chakan',
+          ),
+          ShopModel(
+            id: 's_purva_due',
+            name: 'Balaji Super Market',
+            address: 'Chakan',
+            mobileNumber: '9999999902',
+            routeId: 'r_chakan',
+            routeName: 'Chakan',
+          ),
+        ]);
+        await storage.savePendingBills([
+          // Bug reproduction: 17400.40 total vs 17400 collected -> <= ₹0.50 residual stuck as 'partial'
+          PendingBillModel(
+            id: 'pb_ms_003',
+            businessName: OrderCatalogService.manas,
+            shopId: 's_rahul',
+            shopName: 'Rahul Provision Stores',
+            routeId: 'r_chakan',
+            routeName: 'Chakan',
+            billNumber: 'MS-2611-003',
+            invoiceDate: DateTime(2026, 11, 30),
+            deliveryDate: DateTime(2026, 11, 30),
+            totalAmount: 17400.40,
+            collectedAmount: 17400.0,
+            status: 'partial',
+          ),
+          PendingBillModel(
+            id: 'pb_purva_due',
+            businessName: OrderCatalogService.purva,
+            shopId: 's_purva_due',
+            shopName: 'Balaji Super Market',
+            routeId: 'r_chakan',
+            routeName: 'Chakan',
+            billNumber: 'PE-2611-010',
+            invoiceDate: DateTime(2026, 11, 30),
+            deliveryDate: DateTime(2026, 11, 30),
+            totalAmount: 5000.0,
+            collectedAmount: 0.0,
+            status: 'pending',
+          ),
+        ]);
+        await storage.saveCollections([
+          CollectionModel(
+            id: 'col_ms_003',
+            businessName: OrderCatalogService.manas,
+            shopId: 's_rahul',
+            shopName: 'Rahul Provision Stores',
+            routeId: 'r_chakan',
+            routeName: 'Chakan',
+            billNumber: 'MS-2611-003',
+            billAmount: 17400.40,
+            collectedAmount: 17400.0,
+            balanceRemaining: 0.40,
+            paymentMode: PaymentMode.upi,
+            salesmanName: 'Office Staff 1',
+            collectedAt: DateTime.now(),
+            billDate: DateTime(2026, 11, 30),
+          ),
+          CollectionModel(
+            id: 'col_ms_001',
+            businessName: OrderCatalogService.manas,
+            shopId: 's_rahul',
+            shopName: 'Rahul Provision Stores',
+            routeId: 'r_chakan',
+            routeName: 'Chakan',
+            billNumber: 'MS-2611-001',
+            billAmount: 2.0,
+            collectedAmount: 2.0,
+            balanceRemaining: 0.0,
+            paymentMode: PaymentMode.cash,
+            salesmanName: 'Driver',
+            collectedAt: DateTime.now(),
+            billDate: DateTime(2026, 11, 30),
+          ),
+        ]);
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        final authProvider = AuthProvider();
+        await authProvider.initialize();
+        provider.setCurrentUser(office);
+
+        // 1. MS-2611-003 automatically healed to PAID on startup!
+        final healed = provider.getPendingBillById('pb_ms_003')!;
+        expect(healed.isPaid, isTrue);
+        expect(healed.isPartial, isFalse);
+        expect(healed.status, equals('paid'));
+
+        // 2. Mount CollectionsListScreen alongside HomeDashboardScreen (like NavigationShell)
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: IndexedStack(
+                index: 0,
+                children: [
+                  HomeDashboardScreen(
+                    onNavigateToRoutes: () {},
+                    onNavigateToCollections: () {},
+                  ),
+                  const CollectionsListScreen(),
+                  const PendingBillsListScreen(),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // CollectionsListScreen MUST NOT hijack filterBusiness away from null (All Firms)
+        expect(provider.filterBusiness, isNull);
+        // Overview shows total across All firms (₹17,402), non-zero Pending Due (₹5,000), & both cards
+        expect(find.textContaining('TOTAL COLLECTION TODAY'), findsOneWidget);
+        expect(find.textContaining('17,402'), findsWidgets);
+        expect(find.textContaining('5,000'), findsWidgets);
+        expect(find.text('PURVA'), findsWidgets);
+        expect(find.text('MANAS'), findsWidgets);
+        expect(find.text('OPERATIONS & MODULES'), findsOneWidget);
+
+        // 3. PendingBillsListScreen defaults to Pending Only: MS-2611-003 hidden, PE-2611-010 visible
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: PendingBillsListScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('PE-2611-010'), findsOneWidget);
+        expect(find.textContaining('MS-2611-003'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Tally / Marg Enter-key chain in F8 Sales selects item & advances CS -> UT -> Rate -> Disc -> Search',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r_key', name: 'Route K');
+        final shop = ShopModel(
+          id: 's_key',
+          name: 'Sharma Store',
+          address: 'Main Market',
+          mobileNumber: '9888888888',
+          routeId: 'r_key',
+          routeName: 'Route K',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        final authProvider = AuthProvider();
+        await authProvider.initialize();
+        provider.setCurrentUser(office);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Switch to Manual Sales Bill workspace
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+
+        // Type 'Dabur Amla' in F8 Item Entry and press Enter -> opens Tally Item Allocation Popup!
+        final searchFinder = find.byKey(
+          const ValueKey('tally_sales_item_search'),
+        );
+        await tester.tap(searchFinder);
+        await tester.enterText(searchFinder, 'Dabur Amla');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
+        expect(find.textContaining('AMLA HAIR OIL'), findsWidgets);
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
+        await tester.pumpAndSettle();
+
+        // Step via Enter across Allocation Popup (CS -> UT -> Rate -> Disc -> Submit & refocus Item Search)
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
+        expect(find.text('UT'), findsWidgets);
+
+        // Search box regains primary focus ready for next item entry
+        final searchEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: searchFinder,
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(searchEditable.focusNode.hasFocus, isTrue);
+      },
+    );
+
+    testWidgets(
+      'QR uses Current A/c without QR 1/QR 2, Office sees Assign Routes, Order hides Add Item & date arrows',
+      (tester) async {
+        // 1. FirmDetailsHelper & PaymentQrDialog show Current A/c cleanly without QR 1 / QR 2
+        expect(
+          FirmDetailsHelper.manasCurrent.accountType,
+          equals('Current A/c'),
+        );
+        expect(FirmDetailsHelper.manasCurrent.gstin, equals('27AMMPJ7659L1Z7'));
+        expect(
+          FirmDetailsHelper.manasCurrent.fssaiNumbers,
+          contains('21521189001081'),
+        );
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: PaymentQrDialog(initialFirm: 'Manas Sales')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('CC A/c'), findsWidgets);
+        expect(find.text('Current A/c'), findsOneWidget);
+        expect(find.textContaining('QR 1'), findsNothing);
+        expect(find.textContaining('QR 2'), findsNothing);
+        expect(find.textContaining('Central A/c'), findsNothing);
+
+        // 2. Office Billing ERP shows Assign Routes button; OrderDashboard locks to today & hides Add Item for Order role
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final orderUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOrder,
+        );
+        final route = RouteModel(id: 'r_ch', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_ash',
+          name: 'Shree Ashapura Traders',
+          address: 'Kadachiwadi',
+          mobileNumber: '9888888888',
+          routeId: 'r_ch',
+          routeName: 'Chakan',
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([
+            office.toJson(),
+            orderUser.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        final authProvider = AuthProvider();
+        await authProvider.initialize();
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('erp_assign_routes_btn')),
+          findsOneWidget,
+        );
+
+        // Switch to dedicated Order login -> OrderDashboard hides Add Item & date arrows
+        await authProvider.logout();
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
+          'current_logged_in_user_id_v1': orderUser.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+        await authProvider.initialize();
+        provider.setCurrentUser(orderUser);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OrderDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.add_box_outlined), findsNothing);
+        expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
+        expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Timeline shows Store Name for GPS stops near shop, Notification Bell clears to 0 on click, and Outlet Info accordion shows itemized table',
+      (tester) async {
+        // 1. Timeline spatial shop resolution overrides road names cleanly
+        final ashapura = ShopModel(
+          id: 's_ashapura',
+          name: 'Shree Ashapura Traders',
+          address: 'Kadachiwadi',
+          mobileNumber: '9888888881',
+          routeId: 'r_ch',
+          routeName: 'Chakan',
+          latitude: 18.7510,
+          longitude: 73.8510,
+        );
+        final pingAtShop = LocationTimelineEntry(
+          id: 'tl_gps_1',
+          userId: 'u_akash',
+          staffName: 'Akash',
+          staffRole: 'salesman',
+          timestamp: DateTime(2026, 12, 2, 10, 15),
+          latitude: 18.7515, // ~55m from shop!
+          longitude: 73.8512,
+          landmark: 'Kharphodi Road, Pune',
+          eventType: 'gpsPing',
+          details: 'Active in Beat',
+        );
+        final summary = TimelineSegmentBuilder.build(
+          [pingAtShop],
+          shops: [ashapura],
+        );
+        expect(summary.stops.length, equals(1));
+        expect(
+          summary.stops.first.placeTitle,
+          equals('Shree Ashapura Traders'),
+        );
+        expect(summary.stops.first.shopName, equals('Shree Ashapura Traders'));
+
+        // 2. Notification Alert Bell resets counter to 0 cleanly on click + starts fresh on subsequent collections
+        final superAdmin = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([superAdmin.toJson()]),
+          'current_logged_in_user_id_v1': superAdmin.id,
+          'app_routes_v1': [
+            jsonEncode(RouteModel(id: 'r_ch', name: 'Chakan').toJson()),
+          ],
+          'app_shops_v1': [jsonEncode(ashapura.toJson())],
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        final authProvider = AuthProvider();
+        await authProvider.initialize();
+        provider.setCurrentUser(superAdmin);
+
+        await provider.addCollection(
+          CollectionModel(
+            id: 'c_bell_1',
+            businessName: OrderCatalogService.manas,
+            shopId: ashapura.id,
+            shopName: ashapura.name,
+            routeId: 'r_ch',
+            routeName: 'Chakan',
+            billNumber: 'M262706056',
+            billAmount: 4316.0,
+            collectedAmount: 4316.0,
+            balanceRemaining: 0.0,
+            paymentMode: PaymentMode.cash,
+            salesmanName: 'Akash',
+            collectedAt: DateTime.now(),
+          ),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: HomeDashboardScreen(
+                onNavigateToRoutes: () {},
+                onNavigateToCollections: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byIcon(Icons.notifications_active_rounded), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.notifications_active_rounded));
+        await tester.pumpAndSettle();
+        // Close sheet and confirm bell counter reset to 0!
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.notifications_active_rounded), findsNothing);
+
+        // 3. Outlet Info Activity Log accordion renders filter pills & itemized order table
+        final orderUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOrder,
+        );
+        provider.setCurrentUser(orderUser);
+        await authProvider.logout();
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([orderUser.toJson()]),
+          'current_logged_in_user_id_v1': orderUser.id,
+        });
+        await authProvider.initialize();
+
+        await provider.addSalesOrder(
+          SalesOrderModel(
+            id: 'ord_hist_1',
+            orderNumber: 'ORD-261118-01',
+            routeId: 'r_ch',
+            routeName: 'Chakan',
+            shopId: ashapura.id,
+            shopName: ashapura.name,
+            shopMobile: ashapura.mobileNumber,
+            salesmanName: 'Akash',
+            firm: OrderCatalogService.manas,
+            orderDate: DateTime(2026, 11, 18, 9, 42),
+            status: 'Billed',
+            totalQuantity: 112,
+            items: [
+              OrderItem(
+                productId: 'cadbury_dm_10',
+                productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
+                company: 'Cadbury',
+                category: 'Chocolate',
+                packing: '24 PCS',
+                rate: 8.65,
+                quantity: 112,
+                unit: 'Pcs',
+                cases: 3,
+                units: 40,
+                unitsPerCase: 24,
+              ),
+            ],
+            totalAmount: 968.80,
+          ),
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: ashapura,
+                selectedDate: DateTime.now(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Outlet Info tab should show filter chips, collapsible date arrow & itemized table!
+        await tester.tap(find.text('Outlet Info'));
+        await tester.pumpAndSettle();
+        expect(find.text('All'), findsOneWidget);
+        expect(find.text('Order'), findsWidgets);
+        expect(find.text('Rs'), findsOneWidget);
+        // Scroll/expand the 2026-11-18 accordion arrow to reveal its SKU item table
+        final oldDateArrow = find.byKey(
+          const ValueKey('outlet_date_arrow_2026-11-18'),
+        );
+        await tester.ensureVisible(oldDateArrow);
+        await tester.tap(oldDateArrow);
+        await tester.pumpAndSettle();
+        expect(find.text('Sku Name'), findsOneWidget);
+        expect(
+          find.textContaining('CADBURY DAIRY MILK 13.2G Rs.10'),
+          findsOneWidget,
+        );
+        expect(find.text('Fulfilled'), findsOneWidget);
+      },
+    );
+
+    test(
+      'Zero-rupee collected bill MS-2611-001 counts as PAID and 2-Up Tally Tax Invoice PDF renders cleanly',
+      () async {
+        // 1. Zero-rupee bill with collected payment counts as paid (exits Delivery Dispatch!)
+        final settledZero = PendingBillModel(
+          id: 'pb_sb_ms001',
+          businessName: OrderCatalogService.manas,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 's1',
+          shopName: 'Tushar Provision',
+          invoiceDate: DateTime(2026, 11, 30),
+          deliveryDate: DateTime(2026, 11, 30),
+          billNumber: 'MS-2611-001',
+          totalAmount: 0.0,
+          collectedAmount: 1.0,
+          status: 'awaiting_delivery',
+        );
+        expect(settledZero.isPaid, isTrue);
+
+        // 2. Authentic Tally Prime 2-Up Landscape Tax Invoice PDF (Screenshot #5 exact math)
+        final sampleBill = SalesBillModel(
+          id: 'sb_m262706056',
+          billNumber: 'M262706056',
+          firm: OrderCatalogService.manas,
+          routeId: 'r1',
+          routeName: 'Kadachiwadi',
+          shopId: 's1',
+          shopName: 'SHREE ASHAPURA TRADERS',
+          shopAddress: 'KADACHIWADI',
+          billDate: DateTime(2026, 10, 27),
+          subtotal: 4110.52,
+          totalGst: 205.54,
+          roundOff: -0.06,
+          grandTotal: 4316.0,
+          pendingBillId: 'pb_sb_m262706056',
+          items: const [
+            ErpBillLineItem(
+              productId: 'cad10',
+              productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
+              hsnCode: '18063200',
+              gstPercent: 5,
+              unitsPerCase: 24,
+              cases: 4,
+              units: 16,
+              rate: 8.65,
+              unit: 'PCS',
+            ),
+            ErpBillLineItem(
+              productId: 'perk5',
+              productName: 'PERK 12G 96X10U Rs.5',
+              hsnCode: '19053211',
+              gstPercent: 5,
+              unitsPerCase: 96,
+              cases: 1,
+              units: 0,
+              rate: 4.32,
+              unit: 'PCS',
+            ),
+          ],
+        );
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+              sampleBill,
+              twoUpLandscape: true,
+            );
+        expect(pdfBytes.length, greaterThan(500));
+        expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
+      },
+    );
+
+    testWidgets(
+      'Select All in Order->Bill, bilingual Tax Invoice PDF & Preview Dialog, Register Preview/Print/Edit/Cancel, Tally Empty-Enter Accept & Hidden Catalog Delete Sync',
+      (tester) async {
+        // 1. Marathi outlet/address/route transliteration for billing PDFs
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('राहुल प्रोव्हिजन स्टोअर्स'),
+          equals('Rahul Provision Stores'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('राजगुरुनगर वाडा चाकण'),
+          equals('Rajgurunagar Wada Chakan'),
+        );
+
+        final mrBill = SalesBillModel(
+          id: 'sb_mr_pdf',
+          billNumber: 'MS-2612-002',
+          firm: OrderCatalogService.manas,
+          routeId: 'r_ch',
+          routeName: 'चाकण',
+          shopId: 's_rahul',
+          shopName: 'राहुल प्रोव्हिजन स्टोअर्स',
+          shopAddress: 'राजगुरुनगर वाडा चाकण',
+          billDate: DateTime(2026, 12, 2),
+          subtotal: 2066.40,
+          totalGst: 103.32,
+          roundOff: 0.28,
+          grandTotal: 2170.0,
+          pendingBillId: 'pb_sb_mr_pdf',
+          items: const [
+            ErpBillLineItem(
+              productId: 'db_amla_35',
+              productName: 'Dabur Badam Amla Hair Oil (35 ml)',
+              gstPercent: 5,
+              unitsPerCase: 24,
+              cases: 10,
+              units: 0,
+              rate: 8.61,
+              unit: 'PCS',
+            ),
+          ],
+        );
+        // 2. Setup ERP Office workspace with Booked Orders + Sales Bill
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r_ch', name: 'चाकण');
+        final shop = ShopModel(
+          id: 's_rahul',
+          name: 'राहुल प्रोव्हिजन स्टोअर्स',
+          address: 'राजगुरुनगर वाडा चाकण',
+          mobileNumber: '9876543210',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final bookedOrder1 = SalesOrderModel(
+          id: 'ord_sel_1',
+          orderNumber: 'ORD-001',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          orderDate: DateTime.now(),
+          salesmanName: 'Akash',
+          items: const [],
+          totalAmount: 1000,
+          totalQuantity: 24,
+          status: 'Booked',
+        );
+        final bookedOrder2 = SalesOrderModel(
+          id: 'ord_sel_2',
+          orderNumber: 'ORD-002',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          orderDate: DateTime.now(),
+          salesmanName: 'Akash',
+          items: const [],
+          totalAmount: 500,
+          totalQuantity: 12,
+          status: 'Booked',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_english_name_aliases_v1': jsonEncode({
+            MarathiSearchHelper.normalizeDisplayNameKey(shop.name):
+                'Rahul Provision Stores',
+          }),
+          'app_sales_orders_v1': [
+            jsonEncode(bookedOrder1.toJson()),
+            jsonEncode(bookedOrder2.toJson()),
+          ],
+          'app_sales_bills_v1': [jsonEncode(mrBill.toJson())],
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        expect(
+          MarathiSearchHelper.toEnglishDisplay(shop.name),
+          'Rahul Provision Stores',
+        );
+        final mrPdf = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+          mrBill,
+        );
+        expect(mrPdf.length, greaterThan(500));
+        expect(String.fromCharCodes(mrPdf.take(4)), equals('%PDF'));
+        final authProvider = AuthProvider();
+        await authProvider.initialize();
+        provider.setCurrentUser(office);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: authProvider),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
+
+        // Verify Select All checkbox in Order -> Bill
+        final selectAllFinder = find.byKey(
+          const ValueKey('order_to_bill_select_all_checkbox'),
+        );
+        expect(selectAllFinder, findsOneWidget);
+        await tester.tap(selectAllFinder);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('2 Selected'), findsOneWidget);
+
+        // Verify Gateway Bar Tally sequence (F8 Sales before Alt+P Add Party)
+        expect(find.text('Alt+P'), findsOneWidget);
+        expect(find.text('Alt+I'), findsOneWidget);
+
+        // Verify Register has Preview, Print, Edit & Cancel and Preview shows English name
+        await tester.tap(find.text('Register (1)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('preview_sales_bill_sb_mr_pdf')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('print_sales_bill_sb_mr_pdf')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('edit_sales_bill_sb_mr_pdf')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('cancel_sales_bill_sb_mr_pdf')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('preview_sales_bill_sb_mr_pdf')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            'Tax Invoice Preview • #MS-2612-002 • राहुल प्रोव्हिजन स्टोअर्स • RAHUL PROVISION STORES',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'Buyer (Bill to): राहुल प्रोव्हिजन स्टोअर्स • RAHUL PROVISION STORES',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byIcon(Icons.close));
+        await tester.pumpAndSettle();
+
+        // Switch to Manual Sales Bill -> add item via Allocation Popup -> Empty Enter -> Save / Save & Print!
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        final itemSearch = find.byKey(
+          const ValueKey('tally_sales_item_search'),
+        );
+        await tester.enterText(itemSearch, 'Dabur Amla');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
+        await tester.pumpAndSettle();
+
+        // Item search already holds focus with popup closed -> Empty Enter opens Accept Sales Voucher?
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(find.text('Accept Sales Voucher?'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('accept_voucher_save_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('accept_voucher_save_print_btn')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('accept_voucher_save_btn')));
+        await tester.pumpAndSettle();
+        if (find.text('Save ₹0 Bill').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Save ₹0 Bill'));
+          await tester.pumpAndSettle();
+        }
+        expect(provider.salesBills.length, equals(2));
+        expect(find.text('No items added'), findsOneWidget);
+
+        // Verify deleting a built-in catalog item hides it cleanly & can be restored
+        final builtInSample = OrderCatalogService.catalog.first;
+        expect(
+          OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
+          isTrue,
+        );
+        await provider.deleteCustomProduct(builtInSample.id);
+        expect(
+          OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
+          isFalse,
+        );
+        OrderCatalogService.setHiddenProductIds(const []);
+        expect(
+          OrderCatalogService.allProducts.any((p) => p.id == builtInSample.id),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Short Save/No-items labels, Register Select-All Download/Print/Cancel, and Driver tap inline bill sheet',
       (WidgetTester tester) async {
         OrderCatalogService.setHiddenProductIds(const []);
 
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-        final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
         final route = RouteModel(id: 'r_inline', name: 'Chakan Route');
         final shop = ShopModel(
           id: 's_inline_1',
@@ -2697,7 +3311,7 @@ void main() {
           findsOneWidget,
         );
 
-        // 2. Sales Register Select All + Download/Print/Delete batch bar
+        // 2. Sales Register Select All + Download/Print/Cancel batch bar
         await tester.tap(find.text('Register (1)'));
         await tester.pumpAndSettle();
         expect(
@@ -2710,7 +3324,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Download (1)'), findsOneWidget);
         expect(find.text('Print (1)'), findsOneWidget);
-        expect(find.text('Delete (1)'), findsOneWidget);
+        expect(find.text('Cancel (1)'), findsOneWidget);
 
         // 3. Purchase short labels + Purchase Register Select All batch delete
         await tester.tap(find.text('Purchase (1)'));
@@ -2781,13 +3395,17 @@ void main() {
     );
 
     testWidgets(
-      'Multi-Company Tick-Box bill filtering, 12-Col GST PDF, Catalog Hierarchy CRUD, Delivery Process, Route Pending & Mixed Split Cash+Online+Pending',
+      'Multi-Company Tick-Box bill filtering, 12-Col GST PDF, Catalog Hierarchy CRUD, Delivery Process, Route Collections & Mixed Split Cash+Online+Pending',
       (WidgetTester tester) async {
         OrderCatalogService.setHiddenProductIds(const []);
         OrderCatalogService.setTaxonomyOverrides();
 
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-        final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
         final route = RouteModel(id: 'r_split', name: 'Chakan Route');
         final shop = ShopModel(
           id: 's_split_1',
@@ -2796,6 +3414,15 @@ void main() {
           routeName: route.name,
           mobileNumber: '9822011223',
           address: 'Main Road Chakan',
+        );
+        final otherRoute = RouteModel(id: 'r_other', name: 'Other Route');
+        final otherShop = ShopModel(
+          id: 's_other_route',
+          name: 'Other Route Outlet',
+          routeId: otherRoute.id,
+          routeName: otherRoute.name,
+          mobileNumber: '9000000000',
+          address: 'Other Road',
         );
 
         final today = DateTime.now();
@@ -2854,6 +3481,19 @@ void main() {
           totalAmount: 10000,
           status: 'pending',
         );
+        final otherRouteBill = PendingBillModel(
+          id: 'pb_other_route',
+          businessName: OrderCatalogService.purva,
+          routeId: otherRoute.id,
+          routeName: otherRoute.name,
+          shopId: otherShop.id,
+          shopName: otherShop.name,
+          invoiceDate: today.subtract(const Duration(days: 1)),
+          deliveryDate: today.subtract(const Duration(days: 1)),
+          billNumber: 'PE-OTHER-001',
+          totalAmount: 2500,
+          status: 'pending',
+        );
 
         final driverWithRoute = UserModel(
           id: driver.id,
@@ -2867,12 +3507,24 @@ void main() {
 
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
-          'app_users_cache_v1': jsonEncode([office.toJson(), driverWithRoute.toJson()]),
+          'app_users_cache_v1': jsonEncode([
+            office.toJson(),
+            driverWithRoute.toJson(),
+          ]),
           'current_logged_in_user_id_v1': office.id,
-          'app_routes_v1': [jsonEncode(route.toJson())],
-          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_routes_v1': [
+            jsonEncode(route.toJson()),
+            jsonEncode(otherRoute.toJson()),
+          ],
+          'app_shops_v1': [
+            jsonEncode(shop.toJson()),
+            jsonEncode(otherShop.toJson()),
+          ],
           'app_sales_orders_v1': [jsonEncode(multiOrder.toJson())],
-          'app_pending_bills_v1': [jsonEncode(oldPendingBill.toJson())],
+          'app_pending_bills_v1': [
+            jsonEncode(oldPendingBill.toJson()),
+            jsonEncode(otherRouteBill.toJson()),
+          ],
         });
 
         final auth = AuthProvider();
@@ -2909,7 +3561,8 @@ void main() {
           grandTotal: 1180,
           pendingBillId: 'pb_sb_pdf_12',
         );
-        final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(sampleSb);
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(sampleSb);
         expect(utf8.decode(pdfBytes.sublist(0, 4)), equals('%PDF'));
 
         tester.view.physicalSize = const Size(1280, 820);
@@ -2930,18 +3583,33 @@ void main() {
 
         // 2. Select order checkbox then Convert Selected to Bill -> test Multi-Company Tick Boxes
         expect(find.text('Convert Order to Bill'), findsNothing);
-        await tester.tap(find.byKey(const ValueKey('order_to_bill_select_all_checkbox')));
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_select_all_checkbox')),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('order_to_bill_convert_selected_btn')));
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_convert_selected_btn')),
+        );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('sales_bill_company_tick_Dabur')), findsOneWidget);
-        expect(find.byKey(const ValueKey('sales_bill_company_tick_Wipro')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('sales_bill_company_tick_Dabur')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('sales_bill_company_tick_Wipro')),
+          findsOneWidget,
+        );
 
         // Untick Wipro -> only Dabur product stays visible & billed (1000 vs 1500)
-        await tester.tap(find.byKey(const ValueKey('sales_bill_company_tick_Wipro')));
+        await tester.tap(
+          find.byKey(const ValueKey('sales_bill_company_tick_Wipro')),
+        );
         await tester.pumpAndSettle();
         expect(find.textContaining('Dabur Amla 100ml'), findsWidgets);
-        expect(find.byKey(const ValueKey('save_sales_bill_button')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('save_sales_bill_button')),
+          findsOneWidget,
+        );
         await tester.tap(find.byIcon(Icons.close));
         await tester.pumpAndSettle();
 
@@ -2950,10 +3618,17 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Stock & Catalog'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('stock_view_hierarchy_chip')));
+        await tester.tap(
+          find.byKey(const ValueKey('stock_view_hierarchy_chip')),
+        );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('hierarchy_add_company_btn')), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('hierarchy_add_company_btn')));
+        expect(
+          find.byKey(const ValueKey('hierarchy_add_company_btn')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('hierarchy_add_company_btn')),
+        );
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField).last, 'Britannia');
         await tester.tap(find.text('Add Company'));
@@ -2965,9 +3640,22 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Receipt Collection'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('erp_receipt_bill_pb_route_old')), findsOneWidget);
-        await tester.enterText(find.byKey(const ValueKey('split_cash_input')), '3000');
-        await tester.enterText(find.byKey(const ValueKey('split_upi_input')), '5000');
+        expect(
+          find.byKey(const ValueKey('erp_receipt_bill_pb_route_old')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('erp_receipt_bill_pb_route_old')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('split_cash_input')),
+          '3000',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('split_upi_input')),
+          '5000',
+        );
         await tester.pumpAndSettle();
         expect(find.text('₹8,000'), findsWidgets);
         expect(find.text('₹2,000'), findsWidgets);
@@ -2975,7 +3663,9 @@ void main() {
           find.byKey(const ValueKey('split_payment_submit_btn')),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('split_payment_submit_btn')));
+        await tester.tap(
+          find.byKey(const ValueKey('split_payment_submit_btn')),
+        );
         await tester.pumpAndSettle();
 
         final updatedOldBill = provider.getPendingBillById('pb_route_old')!;
@@ -2983,11 +3673,17 @@ void main() {
         expect(updatedOldBill.balanceDue, equals(2000));
         expect(updatedOldBill.status, equals('partial'));
         expect(
-          provider.collections.where((c) => c.paymentMode == PaymentMode.cash).first.collectedAmount,
+          provider.collections
+              .where((c) => c.paymentMode == PaymentMode.cash)
+              .first
+              .collectedAmount,
           equals(3000),
         );
         expect(
-          provider.collections.where((c) => c.paymentMode == PaymentMode.upi).first.collectedAmount,
+          provider.collections
+              .where((c) => c.paymentMode == PaymentMode.upi)
+              .first
+              .collectedAmount,
           equals(5000),
         );
 
@@ -3023,9 +3719,32 @@ void main() {
         await tester.tap(find.text('Delivery Process'));
         await tester.pumpAndSettle();
         expect(find.textContaining('MH 14 GD 6212'), findsWidgets);
+        final deliveryHeader = find.byKey(
+          const ValueKey('delivery_process_table_header'),
+        );
+        expect(deliveryHeader, findsOneWidget);
+        for (final title in [
+          'Date',
+          'Invoice No.',
+          'Outlet Name',
+          'Amount',
+          'Status',
+          'Vehicle No.',
+        ]) {
+          expect(
+            find.descendant(of: deliveryHeader, matching: find.text(title)),
+            findsOneWidget,
+          );
+        }
+        expect(find.text('Out / Re-assign'), findsNothing);
+        expect(find.text('Returned'), findsNothing);
+        expect(find.text('0%'), findsNothing);
         await tester.tap(find.byKey(const ValueKey('dp_reassign_pb_proc_1')));
         await tester.pumpAndSettle();
-        expect(provider.getDispatchForBill('pb_proc_1')?.isPendingReassign, isTrue);
+        expect(
+          provider.getDispatchForBill('pb_proc_1')?.isPendingReassign,
+          isTrue,
+        );
 
         // Switch to Delivery Dispatch -> Pending bill appears in Assign list with Pending • Date tag
         await tester.ensureVisible(find.text('Delivery Dispatch (1 Ready)'));
@@ -3034,9 +3753,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining('Pending • '), findsOneWidget);
 
-        // 6. Driver Login: sees Delivered button AND Route Pending tab with ₹2,000 remaining bill!
+        // 6. Driver Login: delivery and assigned-route collection bills are separate tabs.
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('current_logged_in_user_id_v1', driverWithRoute.id);
+        await prefs.setString(
+          'current_logged_in_user_id_v1',
+          driverWithRoute.id,
+        );
         await auth.initialize();
         provider.setCurrentUser(driverWithRoute);
         await provider.dispatchBillsToDriver(
@@ -3057,20 +3779,39 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('driver_delivered_btn_pb_proc_1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('driver_subtab_route_pending')), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('driver_subtab_route_pending')));
+        expect(
+          find.byKey(const ValueKey('driver_delivered_btn_pb_proc_1')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('driver_subtab_route_pending')),
+        );
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('driver_bill_card_pb_route_old')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('driver_bill_card_pb_route_old')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('driver_paid_btn_pb_route_old')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('driver_delivered_btn_pb_route_old')),
+          findsNothing,
+        );
+        expect(find.text('Other Route Outlet'), findsNothing);
       },
     );
 
     testWidgets(
-      'Multi-Batch Price Tracking (Cadbury ₹9 / ₹9.30 / ₹7), Purchase auto-batch, Sales batch switcher & AI No-BG Image Cutout',
+      'Single-rate Cadbury stock, no batch controls, and AI No-BG Image Cutout',
       (tester) async {
         // 1. Verify transparent PNG cutout background removal preserves product core while clearing outer background
         final synthetic = img.Image(width: 40, height: 40);
-        img.fill(synthetic, color: img.ColorRgb8(255, 255, 255)); // Pure white studio bg
+        img.fill(
+          synthetic,
+          color: img.ColorRgb8(255, 255, 255),
+        ); // Pure white studio bg
         img.fillRect(
           synthetic,
           x1: 10,
@@ -3089,14 +3830,26 @@ void main() {
           color: img.ColorRgb8(255, 255, 255),
         );
         final rawPng = Uint8List.fromList(img.encodePng(synthetic));
-        final cutoutBytes = ImageCompressHelper.removeBackgroundToTransparentPng(rawPng);
+        final cutoutBytes =
+            ImageCompressHelper.removeBackgroundToTransparentPng(rawPng);
         final decodedCutout = img.decodePng(cutoutBytes)!;
-        expect(decodedCutout.getPixel(1, 1).a.toInt(), equals(0)); // Outer border transparent
-        expect(decodedCutout.getPixel(12, 12).a.toInt(), equals(255)); // Pack opaque
-        expect(decodedCutout.getPixel(20, 20).a.toInt(), equals(255)); // Inner white text opaque!
+        expect(
+          decodedCutout.getPixel(1, 1).a.toInt(),
+          equals(0),
+        ); // Outer border transparent
+        expect(
+          decodedCutout.getPixel(12, 12).a.toInt(),
+          equals(255),
+        ); // Pack opaque
+        expect(
+          decodedCutout.getPixel(20, 20).a.toInt(),
+          equals(255),
+        ); // Inner white text opaque!
 
         // 2. Setup ERP with Office user + Cadbury 10 Rs initially at ₹9.00 (20 UT)
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_chakan', name: 'Chakan');
         final shop = ShopModel(
           id: 's_cad_shop',
@@ -3136,7 +3889,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
 
-        // 3. Purchase 1 arrives at ₹9.30 -> auto-preserves old 20 UT @ ₹9 as Batch 1 AND creates ₹9.30 Batch 2!
+        // Purchases update one product rate and add to the same stock balance.
         await provider.savePurchaseBill(
           PurchaseBillModel(
             id: 'pur_cad_930',
@@ -3165,12 +3918,10 @@ void main() {
             totalGst: 45.9,
             grandTotal: 300.9,
           ),
-          saleRateOverridesByItemKey: {
-            OrderItem.cartKeyFor('p_cad_10'): 9.30,
-          },
+          saleRateOverridesByItemKey: {OrderItem.cartKeyFor('p_cad_10'): 9.30},
         );
 
-        // Purchase 2 arrives at ₹7.00 -> creates ₹7.00 Batch 3!
+        // The latest purchase rate becomes the single product rate.
         await provider.savePurchaseBill(
           PurchaseBillModel(
             id: 'pur_cad_700',
@@ -3199,22 +3950,17 @@ void main() {
             totalGst: 11.52,
             grandTotal: 75.52,
           ),
-          saleRateOverridesByItemKey: {
-            OrderItem.cartKeyFor('p_cad_10'): 7.00,
-          },
+          saleRateOverridesByItemKey: {OrderItem.cartKeyFor('p_cad_10'): 7.00},
         );
 
         final multiBatchProd = OrderCatalogService.findProductById('p_cad_10')!;
-        expect(multiBatchProd.batches.length, equals(3));
-        expect(multiBatchProd.stock, equals(60.0)); // 20 + 30 + 10
-        expect(multiBatchProd.batches[0].batchNo, contains('9'));
-        expect(multiBatchProd.batches[1].batchNo, contains('9.30'));
-        expect(multiBatchProd.batches[2].batchNo, contains('7'));
-        expect(multiBatchProd.batches[0].stock, equals(20.0));
-        expect(multiBatchProd.batches[1].stock, equals(30.0));
-        expect(multiBatchProd.batches[2].stock, equals(10.0));
+        expect(multiBatchProd.batches, isEmpty);
+        expect(multiBatchProd.maintainInBatches, isFalse);
+        expect(multiBatchProd.stock, equals(60.0));
+        expect(multiBatchProd.rate, equals(7.00));
+        expect(multiBatchProd.purchaseRate, equals(6.40));
 
-        // 4. Desktop UI check: Open OfficeBillingHub -> F8 Sales Manual -> Add Cadbury -> select ₹9.30 batch -> Save & verify batch deduction + PDF!
+        // 4. Stock and sales screens no longer expose batch controls.
         tester.view.physicalSize = const Size(1280, 820);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(tester.view.resetPhysicalSize);
@@ -3232,20 +3978,17 @@ void main() {
         await tester.pumpAndSettle();
         await switchErpFirm(tester, OrderCatalogService.manas);
 
-        // Check Stock & Catalog shows Batches (3) and Batch Manager opens cleanly
+        // Stock & Catalog keeps the product, without batch controls.
         await tester.ensureVisible(find.text('Stock & Catalog'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Stock & Catalog'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('stock_manage_batches_p_cad_10')), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('stock_manage_batches_p_cad_10')));
-        await tester.pumpAndSettle();
-        expect(find.text('Active Rate Batches'), findsOneWidget);
-        expect(find.textContaining('B-P8.50-S9.30-01'), findsWidgets);
-        await tester.tap(find.text('Done'));
-        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('stock_manage_batches_p_cad_10')),
+          findsNothing,
+        );
 
-        // Switch to Sales Billing -> Manual Sales Bill -> add Cadbury & switch batch to ₹9.30!
+        // Sales Billing adds and deducts stock against the product balance.
         await tester.ensureVisible(find.text('Sales Billing (0)'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Sales Billing (0)'));
@@ -3262,20 +4005,15 @@ void main() {
           find.textContaining('CADBURY DAIRY MILK 10 RS Rs.10 CL24').last,
         );
         await tester.pumpAndSettle();
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('sales_row_batch_0')), findsOneWidget);
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('sales_row_batch_0')),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('sales_row_batch_0')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.textContaining('B-P8.50-S9.30-01').last);
-        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('sales_row_batch_0')), findsNothing);
 
         expect(
           find.byKey(const ValueKey('save_sales_bill_button')),
@@ -3289,16 +4027,17 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        // Batch 2 (₹9.30) deducted 24 UT (from 30 -> 6), while Batch 1 (20) & Batch 3 (10) untouched!
+        // The sale reduces the consolidated balance, without changing its rate.
         final afterSale = OrderCatalogService.findProductById('p_cad_10')!;
-        expect(afterSale.batches[0].stock, equals(20.0));
-        expect(afterSale.batches[1].stock, equals(6.0));
-        expect(afterSale.batches[2].stock, equals(10.0));
+        expect(afterSale.batches, isEmpty);
+        expect(afterSale.stock, equals(36.0));
+        expect(afterSale.rate, equals(7.00));
         expect(provider.salesBills.length, equals(1));
-        expect(provider.salesBills.first.items.first.batchNo, equals('B-P8.50-S9.30-01'));
-        final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
-          provider.salesBills.first,
-        );
+        expect(provider.salesBills.first.items.first.batchNo, isNull);
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+              provider.salesBills.first,
+            );
         expect(pdfBytes.length, greaterThan(500));
 
         // 5. Verify AddProductDialog removes AI Cutout options and keeps clean Gallery/URL manual upload
@@ -3309,7 +4048,9 @@ void main() {
               ChangeNotifierProvider.value(value: provider),
             ],
             child: const MaterialApp(
-              home: Scaffold(body: AddProductDialog(enableSchemeAndStock: true)),
+              home: Scaffold(
+                body: AddProductDialog(enableSchemeAndStock: true),
+              ),
             ),
           ),
         );
@@ -3332,10 +4073,7 @@ void main() {
             .where((p) => p.name == 'Cadbury Shots 2 Rs')
             .firstOrNull;
         expect(savedProd, isNotNull);
-        expect(
-          ImageCompressHelper.isPngBytes(cutoutBytes),
-          isTrue,
-        );
+        expect(ImageCompressHelper.isPngBytes(cutoutBytes), isTrue);
       },
     );
 
@@ -3413,17 +4151,31 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Filter to Fena Scheme Test Pack via search
+        // A misspelling still finds the intended order-entry product.
         await tester.tap(find.byTooltip('Search SKU'));
         await tester.pumpAndSettle();
-        await tester.enterText(
-          find.widgetWithText(TextField, 'Search SKU / Product name...'),
-          'Fena Scheme Test Pack',
+        final orderSearch = find.widgetWithText(
+          TextField,
+          'Search SKU / Product name...',
         );
+        await tester.enterText(orderSearch, 'fena rs 90');
+        await tester.pumpAndSettle();
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                (widget.data ?? '').toUpperCase().contains('RS.90 CL25'),
+          ),
+          findsWidgets,
+        );
+        expect(find.textContaining('RS.10 CL72'), findsNothing);
+
+        await tester.enterText(orderSearch, 'Fena Scheme Tesst Pack');
         await tester.pumpAndSettle();
 
         // Shows GST-inclusive Sale Rate 11.80 (10 * 1.18) + Stock: 100; hides GST% badge, Purchase Price, Unit Price & Margin
         expect(find.text('Sale Rate 11.80'), findsOneWidget);
+        expect(find.textContaining('Net Rate'), findsNothing);
         expect(find.text('GST 18%'), findsNothing);
         expect(find.text('Stock: 100'), findsOneWidget);
         expect(find.textContaining('Purchase Price'), findsNothing);
@@ -3432,12 +4184,15 @@ void main() {
 
         // Enter Scheme % BEFORE quantity: 5 -> treated as 5%, then CS = 1
         // 24 UT * Rs 10 = Rs 240 base; -5% = Rs 228 taxable; +18% GST = Rs 269.04 net bill!
-        final cardSchemeField =
-            find.byKey(const ValueKey('order_scheme_input_cust_fena_scheme_test'));
-        final cardCsField =
-            find.byKey(const ValueKey('order_cs_input_cust_fena_scheme_test'));
+        final cardSchemeField = find.byKey(
+          const ValueKey('order_scheme_input_cust_fena_scheme_test'),
+        );
+        final cardCsField = find.byKey(
+          const ValueKey('order_cs_input_cust_fena_scheme_test'),
+        );
         await tester.enterText(cardSchemeField, '5');
         await tester.pumpAndSettle();
+        expect(find.text('Net Rate 11.21'), findsOneWidget);
         await tester.enterText(cardCsField, '1');
         await tester.pumpAndSettle();
 
@@ -3460,6 +4215,7 @@ void main() {
         final bookedOrder = provider.salesOrders.firstWhere(
           (o) => o.shopId == shop.id,
         );
+        expect(bookedOrder.salesmanPhone, orderUser.phone);
         expect(bookedOrder.items.single.discountPercent, equals(5.0));
         expect(bookedOrder.items.single.gstPercent, equals(18.0));
         expect(bookedOrder.items.single.grossSubtotal, equals(240.0));
@@ -3468,8 +4224,14 @@ void main() {
         expect(bookedOrder.totalAmount, closeTo(269.04, 0.01));
 
         // Live stock reduced from 100 -> 76 immediately after order booking!
-        expect(OrderCatalogService.getLiveStock('cust_fena_scheme_test'), equals(76.0));
-        expect(OrderCatalogService.getBaseStock('cust_fena_scheme_test'), equals(100.0));
+        expect(
+          OrderCatalogService.getLiveStock('cust_fena_scheme_test'),
+          equals(76.0),
+        );
+        expect(
+          OrderCatalogService.getBaseStock('cust_fena_scheme_test'),
+          equals(100.0),
+        );
 
         // Convert Order to Sales Bill -> carries discountPercent into Disc% & taxable/GST/HSN calculations
         final billItems = provider.buildBillItemsFromOrder(bookedOrder);
@@ -3485,10 +4247,14 @@ void main() {
           invoiceNumber: 'INV-SCH-01',
           billDate: DateTime(2026, 12, 6),
         );
+        expect(bill.salesmanPhone, orderUser.phone);
         expect(bill.items.single.discountPercent, equals(5.0));
         expect(bill.subtotal, closeTo(228.0, 0.01));
         // After converting to Billed invoice, stock remains 76 (no double deduction!)
-        expect(OrderCatalogService.getLiveStock('cust_fena_scheme_test'), equals(76.0));
+        expect(
+          OrderCatalogService.getLiveStock('cust_fena_scheme_test'),
+          equals(76.0),
+        );
 
         // Verify Bill Builder opens with Disc% prefilled to 5 and PDF Tax Invoice renders cleanly
         await tester.pumpWidget(
@@ -3498,9 +4264,7 @@ void main() {
               ChangeNotifierProvider.value(value: provider),
             ],
             child: MaterialApp(
-              home: Scaffold(
-                body: ErpSalesInvoiceBuilder(existingBill: bill),
-              ),
+              home: Scaffold(body: ErpSalesInvoiceBuilder(existingBill: bill)),
             ),
           ),
         );
@@ -3521,7 +4285,9 @@ void main() {
     test(
       'Live Order Stock Deduction drops 150 -> 0 immediately on booking, avoids self-block on bill convert, and restores on delete',
       () async {
-        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
         final provider = CollectionProvider();
         await provider.initialize();
         addTearDown(provider.dispose);
@@ -3586,21 +4352,33 @@ void main() {
           equals(150.0),
         );
         // Converting this same order still builds bill lines (no self-block)
-        expect(provider.buildBillItemsFromOrder(ord, removeZeros: true).length, equals(1));
+        expect(
+          provider.buildBillItemsFromOrder(ord, removeZeros: true).length,
+          equals(1),
+        );
 
-        // Deleting unbilled order restores live stock back 0 -> 150
-        await provider.deleteSalesOrder(ord.id);
+        // Canceling unbilled order preserves it while releasing its reservation.
+        expect(
+          await provider.cancelSalesOrder(ord.id),
+          SalesCancellationResult.cancelled,
+        );
         expect(
           OrderCatalogService.getLiveStock(nipId, variantLabel: nipVar.label),
           equals(150.0),
+        );
+        expect(
+          provider.salesOrders.firstWhere((o) => o.id == ord.id).status,
+          equals('Cancelled'),
         );
       },
     );
 
     test(
-      'Firm-scoped companies never leak across Purva & Manas, and 70-pcs case invoice PDF includes (1 cv)',
+      'Firm-scoped companies never leak across Purva & Manas, and invoice PDF shows both contact numbers',
       () async {
-        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
         final provider = CollectionProvider();
         await provider.initialize();
         addTearDown(provider.dispose);
@@ -3635,11 +4413,14 @@ void main() {
           routeName: 'Chakan',
           shopId: 's1',
           shopName: 'Anbik Traders',
+          salesmanName: 'Akash',
+          salesmanPhone: '9876543210',
           billDate: DateTime(2026, 12, 6),
           items: const [
             ErpBillLineItem(
               productId: 'cust_70_case',
-              productName: 'Sample 70-Pack Item',
+              productName:
+                  'FENA DISHWASH BAR 70 PCS LONG DESCRIPTION FOR ADAPTIVE A4 COLUMN WIDTH',
               company: 'Fena',
               category: 'Home Care',
               subcategory: 'Detergents',
@@ -3658,6 +4439,30 @@ void main() {
           grandTotal: 809.48,
           pendingBillId: 'pb_cv_70',
         );
+        final savedOrder = SalesOrderModel(
+          id: 'ord_phone_roundtrip',
+          orderNumber: 'ORD-PHONE',
+          firm: OrderCatalogService.purva,
+          routeId: 'r1',
+          routeName: 'Chakan',
+          shopId: 's1',
+          shopName: 'Anbik Traders',
+          shopMobile: '',
+          salesmanName: 'Akash',
+          salesmanPhone: '9876543210',
+          orderDate: DateTime(2026, 12, 6),
+          items: const [],
+          totalAmount: 0,
+          totalQuantity: 0,
+        );
+        expect(
+          SalesOrderModel.fromJson(savedOrder.toJson()).salesmanPhone,
+          '9876543210',
+        );
+        expect(
+          SalesBillModel.fromJson(bill70.toJson()).salesmanPhone,
+          '9876543210',
+        );
         final pdfBytes =
             await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill70);
         expect(utf8.decode(pdfBytes.sublist(0, 4)), equals('%PDF'));
@@ -3665,8 +4470,9 @@ void main() {
         // Decompress FlateDecode PDF streams to verify "70 Pcs" + "(1 cv)" text rendered
         final rawLatin1 = latin1.decode(pdfBytes);
         final streamBuffer = StringBuffer();
-        for (final m in RegExp(r'stream\r?\n([\s\S]*?)\r?\nendstream')
-            .allMatches(rawLatin1)) {
+        for (final m in RegExp(
+          r'stream\r?\n([\s\S]*?)\r?\nendstream',
+        ).allMatches(rawLatin1)) {
           final rawChunk = latin1.encode(m.group(1)!);
           try {
             streamBuffer.write(latin1.decode(zlib.decode(rawChunk)));
@@ -3682,6 +4488,15 @@ void main() {
             .join(' ');
         expect(pdfText, contains('70 PCS'));
         expect(pdfText, contains('(1 cv)'));
+        expect(pdfText, contains('FENA DISHWASH BAR 70 PCS'));
+        expect(pdfText, contains('8459671694'));
+        expect(pdfText, contains('9876543210'));
+        final twoUpPdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+              bill70,
+              twoUpLandscape: true,
+            );
+        expect(utf8.decode(twoUpPdfBytes.sublist(0, 4)), equals('%PDF'));
       },
     );
 
@@ -3771,7 +4586,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // Switch Scheme field from % -> ₹/CS mode using the enlarged mobile-friendly toggle
-        final amtToggleFinder = find.byKey(const ValueKey('order_scheme_mode_amt_cust_nip_case_rate'));
+        final amtToggleFinder = find.byKey(
+          const ValueKey('order_scheme_mode_amt_cust_nip_case_rate'),
+        );
         final toggleSize = tester.getSize(amtToggleFinder);
         expect(toggleSize.height, greaterThanOrEqualTo(32.0));
         expect(toggleSize.width, greaterThanOrEqualTo(44.0));
@@ -3787,6 +4604,7 @@ void main() {
         );
         await tester.enterText(schField, '500');
         await tester.pumpAndSettle();
+        expect(find.text('Net Rate 20.83'), findsOneWidget);
         await tester.enterText(csField, '1');
         await tester.pumpAndSettle();
 
@@ -3800,15 +4618,18 @@ void main() {
 
         // Toggle ₹ -> % converts 500/640.08 -> 21.88% in input box, then back to ₹/CS with 500
         await tester.tap(
-          find.byKey(const ValueKey('order_scheme_mode_pct_cust_nip_case_rate')),
+          find.byKey(
+            const ValueKey('order_scheme_mode_pct_cust_nip_case_rate'),
+          ),
         );
         await tester.pumpAndSettle();
-        final pctText =
-            tester.widget<TextField>(schField).controller!.text;
+        final pctText = tester.widget<TextField>(schField).controller!.text;
         expect(pctText, equals('21.88'));
 
         await tester.tap(
-          find.byKey(const ValueKey('order_scheme_mode_amt_cust_nip_case_rate')),
+          find.byKey(
+            const ValueKey('order_scheme_mode_amt_cust_nip_case_rate'),
+          ),
         );
         await tester.pumpAndSettle();
         await tester.enterText(schField, '500');
@@ -3829,7 +4650,10 @@ void main() {
           (o) => o.shopId == shop.id,
         );
         expect(bookedOrder.items.single.schemePerCase, equals(500.0));
-        expect(bookedOrder.items.single.discountPercent, closeTo(21.8848, 0.001));
+        expect(
+          bookedOrder.items.single.discountPercent,
+          closeTo(21.8848, 0.001),
+        );
         expect(bookedOrder.totalAmount, closeTo(500.0, 0.01));
 
         // Edit saved order restores ₹/CS mode with 500
@@ -3876,17 +4700,22 @@ void main() {
             await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill);
         final rawLatin1 = latin1.decode(pdfBytes);
         final streamBuffer = StringBuffer();
-        for (final m in RegExp(r'stream\r?\n([\s\S]*?)\r?\nendstream')
-            .allMatches(rawLatin1)) {
+        for (final m in RegExp(
+          r'stream\r?\n([\s\S]*?)\r?\nendstream',
+        ).allMatches(rawLatin1)) {
           try {
-            streamBuffer.write(latin1.decode(zlib.decode(latin1.encode(m.group(1)!))));
+            streamBuffer.write(
+              latin1.decode(zlib.decode(latin1.encode(m.group(1)!))),
+            );
           } catch (_) {
             streamBuffer.write(m.group(1)!);
           }
         }
         final pdfText = RegExp(r'\[\(((?:\\.|[^)\\])*)\)\]TJ')
             .allMatches(streamBuffer.toString())
-            .map((m) => m.group(1)!.replaceAll(r'\(', '(').replaceAll(r'\)', ')'))
+            .map(
+              (m) => m.group(1)!.replaceAll(r'\(', '(').replaceAll(r'\)', ')'),
+            )
             .join(' ');
         expect(pdfText, contains('21.88%'));
         expect(pdfText, contains('24 PCS'));
@@ -3898,26 +4727,11 @@ void main() {
     test(
       'TallyDateParser parses standard Indian/Tally keyboard date formats & rejects invalid calendar dates',
       () {
-        expect(
-          TallyDateParser.parse('06-12-2026'),
-          DateTime(2026, 12, 6),
-        );
-        expect(
-          TallyDateParser.parse('6/12/26'),
-          DateTime(2026, 12, 6),
-        );
-        expect(
-          TallyDateParser.parse('06122026'),
-          DateTime(2026, 12, 6),
-        );
-        expect(
-          TallyDateParser.parse('061226'),
-          DateTime(2026, 12, 6),
-        );
-        expect(
-          TallyDateParser.parse('06-Dec-2026'),
-          DateTime(2026, 12, 6),
-        );
+        expect(TallyDateParser.parse('06-12-2026'), DateTime(2026, 12, 6));
+        expect(TallyDateParser.parse('6/12/26'), DateTime(2026, 12, 6));
+        expect(TallyDateParser.parse('06122026'), DateTime(2026, 12, 6));
+        expect(TallyDateParser.parse('061226'), DateTime(2026, 12, 6));
+        expect(TallyDateParser.parse('06-Dec-2026'), DateTime(2026, 12, 6));
         expect(TallyDateParser.parse('31-02-2026'), isNull);
         expect(TallyDateParser.parse(''), isNull);
       },
@@ -3926,7 +4740,9 @@ void main() {
     testWidgets(
       'Tally Prime Ledger Creation & Alteration: GSTIN Fetch, 34 Accounting Groups, Tally Ledgers Browser & Persistence',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_chakan', name: 'Chakan');
 
         SharedPreferences.setMockInitialValues({
@@ -3979,7 +4795,9 @@ void main() {
           find.byKey(const ValueKey('add_party_gstin_field')),
           '27BDSPJ7659L1Z3',
         );
-        await tester.tap(find.byKey(const ValueKey('add_party_fetch_gstin_btn')));
+        await tester.tap(
+          find.byKey(const ValueKey('add_party_fetch_gstin_btn')),
+        );
         await tester.pumpAndSettle();
 
         // L: Fetch populates PAN & State automatically from GSTIN
@@ -4002,7 +4820,9 @@ void main() {
         expect(savedCreditor.openingBalance, 15000.0);
         expect(savedCreditor.openingBalanceDrCr, 'Cr');
         expect(
-          provider.purchaseParties.any((p) => p.name == 'Shree Sai Enterprises'),
+          provider.purchaseParties.any(
+            (p) => p.name == 'Shree Sai Enterprises',
+          ),
           isTrue,
         );
 
@@ -4014,7 +4834,9 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('stock_view_ledgers_chip')));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const ValueKey('ledger_browser_create_btn')));
+        await tester.tap(
+          find.byKey(const ValueKey('ledger_browser_create_btn')),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.text('Capital Account').last);
         await tester.pumpAndSettle();
@@ -4054,7 +4876,9 @@ void main() {
     testWidgets(
       'Tally Prime Stock Item Creation: 1 CV = 60 PCS, HSN/SAC, 18% GST, Opening Balance auto-Value & Firm switch',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
           'app_users_cache_v1': jsonEncode([office.toJson()]),
@@ -4080,7 +4904,9 @@ void main() {
               ChangeNotifierProvider.value(value: provider),
             ],
             child: const MaterialApp(
-              home: Scaffold(body: AddProductDialog(enableSchemeAndStock: true)),
+              home: Scaffold(
+                body: AddProductDialog(enableSchemeAndStock: true),
+              ),
             ),
           ),
         );
@@ -4156,7 +4982,9 @@ void main() {
     testWidgets(
       'Purchase Invoice Date starts blank, blocks save until entered manually, parses typed keyboard date, and Day Book hides Payment Receipts',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_wada', name: 'Wada Road');
         final shop = ShopModel(
           id: 's_smart',
@@ -4262,7 +5090,9 @@ void main() {
           'Dabur Amla Hair Oil 30ML',
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last);
+        await tester.tap(
+          find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last,
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
@@ -4272,7 +5102,9 @@ void main() {
           find.byKey(const ValueKey('save_purchase_bill_button')),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('save_purchase_bill_button')));
+        await tester.tap(
+          find.byKey(const ValueKey('save_purchase_bill_button')),
+        );
         await tester.pumpAndSettle();
         expect(provider.purchaseBills, isEmpty);
 
@@ -4290,7 +5122,9 @@ void main() {
         expect(dateField.controller!.text, '06-Dec-2026');
 
         // Press Empty Enter on item search -> Accept Purchase Voucher? -> Yes, Save (Enter)
-        final purSearchBar = find.byKey(const ValueKey('tally_purchase_item_search'));
+        final purSearchBar = find.byKey(
+          const ValueKey('tally_purchase_item_search'),
+        );
         await tester.ensureVisible(purSearchBar);
         await tester.pumpAndSettle();
         tester.widget<TextField>(purSearchBar).focusNode!.requestFocus();
@@ -4325,7 +5159,9 @@ void main() {
     testWidgets(
       'Purchase Bill offers Manual, Import Excel & AI Bill Scan: auto-matches clear SKUs, flags confusing items for user action, then processes bill',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
           'app_users_cache_v1': jsonEncode([office.toJson()]),
@@ -4404,57 +5240,58 @@ void main() {
         expect(confusingCheck.candidates.length, greaterThanOrEqualTo(2));
 
         ErpPurchaseAiScanPanel.testFilePickerOverride = () async => (
-              bytes: Uint8List.fromList([1, 2, 3, 4]),
-              fileName: 'supplier_invoice_dec6.pdf',
-              mimeType: 'application/pdf',
-            );
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          fileName: 'supplier_invoice_dec6.pdf',
+          mimeType: 'application/pdf',
+        );
         final scanGate = Completer<void>();
-        PurchaseBillAiService.testExtractor = ({
-          required Uint8List bytes,
-          required String fileName,
-          required String mimeType,
-          String? preferredFirm,
-        }) async {
-          await scanGate.future;
-          return PurchaseBillAiService.parseAndMatchStructuredJson(
-            preferredFirm: preferredFirm,
-            rawJsonText: jsonEncode({
-              'bill_number': 'SUP-AI-2026',
-              'bill_date': '2026-12-06',
-              'supplier_name': 'Fena Distributors',
-              'supplier_gstin': '27AAAAA1234A1Z5',
-              'firm_hint': 'Purva Enterprises',
-              'grand_total': 1612.80,
-              'items': [
-                {
-                  'raw_name': 'Nip Dishwash Bar 100x4',
-                  'hsn_code': '34025000',
-                  'cases': 1,
-                  'loose_units': 0,
-                  'total_units': 24,
-                  'purchase_rate': 24.0,
-                  'rate_is_per_case': false,
-                  'discount_percent': 10.0,
-                  'mrp': 30.0,
-                  'gst_percent': 18.0,
-                  'line_total': 679.68,
-                },
-                {
-                  'raw_name': 'Santoor Soap Special Offer',
-                  'hsn_code': '3401',
-                  'cases': 1,
-                  'loose_units': 0,
-                  'total_units': 24,
-                  'purchase_rate': 28.0,
-                  'rate_is_per_case': false,
-                  'mrp': 36.0,
-                  'gst_percent': 18.0,
-                  'line_total': 792.96,
-                },
-              ],
-            }),
-          );
-        };
+        PurchaseBillAiService.testExtractor =
+            ({
+              required Uint8List bytes,
+              required String fileName,
+              required String mimeType,
+              String? preferredFirm,
+            }) async {
+              await scanGate.future;
+              return PurchaseBillAiService.parseAndMatchStructuredJson(
+                preferredFirm: preferredFirm,
+                rawJsonText: jsonEncode({
+                  'bill_number': 'SUP-AI-2026',
+                  'bill_date': '2026-12-06',
+                  'supplier_name': 'Fena Distributors',
+                  'supplier_gstin': '27AAAAA1234A1Z5',
+                  'firm_hint': 'Purva Enterprises',
+                  'grand_total': 1612.80,
+                  'items': [
+                    {
+                      'raw_name': 'Nip Dishwash Bar 100x4',
+                      'hsn_code': '34025000',
+                      'cases': 1,
+                      'loose_units': 0,
+                      'total_units': 24,
+                      'purchase_rate': 24.0,
+                      'rate_is_per_case': false,
+                      'discount_percent': 10.0,
+                      'mrp': 30.0,
+                      'gst_percent': 18.0,
+                      'line_total': 679.68,
+                    },
+                    {
+                      'raw_name': 'Santoor Soap Special Offer',
+                      'hsn_code': '3401',
+                      'cases': 1,
+                      'loose_units': 0,
+                      'total_units': 24,
+                      'purchase_rate': 28.0,
+                      'rate_is_per_case': false,
+                      'mrp': 36.0,
+                      'gst_percent': 18.0,
+                      'line_total': 792.96,
+                    },
+                  ],
+                }),
+              );
+            };
         addTearDown(() {
           ErpPurchaseAiScanPanel.testFilePickerOverride = null;
           PurchaseBillAiService.testExtractor = null;
@@ -4490,8 +5327,14 @@ void main() {
         // Upload bill (PDF / Photo) -> shows live percentage + progress bar while scanning!
         await tester.tap(find.byKey(const ValueKey('purchase_ai_upload_btn')));
         await tester.pump();
-        expect(find.byKey(const ValueKey('purchase_ocr_progress_pct')), findsOneWidget);
-        expect(find.byKey(const ValueKey('purchase_ocr_progress_bar')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('purchase_ocr_progress_pct')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('purchase_ocr_progress_bar')),
+          findsOneWidget,
+        );
         expect(find.text('50%'), findsOneWidget);
         expect(find.text('Scanning AI 50%...'), findsOneWidget);
         scanGate.complete();
@@ -4503,7 +5346,10 @@ void main() {
         expect(find.text('All Items (2)'), findsOneWidget);
         expect(find.text('Action Needed (1)'), findsOneWidget);
         expect(find.text('Verified (1)'), findsOneWidget);
-        expect(find.byKey(const ValueKey('ai_purchase_accept_all_btn')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('ai_purchase_accept_all_btn')),
+          findsOneWidget,
+        );
         expect(find.text('Disc %'), findsOneWidget);
         expect(find.text('NIP DISHWASH BAR 100X4 Rs.30 CL24'), findsOneWidget);
         expect(find.text('Santoor Soap Special Offer'), findsOneWidget);
@@ -4518,7 +5364,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // User picks candidate chip to resolve confusing SKU
-        final candChip = find.textContaining('Use: SANTOOR SOAP CLASSIC Rs.36 CL24');
+        final candChip = find.textContaining(
+          'Use: SANTOOR SOAP CLASSIC Rs.36 CL24',
+        );
         await tester.ensureVisible(candChip);
         await tester.pumpAndSettle();
         await tester.tap(candChip);
@@ -4569,10 +5417,7 @@ void main() {
         bool descendantHasFocus(Finder ancestor) {
           final matches = tester
               .widgetList<Focus>(
-                find.descendant(
-                  of: ancestor,
-                  matching: find.byType(Focus),
-                ),
+                find.descendant(of: ancestor, matching: find.byType(Focus)),
               )
               .where((f) => f.focusNode?.hasFocus == true);
           return matches.isNotEmpty;
@@ -4610,8 +5455,9 @@ void main() {
         // Name field is autofocused -> enter Name and press Enter to go to (alias)
         final nameFinder = find.byKey(const ValueKey('add_party_name_field'));
         final aliasFinder = find.byKey(const ValueKey('add_party_alias_field'));
-        final groupFinder =
-            find.byKey(const ValueKey('add_party_group_selector'));
+        final groupFinder = find.byKey(
+          const ValueKey('add_party_group_selector'),
+        );
         expect(descendantHasFocus(nameFinder), isTrue);
 
         await tester.enterText(nameFinder, 'SHREE KEYBOARD TRADERS');
@@ -4625,7 +5471,10 @@ void main() {
         expect(descendantHasFocus(groupFinder), isTrue);
         expect(find.text('List of Groups'), findsOneWidget);
         expect(
-          find.descendant(of: groupFinder, matching: find.text('Sundry Creditors')),
+          find.descendant(
+            of: groupFinder,
+            matching: find.text('Sundry Creditors'),
+          ),
           findsOneWidget,
         );
 
@@ -4633,13 +5482,19 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pumpAndSettle();
         expect(
-          find.descendant(of: groupFinder, matching: find.text('Sundry Creditors')),
+          find.descendant(
+            of: groupFinder,
+            matching: find.text('Sundry Creditors'),
+          ),
           findsNothing,
         );
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
         await tester.pumpAndSettle();
         expect(
-          find.descendant(of: groupFinder, matching: find.text('Sundry Creditors')),
+          find.descendant(
+            of: groupFinder,
+            matching: find.text('Sundry Creditors'),
+          ),
           findsOneWidget,
         );
 
@@ -4652,10 +5507,12 @@ void main() {
         expect(descendantHasFocus(nameFinder), isTrue);
 
         // Step from GSTIN -> Set/Alter GST -> A: Accept via Enter, then save with Enter
-        final addressFinder =
-            find.byKey(const ValueKey('add_party_address_field'));
-        final stateFinder =
-            find.byKey(const ValueKey('add_party_state_selector'));
+        final addressFinder = find.byKey(
+          const ValueKey('add_party_address_field'),
+        );
+        final stateFinder = find.byKey(
+          const ValueKey('add_party_state_selector'),
+        );
         await tester.tap(addressFinder);
         await tester.pumpAndSettle();
         await tester.enterText(addressFinder, 'Chakan MIDC');
@@ -4688,7 +5545,9 @@ void main() {
 
         expect(find.text('Ledger Creation (Secondary)'), findsNothing);
         expect(
-          provider.purchaseParties.any((p) => p.name == 'SHREE KEYBOARD TRADERS'),
+          provider.purchaseParties.any(
+            (p) => p.name == 'SHREE KEYBOARD TRADERS',
+          ),
           isTrue,
         );
       },
@@ -4716,10 +5575,7 @@ void main() {
         bool descendantHasFocus(Finder ancestor) {
           final matches = tester
               .widgetList<Focus>(
-                find.descendant(
-                  of: ancestor,
-                  matching: find.byType(Focus),
-                ),
+                find.descendant(of: ancestor, matching: find.byType(Focus)),
               )
               .where((f) => f.focusNode?.hasFocus == true);
           return matches.isNotEmpty;
@@ -4738,9 +5594,8 @@ void main() {
                     child: ElevatedButton(
                       onPressed: () => showDialog<void>(
                         context: ctx,
-                        builder: (_) => const AddProductDialog(
-                          enableSchemeAndStock: true,
-                        ),
+                        builder: (_) =>
+                            const AddProductDialog(enableSchemeAndStock: true),
                       ),
                       child: const Text('Open Stock'),
                     ),
@@ -4758,13 +5613,15 @@ void main() {
 
         final nameFinder = find.byKey(const ValueKey('add_prod_name_field'));
         final aliasFinder = find.byKey(const ValueKey('add_prod_alias_field'));
-        final companyFinder =
-            find.byKey(const ValueKey('add_prod_company_selector'));
+        final companyFinder = find.byKey(
+          const ValueKey('add_prod_company_selector'),
+        );
         final gstFinder = find.byKey(const ValueKey('add_prod_gst_selector'));
         final stockFinder = find.byKey(const ValueKey('add_prod_stock_field'));
         final purRateFinder = find.byKey(const ValueKey('add_prod_pur_rate'));
-        final openingValFinder =
-            find.byKey(const ValueKey('add_prod_opening_val'));
+        final openingValFinder = find.byKey(
+          const ValueKey('add_prod_opening_val'),
+        );
 
         expect(descendantHasFocus(nameFinder), isTrue);
         await tester.enterText(nameFinder, 'KEYBOARD TEST SOAP 100G');
@@ -4833,8 +5690,7 @@ void main() {
         expect(find.text('Stock Item Creation'), findsNothing);
         expect(
           provider.customProducts.any(
-            (p) =>
-                p.name == 'KEYBOARD TEST SOAP 100G' && p.gstPercent == 12.0,
+            (p) => p.name == 'KEYBOARD TEST SOAP 100G' && p.gstPercent == 12.0,
           ),
           isTrue,
         );
@@ -4883,10 +5739,7 @@ void main() {
         bool descendantHasFocus(Finder ancestor) {
           final matches = tester
               .widgetList<Focus>(
-                find.descendant(
-                  of: ancestor,
-                  matching: find.byType(Focus),
-                ),
+                find.descendant(of: ancestor, matching: find.byType(Focus)),
               )
               .where((f) => f.focusNode?.hasFocus == true);
           return matches.isNotEmpty;
@@ -4899,9 +5752,7 @@ void main() {
               ChangeNotifierProvider.value(value: auth),
               ChangeNotifierProvider.value(value: provider),
             ],
-            child: const MaterialApp(
-              home: OfficeBillingHubScreen(),
-            ),
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
           ),
         );
         await tester.pumpAndSettle();
@@ -4910,12 +5761,11 @@ void main() {
         expect(find.text('F9 : PURCHASE'), findsOneWidget);
 
         // 2. Test F9 Purchase header TallyKeyboardDropdown (Billing Firm -> Invoice No -> Date -> Purchase Ledger -> Supplier)
-        final purFirmFinder = find.byKey(const ValueKey('pur_firm_Purva Enterprises'));
+        final purFirmFinder = find.byKey(
+          const ValueKey('pur_firm_Purva Enterprises'),
+        );
         final purFirmFocus = tester.widget<Focus>(
-          find.ancestor(
-            of: purFirmFinder,
-            matching: find.byType(Focus),
-          ).first,
+          find.ancestor(of: purFirmFinder, matching: find.byType(Focus)).first,
         );
         purFirmFocus.focusNode!.requestFocus();
         await tester.pumpAndSettle();
@@ -4924,7 +5774,10 @@ void main() {
         // ArrowDown changes Billing Firm from Purva Enterprises -> Manas Sales while staying focused
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('pur_firm_Manas Sales')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('pur_firm_Manas Sales')),
+          findsOneWidget,
+        );
 
         // Enter advances from Billing Firm -> Purchase Invoice No -> Invoice Date -> Purchase Ledger
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -4933,14 +5786,17 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         // Enter valid date on blank Purchase Date first, then Enter -> Purchase Ledger
-        final dateField = find.byKey(const ValueKey('purchase_invoice_date_field'));
+        final dateField = find.byKey(
+          const ValueKey('purchase_invoice_date_field'),
+        );
         expect(descendantHasFocus(dateField), isTrue);
         await tester.enterText(dateField, '07-12-2026');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        final purLedgerFinder =
-            find.byKey(const ValueKey('pur_ledger_Auto (Item-wise GST)'));
+        final purLedgerFinder = find.byKey(
+          const ValueKey('pur_ledger_Auto (Item-wise GST)'),
+        );
         expect(purLedgerFinder, findsOneWidget);
         // ArrowDown cycles Purchase Ledger to Purchase @ 5%
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -4953,7 +5809,9 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(
-          descendantHasFocus(find.byKey(const ValueKey('purchase_supplier_field'))),
+          descendantHasFocus(
+            find.byKey(const ValueKey('purchase_supplier_field')),
+          ),
           isTrue,
         );
 
@@ -4962,13 +5820,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('F8 : SALES'), findsOneWidget);
 
-        final salesLedgerFinder =
-            find.byKey(const ValueKey('sales_ledger_Auto (Item-wise GST)'));
+        final salesLedgerFinder = find.byKey(
+          const ValueKey('sales_ledger_Auto (Item-wise GST)'),
+        );
         final salesLedgerFocus = tester.widget<Focus>(
-          find.ancestor(
-            of: salesLedgerFinder,
-            matching: find.byType(Focus),
-          ).first,
+          find
+              .ancestor(of: salesLedgerFinder, matching: find.byType(Focus))
+              .first,
         );
         salesLedgerFocus.focusNode!.requestFocus();
         await tester.pumpAndSettle();
@@ -5136,9 +5994,7 @@ void main() {
               ChangeNotifierProvider.value(value: auth),
               ChangeNotifierProvider.value(value: provider),
             ],
-            child: const MaterialApp(
-              home: OfficeBillingHubScreen(),
-            ),
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
           ),
         );
         await tester.pumpAndSettle();
@@ -5166,14 +6022,18 @@ void main() {
         expect(find.text('List of Stock Items'), findsNothing);
 
         // Add two items strictly by typing & pressing Enter
-        final salesSearch =
-            find.byKey(const ValueKey('tally_sales_item_search'));
+        final salesSearch = find.byKey(
+          const ValueKey('tally_sales_item_search'),
+        );
         await tester.enterText(salesSearch, 'Nip');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
         // Physical Enter steps CS ('1') -> UT -> Rate -> Disc -> ItemSearch!
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -5188,7 +6048,10 @@ void main() {
         await tester.enterText(salesSearch, 'Fena');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -5207,8 +6070,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // Enter Narration and press Enter -> triggers Accept Sales Voucher?
-        final narrationFinder =
-            find.byKey(const ValueKey('sales_narration_field'));
+        final narrationFinder = find.byKey(
+          const ValueKey('sales_narration_field'),
+        );
         await tester.ensureVisible(narrationFinder);
         await tester.pumpAndSettle();
         await tester.tap(narrationFinder);
@@ -5231,8 +6095,9 @@ void main() {
         expect(find.text('F9 : PURCHASE'), findsOneWidget);
         expect(find.text('List of Stock Items'), findsNothing);
         expect(find.byType(ErpCatalogBrowserPane), findsNothing);
-        final purSearch =
-            find.byKey(const ValueKey('tally_purchase_item_search'));
+        final purSearch = find.byKey(
+          const ValueKey('tally_purchase_item_search'),
+        );
         await tester.enterText(purSearch, 'Nip');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -5315,36 +6180,34 @@ void main() {
             ),
           ];
         };
-        PurchaseBillAiService.testMultiExtractor = ({
-          required files,
-          preferredFirm,
-        }) async {
-          capturedFileCounts.add(files.length);
-          return PurchaseBillAiService.parseAndMatchStructuredJson(
-            preferredFirm: preferredFirm,
-            rawJsonText: jsonEncode({
-              'detected_company_format':
-                  'Multi-Page Box + Disc% (${files.length} pages)',
-              'bill_number': 'MULTI-2026-01',
-              'bill_date': '2026-12-07',
-              'supplier_name': 'Lunawat Distributors',
-              'grand_total': 1612.80,
-              'items': [
-                {
-                  'raw_name': 'Nip Dishwash Bar 100x4',
-                  'hsn_code': '34025000',
-                  'cases': files.length,
-                  'loose_units': 0,
-                  'total_units': 24 * files.length,
-                  'purchase_rate': 24.0,
-                  'discount_percent': 10.0,
-                  'mrp': 30.0,
-                  'gst_percent': 18.0,
-                },
-              ],
-            }),
-          );
-        };
+        PurchaseBillAiService.testMultiExtractor =
+            ({required files, preferredFirm}) async {
+              capturedFileCounts.add(files.length);
+              return PurchaseBillAiService.parseAndMatchStructuredJson(
+                preferredFirm: preferredFirm,
+                rawJsonText: jsonEncode({
+                  'detected_company_format':
+                      'Multi-Page Box + Disc% (${files.length} pages)',
+                  'bill_number': 'MULTI-2026-01',
+                  'bill_date': '2026-12-07',
+                  'supplier_name': 'Lunawat Distributors',
+                  'grand_total': 1612.80,
+                  'items': [
+                    {
+                      'raw_name': 'Nip Dishwash Bar 100x4',
+                      'hsn_code': '34025000',
+                      'cases': files.length,
+                      'loose_units': 0,
+                      'total_units': 24 * files.length,
+                      'purchase_rate': 24.0,
+                      'discount_percent': 10.0,
+                      'mrp': 30.0,
+                      'gst_percent': 18.0,
+                    },
+                  ],
+                }),
+              );
+            };
         addTearDown(() {
           ErpPurchaseAiScanPanel.testMultiFilePickerOverride = null;
           PurchaseBillAiService.testMultiExtractor = null;
@@ -5377,10 +6240,15 @@ void main() {
 
         expect(capturedFileCounts, [2]);
         expect(find.text('2 files (bill_page_1.jpg +1)'), findsOneWidget);
-        expect(find.byKey(const ValueKey('purchase_ai_add_more_btn')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('purchase_ai_add_more_btn')),
+          findsOneWidget,
+        );
 
         // Append a 3rd page photo -> rescans all 3 pages combined
-        await tester.tap(find.byKey(const ValueKey('purchase_ai_add_more_btn')));
+        await tester.tap(
+          find.byKey(const ValueKey('purchase_ai_add_more_btn')),
+        );
         await tester.pumpAndSettle();
 
         expect(capturedFileCounts, [2, 3]);
@@ -5393,20 +6261,27 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Stock & Catalog'));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('stock_view_hierarchy_chip')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('stock_view_hierarchy_chip')),
+          findsOneWidget,
+        );
 
         await tester.ensureVisible(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Purchase (0)'));
         await tester.pumpAndSettle();
         expect(find.text('3 files (bill_page_1.jpg +2)'), findsOneWidget);
-        expect(find.text('NIP DISHWASH BAR 100X4 100G X 4 Rs.30 CL24'), findsOneWidget);
+        expect(
+          find.text('NIP DISHWASH BAR 100X4 100G X 4 Rs.30 CL24'),
+          findsOneWidget,
+        );
 
         // Toggle Manual Entry -> add item -> switch to Stock & Catalog -> return -> Manual draft stays intact too!
         await tester.tap(find.text('Manual Entry'));
         await tester.pumpAndSettle();
-        final purSearch =
-            find.byKey(const ValueKey('tally_purchase_item_search'));
+        final purSearch = find.byKey(
+          const ValueKey('tally_purchase_item_search'),
+        );
         await tester.enterText(purSearch, 'Nip');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -5429,9 +6304,11 @@ void main() {
     );
 
     test(
-      'Multi-variant Purchase inward preserves sibling variant stock, creates distinct rate lots, and supports adjustProductVariantStock + importTallyStock',
+      'Multi-variant Purchase inward preserves sibling stock without rate lots',
       () async {
-        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
         final provider = CollectionProvider();
         await provider.initialize();
         addTearDown(provider.dispose);
@@ -5508,15 +6385,21 @@ void main() {
         );
 
         expect(
-          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '50ML'),
+          OrderCatalogService.getLiveStock(
+            'multi_var_dabur_oil',
+            variantLabel: '50ML',
+          ),
           equals(34.0),
         );
         expect(
-          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '100ML'),
+          OrderCatalogService.getLiveStock(
+            'multi_var_dabur_oil',
+            variantLabel: '100ML',
+          ),
           equals(20.0),
         );
 
-        // Purchase 2: +12 Pcs into 50ML at distinct paid rate 24 (no batchNo) -> creates separate rate lot!
+        // Purchase 2: +12 Pcs into 50ML at paid rate 24, without a separate lot.
         await provider.savePurchaseBill(
           PurchaseBillModel(
             id: 'mv_pur_2',
@@ -5549,12 +6432,20 @@ void main() {
         );
 
         expect(
-          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '50ML'),
+          OrderCatalogService.getLiveStock(
+            'multi_var_dabur_oil',
+            variantLabel: '50ML',
+          ),
           equals(46.0),
         );
-        final updatedProd = OrderCatalogService.findProductById('multi_var_dabur_oil')!;
-        final lots50 = updatedProd.batchesForVariant('50ML');
-        expect(lots50.length, greaterThanOrEqualTo(2));
+        final updatedProd = OrderCatalogService.findProductById(
+          'multi_var_dabur_oil',
+        )!;
+        expect(updatedProd.batches, isEmpty);
+        expect(
+          updatedProd.variants.firstWhere((v) => v.label == '50ML').stock,
+          46.0,
+        );
 
         // Direct Stock Master adjustment on batch-tracked variant must persist (not revert to batch sum)
         await provider.adjustProductVariantStock(
@@ -5563,30 +6454,33 @@ void main() {
           newStockUnits: 40.0,
         );
         expect(
-          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '50ML'),
+          OrderCatalogService.getLiveStock(
+            'multi_var_dabur_oil',
+            variantLabel: '50ML',
+          ),
           equals(40.0),
         );
 
         // Excel Stock Summary import on variant name must update that exact variant cleanly
-        final impRes = await provider.importTallyStock(
-          const [
-            TallyStockItemRow(
-              name: 'Dabur Test Multi Oil 100ML',
-              closingQty: 55.0,
-              unit: 'Pcs',
-              company: 'Dabur',
-              category: 'Hair Care',
-              subcategory: 'Hair Oils',
-              scheme: '',
-              firm: OrderCatalogService.manas,
-              unitsPerCase: 12,
-            ),
-          ],
-          defaultFirm: OrderCatalogService.manas,
-        );
+        final impRes = await provider.importTallyStock(const [
+          TallyStockItemRow(
+            name: 'Dabur Test Multi Oil 100ML',
+            closingQty: 55.0,
+            unit: 'Pcs',
+            company: 'Dabur',
+            category: 'Hair Care',
+            subcategory: 'Hair Oils',
+            scheme: '',
+            firm: OrderCatalogService.manas,
+            unitsPerCase: 12,
+          ),
+        ], defaultFirm: OrderCatalogService.manas);
         expect(impRes.updatedCount, equals(1));
         expect(
-          OrderCatalogService.getLiveStock('multi_var_dabur_oil', variantLabel: '100ML'),
+          OrderCatalogService.getLiveStock(
+            'multi_var_dabur_oil',
+            variantLabel: '100ML',
+          ),
           equals(55.0),
         );
       },
@@ -5611,7 +6505,10 @@ void main() {
         );
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
-          'app_users_cache_v1': jsonEncode([salesman.toJson(), office.toJson()]),
+          'app_users_cache_v1': jsonEncode([
+            salesman.toJson(),
+            office.toJson(),
+          ]),
           'current_logged_in_user_id_v1': salesman.id,
         });
 
@@ -5681,7 +6578,10 @@ void main() {
         );
         await provider.addSalesOrder(order);
         expect(
-          OrderCatalogService.getLiveStock('sync_test_soap', includeOrderReservations: true),
+          OrderCatalogService.getLiveStock(
+            'sync_test_soap',
+            includeOrderReservations: true,
+          ),
           equals(20.0),
         );
 
@@ -5708,11 +6608,17 @@ void main() {
           invoiceNumber: 'INV-SYNC-1',
         );
         expect(
-          OrderCatalogService.getLiveStock('sync_test_soap', includeOrderReservations: false),
+          OrderCatalogService.getLiveStock(
+            'sync_test_soap',
+            includeOrderReservations: false,
+          ),
           equals(20.0),
         );
         expect(
-          OrderCatalogService.getLiveStock('sync_test_soap', includeOrderReservations: true),
+          OrderCatalogService.getLiveStock(
+            'sync_test_soap',
+            includeOrderReservations: true,
+          ),
           equals(20.0),
         );
 
@@ -5778,13 +6684,25 @@ void main() {
         final searchField = find.byType(TextField).first;
         await tester.enterText(searchField, 'Sync Chandrika Soap Test');
         await tester.pumpAndSettle();
-        expect(find.text('SYNC CHANDRIKA SOAP TEST 75G Rs.40 CL24'), findsWidgets);
+        expect(
+          find.text('SYNC CHANDRIKA SOAP TEST 75G Rs.40 CL24'),
+          findsWidgets,
+        );
         expect(find.text('Stock: 0'), findsWidgets);
 
         // Cancel manual bill via markDeliveryCancelled -> restores 20 units & removes uncollected awaiting_delivery pending bill!
-        final pb = provider.allPendingBills.firstWhere((p) => p.id == manualBill.pendingBillId);
-        await provider.markDeliveryCancelled(bill: pb, actor: office, note: 'Shop closed');
-        expect(OrderCatalogService.getLiveStock('sync_test_soap'), equals(20.0));
+        final pb = provider.allPendingBills.firstWhere(
+          (p) => p.id == manualBill.pendingBillId,
+        );
+        await provider.markDeliveryCancelled(
+          bill: pb,
+          actor: office,
+          note: 'Shop closed',
+        );
+        expect(
+          OrderCatalogService.getLiveStock('sync_test_soap'),
+          equals(20.0),
+        );
         expect(
           provider.allPendingBills.any((p) => p.id == manualBill.pendingBillId),
           isFalse,
@@ -5885,7 +6803,10 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          findsOneWidget,
+        );
         expect(find.text('ALTS ACTIVE SOAP 100G Rs.35 CL24'), findsOneWidget);
         expect(find.text('ALTS DRY BALM 10G Rs.45 CL12'), findsOneWidget);
 
@@ -5903,14 +6824,23 @@ void main() {
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
         // Dialog dismissed & item added to Sales Voucher grid
-        expect(find.byKey(const ValueKey('alt_s_stock_search_field')), findsNothing);
-        expect(find.textContaining('ALTS ACTIVE SOAP 100G Rs.35 CL24'), findsWidgets);
+        expect(
+          find.byKey(const ValueKey('alt_s_stock_search_field')),
+          findsNothing,
+        );
+        expect(
+          find.textContaining('ALTS ACTIVE SOAP 100G Rs.35 CL24'),
+          findsWidgets,
+        );
 
         // Switch to F9 Purchase Voucher & press Alt+S -> opens Purchase stock list (Pur Rate column) & picks Out-of-Stock SKU for inward
         await tester.sendKeyEvent(LogicalKeyboardKey.f9);
@@ -5933,7 +6863,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('ALTS DRY BALM 10G Rs.45 CL12'), findsWidgets);
+        expect(
+          find.textContaining('ALTS DRY BALM 10G Rs.45 CL12'),
+          findsWidgets,
+        );
       },
     );
 
@@ -5941,7 +6874,9 @@ void main() {
       'MarathiSearchHelper produces clean proper English names and Billing Login renders all routes, outlets, ledgers, Day Book & exports in English regardless of EN/MR toggle',
       (tester) async {
         expect(
-          MarathiSearchHelper.toEnglishDisplay('संभाजी किराणा आणि प्रोव्हिजन्स'),
+          MarathiSearchHelper.toEnglishDisplay(
+            'संभाजी किराणा आणि प्रोव्हिजन्स',
+          ),
           equals('Sambhaji Kirana & Provisions'),
         );
         expect(
@@ -5961,7 +6896,9 @@ void main() {
           equals('Aditya Happy Corner'),
         );
         expect(
-          MarathiSearchHelper.toEnglishDisplay('चऱ्होली आंबेठाण राजगुरुनगर मेदनकरवाडी म्हाळुंगे'),
+          MarathiSearchHelper.toEnglishDisplay(
+            'चऱ्होली आंबेठाण राजगुरुनगर मेदनकरवाडी म्हाळुंगे',
+          ),
           equals('Charholi Ambethan Rajgurunagar Medankarwadi Mhalunge'),
         );
         expect(
@@ -5977,7 +6914,9 @@ void main() {
           equals('Radha Krishna Dairy'),
         );
 
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_mr_amb', name: 'आंबेठाण');
         final shop = ShopModel(
           id: 's_mr_sambhaji',
@@ -6004,6 +6943,18 @@ void main() {
         addTearDown(provider.dispose);
         addTearDown(auth.dispose);
         provider.setCurrentUser(office);
+        await provider.saveEnglishNameOverride(
+          sourceName: route.name,
+          englishName: 'Ambethan',
+        );
+        await provider.saveEnglishNameOverride(
+          sourceName: shop.name,
+          englishName: 'Sambhaji Kirana & Provisions',
+        );
+        await provider.saveEnglishNameOverride(
+          sourceName: 'साईकृपा ट्रेडर्स',
+          englishName: 'Saikrupa Traders',
+        );
 
         // Keep mobile EN/MR toggle OFF -> Billing Login MUST still display everything in proper English
         expect(provider.preferEnglishOutlets, isFalse);
@@ -6084,7 +7035,10 @@ void main() {
         await tester.pumpAndSettle();
 
         // Order -> Bill renders outlet name, route & staff in English
-        expect(find.textContaining('Sambhaji Kirana & Provisions'), findsWidgets);
+        expect(
+          find.textContaining('Sambhaji Kirana & Provisions'),
+          findsWidgets,
+        );
         expect(find.textContaining('Route: Ambethan'), findsWidgets);
         expect(find.textContaining('संभाजी'), findsNothing);
         expect(find.textContaining('आंबेठाण'), findsNothing);
@@ -6102,7 +7056,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Day Book (F10)'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Sambhaji Kirana & Provisions'), findsWidgets);
+        expect(
+          find.textContaining('Sambhaji Kirana & Provisions'),
+          findsWidgets,
+        );
         expect(find.textContaining('Ambethan'), findsWidgets);
         expect(find.textContaining('Saikrupa Traders'), findsWidgets);
         expect(find.textContaining('साईकृपा'), findsNothing);
@@ -6118,6 +7075,73 @@ void main() {
         expect(find.textContaining('Route: Ambethan'), findsWidgets);
         expect(find.textContaining('संभाजी'), findsNothing);
         expect(find.textContaining('आंबेठाण'), findsNothing);
+      },
+    );
+
+    test(
+      'route and outlet displays require explicit English aliases and persist them',
+      () async {
+        final route = RouteModel(id: 'r_bilingual', name: 'शिवाजीनगर बीट');
+        final shop = ShopModel(
+          id: 's_bilingual',
+          name: 'साईकृपा किराणा',
+          address: '',
+          mobileNumber: '',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        expect(provider.formatBillingDisplay(route.name), route.name);
+        expect(provider.formatBillingDisplay(shop.name), shop.name);
+
+        await provider.saveEnglishNameOverride(
+          sourceName: route.name,
+          englishName: 'Shivajinagar Beat',
+        );
+        await provider.saveEnglishNameOverride(
+          sourceName: shop.name,
+          englishName: 'Saikrupa Kirana',
+        );
+        await provider.saveEnglishNameOverride(
+          sourceName: 'साईकृपा\u200D किराणा',
+          englishName: 'Saikrupa Kirana',
+        );
+        expect(provider.formatBillingDisplay(route.name), 'Shivajinagar Beat');
+        expect(provider.formatBillingDisplay(shop.name), 'Saikrupa Kirana');
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('साईकृपा\u200C किराणा'),
+          'Saikrupa Kirana',
+        );
+
+        final preferences = await SharedPreferences.getInstance();
+        final savedAliases =
+            jsonDecode(preferences.getString('app_english_name_aliases_v1')!)
+                as Map<String, dynamic>;
+        expect(
+          savedAliases[MarathiSearchHelper.normalizeDisplayNameKey(route.name)],
+          'Shivajinagar Beat',
+        );
+        expect(
+          savedAliases[MarathiSearchHelper.normalizeDisplayNameKey(shop.name)],
+          'Saikrupa Kirana',
+        );
+
+        final reloadedProvider = CollectionProvider();
+        await reloadedProvider.initialize();
+        addTearDown(reloadedProvider.dispose);
+        expect(
+          reloadedProvider.formatBillingDisplay(route.name),
+          'Shivajinagar Beat',
+        );
       },
     );
 
@@ -6160,7 +7184,8 @@ void main() {
           expect(
             (top.variant?.label ?? '').toUpperCase(),
             isNot(contains('JASMIN')),
-            reason: 'Expected base 500ML variant ahead of JASMIN #2 for "$query"',
+            reason:
+                'Expected base 500ML variant ahead of JASMIN #2 for "$query"',
           );
           expect(
             results.any((o) => (o.variant?.label ?? '').contains('1129')),
@@ -6202,7 +7227,9 @@ void main() {
     testWidgets(
       'Manual Sales Bill (F8) and Stock List dialog find Lizol DFC Citrus 500ml ₹129 via shorthand queries',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
           'app_users_cache_v1': jsonEncode([office.toJson()]),
@@ -6238,8 +7265,9 @@ void main() {
         await tester.tap(find.text('Manual Sales Bill').last);
         await tester.pumpAndSettle();
 
-        final salesSearch =
-            find.byKey(const ValueKey('tally_sales_item_search'));
+        final salesSearch = find.byKey(
+          const ValueKey('tally_sales_item_search'),
+        );
         await tester.tap(salesSearch);
         await tester.enterText(salesSearch, 'DFC citrus 129');
         await tester.pumpAndSettle();
@@ -6290,7 +7318,9 @@ void main() {
     testWidgets(
       'F8 Manual Sales keyboard flow controls Accept Sales Voucher dialog with Arrows, Preview (Esc), Back (Esc), and Enter save',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_kbd_test', name: 'Market Route');
         final shop = ShopModel(
           id: 's_kbd_test',
@@ -6337,23 +7367,53 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('F8 : SALES'), findsOneWidget);
 
+        final rateModeChip = find.byKey(const ValueKey('sales_rate_mode_chip'));
+        expect(tester.widget<FilterChip>(rateModeChip).selected, isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilterChip>(rateModeChip).selected, isFalse);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilterChip>(rateModeChip).selected, isTrue);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilterChip>(rateModeChip).selected, isFalse);
+
         // Pressing F5 must go to Party A/c inside F8 (not jump to Stock & Catalog tab)
         await tester.sendKeyEvent(LogicalKeyboardKey.f5);
         await tester.pumpAndSettle();
         expect(find.text('List of Ledger Accounts'), findsOneWidget);
         expect(find.text('F8 : SALES'), findsOneWidget);
 
+        final partyField = find.byKey(
+          const ValueKey('sales_party_autocomplete'),
+        );
+        expect(tester.widget<FilterChip>(rateModeChip).selected, isFalse);
+        await tester.enterText(partyField, 'Tushar I Store');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilterChip>(rateModeChip).selected, isFalse);
+
         // Press F6 -> Item Entry, add 1 item & advance back to Item Search
         await tester.sendKeyEvent(LogicalKeyboardKey.f6);
         await tester.pumpAndSettle();
-        final salesSearch =
-            find.byKey(const ValueKey('tally_sales_item_search'));
+        final salesSearch = find.byKey(
+          const ValueKey('tally_sales_item_search'),
+        );
         await tester.enterText(salesSearch, 'DFC citrus 129');
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         // Enter '1' CS then step CS -> UT -> Rate -> Disc -> ItemSearch via Enter
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
         await tester.pumpAndSettle();
         for (var i = 0; i < 4; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -6428,7 +7488,8 @@ void main() {
           final genCfg = bodyMap['generationConfig'] as Map<String, dynamic>?;
           if (req.url.path.contains('gemini-2.5-flash') && calls <= 2) {
             primaryThinkingBudget =
-                (genCfg?['thinkingConfig'] as Map<String, dynamic>?)?['thinkingBudget'];
+                (genCfg?['thinkingConfig']
+                    as Map<String, dynamic>?)?['thinkingBudget'];
             return http.Response('{"error":{"message":"overloaded"}}', 503);
           }
           return http.Response(
@@ -6471,15 +7532,15 @@ void main() {
 
         final recovered =
             await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
-          files: [
-            (
-              bytes: Uint8List.fromList([1, 2, 3, 4]),
-              mimeType: 'image/jpeg',
-              fileName: 'bill.jpg',
-            ),
-          ],
-          httpClient: recoveringClient,
-        );
+              files: [
+                (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  mimeType: 'image/jpeg',
+                  fileName: 'bill.jpg',
+                ),
+              ],
+              httpClient: recoveringClient,
+            );
         expect(calls, 3);
         expect(primaryThinkingBudget, 0);
         expect(recovered.success, isTrue);
@@ -6491,23 +7552,25 @@ void main() {
         final overloadedClient = MockClient((req) async {
           if (req.url.path.contains('gemini-2.5-')) {
             final bodyMap = jsonDecode(req.body) as Map<String, dynamic>;
-            final tc = (bodyMap['generationConfig']
-                as Map<String, dynamic>?)?['thinkingConfig'] as Map<String, dynamic>?;
+            final tc =
+                (bodyMap['generationConfig']
+                        as Map<String, dynamic>?)?['thinkingConfig']
+                    as Map<String, dynamic>?;
             seen25Budgets.add(tc?['thinkingBudget']);
           }
           return http.Response('{"error":{"message":"busy"}}', 503);
         });
         final failed =
             await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
-          files: [
-            (
-              bytes: Uint8List.fromList([1, 2, 3, 4]),
-              mimeType: 'image/jpeg',
-              fileName: 'bill2.jpg',
-            ),
-          ],
-          httpClient: overloadedClient,
-        );
+              files: [
+                (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  mimeType: 'image/jpeg',
+                  fileName: 'bill2.jpg',
+                ),
+              ],
+              httpClient: overloadedClient,
+            );
         expect(failed.success, isFalse);
         expect(failed.errorMessage, contains('temporarily busy'));
         expect(failed.errorMessage, contains('503'));
@@ -6547,15 +7610,15 @@ void main() {
         });
         final healed =
             await PurchaseBillAiService.extractAndMatchPurchaseBillFiles(
-          files: [
-            (
-              bytes: Uint8List.fromList([1, 2, 3, 4]),
-              mimeType: 'image/jpeg',
-              fileName: 'bill_heal.jpg',
-            ),
-          ],
-          httpClient: healingClient,
-        );
+              files: [
+                (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  mimeType: 'image/jpeg',
+                  fileName: 'bill_heal.jpg',
+                ),
+              ],
+              httpClient: healingClient,
+            );
         expect(healCalls, 2);
         expect(healed.success, isTrue);
         expect(healed.billNumber, equals('HEAL-99'));
@@ -6587,7 +7650,8 @@ void main() {
             'grand_total': 4656.96,
             'items': [
               {
-                'raw_name': 'Veg Mayonnaise Tandoori Masala 100g EAN #8906002008827',
+                'raw_name':
+                    'Veg Mayonnaise Tandoori Masala 100g EAN #8906002008827',
                 'brand_hint': 'FunFoods',
                 'cases': 2,
                 'loose_units': 72,
@@ -6611,171 +7675,173 @@ void main() {
       },
     );
 
-    testWidgets(
-      'F8 Manual Sales blocks adding and saving 0 UT out-of-stock items',
-      (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-        final route = RouteModel(id: 'r_zero_blk', name: 'Chakan');
-        final shop = ShopModel(
-          id: 's_zero_blk',
-          name: 'Shree Traders',
-          address: 'Midc',
-          mobileNumber: '9811223344',
-          routeId: route.id,
-          routeName: route.name,
-        );
-        SharedPreferences.setMockInitialValues({
-          'app_sample_data_initialized_v1': true,
-          'app_users_cache_v1': jsonEncode([office.toJson()]),
-          'current_logged_in_user_id_v1': office.id,
-          'app_routes_v1': [jsonEncode(route.toJson())],
-          'app_shops_v1': [jsonEncode(shop.toJson())],
-        });
+    testWidgets('F8 Manual Sales blocks adding and saving 0 UT out-of-stock items', (
+      tester,
+    ) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      final route = RouteModel(id: 'r_zero_blk', name: 'Chakan');
+      final shop = ShopModel(
+        id: 's_zero_blk',
+        name: 'Shree Traders',
+        address: 'Midc',
+        mobileNumber: '9811223344',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+      });
 
-        final auth = AuthProvider();
-        await auth.initialize();
-        final provider = CollectionProvider();
-        await provider.initialize();
-        addTearDown(provider.dispose);
-        addTearDown(auth.dispose);
-        provider.setCurrentUser(office);
+      final auth = AuthProvider();
+      await auth.initialize();
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      addTearDown(auth.dispose);
+      provider.setCurrentUser(office);
 
-        await provider.addCustomProduct(
-          const CatalogProduct(
-            id: 'zero_blk_fena_test',
-            name: 'Zero Stock Fena Soap Test',
+      await provider.addCustomProduct(
+        const CatalogProduct(
+          id: 'zero_blk_fena_test',
+          name: 'Zero Stock Fena Soap Test',
+          company: 'Fena',
+          category: 'Home Care',
+          subcategory: 'Detergents',
+          packing: '240 g',
+          firm: OrderCatalogService.purva,
+          defaultUnit: 'Pcs',
+          unitsPerCase: 60,
+          mrp: 10,
+          purchaseRate: 6.0,
+          rate: 6.64,
+          gstPercent: 18,
+          stock: 0,
+          availability: 'Out of Stock',
+        ),
+      );
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
+          ],
+          child: const MaterialApp(home: OfficeBillingHubScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Manual Sales Bill').last);
+      await tester.pumpAndSettle();
+
+      // Try adding zero-stock SKU from item search bar -> blocked with message, no row added
+      final salesSearch = find.byKey(const ValueKey('tally_sales_item_search'));
+      await tester.enterText(salesSearch, 'Zero Stock Fena Soap Test');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(find.text('No items added'), findsOneWidget);
+      expect(find.textContaining('Live Stock is 0'), findsOneWidget);
+
+      // Try picking zero-stock SKU from Alt+S Stock List in Sales mode -> stays blocked in dialog
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('alt_s_stock_search_field')),
+        'Zero Stock Fena Soap Test',
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('alt_s_stock_search_field')),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'Out of Stock (0 Pcs) — record Purchase Inward first',
+        ),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      // Even if an existing order carries a 0-stock row into billing, Save is blocked until Remove Zeros
+      final zeroOrder = SalesOrderModel(
+        id: 'ord_zero_blk_1',
+        orderNumber: 'ORD-ZERO-1',
+        firm: OrderCatalogService.purva,
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        shopMobile: shop.mobileNumber,
+        salesmanName: 'Office',
+        orderDate: DateTime(2026, 12, 7),
+        items: [
+          OrderItem(
+            productId: 'zero_blk_fena_test',
+            productName: 'Zero Stock Fena Soap Test',
             company: 'Fena',
             category: 'Home Care',
             subcategory: 'Detergents',
             packing: '240 g',
-            firm: OrderCatalogService.purva,
-            defaultUnit: 'Pcs',
-            unitsPerCase: 60,
-            mrp: 10,
-            purchaseRate: 6.0,
             rate: 6.64,
-            gstPercent: 18,
-            stock: 0,
-            availability: 'Out of Stock',
+            quantity: 60,
+            cases: 1,
+            units: 0,
+            unitsPerCase: 60,
           ),
-        );
-
-        tester.view.physicalSize = const Size(1280, 800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-
-        await tester.pumpWidget(
-          MultiProvider(
-            providers: [
-              ChangeNotifierProvider.value(value: auth),
-              ChangeNotifierProvider.value(value: provider),
-            ],
-            child: const MaterialApp(home: OfficeBillingHubScreen()),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('Manual Sales Bill').last);
-        await tester.pumpAndSettle();
-
-        // Try adding zero-stock SKU from item search bar -> blocked with message, no row added
-        final salesSearch =
-            find.byKey(const ValueKey('tally_sales_item_search'));
-        await tester.enterText(salesSearch, 'Zero Stock Fena Soap Test');
-        await tester.pumpAndSettle();
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-
-        expect(find.text('No items added'), findsOneWidget);
-        expect(find.textContaining('Live Stock is 0'), findsOneWidget);
-
-        // Try picking zero-stock SKU from Alt+S Stock List in Sales mode -> stays blocked in dialog
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const ValueKey('alt_s_stock_search_field')),
-          'Zero Stock Fena Soap Test',
-        );
-        await tester.pumpAndSettle();
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-
-        expect(
-          find.byKey(const ValueKey('alt_s_stock_search_field')),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining('Out of Stock (0 Pcs) — record Purchase Inward first'),
-          findsOneWidget,
-        );
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-
-        // Even if an existing order carries a 0-stock row into billing, Save is blocked until Remove Zeros
-        final zeroOrder = SalesOrderModel(
-          id: 'ord_zero_blk_1',
-          orderNumber: 'ORD-ZERO-1',
-          firm: OrderCatalogService.purva,
-          routeId: route.id,
-          routeName: route.name,
-          shopId: shop.id,
-          shopName: shop.name,
-          shopMobile: shop.mobileNumber,
-          salesmanName: 'Office',
-          orderDate: DateTime(2026, 12, 7),
-          items: [
-            OrderItem(
-              productId: 'zero_blk_fena_test',
-              productName: 'Zero Stock Fena Soap Test',
-              company: 'Fena',
-              category: 'Home Care',
-              subcategory: 'Detergents',
-              packing: '240 g',
-              rate: 6.64,
-              quantity: 60,
-              cases: 1,
-              units: 0,
-              unitsPerCase: 60,
-            ),
+        ],
+        totalAmount: 470,
+        totalQuantity: 60,
+      );
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider.value(value: provider),
           ],
-          totalAmount: 470,
-          totalQuantity: 60,
-        );
-        await tester.pumpWidget(
-          MultiProvider(
-            providers: [
-              ChangeNotifierProvider.value(value: auth),
-              ChangeNotifierProvider.value(value: provider),
-            ],
-            child: MaterialApp(
-              key: const ValueKey('zero_blk_order_app'),
-              home: Scaffold(
-                body: ErpSalesInvoiceBuilder(sourceOrder: zeroOrder),
-              ),
+          child: MaterialApp(
+            key: const ValueKey('zero_blk_order_app'),
+            home: Scaffold(
+              body: ErpSalesInvoiceBuilder(sourceOrder: zeroOrder),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const ValueKey('save_sales_bill_button')),
-          findsOneWidget,
-        );
-        await tester.tap(find.byKey(const ValueKey('save_sales_bill_button')));
-        await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('save_sales_bill_button')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('save_sales_bill_button')));
+      await tester.pumpAndSettle();
 
-        expect(provider.salesBills, isEmpty);
-        expect(find.textContaining('Out of Stock (0 UT)'), findsWidgets);
-      },
-    );
+      expect(provider.salesBills, isEmpty);
+      expect(find.textContaining('Out of Stock (0 UT)'), findsWidgets);
+    });
 
     testWidgets(
       'Gateway Sales (F8), Purchase (F9) & Receipt (F6) menus operate via Arrows/Enter, Item popup stays closed on focus, and Route->Outlet->Item->Save/Save&Print works smoothly',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_chakan', name: 'Chakan');
         final shop = ShopModel(
           id: 's_chakan_1',
@@ -6837,7 +7903,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('F8 : SALES MENU'), findsOneWidget);
         expect(find.text('1. New Bill'), findsOneWidget);
-        expect(find.byKey(const ValueKey('sales_inline_menu_reg')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('sales_inline_menu_reg')),
+          findsOneWidget,
+        );
 
         // Press Enter on '1. New Bill' -> opens F8 SALES starting at Route (All Routes popup open, Item dropdown CLOSED!)
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -6854,28 +7923,42 @@ void main() {
         expect(find.textContaining('Matching Stock Items'), findsNothing);
 
         // Enter item query -> opens dropdown -> Enter picks item into Allocation Popup -> Enter x4 adds row!
-        final itemSearch = find.byKey(const ValueKey('tally_sales_item_search'));
+        final itemSearch = find.byKey(
+          const ValueKey('tally_sales_item_search'),
+        );
         await tester.enterText(itemSearch, 'Menu Flow Biscuit');
         await tester.pumpAndSettle();
         expect(find.textContaining('Matching Stock Items'), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsOneWidget);
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '1',
+        );
         await tester.pumpAndSettle();
         for (int i = 0; i < 4; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pumpAndSettle();
         }
         expect(find.byKey(const ValueKey('alloc_confirm_btn')), findsNothing);
-        expect(find.textContaining('MENU FLOW BISCUIT Rs.25 CL10'), findsWidgets);
+        expect(
+          find.textContaining('MENU FLOW BISCUIT Rs.25 CL10'),
+          findsWidgets,
+        );
 
         // Empty Enter opens Accept Sales Voucher with Save & Save & Print
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
         expect(find.text('Accept Sales Voucher?'), findsOneWidget);
-        expect(find.byKey(const ValueKey('accept_voucher_save_btn')), findsOneWidget);
-        expect(find.byKey(const ValueKey('accept_voucher_save_print_btn')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('accept_voucher_save_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('accept_voucher_save_print_btn')),
+          findsOneWidget,
+        );
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
         await tester.tap(find.byKey(const ValueKey('accept_voucher_save_btn')));
@@ -6886,9 +7969,17 @@ void main() {
         await tester.tap(find.text('Receipt').first);
         await tester.pumpAndSettle();
         expect(find.text('Receipt Collection (F6)'), findsOneWidget);
-        expect(find.byKey(const ValueKey('mode_menu_option_new')), findsOneWidget);
-        expect(find.byKey(const ValueKey('mode_menu_option_register')), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('mode_menu_option_register')));
+        expect(
+          find.byKey(const ValueKey('mode_menu_option_new')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('mode_menu_option_register')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('mode_menu_option_register')),
+        );
         await tester.pumpAndSettle();
         expect(find.textContaining('Receipt Register'), findsOneWidget);
       },
@@ -6897,7 +7988,9 @@ void main() {
     testWidgets(
       'End-to-End Stock Cycle & Master Hub Price Sync + 2-Day-Later Bill Edit Stock Revert & Divide Bill by Company',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_khed', name: 'Khed');
         final shop = ShopModel(
           id: 's_khed_1',
@@ -6982,7 +8075,10 @@ void main() {
             grandTotal: 840,
           ),
         );
-        expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(100.0));
+        expect(
+          OrderCatalogService.getLiveStock('cycle_cadbury'),
+          equals(100.0),
+        );
 
         // 2. Salesman Booked Order reserves -20 UT -> Order Login available becomes 80 UT
         await provider.addSalesOrder(
@@ -7075,8 +8171,14 @@ void main() {
           gstPercent: 18.0,
           scheme: '1 Free / 2 CS',
         );
-        expect(OrderCatalogService.findProductById('cycle_fena')!.rate, equals(17.0));
-        expect(OrderCatalogService.findProductById('cycle_fena')!.scheme, equals('1 Free / 2 CS'));
+        expect(
+          OrderCatalogService.findProductById('cycle_fena')!.rate,
+          equals(17.0),
+        );
+        expect(
+          OrderCatalogService.findProductById('cycle_fena')!.scheme,
+          equals('1 Free / 2 CS'),
+        );
         expect(provider.salesOrders.first.items.first.rate, equals(10.0));
 
         // 5. Divide combined Khed bill by Company via UI 3-dots menu -> split 'Cadbury' into new Invoice without altering stock!
@@ -7098,20 +8200,30 @@ void main() {
 
         await tester.tap(find.text('Register (1)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('more_sales_bill_sb_comb_1')));
+        await tester.tap(
+          find.byKey(const ValueKey('more_sales_bill_sb_comb_1')),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('divide_sales_bill_sb_comb_1')));
+        await tester.tap(
+          find.byKey(const ValueKey('divide_sales_bill_sb_comb_1')),
+        );
         await tester.pumpAndSettle();
 
         expect(find.textContaining('Divide Bill #PE-COMB-1'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('divide_bill_company_Cadbury')));
+        await tester.tap(
+          find.byKey(const ValueKey('divide_bill_company_Cadbury')),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('divide_bill_create_btn')));
         await tester.pumpAndSettle();
 
         expect(provider.salesBills.length, equals(2));
-        final origAfter = provider.salesBills.firstWhere((b) => b.id == 'sb_comb_1');
-        final splitNew = provider.salesBills.firstWhere((b) => b.id != 'sb_comb_1');
+        final origAfter = provider.salesBills.firstWhere(
+          (b) => b.id == 'sb_comb_1',
+        );
+        final splitNew = provider.salesBills.firstWhere(
+          (b) => b.id != 'sb_comb_1',
+        );
         expect(origAfter.items.length, equals(1));
         expect(origAfter.items.first.company, equals('Fena'));
         expect(splitNew.items.length, equals(1));
@@ -7120,17 +8232,23 @@ void main() {
         expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(50.0));
         expect(OrderCatalogService.getLiveStock('cycle_fena'), equals(40.0));
 
-        // 6. Edit / delete the split Cadbury bill 2 days later -> +30 UT reverts cleanly back to available stock for Salesman Order!
-        await provider.deleteSalesBill(splitNew.id, restoreStock: true);
+        // 6. Cancel the split Cadbury bill -> +30 UT returns to available stock while invoice history remains.
+        await provider.cancelSalesBill(splitNew.id);
         expect(OrderCatalogService.getLiveStock('cycle_cadbury'), equals(80.0));
         expect(OrderCatalogService.getLiveStock('cycle_fena'), equals(40.0));
+        expect(
+          provider.salesBills.firstWhere((b) => b.id == splitNew.id).status,
+          equals('Cancelled'),
+        );
       },
     );
 
     testWidgets(
       'New Receipt keyboard flow auto-focuses Bill No / Store search, Tally smart date auto-slashes (01/5/26 -> 01-May-2026), prefills Amount, steps Mode via Enter & saves',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_rcp_kbd', name: 'Chakan');
         final shop = ShopModel(
           id: 's_rcp_kbd',
@@ -7155,13 +8273,30 @@ void main() {
           status: 'pending',
           createdAt: DateTime(2026, 5, 1),
         );
+        final otherFirmDispatched = PendingBillModel(
+          id: 'pb_sb_rcp_other_firm',
+          businessName: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: DateTime(2026, 5, 1),
+          deliveryDate: DateTime(2026, 5, 1),
+          billNumber: 'MS-CROSS-FIRM',
+          totalAmount: 400.0,
+          status: 'awaiting_delivery',
+          createdAt: DateTime(2026, 5, 1),
+        );
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
           'app_users_cache_v1': jsonEncode([office.toJson()]),
           'current_logged_in_user_id_v1': office.id,
           'app_routes_v1': [jsonEncode(route.toJson())],
           'app_shops_v1': [jsonEncode(shop.toJson())],
-          'app_pending_bills_v1': [jsonEncode(pending.toJson())],
+          'app_pending_bills_v1': [
+            jsonEncode(pending.toJson()),
+            jsonEncode(otherFirmDispatched.toJson()),
+          ],
         });
 
         final auth = AuthProvider();
@@ -7195,9 +8330,18 @@ void main() {
         await tester.pumpAndSettle();
 
         // 1st focused box is Bill No / Store search
-        final billSearch = find.byKey(const ValueKey('receipt_wizard_bill_search'));
+        final billSearch = find.byKey(
+          const ValueKey('receipt_wizard_bill_search'),
+        );
         expect(billSearch, findsOneWidget);
-        expect(tester.widget<TextField>(billSearch).focusNode?.hasFocus, isTrue);
+        expect(
+          tester.widget<TextField>(billSearch).focusNode?.hasFocus,
+          isTrue,
+        );
+
+        await tester.enterText(billSearch, 'MS-CROSS');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('#MS-CROSS-FIRM'), findsNothing);
 
         // Search by bill number -> press Enter -> moves to Receipt Date with default amount 1250 populated
         await tester.enterText(billSearch, '2605-009');
@@ -7205,11 +8349,15 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
 
-        final amtField = find.byKey(const ValueKey('receipt_wizard_amount_field'));
+        final amtField = find.byKey(
+          const ValueKey('receipt_wizard_amount_field'),
+        );
         expect(tester.widget<TextField>(amtField).controller?.text, '1250');
 
         // Type Tally smart date character-by-character: '0','1' -> '01/' -> '5' -> '01/05/' -> '2','6' -> '01-May-2026'
-        final dateFinder = find.byKey(const ValueKey('receipt_wizard_date_field'));
+        final dateFinder = find.byKey(
+          const ValueKey('receipt_wizard_date_field'),
+        );
         final dateField = tester.widget<TextField>(dateFinder);
         expect(dateField.focusNode?.hasFocus, isTrue);
         dateField.controller!.clear();
@@ -7263,7 +8411,9 @@ void main() {
     testWidgets(
       'Order->Bill multi-select conversion, empty Sales CS input, compact centered single-symbol Scheme box, and minimalist Order Booked (Edit/Save) popup',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_ux', name: 'Chakan');
         final shop = ShopModel(
           id: 's_ux',
@@ -7386,18 +8536,30 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Convert Order to Bill'), findsNothing);
-        final convertTopBtn = find.byKey(const ValueKey('order_to_bill_convert_selected_btn'));
+        final convertTopBtn = find.byKey(
+          const ValueKey('order_to_bill_convert_selected_btn'),
+        );
         expect(convertTopBtn, findsOneWidget);
         expect(tester.widget<ElevatedButton>(convertTopBtn).onPressed, isNull);
 
-        await tester.tap(find.byKey(const ValueKey('order_to_bill_checkbox_ord_ux_1')));
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_checkbox_ord_ux_1')),
+        );
         await tester.pumpAndSettle();
         expect(find.text('Convert Selected to Bill (1)'), findsOneWidget);
-        expect(tester.widget<ElevatedButton>(convertTopBtn).onPressed, isNotNull);
+        expect(
+          tester.widget<ElevatedButton>(convertTopBtn).onPressed,
+          isNotNull,
+        );
 
-        await tester.tap(find.byKey(const ValueKey('order_to_bill_checkbox_ord_ux_2')));
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_checkbox_ord_ux_2')),
+        );
         await tester.pumpAndSettle();
-        expect(find.textContaining('Convert Selected to Bill (2)'), findsOneWidget);
+        expect(
+          find.textContaining('Convert Selected to Bill (2)'),
+          findsOneWidget,
+        );
         await tester.tap(convertTopBtn);
         await tester.pumpAndSettle();
         // Multi-select opens Stock Allocation & Batch Billing dialog for both selected orders
@@ -7423,7 +8585,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Enter Cases or Units (> 0).'), findsOneWidget);
 
-        await tester.enterText(find.byKey(const ValueKey('alloc_cs_field')), '2');
+        await tester.enterText(
+          find.byKey(const ValueKey('alloc_cs_field')),
+          '2',
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('alloc_confirm_btn')));
         await tester.pumpAndSettle();
@@ -7473,28 +8638,46 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final schemeFieldFinder = find.byKey(const ValueKey('order_scheme_input_ux_prod_1'));
+        final schemeFieldFinder = find.byKey(
+          const ValueKey('order_scheme_input_ux_prod_1'),
+        );
         expect(schemeFieldFinder, findsOneWidget);
         final schemeSize = tester.getSize(schemeFieldFinder);
         expect(schemeSize.width, lessThanOrEqualTo(165.0));
 
         // Only ONE symbol (%) is shown inside the box initially; badge stays compact (44px) so editable text area stays wide & unobscured
-        final switchToAmtFinder = find.byKey(const ValueKey('order_scheme_mode_amt_ux_prod_1'));
+        final switchToAmtFinder = find.byKey(
+          const ValueKey('order_scheme_mode_amt_ux_prod_1'),
+        );
         expect(switchToAmtFinder, findsOneWidget);
-        expect(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')),
+          findsNothing,
+        );
         final toggleRect = tester.getRect(switchToAmtFinder);
         final fieldRect = tester.getRect(schemeFieldFinder);
         expect(toggleRect.width, lessThanOrEqualTo(46.0));
         expect(toggleRect.left - fieldRect.left, greaterThanOrEqualTo(95.0));
         await tester.tap(switchToAmtFinder);
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('order_scheme_mode_amt_ux_prod_1')), findsNothing);
-        await tester.tap(find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')));
+        expect(
+          find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('order_scheme_mode_amt_ux_prod_1')),
+          findsNothing,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('order_scheme_mode_pct_ux_prod_1')),
+        );
         await tester.pumpAndSettle();
 
         // Add 1 CS -> Review & Submit -> Submit Order -> verify minimal Order Booked! popup
-        await tester.enterText(find.byKey(const ValueKey('order_cs_input_ux_prod_1')), '1');
+        await tester.enterText(
+          find.byKey(const ValueKey('order_cs_input_ux_prod_1')),
+          '1',
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Review & Submit Order'));
         await tester.pumpAndSettle();
@@ -7532,7 +8715,9 @@ void main() {
     testWidgets(
       'F6 Receipt Statement selects Purva/Manas via Enter, filters by Single Date or Date Range, and searches by Outlet Name or Bill No',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         final route = RouteModel(id: 'r_stmt', name: 'Chakan');
         final shop1 = ShopModel(
           id: 's_stmt_1',
@@ -7640,7 +8825,10 @@ void main() {
         await tester.tap(find.text('Receipt').first);
         await tester.pumpAndSettle();
         expect(find.text('Receipt Collection (F6)'), findsOneWidget);
-        expect(find.textContaining('Statement (Purva / Manas)'), findsOneWidget);
+        expect(
+          find.textContaining('Statement (Purva / Manas)'),
+          findsOneWidget,
+        );
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pump();
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -7653,10 +8841,17 @@ void main() {
         // 2. Press Enter on Firm selector (Purva default) -> focuses From Date
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        final fromFieldFinder = find.byKey(const ValueKey('erp_stmt_from_date'));
+        final fromFieldFinder = find.byKey(
+          const ValueKey('erp_stmt_from_date'),
+        );
         final toFieldFinder = find.byKey(const ValueKey('erp_stmt_to_date'));
-        final searchFieldFinder = find.byKey(const ValueKey('erp_stmt_search_field'));
-        expect(tester.widget<TextField>(fromFieldFinder).focusNode?.hasFocus, isTrue);
+        final searchFieldFinder = find.byKey(
+          const ValueKey('erp_stmt_search_field'),
+        );
+        expect(
+          tester.widget<TextField>(fromFieldFinder).focusNode?.hasFocus,
+          isTrue,
+        );
 
         // Enter Single Date 01-May-2026 via smart auto-slash (01/5/26 -> 01-May-2026) -> Enter -> To Date
         final fromTf = tester.widget<TextField>(fromFieldFinder);
@@ -7678,15 +8873,30 @@ void main() {
         expect(fromTf.controller!.text, '01-May-2026');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        expect(tester.widget<TextField>(toFieldFinder).focusNode?.hasFocus, isTrue);
+        expect(
+          tester.widget<TextField>(toFieldFinder).focusNode?.hasFocus,
+          isTrue,
+        );
 
         // Leave To Date empty (Single Date!) -> Enter -> focuses Search; shows ONLY PE-STMT-101!
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        expect(tester.widget<TextField>(searchFieldFinder).focusNode?.hasFocus, isTrue);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsNothing);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsNothing);
+        expect(
+          tester.widget<TextField>(searchFieldFinder).focusNode?.hasFocus,
+          isTrue,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')),
+          findsNothing,
+        );
 
         // 3. Add To Date 05-May-2026 -> Enter -> Range shows BOTH Purva PE-STMT-101 & PE-STMT-102 (not Manas!)
         await tester.tap(toFieldFinder);
@@ -7710,35 +8920,100 @@ void main() {
         expect(toTf.controller!.text, '05-May-2026');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsOneWidget);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')),
+          findsNothing,
+        );
+
+        final modeDropdown = find.byKey(
+          const ValueKey('erp_stmt_mode_dropdown'),
+        );
+        expect(modeDropdown, findsOneWidget);
+        await tester.tap(modeDropdown);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('erp_stmt_mode_option_upi')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')),
+          findsOneWidget,
+        );
+
+        await tester.tap(modeDropdown);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('erp_stmt_mode_option_all')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')),
+          findsOneWidget,
+        );
 
         // 4. Live Search by Outlet Name & Bill No
         await tester.enterText(searchFieldFinder, 'Javed');
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsOneWidget);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')),
+          findsNothing,
+        );
 
         await tester.enterText(searchFieldFinder, 'PE-STMT-102');
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsNothing);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_2')),
+          findsOneWidget,
+        );
 
         // 5. Clear Search & switch Firm to Manas -> displays Manas collection col_stmt_3!
-        await tester.tap(find.byKey(const ValueKey('erp_stmt_search_clear_btn')));
+        await tester.tap(
+          find.byKey(const ValueKey('erp_stmt_search_clear_btn')),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('erp_stmt_firm_manas')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')), findsOneWidget);
-        expect(find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_3')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('erp_stmt_row_col_stmt_1')),
+          findsNothing,
+        );
       },
     );
 
     test(
       'PurchaseBillOcrParser extracts exact invoice header, Dabur 3-18 Box + stacked Free, Case rate, Disc%, CGST/SGST & HSN GST without AI',
       () async {
-        SharedPreferences.setMockInitialValues({'app_sample_data_initialized_v1': true});
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
         final provider = CollectionProvider();
         await provider.initialize();
         addTearDown(provider.dispose);
@@ -7925,9 +9200,8 @@ Grand Total: 3613.63
           pendingBillId: 'pb_tally_fmt_1',
         );
 
-        final pdfBytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
-          bill,
-        );
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(bill);
         expect(pdfBytes, isNotEmpty);
 
         final salesXml = TallyIntegrationService.generateSalesBillsXml(
@@ -7936,29 +9210,31 @@ Grand Total: 3613.63
         );
         expect(
           salesXml,
-          contains('<STOCKITEMNAME>FAIR AND HANDSOME 8GM Rs.10 CL432</STOCKITEMNAME>'),
+          contains(
+            '<STOCKITEMNAME>FAIR AND HANDSOME 8GM Rs.10 CL432</STOCKITEMNAME>',
+          ),
         );
         expect(
           salesXml,
-          contains('<STOCKITEMNAME>BOROPLUS ANTISEPTIC RS 5 CL1080</STOCKITEMNAME>'),
+          contains(
+            '<STOCKITEMNAME>BOROPLUS ANTISEPTIC RS 5 CL1080</STOCKITEMNAME>',
+          ),
         );
 
         final aiMatch = PurchaseBillAiService.matchLineToCatalog(
-          rawName: 'FAIR AND HANDSOME 8GM Rs.10 CL432',
+          rawName: 'FAIR AND HANDSOME 8GM Rs.10 CL468 New',
           preferredFirm: OrderCatalogService.purva,
         );
         expect(aiMatch.status, equals(AiPurchaseMatchStatus.matched));
         expect(
           aiMatch.bestMatch?.product.id,
-          equals(
-            'purva_imami_face_grooming_care_fair_handsome_fairness_cream',
-          ),
+          equals('purva_imami_face_grooming_care_fair_handsome_fairness_cream'),
         );
-        expect(aiMatch.bestMatch?.variant?.label, equals('₹10 • 8 g'));
+        expect(aiMatch.bestMatch?.variant?.label, equals('₹10 • 8 g New'));
 
         final clSearch = OrderCatalogService.getProducts(
           firm: OrderCatalogService.purva,
-          query: 'CL432',
+          query: 'CL468',
         );
         expect(
           clSearch.any(
@@ -7980,9 +9256,7 @@ Grand Total: 3613.63
         expect(boroSearch, isNotEmpty);
         expect(
           boroSearch.first.product.id,
-          equals(
-            'purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream',
-          ),
+          equals('purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream'),
         );
       },
     );
@@ -7990,7 +9264,9 @@ Grand Total: 3613.63
     testWidgets(
       'AI Bill Scan review allows deleting verified and action-needed items and recalculates totals',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
           'app_users_cache_v1': jsonEncode([office.toJson()]),
@@ -8071,69 +9347,70 @@ Grand Total: 3613.63
 
         PurchaseBillAiResult? scanned;
         ErpPurchaseAiScanPanel.testFilePickerOverride = () async => (
-              bytes: Uint8List.fromList([1, 2, 3, 4]),
-              fileName: 'delete_test_bill.pdf',
-              mimeType: 'application/pdf',
-            );
-        PurchaseBillAiService.testExtractor = ({
-          required Uint8List bytes,
-          required String fileName,
-          required String mimeType,
-          String? preferredFirm,
-        }) async {
-          scanned = PurchaseBillAiService.parseAndMatchStructuredJson(
-            preferredFirm: preferredFirm,
-            rawJsonText: jsonEncode({
-              'bill_number': 'SUP-DEL-001',
-              'bill_date': '2026-12-08',
-              'supplier_name': 'Fena Distributors',
-              'firm_hint': 'Purva Enterprises',
-              'grand_total': 2711.71,
-              'items': [
-                {
-                  'raw_name': 'Nip Dishwash Bar 100x4',
-                  'hsn_code': '34025000',
-                  'cases': 1,
-                  'loose_units': 0,
-                  'total_units': 24,
-                  'purchase_rate': 24.0,
-                  'rate_is_per_case': false,
-                  'discount_percent': 10.0,
-                  'mrp': 30.0,
-                  'gst_percent': 18.0,
-                  'line_total': 611.71,
-                },
-                {
-                  'raw_name': 'Maha Tea Gold',
-                  'hsn_code': '0902',
-                  'cases': 1,
-                  'loose_units': 0,
-                  'total_units': 20,
-                  'purchase_rate': 100.0,
-                  'rate_is_per_case': false,
-                  'discount_percent': 0.0,
-                  'mrp': 120.0,
-                  'gst_percent': 5.0,
-                  'line_total': 2100.00,
-                },
-                {
-                  'raw_name': 'Santoor Soap Special Offer',
-                  'hsn_code': '3401',
-                  'cases': 1,
-                  'loose_units': 0,
-                  'total_units': 24,
-                  'purchase_rate': 28.0,
-                  'rate_is_per_case': false,
-                  'discount_percent': 0.0,
-                  'mrp': 36.0,
-                  'gst_percent': 18.0,
-                  'line_total': 792.96,
-                },
-              ],
-            }),
-          );
-          return scanned!;
-        };
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          fileName: 'delete_test_bill.pdf',
+          mimeType: 'application/pdf',
+        );
+        PurchaseBillAiService.testExtractor =
+            ({
+              required Uint8List bytes,
+              required String fileName,
+              required String mimeType,
+              String? preferredFirm,
+            }) async {
+              scanned = PurchaseBillAiService.parseAndMatchStructuredJson(
+                preferredFirm: preferredFirm,
+                rawJsonText: jsonEncode({
+                  'bill_number': 'SUP-DEL-001',
+                  'bill_date': '2026-12-08',
+                  'supplier_name': 'Fena Distributors',
+                  'firm_hint': 'Purva Enterprises',
+                  'grand_total': 2711.71,
+                  'items': [
+                    {
+                      'raw_name': 'Nip Dishwash Bar 100x4',
+                      'hsn_code': '34025000',
+                      'cases': 1,
+                      'loose_units': 0,
+                      'total_units': 24,
+                      'purchase_rate': 24.0,
+                      'rate_is_per_case': false,
+                      'discount_percent': 10.0,
+                      'mrp': 30.0,
+                      'gst_percent': 18.0,
+                      'line_total': 611.71,
+                    },
+                    {
+                      'raw_name': 'Maha Tea Gold',
+                      'hsn_code': '0902',
+                      'cases': 1,
+                      'loose_units': 0,
+                      'total_units': 20,
+                      'purchase_rate': 100.0,
+                      'rate_is_per_case': false,
+                      'discount_percent': 0.0,
+                      'mrp': 120.0,
+                      'gst_percent': 5.0,
+                      'line_total': 2100.00,
+                    },
+                    {
+                      'raw_name': 'Santoor Soap Special Offer',
+                      'hsn_code': '3401',
+                      'cases': 1,
+                      'loose_units': 0,
+                      'total_units': 24,
+                      'purchase_rate': 28.0,
+                      'rate_is_per_case': false,
+                      'discount_percent': 0.0,
+                      'mrp': 36.0,
+                      'gst_percent': 18.0,
+                      'line_total': 792.96,
+                    },
+                  ],
+                }),
+              );
+              return scanned!;
+            };
         addTearDown(() {
           ErpPurchaseAiScanPanel.testFilePickerOverride = null;
           PurchaseBillAiService.testExtractor = null;
@@ -8199,8 +9476,12 @@ Grand Total: 3613.63
     testWidgets(
       'Top Billing Firm Switcher strictly isolates Purva Enterprises and Manas Sales across all ERP tabs with no All Firms view',
       (tester) async {
-        final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
-        final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
         final route = RouteModel(id: 'r_sep', name: 'Chakan');
         final purvaShop = ShopModel(
           id: 's_purva_sep',
@@ -8419,7 +9700,10 @@ Grand Total: 3613.63
         await tester.pumpAndSettle();
 
         // Top Firm dropdown defaults to Purva Enterprises; NO All Firms chip anywhere
-        expect(find.byKey(const ValueKey('erp_active_firm_dropdown')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('erp_active_firm_dropdown')),
+          findsOneWidget,
+        );
         expect(find.text('All Firms'), findsNothing);
         expect(find.textContaining('Purva Super Bazar'), findsOneWidget);
         expect(find.textContaining('Manas Kirana Agency'), findsNothing);
@@ -8430,14 +9714,33 @@ Grand Total: 3613.63
         expect(find.text('All Firms'), findsNothing);
         expect(find.text('List of All Sales Vouchers'), findsOneWidget);
         expect(find.text('PURVA ENTERPRISES'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                (widget.data ?? '').contains('Active •') &&
+                widget.style?.color == const Color(0xFF15803D),
+          ),
+          findsNothing,
+        );
         expect(find.text('Particulars'), findsOneWidget);
         expect(find.text('Vch Type'), findsOneWidget);
         expect(find.text('Vch No.'), findsOneWidget);
         expect(find.text('Debit Amount'), findsOneWidget);
         expect(find.text('Total :'), findsOneWidget);
         expect(find.text('Add Sales (A)'), findsOneWidget);
-        expect(find.byKey(const ValueKey('export_sales_tally_xml_btn')), findsOneWidget);
-        expect(find.byKey(const ValueKey('export_sales_excel_btn')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('export_sales_tally_xml_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('send_sales_tally_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('export_sales_excel_btn')),
+          findsOneWidget,
+        );
         expect(find.textContaining('PE-SEP-001'), findsWidgets);
         expect(find.textContaining('MS-SEP-001'), findsNothing);
         await tester.tap(find.byTooltip('Peek Items (I)').first);
@@ -8467,6 +9770,8 @@ Grand Total: 3613.63
         expect(find.textContaining('PE-SEP-001'), findsNothing);
         expect(find.textContaining('PUR-P-001'), findsNothing);
 
+        await tester.ensureVisible(find.text('Purchase (1)'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Purchase (1)'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Register (1)').last);
@@ -8481,6 +9786,335 @@ Grand Total: 3613.63
         await tester.pumpAndSettle();
         expect(find.text('All Firms'), findsNothing);
         expect(find.textContaining('Stock Summary •'), findsOneWidget);
+      },
+    );
+
+    test(
+      'Purva StkSum rate sync preserves products, variants, and quantities',
+      () async {
+        expect(purvaBuiltInCatalog.length, equals(69));
+        final totalVariants = purvaBuiltInCatalog.fold<int>(
+          0,
+          (sum, p) => sum + p.variants.length,
+        );
+        expect(totalVariants, equals(248));
+
+        final ids = purvaBuiltInCatalog.map((p) => p.id).toSet();
+        expect(
+          ids,
+          isNot(contains('purva_fena_perfume_soaps_famus_perfume_soap')),
+        );
+        expect(
+          ids,
+          isNot(contains('purva_fena_detergents_wash_impact_detergent_powder')),
+        );
+        expect(
+          ids,
+          isNot(contains('purva_wipro_soaps_hygienix_germ_protection_soap')),
+        );
+
+        final boro = purvaBuiltInCatalog.firstWhere(
+          (p) =>
+              p.id ==
+              'purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream',
+        );
+        expect(
+          boro.variants.firstWhere((v) => v.label == '₹5 • Standard Pack').rate,
+          equals(4.36),
+        );
+        final zandu = purvaBuiltInCatalog.firstWhere(
+          (p) => p.id == 'purva_imami_zandu_relief_honey_zandu_balm',
+        );
+        expect(
+          zandu.variants.firstWhere((v) => v.label == '₹2 • 0.9 ml').rate,
+          equals(1.7),
+        );
+        final bulb = purvaBuiltInCatalog.firstWhere(
+          (p) => p.id == 'purva_wipro_led_bulbs_wipro_garnet_led_bulb',
+        );
+        expect(
+          bulb.variants
+              .firstWhere(
+                (v) => v.label == '₹225 • 7W LED BULB 6500K (SOAP OFFER)',
+              )
+              .rate,
+          equals(80.5),
+        );
+        final fena = purvaBuiltInCatalog.firstWhere(
+          (p) => p.id == 'purva_fena_detergents_wash_fena_detergent_powder',
+        );
+        expect(
+          fena.variants.firstWhere((v) => v.label == '₹535 • 5 kg').rate,
+          equals(368.95),
+        );
+        final santoorTalc = purvaBuiltInCatalog.firstWhere(
+          (p) =>
+              p.id == 'purva_wipro_body_wash_lotion_talc_santoor_perfumed_talc',
+        );
+        expect(santoorTalc.hsnCode, equals('33049120'));
+        final santoorLotion = purvaBuiltInCatalog.firstWhere(
+          (p) =>
+              p.id == 'purva_wipro_body_wash_lotion_talc_santoor_body_lotion',
+        );
+        expect(santoorLotion.hsnCode, equals('33049930'));
+        final santoorHw = purvaBuiltInCatalog.firstWhere(
+          (p) => p.id == 'purva_wipro_hand_wash_santoor_hand_wash',
+        );
+        expect(
+          santoorHw.variants
+              .firstWhere((v) => v.label == '₹99 • CLASSIC 200 ml+200 ml New')
+              .hsnCode,
+          equals('34013090'),
+        );
+        expect(
+          santoorHw.variants
+              .firstWhere((v) => v.label == '₹99 • MILD 200 ml+200 ml New')
+              .hsnCode,
+          equals('34011190'),
+        );
+        expect(
+          santoorHw.variants
+              .firstWhere((v) => v.label == '₹99 • MILD 650 ml')
+              .hsnCode,
+          equals('34013090'),
+        );
+
+        final obsoletePurva = CatalogProduct(
+          id: 'purva_fena_perfume_soaps_famus_perfume_soap',
+          name: 'Famus Perfume Soap',
+          category: 'Personal Care',
+          company: 'Fena',
+          firm: OrderCatalogService.purva,
+          packing: '₹36 • 100 g',
+          mrp: 36.0,
+          rate: 28.0,
+          stock: 15.0,
+          maintainInBatches: true,
+          batches: [
+            ProductBatch(
+              id: 'legacy-famus-batch',
+              batchNo: 'FAMUS-OLD',
+              stock: 15,
+              saleRate: 28,
+            ),
+          ],
+        );
+        final staleBoroOverride = CatalogProduct(
+          id: 'purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream',
+          name: 'Boroplus Antiseptic Cream',
+          category: 'Personal Care',
+          subcategory: 'Skin & Antiseptic Care',
+          company: 'Emami',
+          firm: OrderCatalogService.purva,
+          packing: '₹5 • Standard Pack',
+          mrp: 5.0,
+          rate: 3.5,
+          stock: 24.0,
+          variants: [
+            ProductPackVariant(
+              label: '₹5 • Standard Pack',
+              unitsPerCase: 1080,
+              rate: 3.5,
+              purchaseRate: 3.1,
+              mrp: 5.0,
+              gstPercent: 5.0,
+              hsnCode: '30049011',
+              stock: 24.0,
+            ),
+            ProductPackVariant(
+              label: '₹999 • Obsolete Pack',
+              unitsPerCase: 12,
+              rate: 700.0,
+              mrp: 999.0,
+              stock: 5.0,
+            ),
+          ],
+          maintainInBatches: true,
+          batches: [
+            ProductBatch(
+              id: 'legacy-boro-batch',
+              batchNo: 'BORO-OLD',
+              stock: 24,
+              saleRate: 3.5,
+            ),
+          ],
+        );
+        final unrelatedManas = CatalogProduct(
+          id: 'manas_test_item',
+          name: 'Manas Custom Test',
+          category: 'Chocolate',
+          company: 'Cadbury',
+          firm: OrderCatalogService.manas,
+          packing: '₹10 • 12 g',
+          mrp: 10.0,
+          rate: 8.5,
+          stock: 40.0,
+          maintainInBatches: true,
+          batches: [
+            ProductBatch(
+              id: 'legacy-manas-batch-a',
+              batchNo: 'MANAS-A',
+              stock: 25,
+              saleRate: 9,
+            ),
+            ProductBatch(
+              id: 'legacy-manas-batch-b',
+              batchNo: 'MANAS-B',
+              stock: 15,
+              saleRate: 8.5,
+            ),
+          ],
+        );
+        const fenaRateConflict = CatalogProduct(
+          id: 'purva_fena_detergents_wash_fena_detergent_powder',
+          name: 'Fena Detergent Powder',
+          category: 'Home Care',
+          company: 'Fena',
+          firm: OrderCatalogService.purva,
+          packing: '₹535 • 5 kg',
+          rate: 7.49,
+          purchaseRate: 368.95,
+          stock: 41,
+          variants: [
+            ProductPackVariant(
+              label: '₹535 • 5 kg',
+              unitsPerCase: 6,
+              rate: 7.49,
+              purchaseRate: 368.95,
+              mrp: 535,
+              stock: 41,
+            ),
+          ],
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_custom_products_v1': [
+            jsonEncode(obsoletePurva.toJson()),
+            jsonEncode(staleBoroOverride.toJson()),
+            jsonEncode(unrelatedManas.toJson()),
+            jsonEncode(fenaRateConflict.toJson()),
+          ],
+        });
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        final purvaAfter = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.purva,
+        );
+        expect(
+          purvaAfter.any(
+            (p) => p.id == 'purva_fena_perfume_soaps_famus_perfume_soap',
+          ),
+          isTrue,
+        );
+        expect(
+          purvaAfter
+              .firstWhere(
+                (p) => p.id == 'purva_fena_perfume_soaps_famus_perfume_soap',
+              )
+              .stock,
+          equals(15.0),
+        );
+        expect(
+          purvaAfter
+              .firstWhere(
+                (p) => p.id == 'purva_fena_perfume_soaps_famus_perfume_soap',
+              )
+              .batches,
+          isEmpty,
+        );
+        final migratedBoro = purvaAfter.firstWhere(
+          (p) =>
+              p.id ==
+              'purva_imami_skin_antiseptic_care_boroplus_antiseptic_cream',
+        );
+        final obsoleteVariant = migratedBoro.variants.firstWhere(
+          (v) => v.label == '₹999 • Obsolete Pack',
+        );
+        expect(obsoleteVariant.stock, equals(5.0));
+        final migratedRs5 = migratedBoro.variants.firstWhere(
+          (v) => v.label == '₹5 • Standard Pack',
+        );
+        expect(migratedRs5.rate, equals(4.36));
+        expect(migratedRs5.stock, equals(24.0));
+        expect(migratedBoro.stock, equals(24.0));
+        expect(migratedBoro.batches, isEmpty);
+        expect(migratedBoro.maintainInBatches, isFalse);
+        final fenaAfter = purvaAfter.firstWhere(
+          (p) => p.id == 'purva_fena_detergents_wash_fena_detergent_powder',
+        );
+        expect(fenaAfter.variants.single.rate, equals(7.49));
+        expect(fenaAfter.variants.single.stock, equals(41.0));
+
+        final manasAfter = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.manas,
+        );
+        final migratedManas = manasAfter.firstWhere(
+          (p) => p.id == 'manas_test_item',
+        );
+        expect(migratedManas.stock, equals(40.0));
+        expect(migratedManas.rate, equals(8.5));
+        expect(migratedManas.batches, isEmpty);
+        expect(migratedManas.maintainInBatches, isFalse);
+      },
+    );
+
+    test(
+      'Marathi shop name with pre-base matra (हॉटेल विसावा) renders shaped PNG image in Tax Invoice PDF',
+      () async {
+        final shaped = await PdfDevanagariTextRenderer.prerenderAll([
+          (
+            text: 'हॉटेल विसावा',
+            fontSize: 5.5,
+            fontWeight: FontWeight.w700,
+            color: Colors.black,
+            maxWidthPt: 195.0,
+          ),
+        ]);
+        expect(shaped, isNotEmpty);
+        final imgEntry = shaped.values.first;
+        expect(imgEntry.widthPt, greaterThan(10));
+        expect(imgEntry.heightPt, greaterThan(4));
+
+        final visavaBill = SalesBillModel(
+          id: 'sb_visava_test',
+          billNumber: 'MS-2612-005',
+          firm: OrderCatalogService.manas,
+          routeId: 'r1',
+          routeName: 'दावडी निमगाव',
+          shopId: 's_visava',
+          shopName: 'हॉटेल विसावा',
+          shopAddress: 'NIMGAON',
+          shopMobile: '9623988525',
+          billDate: DateTime(2026, 12, 9),
+          subtotal: 1000.0,
+          totalGst: 50.0,
+          grandTotal: 1050.0,
+          pendingBillId: 'pb_visava_test',
+          items: const [
+            ErpBillLineItem(
+              productId: 'cad10',
+              productName: 'CADBURY DAIRY MILK 13.2G Rs.10',
+              hsnCode: '18063200',
+              gstPercent: 5,
+              unitsPerCase: 24,
+              cases: 1,
+              units: 0,
+              rate: 8.65,
+              unit: 'PCS',
+            ),
+          ],
+        );
+        final pdfBytes =
+            await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+              visavaBill,
+            );
+        final pdfAscii = latin1.decode(pdfBytes);
+        expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
+        expect(pdfAscii, contains('/Subtype/Image'));
       },
     );
   });

@@ -8,7 +8,6 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
 import 'clean_ui.dart';
-import 'product_batch_dialog.dart';
 
 /// Dedicated Catalog & Stock Hierarchy Explorer allowing Office Staff and Super
 /// Admin to browse, add, rename/edit, and delete Companies -> Categories ->
@@ -74,7 +73,10 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     return showDialog<String>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
-        title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        ),
         content: TextField(
           controller: ctrl,
           autofocus: true,
@@ -116,7 +118,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.balanceDueColor,
+            ),
             onPressed: () => Navigator.pop(dlgCtx, true),
             child: const Text('Delete'),
           ),
@@ -141,7 +145,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       _selectedCategory = categories.isNotEmpty ? categories.first : null;
     }
 
-    final subcategories = (_selectedCompany == null || _selectedCategory == null)
+    final subcategories =
+        (_selectedCompany == null || _selectedCategory == null)
         ? const <String>[]
         : OrderCatalogService.getSubcategories(
             _effectiveFirm,
@@ -150,8 +155,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
           );
     if (_selectedSubcategory == null ||
         !subcategories.contains(_selectedSubcategory)) {
-      _selectedSubcategory =
-          subcategories.isNotEmpty ? subcategories.first : null;
+      _selectedSubcategory = subcategories.isNotEmpty
+          ? subcategories.first
+          : null;
     }
 
     final products = (_selectedCompany == null)
@@ -179,30 +185,37 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Icon(Icons.account_tree_outlined, size: 17, color: AppTheme.primary),
+              const Icon(
+                Icons.account_tree_outlined,
+                size: 17,
+                color: AppTheme.primary,
+              ),
               const Text(
                 'Company -> Category -> Subcategory -> Product Master',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
               ),
               if (widget.firmNotifier == null) ...[
                 const SizedBox(width: 8),
-                ...['All', OrderCatalogService.purva, OrderCatalogService.manas]
-                    .map(
-                      (f) => ChoiceChip(
-                        label: Text(
-                          f == 'All' ? 'All Firms' : f,
-                          style: const TextStyle(fontSize: 11.5),
-                        ),
-                        selected: _firm == f,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => setState(() {
-                          _firm = f;
-                          _selectedCompany = null;
-                          _selectedCategory = null;
-                          _selectedSubcategory = null;
-                        }),
-                      ),
+                ...[
+                  'All',
+                  OrderCatalogService.purva,
+                  OrderCatalogService.manas,
+                ].map(
+                  (f) => ChoiceChip(
+                    label: Text(
+                      f == 'All' ? 'All Firms' : f,
+                      style: const TextStyle(fontSize: 11.5),
                     ),
+                    selected: _firm == f,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() {
+                      _firm = f;
+                      _selectedCompany = null;
+                      _selectedCategory = null;
+                      _selectedSubcategory = null;
+                    }),
+                  ),
+                ),
               ],
             ],
           ),
@@ -300,7 +313,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       label: 'Category Name',
                       initialValue: oldVal,
                     );
-                    if (next != null && next != oldVal && _selectedCompany != null) {
+                    if (next != null &&
+                        next != oldVal &&
+                        _selectedCompany != null) {
                       await provider.renameCatalogCategory(
                         _selectedCompany!,
                         oldVal,
@@ -371,7 +386,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                     }
                   },
                   onDelete: (val) async {
-                    if (_selectedCompany == null || _selectedCategory == null) return;
+                    if (_selectedCompany == null || _selectedCategory == null)
+                      return;
                     final ok = await _confirmDeleteDialog(
                       'Delete Subcategory "$val"?',
                       'Deletes products in ${_selectedCompany!} -> ${_selectedCategory!} -> $val.',
@@ -441,7 +457,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                               await showDialog<CatalogProduct>(
                                 context: context,
                                 builder: (_) => AddProductDialog(
-                                  initialFirm: _effectiveFirm ??
+                                  initialFirm:
+                                      _effectiveFirm ??
                                       OrderCatalogService.purva,
                                   initialCompany: _selectedCompany,
                                   initialCategory: _selectedCategory,
@@ -520,20 +537,24 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                                         0.0,
                                                         (s, v) =>
                                                             s +
-                                                            OrderCatalogService
-                                                                .getLiveStock(
+                                                            OrderCatalogService.getLiveStock(
                                                               p.id,
                                                               variantLabel:
                                                                   v.label,
                                                             ),
                                                       )
-                                                    : OrderCatalogService
-                                                        .getLiveStock(p.id);
-                                                final stkLabel = liveStk == liveStk.roundToDouble()
+                                                    : OrderCatalogService.getLiveStock(
+                                                        p.id,
+                                                      );
+                                                final stkLabel =
+                                                    liveStk ==
+                                                        liveStk.roundToDouble()
                                                     ? '${liveStk.toInt()}'
-                                                    : liveStk.toStringAsFixed(2);
+                                                    : liveStk.toStringAsFixed(
+                                                        2,
+                                                      );
                                                 return Text(
-                                                  '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}${p.batches.isNotEmpty ? " • ${p.batches.length} Batches" : ""}',
+                                                  '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}',
                                                   style: const TextStyle(
                                                     fontSize: 10.5,
                                                     color: Color(0xFF64748B),
@@ -543,22 +564,6 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                             ),
                                           ],
                                         ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Manage Batches (${p.batches.length})',
-                                        icon: const Icon(
-                                          Icons.layers_outlined,
-                                          size: 17,
-                                          color: Color(0xFF0F766E),
-                                        ),
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () async {
-                                          await ProductBatchManagerDialog.show(
-                                            context,
-                                            product: p,
-                                          );
-                                          if (mounted) setState(() {});
-                                        },
                                       ),
                                       IconButton(
                                         tooltip: 'Edit Product',
@@ -593,8 +598,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                             'Remove "${p.name}" from catalog?',
                                           );
                                           if (ok) {
-                                            await provider
-                                                .deleteCustomProduct(p.id);
+                                            await provider.deleteCustomProduct(
+                                              p.id,
+                                            );
                                           }
                                         },
                                       ),

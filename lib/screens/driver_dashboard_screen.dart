@@ -16,9 +16,11 @@ import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/shop_proximity_helper.dart';
 import '../widgets/payment_receipt_dialog.dart';
 import '../widgets/payment_qr_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/nearby_proximity_trigger.dart';
 import '../utils/firm_details.dart';
 import '../services/location_tracking_service.dart';
 import '../widgets/smooth_map_controls.dart';
@@ -34,7 +36,8 @@ class DriverDashboardScreen extends StatefulWidget {
 class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     with TickerProviderStateMixin {
   int _currentTab = 0;
-  int _billSubTab = 0; // 0: Delivery Bills (Dispatched) | 1: Route Pending Bills
+  int _billSubTab =
+      0; // 0: Delivery Bills (Dispatched) | 1: Route Pending Bills
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   late final MapController _mapController;
@@ -42,11 +45,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   SmoothMapStyle _mapStyle = SmoothMapStyle.street;
 
   ll.LatLng _getShopLatLng(ShopModel shop) {
-    if (shop.latitude != null && shop.longitude != null && shop.latitude != 0.0) {
+    if (shop.latitude != null &&
+        shop.longitude != null &&
+        shop.latitude != 0.0) {
       return ll.LatLng(shop.latitude!, shop.longitude!);
     }
     if (shop.locationUrl != null && shop.locationUrl!.trim().isNotEmpty) {
-      final match = RegExp(r'(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)').firstMatch(shop.locationUrl!);
+      final match = RegExp(
+        r'(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)',
+      ).firstMatch(shop.locationUrl!);
       if (match != null) {
         final lat = double.tryParse(match.group(1)!);
         final lng = double.tryParse(match.group(2)!);
@@ -62,7 +69,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     if (r.contains('चाकण') || r.contains('chakan')) {
       return ll.LatLng(18.7565 + jitterLat, 73.8550 + jitterLng);
     }
-    if (r.contains('खेड') || r.contains('राजगुरूनगर') || r.contains('khed') || r.contains('rajgurunagar')) {
+    if (r.contains('खेड') ||
+        r.contains('राजगुरूनगर') ||
+        r.contains('khed') ||
+        r.contains('rajgurunagar')) {
       return ll.LatLng(18.8550 + jitterLat, 73.8880 + jitterLng);
     }
     if (r.contains('आळंदी') || r.contains('alandi')) {
@@ -112,16 +122,17 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         routeName: shop.routeName,
       );
     }
-    final url = shop.mapsUrl ??
+    final url =
+        shop.mapsUrl ??
         'https://maps.google.com/?q=${Uri.encodeComponent('${shop.name}, ${shop.address}')}';
     try {
       final uri = Uri.parse(url);
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open Maps: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not open Maps: $e')));
       }
     }
   }
@@ -138,30 +149,28 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     BuildContext context,
     PendingBillModel bill, {
     bool isDeliveryFlow = true,
-  }) =>
-      _runDriverPaymentSheet(
-        context,
-        bill,
-        isDeliveryFlow: isDeliveryFlow,
-        allowZeroCredit: false,
-        prefillFullCash: true,
-        title: 'Collect Payment (Cash + Online + Pending)',
-        submitLabel: 'Save & Verify',
-      );
+  }) => _runDriverPaymentSheet(
+    context,
+    bill,
+    isDeliveryFlow: isDeliveryFlow,
+    allowZeroCredit: false,
+    prefillFullCash: true,
+    title: 'Collect Payment (Cash + Online + Pending)',
+    submitLabel: 'Save & Verify',
+  );
 
   Future<void> _showDeliveredActionSheet(
     BuildContext context,
     PendingBillModel bill,
-  ) =>
-      _runDriverPaymentSheet(
-        context,
-        bill,
-        isDeliveryFlow: true,
-        allowZeroCredit: true,
-        prefillFullCash: false,
-        title: 'Delivered — Enter Payment or Credit',
-        submitLabel: 'Confirm Delivered',
-      );
+  ) => _runDriverPaymentSheet(
+    context,
+    bill,
+    isDeliveryFlow: true,
+    allowZeroCredit: true,
+    prefillFullCash: false,
+    title: 'Delivered — Enter Payment or Credit',
+    submitLabel: 'Confirm Delivered',
+  );
 
   Future<void> _runDriverPaymentSheet(
     BuildContext context,
@@ -196,6 +205,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       title: title,
       allowZeroCredit: allowZeroCredit,
       prefillFullCash: prefillFullCash,
+      showCashCounter: true,
       submitLabel: submitLabel,
     );
     if (res == null || !context.mounted) return;
@@ -224,6 +234,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         bill: bill,
         splits: res.legs,
         collectionDate: DateTime.now(),
+        cashDenominations: res.cashDenominations,
         collectorName: currentUser.plainName,
       );
     } else {
@@ -231,6 +242,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         pendingBill: bill,
         splits: res.legs,
         collectionDate: DateTime.now(),
+        cashDenominations: res.cashDenominations,
         collectorName: currentUser.plainName,
       );
     }
@@ -255,7 +267,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     );
   }
 
-  Future<void> _confirmMarkPending(BuildContext context, PendingBillModel bill) async {
+  Future<void> _confirmMarkPending(
+    BuildContext context,
+    PendingBillModel bill,
+  ) async {
     final auth = context.read<AuthProvider>();
     final provider = context.read<CollectionProvider>();
     final user = auth.currentUser;
@@ -323,15 +338,13 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
     if (!context.mounted || choice == null) return;
     if (choice == 'collection') {
-      await provider.markDeliveryPending(
-        bill: bill,
-        driver: user,
-        note: note,
-      );
+      await provider.markDeliveryPending(bill: bill, driver: user, note: note);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Bill #${bill.billNumber} marked Delivered • Sent to Collection!'),
+            content: Text(
+              'Bill #${bill.billNumber} marked Delivered • Sent to Collection!',
+            ),
             backgroundColor: const Color(0xFFD97706),
           ),
         );
@@ -345,17 +358,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Bill #${bill.billNumber} returned Pending to Office Assign!'),
+            content: Text(
+              'Bill #${bill.billNumber} returned Pending to Office Assign!',
+            ),
             backgroundColor: const Color(0xFFD97706),
           ),
         );
       }
     } else if (choice == 'cancel_bill') {
-      await provider.markDeliveryCancelled(
-        bill: bill,
-        actor: user,
-        note: note,
-      );
+      await provider.markDeliveryCancelled(bill: bill, actor: user, note: note);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -374,7 +385,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     final user = auth.currentUser;
 
     if (user == null) {
-      return const Scaffold(body: Center(child: Text('Session expired. Please log in.')));
+      return const Scaffold(
+        body: Center(child: Text('Session expired. Please log in.')),
+      );
     }
 
     // Strictly scoped ONLY to ticked/dispatched bills & exact outlets assigned to this driver
@@ -383,7 +396,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         .getDispatchedBillsForDriver(user, includeCompleted: true)
         .where((b) => provider.getDispatchForBill(b.id)?.isCompleted == true)
         .toList();
-    final hasAnyDispatch = allDispatchedBills.isNotEmpty || completedTodayBills.isNotEmpty;
+    final hasAnyDispatch =
+        allDispatchedBills.isNotEmpty || completedTodayBills.isNotEmpty;
     final allRoutePending = provider.getRoutePendingBillsForDriver(user);
     final routePendingBills = allRoutePending.where((b) {
       if (_searchQuery.trim().isEmpty) return true;
@@ -399,7 +413,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         .toSet();
     final routeNamesStr = dispatchedRoutesSet.isNotEmpty
         ? dispatchedRoutesSet.join(', ')
-        : (user.assignedRouteIds.isEmpty ? 'No bills dispatched' : 'Awaiting bill dispatch');
+        : (user.assignedRouteIds.isEmpty
+              ? 'No bills dispatched'
+              : 'Awaiting bill dispatch');
 
     final deliveryBills = allDispatchedBills.where((b) {
       if (_searchQuery.trim().isEmpty) return true;
@@ -418,7 +434,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
     // Driver's collections today
     final todayCollections = provider.getFilteredCollections();
-    final todayTotal = todayCollections.fold(0.0, (s, c) => s + c.collectedAmount);
+    final todayTotal = todayCollections.fold(
+      0.0,
+      (s, c) => s + c.collectedAmount,
+    );
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -432,12 +451,20 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           children: [
             Row(
               children: [
-                const Icon(Icons.local_shipping_outlined, size: 17, color: Color(0xFF0284C7)),
+                const Icon(
+                  Icons.local_shipping_outlined,
+                  size: 17,
+                  color: Color(0xFF0284C7),
+                ),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     user.name,
-                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primary,
+                    ),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -447,7 +474,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFE0F2FE),
                         borderRadius: BorderRadius.circular(4),
@@ -455,7 +485,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       ),
                       child: const Text(
                         'DRIVER',
-                        style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: Color(0xFF0369A1)),
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0369A1),
+                        ),
                       ),
                     ),
                   ),
@@ -465,7 +499,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             const SizedBox(height: 2),
             Text(
               'Route: $routeNamesStr',
-              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppTheme.textSecondary,
+              ),
               overflow: TextOverflow.ellipsis,
             ),
           ],
@@ -480,7 +517,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             padding: const EdgeInsets.all(4),
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.qr_code_2_rounded, size: 20, color: AppTheme.primary),
+            icon: const Icon(
+              Icons.qr_code_2_rounded,
+              size: 20,
+              color: AppTheme.primary,
+            ),
             onPressed: () => PaymentQrDialog.show(context),
           ),
           IconButton(
@@ -488,7 +529,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             padding: const EdgeInsets.all(4),
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.account_balance_outlined, size: 19, color: AppTheme.primary),
+            icon: const Icon(
+              Icons.account_balance_outlined,
+              size: 19,
+              color: AppTheme.primary,
+            ),
             onPressed: () => FirmDetailsHelper.showQuickShareModal(context),
           ),
           IconButton(
@@ -503,7 +548,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               await provider.syncAllWithCloud(notify: true);
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Delivery data refreshed!'), duration: Duration(seconds: 1)),
+                  const SnackBar(
+                    content: Text('Delivery data refreshed!'),
+                    duration: Duration(seconds: 1),
+                  ),
                 );
               }
             },
@@ -513,19 +561,33 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             padding: const EdgeInsets.all(4),
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.logout, size: 19, color: AppTheme.balanceDueColor),
+            icon: const Icon(
+              Icons.logout,
+              size: 19,
+              color: AppTheme.balanceDueColor,
+            ),
             onPressed: () async {
               final confirm = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
                   title: const Text('Logout Driver?'),
-                  content: const Text('Are you sure you want to log out of the Driver account?'),
+                  content: const Text(
+                    'Are you sure you want to log out of the Driver account?',
+                  ),
                   actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel'),
+                    ),
                     ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red,
+                      ),
                       onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('Logout', style: TextStyle(color: Colors.white)),
+                      child: const Text(
+                        'Logout',
+                        style: TextStyle(color: Colors.white),
+                      ),
                     ),
                   ],
                 ),
@@ -550,20 +612,30 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         color: Colors.amber.shade50,
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(Icons.route, size: 54, color: Colors.amber.shade800),
+                      child: Icon(
+                        Icons.route,
+                        size: 54,
+                        color: Colors.amber.shade800,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Text(
                       user.assignedRouteIds.isEmpty
                           ? 'No Delivery Route Assigned Today'
                           : 'No Delivery Bills Dispatched Yet',
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Office Staff must select your bills in Delivery Dispatch.\nOnly ticked bills and their outlets will appear here.',
-                      style: TextStyle(fontSize: 13, color: Colors.blueGrey.shade600),
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.blueGrey.shade600,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 20),
@@ -574,10 +646,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         await auth.initialize();
                         provider.setCurrentUser(auth.currentUser);
                         await provider.syncAllWithCloud(notify: true);
-                        if (context.mounted && (auth.currentUser?.assignedRouteIds.isEmpty ?? true)) {
+                        if (context.mounted &&
+                            (auth.currentUser?.assignedRouteIds.isEmpty ??
+                                true)) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text('No route assigned yet. Contact Super Admin or Sales.'),
+                              content: Text(
+                                'No route assigned yet. Contact Super Admin or Sales.',
+                              ),
                               duration: Duration(seconds: 2),
                             ),
                           );
@@ -592,7 +668,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               children: [
                 // Top Search Bar
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   color: Colors.white,
                   child: TextField(
                     controller: _searchCtrl,
@@ -600,8 +679,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       hintText: _currentTab == 0
                           ? 'Search delivery bills by shop or #...'
                           : (_currentTab == 1 || _currentTab == 2
-                              ? 'Search assigned outlets by name or area...'
-                              : 'Search collections...'),
+                                ? 'Search assigned outlets by name or area...'
+                                : 'Search collections...'),
                       prefixIcon: const Icon(Icons.search, size: 20),
                       suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
@@ -614,7 +693,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           : null,
                       filled: true,
                       fillColor: const Color(0xFFF1F5F9),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
                         borderSide: BorderSide.none,
@@ -656,43 +738,52 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           onDestinationSelected: (idx) => setState(() => _currentTab = idx),
           indicatorColor: const Color(0xFF0284C7).withValues(alpha: 0.12),
           destinations: [
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: hasAnyDispatch && deliveryBills.isNotEmpty,
-              label: Text('${deliveryBills.length}'),
-              child: const Icon(Icons.local_shipping_outlined),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: hasAnyDispatch && deliveryBills.isNotEmpty,
+                label: Text('${deliveryBills.length}'),
+                child: const Icon(Icons.local_shipping_outlined),
+              ),
+              selectedIcon: const Icon(
+                Icons.local_shipping,
+                color: AppTheme.primary,
+              ),
+              label: 'Delivery Bills',
             ),
-            selectedIcon: const Icon(Icons.local_shipping, color: AppTheme.primary),
-            label: 'Delivery Bills',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: hasAnyDispatch && routeShops.isNotEmpty,
-              label: Text('${routeShops.length}'),
-              child: const Icon(Icons.storefront_outlined),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: hasAnyDispatch && routeShops.isNotEmpty,
+                label: Text('${routeShops.length}'),
+                child: const Icon(Icons.storefront_outlined),
+              ),
+              selectedIcon: const Icon(
+                Icons.storefront,
+                color: AppTheme.primary,
+              ),
+              label: 'Route Outlets',
             ),
-            selectedIcon: const Icon(Icons.storefront, color: AppTheme.primary),
-            label: 'Route Outlets',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: hasAnyDispatch && routeShops.isNotEmpty,
-              label: Text('${routeShops.length}'),
-              child: const Icon(Icons.map_outlined),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: hasAnyDispatch && routeShops.isNotEmpty,
+                label: Text('${routeShops.length}'),
+                child: const Icon(Icons.map_outlined),
+              ),
+              selectedIcon: const Icon(Icons.map, color: AppTheme.primary),
+              label: 'Delivery Map',
             ),
-            selectedIcon: const Icon(Icons.map, color: AppTheme.primary),
-            label: 'Delivery Map',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: todayCollections.isNotEmpty,
-              label: Text('${todayCollections.length}'),
-              child: const Icon(Icons.check_circle_outline),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: todayCollections.isNotEmpty,
+                label: Text('${todayCollections.length}'),
+                child: const Icon(Icons.check_circle_outline),
+              ),
+              selectedIcon: const Icon(
+                Icons.check_circle,
+                color: AppTheme.primary,
+              ),
+              label: 'My Collections',
             ),
-            selectedIcon: const Icon(Icons.check_circle, color: AppTheme.primary),
-            label: 'My Collections',
-          ),
-        ],
+          ],
         ),
       ),
     );
@@ -708,6 +799,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
     return Column(
       children: [
+    NearbyProximityTrigger(
+      auth: context.read<AuthProvider>(),
+      provider: context.read<CollectionProvider>(),
+      hintWhenNearby:
+          'Location on • Nearby bills move to the top & turn green',
+      hintWhenOffline:
+          'Location off • Refresh so nearby bills can move to the top',
+    ),
         if (routePendingBills.isNotEmpty || _billSubTab == 1)
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -719,7 +818,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     key: const ValueKey('driver_subtab_delivery_bills'),
                     label: Text(
                       'Delivery Bills (${bills.length})',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     selected: _billSubTab == 0,
                     onSelected: (_) => setState(() => _billSubTab = 0),
@@ -731,7 +833,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     key: const ValueKey('driver_subtab_route_pending'),
                     label: Text(
                       'Route Pending (${routePendingBills.length})',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                     selected: _billSubTab == 1,
                     onSelected: (_) => setState(() => _billSubTab = 1),
@@ -753,50 +858,102 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       : '${activeList.length} Pending Bills to Deliver',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E3A8A)),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Color(0xFF1E3A8A),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Text(
                 'Total: ${CurrencyFormatter.format(totalPendingAmount)}',
-                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF1E3A8A)),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 14,
+                  color: Color(0xFF1E3A8A),
+                ),
               ),
             ],
           ),
         ),
         Expanded(
-          child: activeList.isEmpty
+          child: ValueListenableBuilder<
+            ({double latitude, double longitude})?
+          >(
+            valueListenable: LocationTrackingService().livePositionNotifier,
+            builder: (ctx, livePos, _) {
+              final provider = ctx.read<CollectionProvider>();
+              final sortedActiveList = ShopProximityHelper.sortByProximity(
+                activeList,
+                shopFor: (bill) => provider.getShopById(bill.shopId),
+                currentPosition: livePos,
+              );
+              return sortedActiveList.isEmpty
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24.0),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.done_all_rounded, size: 54, color: Colors.green.shade400),
+                        Icon(
+                          Icons.done_all_rounded,
+                          size: 54,
+                          color: Colors.green.shade400,
+                        ),
                         const SizedBox(height: 12),
-                        const Text('No Pending Bills on this Route', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        const Text(
+                          'No Pending Bills on this Route',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                         const SizedBox(height: 6),
-                        Text('All bills on your assigned route are settled!', style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13)),
+                        Text(
+                          'All bills on your assigned route are settled!',
+                          style: TextStyle(
+                            color: Colors.blueGrey.shade600,
+                            fontSize: 13,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(12),
-                  itemCount: activeList.length,
+                  itemCount: sortedActiveList.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (ctx, idx) {
                     final provider = ctx.watch<CollectionProvider>();
-                    final bill = activeList[idx];
+                    final bill = sortedActiveList[idx];
+                    final distanceMeters = ShopProximityHelper.distanceMeters(
+                      shop: provider.getShopById(bill.shopId),
+                      currentPosition: livePos,
+                    );
+                    final isNearby = ShopProximityHelper.isWithinRadius(
+                      distanceMeters,
+                    );
                     final salesBill = provider.getSalesBillForPendingBill(bill);
-                    final dateStr = DateFormat('dd MMM yyyy').format(bill.invoiceDate);
+                    final dateStr = DateFormat(
+                      'dd MMM yyyy',
+                    ).format(bill.invoiceDate);
 
                     return Card(
                       elevation: 0,
+                      color: isNearby
+                          ? ShopProximityHelper.nearbyFillColor
+                          : null,
                       clipBehavior: Clip.antiAlias,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: Colors.blueGrey.shade200),
+                        side: BorderSide(
+                          color: isNearby
+                              ? ShopProximityHelper.nearbyBorderColor
+                              : Colors.blueGrey.shade200,
+                          width: isNearby ? 1.4 : 1.0,
+                        ),
                       ),
                       child: InkWell(
                         key: ValueKey('driver_bill_card_${bill.id}'),
@@ -815,16 +972,31 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 children: [
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
+                                        if (isNearby) ...[
+                                          NearbyStoreBadge(
+                                            distanceMeters: distanceMeters!,
+                                          ),
+                                          const SizedBox(height: 5),
+                                        ],
                                         Text(
-                                          provider.formatOutletDisplay(bill.shopName),
-                                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                                          provider.formatOutletDisplay(
+                                            bill.shopName,
+                                          ),
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w800,
+                                          ),
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
                                           'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
-                                          style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Colors.blueGrey.shade600,
+                                          ),
                                         ),
                                         const SizedBox(height: 5),
                                         Container(
@@ -834,7 +1006,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                           ),
                                           decoration: BoxDecoration(
                                             color: const Color(0xFFEFF6FF),
-                                            borderRadius: BorderRadius.circular(6),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
                                             border: Border.all(
                                               color: const Color(0xFFBFDBFE),
                                             ),
@@ -853,10 +1027,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                                   salesBill != null
                                                       ? '${salesBill.items.length} items (${salesBill.totalUnits} UT) • View bill'
                                                       : (bill.hasPhoto
-                                                          ? 'Photo Bill • View'
-                                                          : 'Tap to view bill'),
+                                                            ? 'Photo Bill • View'
+                                                            : 'Tap to view bill'),
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: const TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w700,
@@ -874,7 +1049,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
                                       Text(
-                                        CurrencyFormatter.format(bill.balanceDue),
+                                        CurrencyFormatter.format(
+                                          bill.balanceDue,
+                                        ),
                                         style: const TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w900,
@@ -883,7 +1060,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       ),
                                       Text(
                                         'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
-                                        style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.blueGrey.shade500,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -897,24 +1077,40 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 children: [
                                   if (!isRoutePendingMode)
                                     ElevatedButton.icon(
-                                      key: ValueKey('driver_delivered_btn_${bill.id}'),
+                                      key: ValueKey(
+                                        'driver_delivered_btn_${bill.id}',
+                                      ),
                                       style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFF0F766E),
+                                        backgroundColor: const Color(
+                                          0xFF0F766E,
+                                        ),
                                         foregroundColor: Colors.white,
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 11,
                                           vertical: 9,
                                         ),
                                         shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(8),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
                                         ),
                                       ),
-                                      icon: const Icon(Icons.task_alt_rounded, size: 16),
+                                      icon: const Icon(
+                                        Icons.task_alt_rounded,
+                                        size: 16,
+                                      ),
                                       label: const Text(
                                         'Delivered',
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12.5,
+                                        ),
                                       ),
-                                      onPressed: () => _showDeliveredActionSheet(context, bill),
+                                      onPressed: () =>
+                                          _showDeliveredActionSheet(
+                                            context,
+                                            bill,
+                                          ),
                                     ),
                                   ElevatedButton.icon(
                                     key: ValueKey('driver_paid_btn_${bill.id}'),
@@ -929,10 +1125,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                     ),
-                                    icon: const Icon(Icons.payments_outlined, size: 16),
+                                    icon: const Icon(
+                                      Icons.payments_outlined,
+                                      size: 16,
+                                    ),
                                     label: Text(
                                       isRoutePendingMode ? 'Collect' : 'Paid',
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12.5,
+                                      ),
                                     ),
                                     onPressed: () => _showCollectPaymentDialog(
                                       context,
@@ -942,35 +1144,63 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                   ),
                                   if (!isRoutePendingMode)
                                     OutlinedButton.icon(
-                                      key: ValueKey('driver_pending_btn_${bill.id}'),
+                                      key: ValueKey(
+                                        'driver_pending_btn_${bill.id}',
+                                      ),
                                       style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFFD97706),
-                                        side: const BorderSide(color: Color(0xFFF59E0B), width: 1.4),
+                                        foregroundColor: const Color(
+                                          0xFFD97706,
+                                        ),
+                                        side: const BorderSide(
+                                          color: Color(0xFFF59E0B),
+                                          width: 1.4,
+                                        ),
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 11,
                                           vertical: 9,
                                         ),
                                         shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(8),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
                                         ),
                                       ),
-                                      icon: const Icon(Icons.schedule_send_outlined, size: 16),
+                                      icon: const Icon(
+                                        Icons.schedule_send_outlined,
+                                        size: 16,
+                                      ),
                                       label: const Text(
                                         'Pending',
-                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12.5,
+                                        ),
                                       ),
-                                      onPressed: () => _confirmMarkPending(context, bill),
+                                      onPressed: () =>
+                                          _confirmMarkPending(context, bill),
                                     ),
                                   IconButton.outlined(
                                     tooltip: 'Show QR',
-                                    icon: const Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
-                                    onPressed: () => PaymentQrDialog.show(context, initialFirm: bill.businessName),
+                                    icon: const Icon(
+                                      Icons.qr_code_2_rounded,
+                                      size: 18,
+                                      color: AppTheme.primary,
+                                    ),
+                                    onPressed: () => PaymentQrDialog.show(
+                                      context,
+                                      initialFirm: bill.businessName,
+                                    ),
                                   ),
                                   IconButton.outlined(
                                     tooltip: 'Send Bank Details',
-                                    icon: const Icon(Icons.chat_bubble_outline, size: 18, color: Color(0xFF10B981)),
+                                    icon: const Icon(
+                                      Icons.chat_bubble_outline,
+                                      size: 18,
+                                      color: Color(0xFF10B981),
+                                    ),
                                     onPressed: () {
-                                      final p = context.read<CollectionProvider>();
+                                      final p = context
+                                          .read<CollectionProvider>();
                                       final shop = p.shops.firstWhere(
                                         (s) => s.id == bill.shopId,
                                         orElse: () => ShopModel(
@@ -998,7 +1228,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       ),
                     );
                   },
-                ),
+                );
+            },
+          ),
         ),
       ],
     );
@@ -1012,9 +1244,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.storefront_outlined, size: 54, color: Colors.blueGrey.shade300),
+              Icon(
+                Icons.storefront_outlined,
+                size: 54,
+                color: Colors.blueGrey.shade300,
+              ),
               const SizedBox(height: 12),
-              const Text('No Outlets on this Route', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const Text(
+                'No Outlets on this Route',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
             ],
           ),
         ),
@@ -1049,7 +1288,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         color: const Color(0xFF0284C7).withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.storefront, color: Color(0xFF0284C7), size: 20),
+                      child: const Icon(
+                        Icons.storefront,
+                        color: Color(0xFF0284C7),
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -1058,19 +1301,29 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         children: [
                           Text(
                             provider.formatOutletDisplay(shop.name),
-                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                          if (shop.ownerName != null && shop.ownerName!.isNotEmpty)
+                          if (shop.ownerName != null &&
+                              shop.ownerName!.isNotEmpty)
                             Text(
                               'Owner: ${shop.ownerName}',
-                              style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.blueGrey.shade700,
+                              ),
                             ),
                           if (shop.address.isNotEmpty)
                             Padding(
                               padding: const EdgeInsets.only(top: 2.0),
                               child: Text(
                                 shop.address,
-                                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.blueGrey.shade600,
+                                ),
                               ),
                             ),
                         ],
@@ -1088,10 +1341,18 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           backgroundColor: const Color(0xFF0284C7),
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 9),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         icon: const Icon(Icons.navigation_rounded, size: 18),
-                        label: const Text('Maps Navigate', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        label: const Text(
+                          'Maps Navigate',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
                         onPressed: () => _openGoogleMaps(shop),
                       ),
                     ),
@@ -1099,18 +1360,37 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 9,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
-                        icon: const Icon(Icons.phone, size: 16, color: Color(0xFF10B981)),
-                        label: const Text('Call', style: TextStyle(color: Color(0xFF10B981), fontWeight: FontWeight.bold)),
+                        icon: const Icon(
+                          Icons.phone,
+                          size: 16,
+                          color: Color(0xFF10B981),
+                        ),
+                        label: const Text(
+                          'Call',
+                          style: TextStyle(
+                            color: Color(0xFF10B981),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                         onPressed: () => _callPhone(shop.mobileNumber),
                       ),
                     ],
                     const SizedBox(width: 6),
                     IconButton.outlined(
                       tooltip: 'Send Bank Details',
-                      icon: const Icon(Icons.chat_bubble_outline, size: 16, color: Color(0xFF10B981)),
+                      icon: const Icon(
+                        Icons.chat_bubble_outline,
+                        size: 16,
+                        color: Color(0xFF10B981),
+                      ),
                       onPressed: () {
                         FirmDetailsHelper.showQuickShareModal(
                           context,
@@ -1122,7 +1402,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     const SizedBox(width: 4),
                     IconButton.outlined(
                       tooltip: 'Show QR',
-                      icon: const Icon(Icons.qr_code_2_rounded, size: 16, color: AppTheme.primary),
+                      icon: const Icon(
+                        Icons.qr_code_2_rounded,
+                        size: 16,
+                        color: AppTheme.primary,
+                      ),
                       onPressed: () => PaymentQrDialog.show(context),
                     ),
                   ],
@@ -1143,19 +1427,33 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.receipt_long_outlined, size: 54, color: Colors.blueGrey.shade300),
+              Icon(
+                Icons.receipt_long_outlined,
+                size: 54,
+                color: Colors.blueGrey.shade300,
+              ),
               const SizedBox(height: 12),
-              const Text('No Collections Recorded Today', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const Text(
+                'No Collections Recorded Today',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 6),
-              Text('Deliver pending bills and tap "Collect Payment" to record receipts.', style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13)),
+              Text(
+                'Deliver pending bills and tap "Collect Payment" to record receipts.',
+                style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+              ),
             ],
           ),
         ),
       );
     }
 
-    final cash = collections.where((c) => c.paymentMode == PaymentMode.cash).fold(0.0, (s, c) => s + c.collectedAmount);
-    final upi = collections.where((c) => c.paymentMode == PaymentMode.upi).fold(0.0, (s, c) => s + c.collectedAmount);
+    final cash = collections
+        .where((c) => c.paymentMode == PaymentMode.cash)
+        .fold(0.0, (s, c) => s + c.collectedAmount);
+    final upi = collections
+        .where((c) => c.paymentMode == PaymentMode.upi)
+        .fold(0.0, (s, c) => s + c.collectedAmount);
 
     return Column(
       children: [
@@ -1168,16 +1466,26 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Total Collected Today', style: TextStyle(fontSize: 12, color: Colors.blueGrey)),
+                    const Text(
+                      'Total Collected Today',
+                      style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+                    ),
                     Text(
                       CurrencyFormatter.format(total),
-                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF10B981)),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF10B981),
+                      ),
                     ),
                   ],
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF1F5F9),
                   borderRadius: BorderRadius.circular(8),
@@ -1185,8 +1493,21 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Text('Cash: ${CurrencyFormatter.format(cash)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    Text('UPI: ${CurrencyFormatter.format(upi)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0284C7))),
+                    Text(
+                      'Cash: ${CurrencyFormatter.format(cash)}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      'UPI: ${CurrencyFormatter.format(upi)}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0284C7),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1211,22 +1532,38 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   side: BorderSide(color: Colors.blueGrey.shade200),
                 ),
                 child: ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 4,
+                  ),
                   title: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
-                        child: Text(provider.formatOutletDisplay(c.shopName), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                        child: Text(
+                          provider.formatOutletDisplay(c.shopName),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
                       ),
                       Text(
                         CurrencyFormatter.format(c.collectedAmount),
-                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF10B981)),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 15,
+                          color: Color(0xFF10B981),
+                        ),
                       ),
                     ],
                   ),
                   subtitle: Text(
                     'Bill #${c.billNumber} • ${c.paymentMode.label} • $timeStr',
-                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.blueGrey.shade600,
+                    ),
                   ),
                 ),
               );
@@ -1252,7 +1589,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           }).toList();
 
     ll.LatLng initialPos = const ll.LatLng(18.8550, 73.8880);
-    if (user.latitude != null && user.longitude != null && user.latitude != 0.0) {
+    if (user.latitude != null &&
+        user.longitude != null &&
+        user.latitude != 0.0) {
       initialPos = ll.LatLng(user.latitude!, user.longitude!);
     } else if (displayShops.isNotEmpty) {
       initialPos = _getShopLatLng(displayShops.first);
@@ -1265,7 +1604,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.storefront_outlined, size: 54, color: Colors.blueGrey.shade300),
+              Icon(
+                Icons.storefront_outlined,
+                size: 54,
+                color: Colors.blueGrey.shade300,
+              ),
               const SizedBox(height: 12),
               const Text(
                 'No Assigned Outlets Found',
@@ -1311,8 +1654,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   ...displayShops.map((shop) {
                     final pos = _getShopLatLng(shop);
                     final isSelected = _selectedMapShop?.id == shop.id;
-                    final shopBills =
-                        deliveryBills.where((b) => b.shopId == shop.id).toList();
+                    final shopBills = deliveryBills
+                        .where((b) => b.shopId == shop.id)
+                        .toList();
 
                     return Marker(
                       point: pos,
@@ -1420,26 +1764,30 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   }),
                   // Driver GPS marker
                   if (user.latitude != null && user.longitude != null)
-                        Marker(
-                          point: ll.LatLng(user.latitude!, user.longitude!),
-                          width: 36,
-                          height: 36,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1A73E8),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2.5),
-                              boxShadow: const [
-                                BoxShadow(color: Colors.black38, blurRadius: 6),
-                              ],
-                            ),
-                            child: const Center(
-                              child: Icon(Icons.navigation, size: 18, color: Colors.white),
-                            ),
+                    Marker(
+                      point: ll.LatLng(user.latitude!, user.longitude!),
+                      width: 36,
+                      height: 36,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A73E8),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 6),
+                          ],
+                        ),
+                        child: const Center(
+                          child: Icon(
+                            Icons.navigation,
+                            size: 18,
+                            color: Colors.white,
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -1457,23 +1805,36 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 children: [
                   Flexible(
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFF0F172A).withValues(alpha: 0.9),
                         borderRadius: BorderRadius.circular(20),
-                        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black26, blurRadius: 4),
+                        ],
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.local_shipping, size: 14, color: Color(0xFF38BDF8)),
+                          const Icon(
+                            Icons.local_shipping,
+                            size: 14,
+                            color: Color(0xFF38BDF8),
+                          ),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
                               'Assigned Outlets (${displayShops.length})',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.bold),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ],
@@ -1511,7 +1872,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   alignment: Alignment.bottomRight,
                   child: Builder(
                     builder: (overlayCtx) {
-                      final isCompactHeight = MediaQuery.sizeOf(overlayCtx).height < 520;
+                      final isCompactHeight =
+                          MediaQuery.sizeOf(overlayCtx).height < 520;
                       final controls = <Widget>[
                         MapZoomControlPill(
                           horizontal: isCompactHeight,
@@ -1528,18 +1890,27 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             minZoom: 6.0,
                           ),
                         ),
-                        if (user.latitude != null && user.longitude != null) ...[
-                          SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                        if (user.latitude != null &&
+                            user.longitude != null) ...[
+                          SizedBox(
+                            width: isCompactHeight ? 8 : 0,
+                            height: isCompactHeight ? 0 : 8,
+                          ),
                           FloatingActionButton.small(
                             heroTag: 'driver_my_loc',
-                            backgroundColor: Colors.white.withValues(alpha: 0.94),
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.94,
+                            ),
                             foregroundColor: const Color(0xFF1A73E8),
                             tooltip: 'My GPS Location',
                             onPressed: () {
                               smoothAnimatedMapMove(
                                 controller: _mapController,
                                 vsync: this,
-                                destLocation: ll.LatLng(user.latitude!, user.longitude!),
+                                destLocation: ll.LatLng(
+                                  user.latitude!,
+                                  user.longitude!,
+                                ),
                                 destZoom: 15.5,
                                 minZoom: 6.0,
                               );
@@ -1548,14 +1919,21 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           ),
                         ],
                         if (displayShops.isNotEmpty) ...[
-                          SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                          SizedBox(
+                            width: isCompactHeight ? 8 : 0,
+                            height: isCompactHeight ? 0 : 8,
+                          ),
                           FloatingActionButton.small(
                             heroTag: 'driver_nearest_stop',
-                            backgroundColor: Colors.white.withValues(alpha: 0.94),
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.94,
+                            ),
                             foregroundColor: const Color(0xFF0F172A),
                             tooltip: 'Nearest Delivery Stop',
                             onPressed: () {
-                              final origin = (user.latitude != null && user.longitude != null)
+                              final origin =
+                                  (user.latitude != null &&
+                                      user.longitude != null)
                                   ? ll.LatLng(user.latitude!, user.longitude!)
                                   : initialPos;
                               final nearest = findNearestShop(
@@ -1576,10 +1954,15 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             },
                             child: const Icon(Icons.near_me_rounded, size: 18),
                           ),
-                          SizedBox(width: isCompactHeight ? 8 : 0, height: isCompactHeight ? 0 : 8),
+                          SizedBox(
+                            width: isCompactHeight ? 8 : 0,
+                            height: isCompactHeight ? 0 : 8,
+                          ),
                           FloatingActionButton.small(
                             heroTag: 'driver_center_route',
-                            backgroundColor: Colors.white.withValues(alpha: 0.94),
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.94,
+                            ),
                             foregroundColor: const Color(0xFF0F172A),
                             tooltip: 'Focus Route Start',
                             onPressed: () {
@@ -1597,8 +1980,14 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         ],
                       ];
                       return isCompactHeight
-                          ? Row(mainAxisSize: MainAxisSize.min, children: controls)
-                          : Column(mainAxisSize: MainAxisSize.min, children: controls);
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: controls,
+                            )
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: controls,
+                            );
                     },
                   ),
                 ),
@@ -1606,7 +1995,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   const SizedBox(height: 10),
                   Card(
                     margin: EdgeInsets.zero,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     elevation: 8,
                     child: Padding(
                       padding: const EdgeInsets.all(14.0),
@@ -1624,15 +2015,23 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       .formatOutletDisplay(
                                         _selectedMapShop!.name,
                                       ),
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                               IconButton(
-                                icon: const Icon(Icons.close, size: 18, color: Colors.blueGrey),
+                                icon: const Icon(
+                                  Icons.close,
+                                  size: 18,
+                                  color: Colors.blueGrey,
+                                ),
                                 visualDensity: VisualDensity.compact,
-                                onPressed: () => setState(() => _selectedMapShop = null),
+                                onPressed: () =>
+                                    setState(() => _selectedMapShop = null),
                               ),
                             ],
                           ),
@@ -1640,7 +2039,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             const SizedBox(height: 2),
                             Text(
                               _selectedMapShop!.address,
-                              style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.blueGrey.shade600,
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -1654,28 +2056,56 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF1A73E8),
                                   foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
                                 icon: const Icon(Icons.directions, size: 16),
-                                label: const Text('Google Maps', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                onPressed: () => _openGoogleMaps(_selectedMapShop!),
+                                label: const Text(
+                                  'Google Maps',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                onPressed: () =>
+                                    _openGoogleMaps(_selectedMapShop!),
                               ),
                               ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF10B981),
                                   foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
                                 icon: const Icon(Icons.payments, size: 16),
-                                label: const Text('Paid', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                label: const Text(
+                                  'Paid',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                                 onPressed: () {
                                   final shopBills = deliveryBills
-                                      .where((b) => b.shopId == _selectedMapShop!.id)
+                                      .where(
+                                        (b) => b.shopId == _selectedMapShop!.id,
+                                      )
                                       .toList();
                                   if (shopBills.length == 1) {
-                                    _showCollectPaymentDialog(context, shopBills.first);
+                                    _showCollectPaymentDialog(
+                                      context,
+                                      shopBills.first,
+                                    );
                                   } else {
                                     setState(() {
                                       _searchCtrl.text = _selectedMapShop!.name;
@@ -1688,18 +2118,39 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: const Color(0xFFD97706),
-                                  side: const BorderSide(color: Color(0xFFF59E0B)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  side: const BorderSide(
+                                    color: Color(0xFFF59E0B),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
-                                icon: const Icon(Icons.schedule_send_outlined, size: 16),
-                                label: const Text('Pending', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                icon: const Icon(
+                                  Icons.schedule_send_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'Pending',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                                 onPressed: () {
                                   final shopBills = deliveryBills
-                                      .where((b) => b.shopId == _selectedMapShop!.id)
+                                      .where(
+                                        (b) => b.shopId == _selectedMapShop!.id,
+                                      )
                                       .toList();
                                   if (shopBills.length == 1) {
-                                    _confirmMarkPending(context, shopBills.first);
+                                    _confirmMarkPending(
+                                      context,
+                                      shopBills.first,
+                                    );
                                   } else {
                                     setState(() {
                                       _searchCtrl.text = _selectedMapShop!.name;
@@ -1712,18 +2163,39 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: const Color(0xFF1D4ED8),
-                                  side: const BorderSide(color: Color(0xFF93C5FD)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  side: const BorderSide(
+                                    color: Color(0xFF93C5FD),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
-                                icon: const Icon(Icons.receipt_long_outlined, size: 16),
-                                label: const Text('View Bill', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                icon: const Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'View Bill',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                                 onPressed: () {
                                   final shopBills = deliveryBills
-                                      .where((b) => b.shopId == _selectedMapShop!.id)
+                                      .where(
+                                        (b) => b.shopId == _selectedMapShop!.id,
+                                      )
                                       .toList();
                                   if (shopBills.length == 1) {
-                                    _showDriverBillDetailSheet(context, shopBills.first);
+                                    _showDriverBillDetailSheet(
+                                      context,
+                                      shopBills.first,
+                                    );
                                   } else {
                                     setState(() {
                                       _searchCtrl.text = _selectedMapShop!.name;
@@ -1822,8 +2294,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                   [
                                     if (bill.routeName.isNotEmpty)
                                       'Route: ${bill.routeName}',
-                                    if (shop != null &&
-                                        shop.address.isNotEmpty)
+                                    if (shop != null && shop.address.isNotEmpty)
                                       shop.address,
                                   ].join(' • '),
                                   style: const TextStyle(

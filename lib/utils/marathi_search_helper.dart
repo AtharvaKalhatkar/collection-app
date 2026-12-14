@@ -1,4 +1,22 @@
 class MarathiSearchHelper {
+  static Map<String, String> _explicitDisplayNames = {};
+
+  static String normalizeDisplayNameKey(String text) => text
+      .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ');
+
+  static void setExplicitDisplayNames(Map<String, String> names) {
+    _explicitDisplayNames = {
+      for (final entry in names.entries)
+        normalizeDisplayNameKey(entry.key): entry.value.trim(),
+    }..removeWhere((_, value) => value.isEmpty);
+  }
+
+  static String toProperEnglishName(String text) =>
+      _explicitDisplayNames[normalizeDisplayNameKey(text)] ?? text;
+
   // Dictionary mapping of Marathi words/roots to common English spellings for fuzzy search.
   static const Map<String, List<String>> _dictionary = {
     // Business keywords
@@ -860,17 +878,43 @@ class MarathiSearchHelper {
   static String _toReadableEnglishPhonetic(String input) {
     final chars = _cleanDevanagariWord(input).split('');
     final n = chars.length;
-    final tokens = <({String latin, bool isImplicitSchwa, bool endsConjunct})>[];
+    final tokens =
+        <({String latin, bool isImplicitSchwa, bool endsConjunct})>[];
 
     const displayVowels = {
-      'अ': 'a', 'आ': 'a', 'इ': 'i', 'ई': 'i', 'उ': 'u',
-      'ऊ': 'u', 'ऋ': 'ru', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o',
-      'औ': 'au', 'अं': 'am', 'अः': 'ah', 'ऑ': 'o', 'ॲ': 'a',
+      'अ': 'a',
+      'आ': 'a',
+      'इ': 'i',
+      'ई': 'i',
+      'उ': 'u',
+      'ऊ': 'u',
+      'ऋ': 'ru',
+      'ए': 'e',
+      'ऐ': 'ai',
+      'ओ': 'o',
+      'औ': 'au',
+      'अं': 'am',
+      'अः': 'ah',
+      'ऑ': 'o',
+      'ॲ': 'a',
     };
     const displayMatras = {
-      'ा': 'a', 'ि': 'i', 'ी': 'i', 'ु': 'u', 'ू': 'u',
-      'ृ': 'ru', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au',
-      'ं': 'n', 'ँ': 'n', 'ः': 'h', 'ॅ': 'a', 'ॉ': 'o', '्': '',
+      'ा': 'a',
+      'ि': 'i',
+      'ी': 'i',
+      'ु': 'u',
+      'ू': 'u',
+      'ृ': 'ru',
+      'े': 'e',
+      'ै': 'ai',
+      'ो': 'o',
+      'ौ': 'au',
+      'ं': 'n',
+      'ँ': 'n',
+      'ः': 'h',
+      'ॅ': 'a',
+      'ॉ': 'o',
+      '्': '',
     };
 
     String mapAnusvara(int atIdx) {
@@ -892,8 +936,14 @@ class MarathiSearchHelper {
           i += 2;
         } else if (i + 1 < n && displayMatras.containsKey(chars[i + 1])) {
           final m = chars[i + 1];
-          final mLat = (m == 'ं' || m == 'ँ') ? 'a${mapAnusvara(i + 1)}' : displayMatras[m]!;
-          tokens.add((latin: 'z$mLat', isImplicitSchwa: false, endsConjunct: false));
+          final mLat = (m == 'ं' || m == 'ँ')
+              ? 'a${mapAnusvara(i + 1)}'
+              : displayMatras[m]!;
+          tokens.add((
+            latin: 'z$mLat',
+            isImplicitSchwa: false,
+            endsConjunct: false,
+          ));
           i += 2;
         } else {
           tokens.add((latin: 'za', isImplicitSchwa: true, endsConjunct: false));
@@ -908,8 +958,14 @@ class MarathiSearchHelper {
           i += 2;
         } else if (i + 1 < n && displayMatras.containsKey(chars[i + 1])) {
           final m = chars[i + 1];
-          final mLat = (m == 'ं' || m == 'ँ') ? 'a${mapAnusvara(i + 1)}' : displayMatras[m]!;
-          tokens.add((latin: 'f$mLat', isImplicitSchwa: false, endsConjunct: false));
+          final mLat = (m == 'ं' || m == 'ँ')
+              ? 'a${mapAnusvara(i + 1)}'
+              : displayMatras[m]!;
+          tokens.add((
+            latin: 'f$mLat',
+            isImplicitSchwa: false,
+            endsConjunct: false,
+          ));
           i += 2;
         } else {
           tokens.add((latin: 'fa', isImplicitSchwa: true, endsConjunct: false));
@@ -923,7 +979,9 @@ class MarathiSearchHelper {
       }
       if (displayVowels.containsKey(c)) {
         var v = displayVowels[c]!;
-        if (c == 'ओ' && i + 1 < n && (chars[i + 1] == 'ं' || chars[i + 1] == 'ँ')) {
+        if (c == 'ओ' &&
+            i + 1 < n &&
+            (chars[i + 1] == 'ं' || chars[i + 1] == 'ँ')) {
           v = 'o${mapAnusvara(i + 1)}';
           i += 2;
         } else if (c == 'आ' && i + 1 < n && chars[i + 1] == 'ई') {
@@ -937,7 +995,11 @@ class MarathiSearchHelper {
         final base = _consonants[c]!;
         final hadHalantBefore = i >= 2 && chars[i - 1] == '्';
         if (i + 1 < n && chars[i + 1] == '्') {
-          tokens.add((latin: base, isImplicitSchwa: false, endsConjunct: false));
+          tokens.add((
+            latin: base,
+            isImplicitSchwa: false,
+            endsConjunct: false,
+          ));
           i += 2;
         } else if (i + 1 < n && (chars[i + 1] == 'ं' || chars[i + 1] == 'ँ')) {
           tokens.add((
@@ -998,9 +1060,11 @@ class MarathiSearchHelper {
     final out = List<String>.generate(tokens.length, (k) => tokens[k].latin);
     for (int k = 1; k < tokens.length - 1; k++) {
       final tok = tokens[k];
-      final prevEndsVowel = out[k - 1].isNotEmpty &&
+      final prevEndsVowel =
+          out[k - 1].isNotEmpty &&
           'aeiou'.contains(out[k - 1][out[k - 1].length - 1]);
-      final nextStartsVowel = tokens[k + 1].latin.isNotEmpty &&
+      final nextStartsVowel =
+          tokens[k + 1].latin.isNotEmpty &&
           'aeiou'.contains(tokens[k + 1].latin[0]);
       if (tok.isImplicitSchwa &&
           !prevEndsVowel &&
@@ -1052,7 +1116,10 @@ class MarathiSearchHelper {
   static String _transliterateDevanagariWord(String word) {
     if (word.isEmpty || !hasDevanagari(word)) return word;
     final normalized = _cleanDevanagariWord(word);
-    final clean = normalized.replaceAll(RegExp(r'[^\u0900-\u097Fa-zA-Z0-9-]'), '');
+    final clean = normalized.replaceAll(
+      RegExp(r'[^\u0900-\u097Fa-zA-Z0-9-]'),
+      '',
+    );
     if (_displayWordMap.containsKey(clean)) {
       return normalized.replaceFirst(clean, _displayWordMap[clean]!);
     }
@@ -1067,8 +1134,12 @@ class MarathiSearchHelper {
 
   /// Converts Marathi/Devanagari shop, route, or address names into clean readable English.
   static String toEnglishDisplay(String text) {
+    final explicitName = toProperEnglishName(text);
+    if (explicitName != text) return explicitName;
     if (text.trim().isEmpty || !hasDevanagari(text)) return text;
-    final matches = RegExp(r'[\u0900-\u097F]+|[^\u0900-\u097F]+').allMatches(text);
+    final matches = RegExp(
+      r'[\u0900-\u097F]+|[^\u0900-\u097F]+',
+    ).allMatches(text);
     final out = StringBuffer();
     for (final m in matches) {
       final seg = m.group(0)!;
@@ -1085,25 +1156,79 @@ class MarathiSearchHelper {
       englishMode ? toEnglishDisplay(text) : text;
 
   static const Map<String, String> _consonants = {
-    'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',
-    'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'ny',
-    'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n',
-    'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
-    'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm',
-    'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
-    'ष': 'sh', 'स': 's', 'ह': 'h', 'ळ': 'l', 'क्ष': 'ksh', 'ज्ञ': 'dny',
+    'क': 'k',
+    'ख': 'kh',
+    'ग': 'g',
+    'घ': 'gh',
+    'ङ': 'ng',
+    'च': 'ch',
+    'छ': 'chh',
+    'ज': 'j',
+    'झ': 'jh',
+    'ञ': 'ny',
+    'ट': 't',
+    'ठ': 'th',
+    'ड': 'd',
+    'ढ': 'dh',
+    'ण': 'n',
+    'त': 't',
+    'थ': 'th',
+    'द': 'd',
+    'ध': 'dh',
+    'न': 'n',
+    'प': 'p',
+    'फ': 'ph',
+    'ब': 'b',
+    'भ': 'bh',
+    'म': 'm',
+    'य': 'y',
+    'र': 'r',
+    'ल': 'l',
+    'व': 'v',
+    'श': 'sh',
+    'ष': 'sh',
+    'स': 's',
+    'ह': 'h',
+    'ळ': 'l',
+    'क्ष': 'ksh',
+    'ज्ञ': 'dny',
   };
 
   static const Map<String, String> _vowels = {
-    'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u',
-    'ऊ': 'oo', 'ऋ': 'ru', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o',
-    'औ': 'au', 'अं': 'am', 'अः': 'ah', 'ऑ': 'o', 'ॲ': 'a',
+    'अ': 'a',
+    'आ': 'aa',
+    'इ': 'i',
+    'ई': 'ee',
+    'उ': 'u',
+    'ऊ': 'oo',
+    'ऋ': 'ru',
+    'ए': 'e',
+    'ऐ': 'ai',
+    'ओ': 'o',
+    'औ': 'au',
+    'अं': 'am',
+    'अः': 'ah',
+    'ऑ': 'o',
+    'ॲ': 'a',
   };
 
   static const Map<String, String> _matras = {
-    'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo',
-    'ृ': 'ru', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au',
-    'ं': 'n', 'ँ': 'n', 'ः': 'h', 'ॅ': 'a', 'ॉ': 'o', '्': '',
+    'ा': 'a',
+    'ि': 'i',
+    'ी': 'ee',
+    'ु': 'u',
+    'ू': 'oo',
+    'ृ': 'ru',
+    'े': 'e',
+    'ै': 'ai',
+    'ो': 'o',
+    'ौ': 'au',
+    'ं': 'n',
+    'ँ': 'n',
+    'ः': 'h',
+    'ॅ': 'a',
+    'ॉ': 'o',
+    '्': '',
   };
 
   /// Transliterates Devanagari characters into Latin phonetic string for fuzzy search.
@@ -1145,7 +1270,8 @@ class MarathiSearchHelper {
   /// - 'sh' -> 's'
   /// - 'aa' -> 'a'
   static String normalize(String s) {
-    return s.toLowerCase()
+    return s
+        .toLowerCase()
         .replaceAll('w', 'v')
         .replaceAll('ee', 'i')
         .replaceAll('oo', 'u')
@@ -1188,8 +1314,14 @@ class MarathiSearchHelper {
     }
 
     // Build normalized versions
-    final normalizedTargets = targetWords.map(normalize).where((s) => s.isNotEmpty).toList();
-    final queryTokens = cleanQuery.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final normalizedTargets = targetWords
+        .map(normalize)
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final queryTokens = cleanQuery
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
 
     // Every token in query must match at least one token/keyword of target
     return queryTokens.every((qToken) {

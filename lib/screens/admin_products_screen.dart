@@ -14,7 +14,6 @@ import '../utils/quick_alert.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
-import '../widgets/product_batch_dialog.dart';
 
 class AdminProductsScreen extends StatefulWidget {
   const AdminProductsScreen({super.key});
@@ -37,7 +36,10 @@ class AdminProductsScreen extends StatefulWidget {
       final bytes = await file.xFile.readAsBytes();
       if (bytes.isEmpty) {
         if (context.mounted) {
-          QuickAlert.error(context, 'Selected file is empty or could not be read.');
+          QuickAlert.error(
+            context,
+            'Selected file is empty or could not be read.',
+          );
         }
         return;
       }
@@ -83,17 +85,26 @@ class AdminProductsScreen extends StatefulWidget {
         p.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
       for (final p in OrderCatalogService.getProducts())
         for (final v in p.variants)
-          '${p.name} ${v.label}'.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
+          '${p.name} ${v.label}'.trim().toLowerCase().replaceAll(
+            RegExp(r'\s+'),
+            ' ',
+          ): p,
       for (final p in provider.customProducts)
         p.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
       for (final p in provider.customProducts)
         for (final v in p.variants)
-          '${p.name} ${v.label}'.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' '): p,
+          '${p.name} ${v.label}'.trim().toLowerCase().replaceAll(
+            RegExp(r'\s+'),
+            ' ',
+          ): p,
     };
 
     int matchedCount = 0;
     for (final row in result.items) {
-      final norm = row.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      final norm = row.name.trim().toLowerCase().replaceAll(
+        RegExp(r'\s+'),
+        ' ',
+      );
       if (existingByNormName.containsKey(norm)) {
         matchedCount++;
       }
@@ -106,7 +117,9 @@ class AdminProductsScreen extends StatefulWidget {
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: const Row(
             children: [
               Icon(Icons.inventory_rounded, color: AppTheme.primary, size: 22),
@@ -124,120 +137,158 @@ class AdminProductsScreen extends StatefulWidget {
             child: SizedBox(
               width: double.maxFinite,
               child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      _statBox('Parsed', '${result.items.length}', const Color(0xFF15429E)),
-                      const SizedBox(width: 8),
-                      _statBox('Matched', '$matchedCount', const Color(0xFF16A34A)),
-                      const SizedBox(width: 8),
-                      _statBox('New Items', '$unmatchedCount', const Color(0xFFD97706)),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (unmatchedCount > 0) ...[
-                    SwitchListTile.adaptive(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: const Text(
-                        'Add unmatched imported items as new products',
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                      ),
-                      value: createUnmatched,
-                      onChanged: (v) => setDlgState(() => createUnmatched = v),
-                    ),
-                    if (createUnmatched) ...[
-                      const SizedBox(height: 4),
-                      DropdownButtonFormField<String>(
-                        initialValue: chosenFirm,
-                        decoration: InputDecoration(
-                          labelText: 'Default Firm for New Items',
-                          isDense: true,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        _statBox(
+                          'Parsed',
+                          '${result.items.length}',
+                          const Color(0xFF15429E),
                         ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: OrderCatalogService.purva,
-                            child: Text('Purva Enterprises'),
-                          ),
-                          DropdownMenuItem(
-                            value: OrderCatalogService.manas,
-                            child: Text('Manas Sales'),
-                          ),
-                        ],
-                        onChanged: (val) {
-                          if (val != null) setDlgState(() => chosenFirm = val);
-                        },
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                  ],
-                  const Text(
-                    'Preview (first 15 items):',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    constraints: const BoxConstraints(maxHeight: 220),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.border),
+                        const SizedBox(width: 8),
+                        _statBox(
+                          'Matched',
+                          '$matchedCount',
+                          const Color(0xFF16A34A),
+                        ),
+                        const SizedBox(width: 8),
+                        _statBox(
+                          'New Items',
+                          '$unmatchedCount',
+                          const Color(0xFFD97706),
+                        ),
+                      ],
                     ),
-                    child: ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: result.items.length > 15 ? 15 : result.items.length,
-                      separatorBuilder: (_, _) => const Divider(height: 1),
-                      itemBuilder: (_, idx) {
-                        final item = result.items[idx];
-                        final norm = item.name.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
-                        final existing = existingByNormName[norm];
-                        final qtyLabel = item.closingQty == item.closingQty.roundToDouble()
-                            ? '${item.closingQty.toInt()}'
-                            : item.closingQty.toStringAsFixed(1);
-                        return ListTile(
-                          dense: true,
-                          title: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    const SizedBox(height: 12),
+                    if (unmatchedCount > 0) ...[
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: const Text(
+                          'Add unmatched imported items as new products',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
                           ),
-                          subtitle: Text(
-                            existing != null
-                                ? 'Updates existing (${existing.formattedStock} -> $qtyLabel ${item.unit})'
-                                : 'New item • $qtyLabel ${item.unit}${item.scheme.isNotEmpty ? " • ${item.scheme}" : ""}',
-                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                          ),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: existing != null
-                                  ? const Color(0xFFDCFCE7)
-                                  : const Color(0xFFFEF3C7),
-                              borderRadius: BorderRadius.circular(6),
+                        ),
+                        value: createUnmatched,
+                        onChanged: (v) =>
+                            setDlgState(() => createUnmatched = v),
+                      ),
+                      if (createUnmatched) ...[
+                        const SizedBox(height: 4),
+                        DropdownButtonFormField<String>(
+                          initialValue: chosenFirm,
+                          decoration: InputDecoration(
+                            labelText: 'Default Firm for New Items',
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            child: Text(
-                              existing != null ? 'Match' : 'New',
-                              style: TextStyle(
-                                fontSize: 10,
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: OrderCatalogService.purva,
+                              child: Text('Purva Enterprises'),
+                            ),
+                            DropdownMenuItem(
+                              value: OrderCatalogService.manas,
+                              child: Text('Manas Sales'),
+                            ),
+                          ],
+                          onChanged: (val) {
+                            if (val != null)
+                              setDlgState(() => chosenFirm = val);
+                          },
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                    ],
+                    const Text(
+                      'Preview (first 15 items):',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: result.items.length > 15
+                            ? 15
+                            : result.items.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (_, idx) {
+                          final item = result.items[idx];
+                          final norm = item.name
+                              .trim()
+                              .toLowerCase()
+                              .replaceAll(RegExp(r'\s+'), ' ');
+                          final existing = existingByNormName[norm];
+                          final qtyLabel =
+                              item.closingQty == item.closingQty.roundToDouble()
+                              ? '${item.closingQty.toInt()}'
+                              : item.closingQty.toStringAsFixed(1);
+                          return ListTile(
+                            dense: true,
+                            title: Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
-                                color: existing != null
-                                    ? const Color(0xFF15803D)
-                                    : const Color(0xFFB45309),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                            subtitle: Text(
+                              existing != null
+                                  ? 'Updates existing (${existing.formattedStock} -> $qtyLabel ${item.unit})'
+                                  : 'New item • $qtyLabel ${item.unit}${item.scheme.isNotEmpty ? " • ${item.scheme}" : ""}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            trailing: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: existing != null
+                                    ? const Color(0xFFDCFCE7)
+                                    : const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                existing != null ? 'Match' : 'New',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: existing != null
+                                      ? const Color(0xFF15803D)
+                                      : const Color(0xFFB45309),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             ),
           ),
           actions: [
@@ -286,11 +337,19 @@ class AdminProductsScreen extends StatefulWidget {
           children: [
             Text(
               value,
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
             ),
             Text(
               label,
-              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textSecondary,
+              ),
             ),
           ],
         ),
@@ -309,11 +368,7 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       ? p.variants.fold<double>(
           0.0,
           (s, v) =>
-              s +
-              OrderCatalogService.getLiveStock(
-                p.id,
-                variantLabel: v.label,
-              ),
+              s + OrderCatalogService.getLiveStock(p.id, variantLabel: v.label),
         )
       : OrderCatalogService.getLiveStock(p.id);
   static const List<String> _schemePresets = [
@@ -339,7 +394,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   String _searchQuery = '';
   String _firmFilter = 'All'; // 'All', 'Purva Enterprises', 'Manas Sales'
   String _companyFilter = 'All Companies';
-  String _quickFilter = 'All'; // 'All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'
+  String _quickFilter =
+      'All'; // 'All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'
   bool _showBuiltInDabar = false;
 
   @override
@@ -350,8 +406,17 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 
   List<CatalogProduct> _filterProducts(List<CatalogProduct> all) {
     final q = _searchQuery.trim().toLowerCase();
+    final searchRank = <String, int>{};
+    if (q.isNotEmpty) {
+      final matches = OrderCatalogService.getProducts(query: _searchQuery);
+      for (var i = 0; i < matches.length; i++) {
+        searchRank.putIfAbsent(matches[i].id, () => i);
+      }
+    }
+
     final filtered = all.where((p) {
-      if (_firmFilter != 'All' && p.firm.toLowerCase() != _firmFilter.toLowerCase()) {
+      if (_firmFilter != 'All' &&
+          p.firm.toLowerCase() != _firmFilter.toLowerCase()) {
         return false;
       }
       if (_companyFilter != 'All Companies' &&
@@ -365,15 +430,25 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       if (_quickFilter == 'No Stock' && liveStk > 0) return false;
 
       if (q.isNotEmpty) {
-        final hay =
-            '${p.name} ${p.company} ${p.category} ${p.subcategory} ${p.scheme} ${p.margin} ${p.firm}'
-                .toLowerCase();
-        if (!hay.contains(q)) return false;
+        final schemeOrMargin = '${p.scheme} ${p.margin}'.toLowerCase().contains(
+          q,
+        );
+        if (!searchRank.containsKey(p.id) && !schemeOrMargin) return false;
       }
       return true;
     }).toList();
 
-    filtered.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    filtered.sort((a, b) {
+      final aRank = searchRank[a.id];
+      final bRank = searchRank[b.id];
+      if (aRank != null || bRank != null) {
+        if (aRank == null) return 1;
+        if (bRank == null) return -1;
+        final rankComparison = aRank.compareTo(bRank);
+        if (rankComparison != 0) return rankComparison;
+      }
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
     return filtered;
   }
 
@@ -392,32 +467,60 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
     CatalogProduct product,
     CollectionProvider provider,
   ) async {
-    final result = await showDialog<String>(
-      context: context,
-      builder: (_) => _QuickTagEditorDialog(
-        titlePrefix: 'Scheme',
-        productName: product.name,
-        initialValue: product.scheme,
-        presets: _schemePresets,
-        clearPresetLabel: 'No Scheme',
-        fieldLabel: 'Active Scheme / Offer',
-        fieldHint: 'e.g. 10+1 Free, 2% Disc (leave empty to clear)',
-        clearTooltip: 'Clear Scheme',
-        saveButtonLabel: 'Save Scheme',
-        icon: Icons.local_offer_rounded,
-        iconColor: const Color(0xFFD97706),
-        chipBgColor: const Color(0xFFFEF3C7),
-        chipBorderColor: const Color(0xFFFCD34D),
+    final result =
+        await showDialog<
+          ({
+            String scheme,
+            String? freeProductId,
+            String? freeVariantLabel,
+            String? freeProductName,
+          })
+        >(
+          context: context,
+          builder: (_) => _QuickSchemeEditorDialog(
+            product: product,
+            presets: _schemePresets,
+          ),
+        );
+    if (result == null) return;
+    final cleanScheme = result.scheme.trim();
+    final updatedVariants = product.hasVariants
+        ? [
+            for (int i = 0; i < product.variants.length; i++)
+              i == 0
+                  ? product.variants[i].copyWith(
+                      scheme: cleanScheme,
+                      freeProductId: cleanScheme.isEmpty
+                          ? null
+                          : result.freeProductId,
+                      freeVariantLabel: cleanScheme.isEmpty
+                          ? null
+                          : result.freeVariantLabel,
+                      freeProductName: cleanScheme.isEmpty
+                          ? null
+                          : result.freeProductName,
+                      clearFreeProduct:
+                          cleanScheme.isEmpty || result.freeProductId == null,
+                    )
+                  : product.variants[i],
+          ]
+        : product.variants;
+    await provider.addCustomProduct(
+      product.copyWith(
+        scheme: cleanScheme,
+        freeProductId: cleanScheme.isEmpty ? null : result.freeProductId,
+        freeVariantLabel: cleanScheme.isEmpty ? null : result.freeVariantLabel,
+        freeProductName: cleanScheme.isEmpty ? null : result.freeProductName,
+        clearFreeProduct: cleanScheme.isEmpty || result.freeProductId == null,
+        variants: updatedVariants,
       ),
     );
-    if (result == null) return;
-    await provider.addCustomProduct(product.copyWith(scheme: result));
     if (mounted) {
       QuickAlert.success(
         context,
-        result.isEmpty
+        cleanScheme.isEmpty
             ? 'Scheme cleared for ${product.name}'
-            : 'Scheme "$result" saved for ${product.name}',
+            : 'Scheme "$cleanScheme" saved for ${product.name}',
       );
     }
   }
@@ -516,7 +619,9 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   }
 
   Future<void> _showCloudPhotoManagerDialog(CollectionProvider provider) async {
-    bool? bucketReady = await provider.checkProductPhotoBucketReady(forceRefresh: true);
+    bool? bucketReady = await provider.checkProductPhotoBucketReady(
+      forceRefresh: true,
+    );
     bool isMigrating = false;
     int done = 0;
     int total = 0;
@@ -530,20 +635,26 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         builder: (ctx, setDlgState) {
           final products = ctx.watch<CollectionProvider>().customProducts;
           final cloudCount = products
-              .where((p) =>
-                  p.photoUrl != null &&
-                  p.photoUrl!.trim().isNotEmpty &&
-                  !p.photoUrl!.startsWith('asset:'))
+              .where(
+                (p) =>
+                    p.photoUrl != null &&
+                    p.photoUrl!.trim().isNotEmpty &&
+                    !p.photoUrl!.startsWith('asset:'),
+              )
               .length;
           final inlineCount = products
-              .where((p) =>
-                  (p.photoUrl == null || p.photoUrl!.trim().isEmpty) &&
-                  p.photoBase64 != null &&
-                  p.photoBase64!.trim().isNotEmpty)
+              .where(
+                (p) =>
+                    (p.photoUrl == null || p.photoUrl!.trim().isEmpty) &&
+                    p.photoBase64 != null &&
+                    p.photoBase64!.trim().isNotEmpty,
+              )
               .length;
 
           return AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             title: const Row(
               children: [
                 Icon(Icons.cloud_done_outlined, color: _adminBlue, size: 22),
@@ -636,7 +747,10 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       const SizedBox(height: 6),
                       Text(
                         'Uploading & optimizing photo $done of $total...',
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ],
                     if (statusNote != null) ...[
@@ -654,27 +768,42 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       const SizedBox(height: 12),
                       const Text(
                         'One-Time Setup in Supabase Dashboard:',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       const Text(
                         '1. Open Supabase Dashboard -> SQL Editor -> New Query\n'
                         '2. Tap "Copy Bucket SQL" below, paste & click Run\n'
                         '3. Come back and tap "Move Photos to Cloud"',
-                        style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary, height: 1.4),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: AppTheme.textSecondary,
+                          height: 1.4,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
                         onPressed: () async {
                           await Clipboard.setData(
-                            const ClipboardData(text: SupabaseService.productImagesBucketSetupSql),
+                            const ClipboardData(
+                              text: SupabaseService.productImagesBucketSetupSql,
+                            ),
                           );
                           if (ctx.mounted) {
-                            QuickAlert.success(ctx, 'Bucket SQL copied! Paste & Run in Supabase SQL Editor.');
+                            QuickAlert.success(
+                              ctx,
+                              'Bucket SQL copied! Paste & Run in Supabase SQL Editor.',
+                            );
                           }
                         },
                         icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const Text('Copy Bucket SQL', style: TextStyle(fontWeight: FontWeight.w700)),
+                        label: const Text(
+                          'Copy Bucket SQL',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ],
                   ],
@@ -689,10 +818,19 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
               if (inlineCount > 0 || bucketReady != true)
                 ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: _adminBlue),
-                  icon: const Icon(Icons.cloud_upload_outlined, size: 16, color: Colors.white),
+                  icon: const Icon(
+                    Icons.cloud_upload_outlined,
+                    size: 16,
+                    color: Colors.white,
+                  ),
                   label: Text(
-                    inlineCount > 0 ? 'Move $inlineCount Photo(s) to Cloud' : 'Verify Bucket',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                    inlineCount > 0
+                        ? 'Move $inlineCount Photo(s) to Cloud'
+                        : 'Verify Bucket',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   onPressed: isMigrating
                       ? null
@@ -703,16 +841,17 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                             total = inlineCount;
                             statusNote = null;
                           });
-                          final res = await provider.migrateProductPhotosToCloud(
-                            onProgress: (d, t) {
-                              if (ctx.mounted) {
-                                setDlgState(() {
-                                  done = d;
-                                  total = t;
-                                });
-                              }
-                            },
-                          );
+                          final res = await provider
+                              .migrateProductPhotosToCloud(
+                                onProgress: (d, t) {
+                                  if (ctx.mounted) {
+                                    setDlgState(() {
+                                      done = d;
+                                      total = t;
+                                    });
+                                  }
+                                },
+                              );
                           if (ctx.mounted) {
                             setDlgState(() {
                               isMigrating = false;
@@ -720,10 +859,10 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                               statusNote = res.migrated > 0
                                   ? 'Moved ${res.migrated} photo(s) to Cloud Storage!'
                                   : (res.compacted > 0
-                                      ? 'Compacted ${res.compacted} photo(s) for lightweight offline storage. ${res.bucketReady ? '' : 'Run Bucket SQL to enable Cloud URLs.'}'
-                                      : (res.bucketReady
-                                          ? 'Cloud bucket verified! All photos will upload cleanly.'
-                                          : 'Bucket "product-images" not found yet. Run the SQL in Supabase Dashboard first.'));
+                                        ? 'Compacted ${res.compacted} photo(s) for lightweight offline storage. ${res.bucketReady ? '' : 'Run Bucket SQL to enable Cloud URLs.'}'
+                                        : (res.bucketReady
+                                              ? 'Cloud bucket verified! All photos will upload cleanly.'
+                                              : 'Bucket "product-images" not found yet. Run the SQL in Supabase Dashboard first.'));
                             });
                           }
                         },
@@ -745,8 +884,22 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: fg)),
-          Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: fg)),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+              color: fg,
+            ),
+          ),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+          ),
         ],
       ),
     );
@@ -762,7 +915,10 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
           backgroundColor: _adminBlue,
           foregroundColor: Colors.white,
           iconTheme: const IconThemeData(color: Colors.white, size: 22),
-          title: const Text('Products & Schemes', style: TextStyle(color: Colors.white)),
+          title: const Text(
+            'Products & Schemes',
+            style: TextStyle(color: Colors.white),
+          ),
         ),
         body: const Center(
           child: Padding(
@@ -770,7 +926,11 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.lock_outline_rounded, size: 48, color: Color(0xFFDC2626)),
+                Icon(
+                  Icons.lock_outline_rounded,
+                  size: 48,
+                  color: Color(0xFFDC2626),
+                ),
                 SizedBox(height: 12),
                 Text(
                   'Super Admin Access Only',
@@ -791,28 +951,41 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 
     final provider = context.watch<CollectionProvider>();
     final customProducts = provider.customProducts;
-    final includeCatalog = _showBuiltInDabar ||
+    final includeCatalog =
+        _showBuiltInDabar ||
         _firmFilter == OrderCatalogService.manas ||
         _companyFilter.toLowerCase() == 'dabur' ||
         _companyFilter.toLowerCase() == 'dabar';
-    final allProducts = includeCatalog ? OrderCatalogService.allProducts : customProducts;
+    final allProducts = includeCatalog
+        ? OrderCatalogService.allProducts
+        : customProducts;
     final companies = <String>{
       'All Companies',
       ...allProducts
-          .where((p) => _firmFilter == 'All' || p.firm.toLowerCase() == _firmFilter.toLowerCase())
+          .where(
+            (p) =>
+                _firmFilter == 'All' ||
+                p.firm.toLowerCase() == _firmFilter.toLowerCase(),
+          )
           .map((p) => p.company)
           .where((c) => c.trim().isNotEmpty),
-      if (_firmFilter == OrderCatalogService.manas || _firmFilter == 'All') 'Dabur',
+      if (_firmFilter == OrderCatalogService.manas || _firmFilter == 'All')
+        'Dabur',
     }.toList();
     if (!companies.contains(_companyFilter)) {
       _companyFilter = 'All Companies';
     }
 
     final filtered = _filterProducts(allProducts);
-    final withSchemeCount = allProducts.where((p) => p.scheme.trim().isNotEmpty).length;
-    final withMarginCount = allProducts.where((p) => p.margin.trim().isNotEmpty).length;
-    final inStockCount =
-        allProducts.where((p) => _totalLiveStock(p) > 0).length;
+    final withSchemeCount = allProducts
+        .where((p) => p.scheme.trim().isNotEmpty)
+        .length;
+    final withMarginCount = allProducts
+        .where((p) => p.margin.trim().isNotEmpty)
+        .length;
+    final inStockCount = allProducts
+        .where((p) => _totalLiveStock(p) > 0)
+        .length;
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -827,11 +1000,18 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
           children: [
             const Text(
               'Products, Stock & Schemes',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Colors.white),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 16,
+                color: Colors.white,
+              ),
             ),
             Text(
               '${allProducts.length} SKUs • $withSchemeCount Schemes • $withMarginCount Margins • $inStockCount In Stock',
-              style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.85)),
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
             ),
           ],
         ),
@@ -857,7 +1037,10 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
         backgroundColor: _adminBlue,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add_rounded, color: Colors.white),
-        label: const Text('Add Product', style: TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+        label: const Text(
+          'Add Product',
+          style: TextStyle(fontWeight: FontWeight.w700, color: Colors.white),
+        ),
         onPressed: () => _openAddOrEditDialog(),
       ),
       body: ResponsiveContent(
@@ -877,9 +1060,15 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       children: [
                         _firmPill('All'),
                         const SizedBox(width: 6),
-                        _firmPill(OrderCatalogService.purva, shortLabel: 'Purva'),
+                        _firmPill(
+                          OrderCatalogService.purva,
+                          shortLabel: 'Purva',
+                        ),
                         const SizedBox(width: 6),
-                        _firmPill(OrderCatalogService.manas, shortLabel: 'Manas'),
+                        _firmPill(
+                          OrderCatalogService.manas,
+                          shortLabel: 'Manas',
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Container(
@@ -894,15 +1083,25 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                               child: DropdownButton<String>(
                                 value: _companyFilter,
                                 isExpanded: true,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary,
+                                ),
                                 items: companies
-                                    .map((c) => DropdownMenuItem(
-                                          value: c,
-                                          child: Text(c, overflow: TextOverflow.ellipsis),
-                                        ))
+                                    .map(
+                                      (c) => DropdownMenuItem(
+                                        value: c,
+                                        child: Text(
+                                          c,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    )
                                     .toList(),
                                 onChanged: (v) {
-                                  if (v != null) setState(() => _companyFilter = v);
+                                  if (v != null)
+                                    setState(() => _companyFilter = v);
                                 },
                               ),
                             ),
@@ -917,7 +1116,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       controller: _searchCtrl,
                       onChanged: (v) => setState(() => _searchQuery = v),
                       decoration: InputDecoration(
-                        hintText: 'Search product, company, scheme, or margin...',
+                        hintText:
+                            'Search product, company, scheme, or margin...',
                         isDense: true,
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: _searchQuery.isNotEmpty
@@ -929,8 +1129,13 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                 },
                               )
                             : null,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -948,35 +1153,59 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                   child: FilterChip(
                                     label: Text(
                                       'Dabur (${OrderCatalogService.catalog.length})',
-                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                     selected: includeCatalog,
                                     selectedColor: const Color(0xFFDCFCE7),
                                     checkmarkColor: const Color(0xFF15803D),
                                     labelStyle: TextStyle(
-                                      color: includeCatalog ? const Color(0xFF15803D) : AppTheme.textSecondary,
+                                      color: includeCatalog
+                                          ? const Color(0xFF15803D)
+                                          : AppTheme.textSecondary,
                                     ),
                                     onSelected: (v) => setState(() {
                                       _showBuiltInDabar = v;
                                       if (!v &&
-                                          (_companyFilter.toLowerCase() == 'dabur' ||
-                                              _companyFilter.toLowerCase() == 'dabar')) {
+                                          (_companyFilter.toLowerCase() ==
+                                                  'dabur' ||
+                                              _companyFilter.toLowerCase() ==
+                                                  'dabar')) {
                                         _companyFilter = 'All Companies';
                                       }
                                     }),
                                   ),
                                 ),
-                                for (final f in ['All', 'Has Scheme', 'Has Margin', 'In Stock', 'No Stock'])
+                                for (final f in [
+                                  'All',
+                                  'Has Scheme',
+                                  'Has Margin',
+                                  'In Stock',
+                                  'No Stock',
+                                ])
                                   Padding(
                                     padding: const EdgeInsets.only(right: 6),
                                     child: ChoiceChip(
-                                      label: Text(f, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                                      selected: _quickFilter == f,
-                                      selectedColor: _adminBlue.withValues(alpha: 0.12),
-                                      labelStyle: TextStyle(
-                                        color: _quickFilter == f ? _adminBlue : AppTheme.textSecondary,
+                                      label: Text(
+                                        f,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                       ),
-                                      onSelected: (_) => setState(() => _quickFilter = f),
+                                      selected: _quickFilter == f,
+                                      selectedColor: _adminBlue.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      labelStyle: TextStyle(
+                                        color: _quickFilter == f
+                                            ? _adminBlue
+                                            : AppTheme.textSecondary,
+                                      ),
+                                      onSelected: (_) =>
+                                          setState(() => _quickFilter = f),
                                     ),
                                   ),
                               ],
@@ -989,7 +1218,10 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
 
                     // Tally Stock Import Bar (Wraps cleanly on narrow phones)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFF0F9FF),
                         borderRadius: BorderRadius.circular(10),
@@ -997,7 +1229,11 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.upload_file_rounded, color: Color(0xFF0369A1), size: 20),
+                          const Icon(
+                            Icons.upload_file_rounded,
+                            color: Color(0xFF0369A1),
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           const Expanded(
                             child: Column(
@@ -1007,13 +1243,20 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                   'Import Closing Stock',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF0C4A6E)),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF0C4A6E),
+                                  ),
                                 ),
                                 Text(
                                   'Import XML or Excel stock summary to update quantities',
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 10.5, color: Color(0xFF0369A1)),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: Color(0xFF0369A1),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1022,33 +1265,62 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                             onPressed: () async {
                               await TallyIntegrationService.downloadSampleStockExcel();
                               if (context.mounted) {
-                                QuickAlert.success(context, 'Sample Stock Excel downloaded!');
+                                QuickAlert.success(
+                                  context,
+                                  'Sample Stock Excel downloaded!',
+                                );
                               }
                             },
                             style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            child: const Text('Sample', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                            child: const Text(
+                              'Sample',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                           const SizedBox(width: 4),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF0369A1),
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
                             ),
-                            icon: const Icon(Icons.file_upload_outlined, size: 15),
-                            label: const Text('Import Stock', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                            onPressed: () => AdminProductsScreen.pickAndImportTallyStock(
-                              context,
-                              provider,
-                              defaultFirm: _firmFilter == 'All' ? OrderCatalogService.purva : _firmFilter,
+                            icon: const Icon(
+                              Icons.file_upload_outlined,
+                              size: 15,
                             ),
+                            label: const Text(
+                              'Import Stock',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: () =>
+                                AdminProductsScreen.pickAndImportTallyStock(
+                                  context,
+                                  provider,
+                                  defaultFirm: _firmFilter == 'All'
+                                      ? OrderCatalogService.purva
+                                      : _firmFilter,
+                                ),
                           ),
                         ],
                       ),
@@ -1059,22 +1331,30 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                     Builder(
                       builder: (_) {
                         final cloudPhotoCount = customProducts
-                            .where((p) =>
-                                p.photoUrl != null &&
-                                p.photoUrl!.trim().isNotEmpty &&
-                                !p.photoUrl!.startsWith('asset:'))
+                            .where(
+                              (p) =>
+                                  p.photoUrl != null &&
+                                  p.photoUrl!.trim().isNotEmpty &&
+                                  !p.photoUrl!.startsWith('asset:'),
+                            )
                             .length;
                         final inlinePhotoCount = customProducts
-                            .where((p) =>
-                                (p.photoUrl == null || p.photoUrl!.trim().isEmpty) &&
-                                p.photoBase64 != null &&
-                                p.photoBase64!.trim().isNotEmpty)
+                            .where(
+                              (p) =>
+                                  (p.photoUrl == null ||
+                                      p.photoUrl!.trim().isEmpty) &&
+                                  p.photoBase64 != null &&
+                                  p.photoBase64!.trim().isNotEmpty,
+                            )
                             .length;
                         return InkWell(
                           onTap: () => _showCloudPhotoManagerDialog(provider),
                           borderRadius: BorderRadius.circular(10),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
                             decoration: BoxDecoration(
                               color: inlinePhotoCount > 0
                                   ? const Color(0xFFFFFBEB)
@@ -1113,7 +1393,9 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                                   ),
                                 ),
                                 Text(
-                                  inlinePhotoCount > 0 ? 'Move to Cloud' : 'Setup / Info',
+                                  inlinePhotoCount > 0
+                                      ? 'Move to Cloud'
+                                      : 'Setup / Info',
                                   style: TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w800,
@@ -1152,19 +1434,30 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.inventory_2_outlined, size: 48, color: Colors.grey.shade400),
+                        Icon(
+                          Icons.inventory_2_outlined,
+                          size: 48,
+                          color: Colors.grey.shade400,
+                        ),
                         const SizedBox(height: 10),
                         Text(
                           allProducts.isEmpty
                               ? 'No products in catalog yet'
                               : 'No products match current filters',
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary,
+                          ),
                         ),
                         const SizedBox(height: 4),
                         const Text(
                           'Tap "Add Product" or import Stock XML/Excel above.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: AppTheme.textSecondary,
+                          ),
                         ),
                       ],
                     ),
@@ -1173,362 +1466,402 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
               )
             else
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(12, 12, 12, responsiveListBottomPadding(context)),
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  12,
+                  12,
+                  responsiveListBottomPadding(context),
+                ),
                 sliver: SliverList.separated(
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (_, idx) {
-                      final product = filtered[idx];
-                      final isManas = product.firm.toLowerCase().contains('manas');
-                      final hasScheme = product.scheme.trim().isNotEmpty;
-                      final hasMargin = product.margin.trim().isNotEmpty;
-                      final liveStock = product.hasVariants
-                          ? product.variants.fold<double>(
-                              0.0,
-                              (s, v) =>
-                                  s +
-                                  OrderCatalogService.getLiveStock(
-                                    product.id,
-                                    variantLabel: v.label,
-                                  ),
-                            )
-                          : OrderCatalogService.getLiveStock(product.id);
-                      final hasStock = liveStock > 0;
+                    final product = filtered[idx];
+                    final isManas = product.firm.toLowerCase().contains(
+                      'manas',
+                    );
+                    final hasScheme = product.scheme.trim().isNotEmpty;
+                    final hasMargin = product.margin.trim().isNotEmpty;
+                    final liveStock = product.hasVariants
+                        ? product.variants.fold<double>(
+                            0.0,
+                            (s, v) =>
+                                s +
+                                OrderCatalogService.getLiveStock(
+                                  product.id,
+                                  variantLabel: v.label,
+                                ),
+                          )
+                        : OrderCatalogService.getLiveStock(product.id);
+                    final hasStock = liveStock > 0;
 
-                      return Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildThumbnail(product),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              product.name,
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.w800,
-                                                color: AppTheme.textPrimary,
-                                              ),
+                    return Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildThumbnail(product),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            product.name,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w800,
+                                              color: AppTheme.textPrimary,
                                             ),
                                           ),
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                            decoration: BoxDecoration(
-                                              color: isManas
-                                                  ? AppTheme.manasLight
-                                                  : AppTheme.purvaLight,
-                                              borderRadius: BorderRadius.circular(5),
-                                            ),
-                                            child: Text(
-                                              isManas ? 'Manas' : 'Purva',
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w700,
-                                                color: isManas
-                                                    ? AppTheme.manasText
-                                                    : AppTheme.purvaText,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 3),
-                                       Text(
-                                        '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}${product.hasVariants ? " • ${product.variants.length} Packs" : ""}',
-                                        style: const TextStyle(
-                                          fontSize: 11.5,
-                                          color: AppTheme.textSecondary,
-                                          fontWeight: FontWeight.w600,
                                         ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: isManas
+                                                ? AppTheme.manasLight
+                                                : AppTheme.purvaLight,
+                                            borderRadius: BorderRadius.circular(
+                                              5,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            isManas ? 'Manas' : 'Purva',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: isManas
+                                                  ? AppTheme.manasText
+                                                  : AppTheme.purvaText,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}${product.hasVariants ? " • ${product.variants.length} Packs" : ""}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AppTheme.textSecondary,
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        children: [
-                                          // Stock Pill
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        // Stock Pill
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: hasStock
+                                                ? const Color(0xFFDCFCE7)
+                                                : const Color(0xFFF1F5F9),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.inventory_2_outlined,
+                                                size: 12,
+                                                color: hasStock
+                                                    ? const Color(0xFF15803D)
+                                                    : const Color(0xFF64748B),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                'Stock: ${liveStock == liveStock.roundToDouble() ? liveStock.toInt() : liveStock.toStringAsFixed(2)} ${product.defaultUnit}',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: hasStock
+                                                      ? const Color(0xFF15803D)
+                                                      : const Color(0xFF64748B),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        // Margin Pill (Tap to Set / Change)
+                                        InkWell(
+                                          onTap: () => _showQuickMarginDialog(
+                                            product,
+                                            provider,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 3,
+                                            ),
                                             decoration: BoxDecoration(
-                                              color: hasStock
-                                                  ? const Color(0xFFDCFCE7)
-                                                  : const Color(0xFFF1F5F9),
-                                              borderRadius: BorderRadius.circular(6),
+                                              color: hasMargin
+                                                  ? const Color(0xFFEEF2FF)
+                                                  : const Color(0xFFF8FAFC),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              border: Border.all(
+                                                color: hasMargin
+                                                    ? const Color(0xFFC7D2FE)
+                                                    : const Color(0xFFE2E8F0),
+                                              ),
                                             ),
                                             child: Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
                                                 Icon(
-                                                  Icons.inventory_2_outlined,
+                                                  Icons.percent_rounded,
                                                   size: 12,
-                                                  color: hasStock
-                                                      ? const Color(0xFF15803D)
+                                                  color: hasMargin
+                                                      ? const Color(0xFF4338CA)
                                                       : const Color(0xFF64748B),
                                                 ),
                                                 const SizedBox(width: 4),
-                                                Text(
-                                                  'Stock: ${liveStock == liveStock.roundToDouble() ? liveStock.toInt() : liveStock.toStringAsFixed(2)} ${product.defaultUnit}',
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: hasStock
-                                                        ? const Color(0xFF15803D)
-                                                        : const Color(0xFF64748B),
+                                                Flexible(
+                                                  child: Text(
+                                                    hasMargin
+                                                        ? 'Margin: ${product.margin}'
+                                                        : 'No Margin',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: hasMargin
+                                                          ? const Color(
+                                                              0xFF4338CA,
+                                                            )
+                                                          : const Color(
+                                                              0xFF64748B,
+                                                            ),
+                                                    ),
                                                   ),
                                                 ),
                                               ],
                                             ),
                                           ),
-                                          // Price-Tagged Batch Manager Chip (Tap to Add / View Batches)
-                                          InkWell(
-                                            key: ValueKey('admin_batch_btn_${product.id}'),
-                                            onTap: () async {
-                                              await ProductBatchManagerDialog.show(
-                                                context,
-                                                product: product,
-                                              );
-                                              if (mounted) setState(() {});
-                                            },
-                                            borderRadius: BorderRadius.circular(6),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: product.batches.isNotEmpty
-                                                    ? const Color(0xFFEEF2FF)
-                                                    : const Color(0xFFF0FDFA),
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(
-                                                  color: product.batches.isNotEmpty
-                                                      ? const Color(0xFFC7D2FE)
-                                                      : const Color(0xFF99F6E4),
-                                                ),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  const Icon(
-                                                    Icons.layers_outlined,
-                                                    size: 12,
-                                                    color: Color(0xFF0F766E),
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                  Text(
-                                                    product.batches.isNotEmpty
-                                                        ? 'Batches (${product.batches.length})'
-                                                        : '+ Batch',
-                                                    style: const TextStyle(
-                                                      fontSize: 11,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: Color(0xFF0F766E),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
+                                        ),
+                                        // Scheme Pill
+                                        InkWell(
+                                          onTap: () => _showQuickSchemeDialog(
+                                            product,
+                                            provider,
                                           ),
-                                          // Margin Pill (Tap to Set / Change)
-                                          InkWell(
-                                            onTap: () => _showQuickMarginDialog(product, provider),
-                                            borderRadius: BorderRadius.circular(6),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: hasMargin
-                                                    ? const Color(0xFFEEF2FF)
-                                                    : const Color(0xFFF8FAFC),
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(
-                                                  color: hasMargin
-                                                      ? const Color(0xFFC7D2FE)
-                                                      : const Color(0xFFE2E8F0),
-                                                ),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(
-                                                    Icons.percent_rounded,
-                                                    size: 12,
-                                                    color: hasMargin
-                                                        ? const Color(0xFF4338CA)
-                                                        : const Color(0xFF64748B),
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                  Flexible(
-                                                    child: Text(
-                                                      hasMargin ? 'Margin: ${product.margin}' : 'No Margin',
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        fontWeight: FontWeight.w700,
-                                                        color: hasMargin
-                                                            ? const Color(0xFF4338CA)
-                                                            : const Color(0xFF64748B),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
                                           ),
-                                          // Scheme Pill
-                                          InkWell(
-                                            onTap: () => _showQuickSchemeDialog(product, provider),
-                                            borderRadius: BorderRadius.circular(6),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                              decoration: BoxDecoration(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: hasScheme
+                                                  ? const Color(0xFFFEF3C7)
+                                                  : const Color(0xFFF8FAFC),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              border: Border.all(
                                                 color: hasScheme
-                                                    ? const Color(0xFFFEF3C7)
-                                                    : const Color(0xFFF8FAFC),
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(
-                                                  color: hasScheme
-                                                      ? const Color(0xFFFCD34D)
-                                                      : const Color(0xFFE2E8F0),
-                                                ),
+                                                    ? const Color(0xFFFCD34D)
+                                                    : const Color(0xFFE2E8F0),
                                               ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(
-                                                    Icons.local_offer_outlined,
-                                                    size: 12,
-                                                    color: hasScheme
-                                                        ? const Color(0xFFB45309)
-                                                        : const Color(0xFF64748B),
-                                                  ),
-                                                  const SizedBox(width: 4),
-                                                  Flexible(
-                                                    child: Text(
-                                                      hasScheme ? 'Scheme: ${product.scheme}' : 'No Scheme',
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        fontWeight: FontWeight.w700,
-                                                        color: hasScheme
-                                                            ? const Color(0xFFB45309)
-                                                            : const Color(0xFF64748B),
-                                                      ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.local_offer_outlined,
+                                                  size: 12,
+                                                  color: hasScheme
+                                                      ? const Color(0xFFB45309)
+                                                      : const Color(0xFF64748B),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Flexible(
+                                                  child: Text(
+                                                    hasScheme
+                                                        ? 'Scheme: ${product.schemeDisplayLabel}'
+                                                        : 'No Scheme',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: hasScheme
+                                                          ? const Color(
+                                                              0xFFB45309,
+                                                            )
+                                                          : const Color(
+                                                              0xFF64748B,
+                                                            ),
                                                     ),
                                                   ),
-                                                ],
-                                              ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          for (final b in product.batches.take(4))
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFECFEFF),
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(color: const Color(0xFFA5F3FC)),
-                                              ),
-                                              child: Text(
-                                                '${b.batchNo}: ${b.formattedStock} @ ₹${b.effectiveRate.toStringAsFixed(2)}',
-                                                style: const TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF0E7490),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            const Divider(height: 1),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: () => _showQuickSchemeDialog(product, provider),
-                                    icon: const Icon(Icons.local_offer_outlined, size: 14, color: Color(0xFFD97706)),
-                                    label: Text(
-                                      hasScheme ? 'Scheme' : 'Add Scheme',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-                                      minimumSize: Size.zero,
-                                      side: const BorderSide(color: Color(0xFFFCD34D)),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                    ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Divider(height: 1),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _showQuickSchemeDialog(product, provider),
+                                  icon: const Icon(
+                                    Icons.local_offer_outlined,
+                                    size: 14,
+                                    color: Color(0xFFD97706),
                                   ),
-                                ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    onPressed: () => _showQuickMarginDialog(product, provider),
-                                    icon: const Icon(Icons.percent_rounded, size: 14, color: Color(0xFF4F46E5)),
-                                    label: Text(
-                                      hasMargin ? 'Margin' : 'Add Margin',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF4338CA)),
+                                  label: Text(
+                                    hasScheme ? 'Scheme' : 'Add Scheme',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFFB45309),
                                     ),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-                                      minimumSize: Size.zero,
-                                      side: const BorderSide(color: Color(0xFFC7D2FE)),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                OutlinedButton.icon(
-                                  onPressed: () => _openAddOrEditDialog(existing: product),
-                                  icon: const Icon(Icons.edit_outlined, size: 14, color: _adminBlue),
-                                  label: const Text(
-                                    'Edit',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _adminBlue),
                                   ),
                                   style: OutlinedButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                      horizontal: 6,
+                                    ),
                                     minimumSize: Size.zero,
-                                    side: const BorderSide(color: Color(0xFFCBD5E1)),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    side: const BorderSide(
+                                      color: Color(0xFFFCD34D),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 4),
-                                IconButton(
-                                  onPressed: () => _confirmDelete(product, provider),
-                                  icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Color(0xFFDC2626)),
-                                  tooltip: 'Delete Product',
-                                  padding: const EdgeInsets.all(6),
-                                  constraints: const BoxConstraints(),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _showQuickMarginDialog(product, provider),
+                                  icon: const Icon(
+                                    Icons.percent_rounded,
+                                    size: 14,
+                                    color: Color(0xFF4F46E5),
+                                  ),
+                                  label: Text(
+                                    hasMargin ? 'Margin' : 'Add Margin',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF4338CA),
+                                    ),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 6,
+                                      horizontal: 6,
+                                    ),
+                                    minimumSize: Size.zero,
+                                    side: const BorderSide(
+                                      color: Color(0xFFC7D2FE),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
                                 ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                              ),
+                              const SizedBox(width: 6),
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _openAddOrEditDialog(existing: product),
+                                icon: const Icon(
+                                  Icons.edit_outlined,
+                                  size: 14,
+                                  color: _adminBlue,
+                                ),
+                                label: const Text(
+                                  'Edit',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: _adminBlue,
+                                  ),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                    horizontal: 8,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  side: const BorderSide(
+                                    color: Color(0xFFCBD5E1),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                onPressed: () =>
+                                    _confirmDelete(product, provider),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 19,
+                                  color: Color(0xFFDC2626),
+                                ),
+                                tooltip: 'Delete Product',
+                                padding: const EdgeInsets.all(6),
+                                constraints: const BoxConstraints(),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
           ],
@@ -1624,7 +1957,10 @@ class _QuickTagEditorDialogState extends State<_QuickTagEditorDialog> {
               '${widget.titlePrefix}: ${widget.productName}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              style: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
         ],
@@ -1650,13 +1986,19 @@ class _QuickTagEditorDialogState extends State<_QuickTagEditorDialog> {
                       tooltip: widget.clearTooltip,
                       onPressed: () => _ctrl.clear(),
                     ),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
                 const Text(
                   'Quick Select:',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textSecondary),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textSecondary,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -1665,10 +2007,20 @@ class _QuickTagEditorDialogState extends State<_QuickTagEditorDialog> {
                   children: widget.presets.map((preset) {
                     final isClear = preset == widget.clearPresetLabel;
                     return ActionChip(
-                      label: Text(preset, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
-                      backgroundColor: isClear ? const Color(0xFFF1F5F9) : widget.chipBgColor,
+                      label: Text(
+                        preset,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: isClear
+                          ? const Color(0xFFF1F5F9)
+                          : widget.chipBgColor,
                       side: BorderSide(
-                        color: isClear ? const Color(0xFFCBD5E1) : widget.chipBorderColor,
+                        color: isClear
+                            ? const Color(0xFFCBD5E1)
+                            : widget.chipBorderColor,
                       ),
                       onPressed: () {
                         _ctrl.text = isClear ? '' : preset;
@@ -1693,6 +2045,224 @@ class _QuickTagEditorDialogState extends State<_QuickTagEditorDialog> {
           ),
           onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
           child: Text(widget.saveButtonLabel),
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickSchemeEditorDialog extends StatefulWidget {
+  final CatalogProduct product;
+  final List<String> presets;
+
+  const _QuickSchemeEditorDialog({
+    required this.product,
+    required this.presets,
+  });
+
+  @override
+  State<_QuickSchemeEditorDialog> createState() =>
+      _QuickSchemeEditorDialogState();
+}
+
+class _QuickSchemeEditorDialogState extends State<_QuickSchemeEditorDialog> {
+  late final TextEditingController _ctrl;
+  String? _freeProductId;
+  String? _freeVariantLabel;
+  String? _freeProductName;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.product.scheme);
+    _freeProductId = widget.product.freeProductId;
+    _freeVariantLabel = widget.product.freeVariantLabel;
+    _freeProductName = widget.product.freeProductName;
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Row(
+        children: [
+          const Icon(
+            Icons.local_offer_rounded,
+            color: Color(0xFFD97706),
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Scheme: ${widget.product.name}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _ctrl,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Active Scheme / Offer',
+                    hintText: 'e.g. 25+2 Free (leave empty to clear)',
+                    prefixIcon: const Icon(Icons.local_offer_rounded, size: 18),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.clear, size: 18),
+                      tooltip: 'Clear Scheme',
+                      onPressed: () => setState(() {
+                        _ctrl.clear();
+                        _freeProductId = null;
+                        _freeVariantLabel = null;
+                        _freeProductName = null;
+                      }),
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Free Gift Item:',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: const Text(
+                        'Same Item Free',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      selected: _freeProductId == null,
+                      onSelected: (_) => setState(() {
+                        _freeProductId = null;
+                        _freeVariantLabel = null;
+                        _freeProductName = null;
+                      }),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(
+                        Icons.card_giftcard_outlined,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _freeProductId != null &&
+                                (_freeProductName ?? '').isNotEmpty
+                            ? 'Free: $_freeProductName'
+                            : 'Pick Different Product',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      onPressed: () async {
+                        final picked =
+                            await AddProductDialog.pickFreeProductDialog(
+                              context,
+                              firm: widget.product.firm,
+                            );
+                        if (picked != null && mounted) {
+                          setState(() {
+                            _freeProductId = picked.productId;
+                            _freeVariantLabel = picked.variantLabel;
+                            _freeProductName = picked.displayName;
+                          });
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Quick Select:',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: widget.presets.map((preset) {
+                    final isClear = preset == 'No Scheme';
+                    return ActionChip(
+                      label: Text(
+                        preset,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      backgroundColor: isClear
+                          ? const Color(0xFFF1F5F9)
+                          : const Color(0xFFFEF3C7),
+                      side: BorderSide(
+                        color: isClear
+                            ? const Color(0xFFCBD5E1)
+                            : const Color(0xFFFCD34D),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _ctrl.text = isClear ? '' : preset;
+                          if (isClear) {
+                            _freeProductId = null;
+                            _freeVariantLabel = null;
+                            _freeProductName = null;
+                          }
+                        });
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF15429E),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(context, (
+            scheme: _ctrl.text.trim(),
+            freeProductId: _freeProductId,
+            freeVariantLabel: _freeVariantLabel,
+            freeProductName: _freeProductName,
+          )),
+          child: const Text('Save Scheme'),
         ),
       ],
     );

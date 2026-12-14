@@ -26,6 +26,8 @@ import 'all_orders_screen.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../utils/firm_details.dart';
 import '../widgets/clean_ui.dart';
+import '../services/location_tracking_service.dart';
+import '../utils/shop_proximity_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class HomeDashboardScreen extends StatelessWidget {
@@ -57,7 +59,11 @@ class HomeDashboardScreen extends StatelessWidget {
     }
   }
 
-  void _showModeBillsSheet(BuildContext context, CollectionProvider provider, PaymentMode mode) {
+  void _showModeBillsSheet(
+    BuildContext context,
+    CollectionProvider provider,
+    PaymentMode mode,
+  ) {
     final modeBills = provider.getCollectionsForMode(
       mode,
       forDate: provider.selectedDate,
@@ -97,11 +103,18 @@ class HomeDashboardScreen extends StatelessWidget {
                         children: [
                           Text(
                             '${mode.label} Collections',
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                           Text(
                             'Total: ${CurrencyFormatter.format(totalAmount)} (${modeBills.length} receipts)',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: modeColor),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: modeColor,
+                            ),
                           ),
                         ],
                       ),
@@ -121,33 +134,52 @@ class HomeDashboardScreen extends StatelessWidget {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(mode.icon, size: 44, color: Colors.blueGrey.shade200),
+                              Icon(
+                                mode.icon,
+                                size: 44,
+                                color: Colors.blueGrey.shade200,
+                              ),
                               const SizedBox(height: 8),
                               Text(
                                 'No ${mode.label} collections recorded for this date',
-                                style: TextStyle(color: Colors.blueGrey.shade600),
+                                style: TextStyle(
+                                  color: Colors.blueGrey.shade600,
+                                ),
                               ),
                             ],
                           ),
                         )
                       : ListView.separated(
                           itemCount: modeBills.length,
-                          separatorBuilder: (_, index) => const Divider(height: 1),
+                          separatorBuilder: (_, index) =>
+                              const Divider(height: 1),
                           itemBuilder: (context, idx) {
                             final item = modeBills[idx];
-                            final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
+                            final timeStr = DateFormat(
+                              'hh:mm a',
+                            ).format(item.collectedAt);
                             return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
                               title: Row(
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      provider.formatOutletDisplay(item.shopName),
-                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                      provider.formatOutletDisplay(
+                                        item.shopName,
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
                                     ),
                                   ),
                                   Text(
-                                    CurrencyFormatter.format(item.collectedAmount),
+                                    CurrencyFormatter.format(
+                                      item.collectedAmount,
+                                    ),
                                     style: TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 15,
@@ -160,14 +192,18 @@ class HomeDashboardScreen extends StatelessWidget {
                                 padding: const EdgeInsets.only(top: 2.0),
                                 child: Text(
                                   'Bill No: ${item.billNumber}${item.bankName != null && item.bankName!.trim().isNotEmpty ? " • ${item.bankName!.trim()}" : ""} • ${provider.formatOutletDisplay(item.routeName)} • $timeStr',
-                                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.blueGrey.shade600,
+                                  ),
                                 ),
                               ),
                               onTap: () {
                                 Navigator.pop(ctx);
                                 showDialog(
                                   context: context,
-                                  builder: (_) => CollectionDetailsDialog(collection: item),
+                                  builder: (_) =>
+                                      CollectionDetailsDialog(collection: item),
                                 );
                               },
                             );
@@ -185,7 +221,9 @@ class HomeDashboardScreen extends StatelessWidget {
                         backgroundColor: const Color(0xFF10B981),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
                       onPressed: () {
                         Navigator.pop(ctx);
@@ -274,7 +312,10 @@ class HomeDashboardScreen extends StatelessWidget {
           children: [
             Icon(Icons.install_mobile_rounded, color: AppTheme.primary),
             SizedBox(width: 8),
-            Text('Install Collection App', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(
+              'Install Collection App',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
           ],
         ),
         content: Column(
@@ -296,13 +337,33 @@ class HomeDashboardScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: const [
-                  Text('Android Phone (Chrome):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: AppTheme.primary)),
+                  Text(
+                    'Android Phone (Chrome):',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                      color: AppTheme.primary,
+                    ),
+                  ),
                   SizedBox(height: 4),
-                  Text('1. Tap the 3 dots (⋮) at top-right of Chrome\n2. Tap "Install app" or "Add to Home screen"', style: TextStyle(fontSize: 12)),
+                  Text(
+                    '1. Tap the 3 dots (⋮) at top-right of Chrome\n2. Tap "Install app" or "Add to Home screen"',
+                    style: TextStyle(fontSize: 12),
+                  ),
                   SizedBox(height: 10),
-                  Text('iPhone (Safari):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: AppTheme.primary)),
+                  Text(
+                    'iPhone (Safari):',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                      color: AppTheme.primary,
+                    ),
+                  ),
                   SizedBox(height: 4),
-                  Text('1. Tap Share icon (square with arrow) at bottom\n2. Scroll down & tap "Add to Home Screen"', style: TextStyle(fontSize: 12)),
+                  Text(
+                    '1. Tap Share icon (square with arrow) at bottom\n2. Scroll down & tap "Add to Home Screen"',
+                    style: TextStyle(fontSize: 12),
+                  ),
                 ],
               ),
             ),
@@ -313,10 +374,15 @@ class HomeDashboardScreen extends StatelessWidget {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Got it', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text(
+              'Got it',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -333,20 +399,25 @@ class HomeDashboardScreen extends StatelessWidget {
     final canOrders = currentUser?.canAccessOrders == true;
 
     if (provider.isLoading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final dateStr = DateFormat('EEE, dd MMM yyyy').format(provider.selectedDate);
-    final isToday = DateFormat('yyyy-MM-dd').format(provider.selectedDate) ==
+    final dateStr = DateFormat(
+      'EEE, dd MMM yyyy',
+    ).format(provider.selectedDate);
+    final isToday =
+        DateFormat('yyyy-MM-dd').format(provider.selectedDate) ==
         DateFormat('yyyy-MM-dd').format(DateTime.now());
 
     final todayCollections = provider.getFilteredCollections();
 
-    final purvaTotal = provider.getTotalCollectionForBusiness('Purva Enterprises');
+    final purvaTotal = provider.getTotalCollectionForBusiness(
+      'Purva Enterprises',
+    );
     final purvaBills = provider.getBillsCountForBusiness('Purva Enterprises');
-    final purvaPending = provider.getPendingBalanceForBusiness('Purva Enterprises');
+    final purvaPending = provider.getPendingBalanceForBusiness(
+      'Purva Enterprises',
+    );
 
     final manasTotal = provider.getTotalCollectionForBusiness('Manas Sales');
     final manasBills = provider.getBillsCountForBusiness('Manas Sales');
@@ -355,14 +426,14 @@ class HomeDashboardScreen extends StatelessWidget {
     final Color heroColor = provider.filterBusiness == 'Purva Enterprises'
         ? AppTheme.purvaPrimary
         : (provider.filterBusiness == 'Manas Sales'
-            ? AppTheme.manasPrimary
-            : AppTheme.primary);
+              ? AppTheme.manasPrimary
+              : AppTheme.primary);
 
     final String heroLabel = provider.filterBusiness == 'Purva Enterprises'
         ? 'PURVA ENTERPRISES COLLECTION'
         : (provider.filterBusiness == 'Manas Sales'
-            ? 'MANAS SALES COLLECTION'
-            : 'TOTAL COLLECTION TODAY');
+              ? 'MANAS SALES COLLECTION'
+              : 'TOTAL COLLECTION TODAY');
 
     final isCompactPhone = MediaQuery.sizeOf(context).width < 430;
     final isDesktop = MediaQuery.sizeOf(context).width >= 960;
@@ -397,7 +468,11 @@ class HomeDashboardScreen extends StatelessWidget {
                     border: Border.all(color: AppTheme.purvaBorder),
                   ),
                   child: Center(
-                    child: Icon(Icons.business_rounded, color: AppTheme.purvaPrimary, size: isCompactPhone ? 16 : 18),
+                    child: Icon(
+                      Icons.business_rounded,
+                      color: AppTheme.purvaPrimary,
+                      size: isCompactPhone ? 16 : 18,
+                    ),
                   ),
                 ),
                 SizedBox(width: isCompactPhone ? 7 : 10),
@@ -411,7 +486,11 @@ class HomeDashboardScreen extends StatelessWidget {
                           Flexible(
                             flex: 3,
                             child: Text(
-                              context.watch<AuthProvider>().currentUser?.plainName ?? provider.salesmanName,
+                              context
+                                      .watch<AuthProvider>()
+                                      .currentUser
+                                      ?.plainName ??
+                                  provider.salesmanName,
                               style: TextStyle(
                                 fontSize: isCompactPhone ? 13.5 : 15,
                                 fontWeight: FontWeight.w700,
@@ -426,20 +505,25 @@ class HomeDashboardScreen extends StatelessWidget {
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1.5,
+                                ),
                                 decoration: BoxDecoration(
                                   color: AppTheme.manasLight,
                                   borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: AppTheme.manasBorder),
+                                  border: Border.all(
+                                    color: AppTheme.manasBorder,
+                                  ),
                                 ),
                                 child: Text(
                                   (currentUser?.isSuperAdmin == true)
                                       ? 'SUPER ADMIN'
                                       : (currentUser?.isOffice == true
-                                          ? 'OFFICE'
-                                          : (currentUser?.isCollection == true
-                                              ? 'COLLECTION'
-                                              : 'SALES & COLL')),
+                                            ? 'OFFICE'
+                                            : (currentUser?.isCollection == true
+                                                  ? 'COLLECTION'
+                                                  : 'SALES & COLL')),
                                   style: const TextStyle(
                                     fontSize: 8.5,
                                     fontWeight: FontWeight.w800,
@@ -495,7 +579,10 @@ class HomeDashboardScreen extends StatelessWidget {
               padding: const EdgeInsets.all(8),
               constraints: const BoxConstraints(minWidth: 40, minHeight: 36),
               visualDensity: VisualDensity.compact,
-              onPressed: () => PaymentQrDialog.show(context, initialFirm: provider.filterBusiness),
+              onPressed: () => PaymentQrDialog.show(
+                context,
+                initialFirm: provider.filterBusiness,
+              ),
             ),
           ],
           PopupMenuButton<String>(
@@ -508,7 +595,9 @@ class HomeDashboardScreen extends StatelessWidget {
                 } else {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const OrderDashboardScreen(),
+                    ),
                   );
                 }
               } else if (val == 'all_orders') {
@@ -519,7 +608,9 @@ class HomeDashboardScreen extends StatelessWidget {
               } else if (val == 'live_map') {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const LiveStaffLocationsScreen(),
+                  ),
                 );
               } else if (val == 'assign_driver_routes') {
                 AssignRoutesDialog.show(context);
@@ -531,7 +622,10 @@ class HomeDashboardScreen extends StatelessWidget {
               } else if (val == 'install') {
                 _showInstallInstructions(context);
               } else if (val == 'qr') {
-                PaymentQrDialog.show(context, initialFirm: provider.filterBusiness);
+                PaymentQrDialog.show(
+                  context,
+                  initialFirm: provider.filterBusiness,
+                );
               } else if (val == 'add_store') {
                 Navigator.push(
                   context,
@@ -542,7 +636,9 @@ class HomeDashboardScreen extends StatelessWidget {
               } else if (val == 'sync_cloud' || val == 'sync') {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
-                    content: Text('Syncing with Supabase across all devices...'),
+                    content: Text(
+                      'Syncing with Supabase across all devices...',
+                    ),
                     duration: Duration(seconds: 1),
                   ),
                 );
@@ -550,10 +646,14 @@ class HomeDashboardScreen extends StatelessWidget {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text(ok
-                          ? 'Synced: ${provider.collections.length} collections, ${provider.pendingBills.length} bills, ${provider.allShops.length} outlets!'
-                          : 'Sync failed: check internet connection'),
-                      backgroundColor: ok ? const Color(0xFF10B981) : AppTheme.balanceDueColor,
+                      content: Text(
+                        ok
+                            ? 'Synced: ${provider.collections.length} collections, ${provider.pendingBills.length} bills, ${provider.allShops.length} outlets!'
+                            : 'Sync failed: check internet connection',
+                      ),
+                      backgroundColor: ok
+                          ? const Color(0xFF10B981)
+                          : AppTheme.balanceDueColor,
                       duration: const Duration(seconds: 2),
                     ),
                   );
@@ -566,12 +666,17 @@ class HomeDashboardScreen extends StatelessWidget {
               }
             },
             itemBuilder: (ctx) => [
-              if (context.read<AuthProvider>().currentUser?.canAccessOrders == true) ...[
+              if (context.read<AuthProvider>().currentUser?.canAccessOrders ==
+                  true) ...[
                 const PopupMenuItem(
                   value: 'book_orders',
                   child: Row(
                     children: [
-                      Icon(Icons.store_mall_directory_rounded, size: 18, color: Color(0xFF1E3A8A)),
+                      Icon(
+                        Icons.store_mall_directory_rounded,
+                        size: 18,
+                        color: Color(0xFF1E3A8A),
+                      ),
                       SizedBox(width: 10),
                       Text('Book Orders'),
                     ],
@@ -581,31 +686,45 @@ class HomeDashboardScreen extends StatelessWidget {
                   value: 'all_orders',
                   child: Row(
                     children: [
-                      Icon(Icons.receipt_long_rounded, size: 18, color: Color(0xFF1E3A8A)),
+                      Icon(
+                        Icons.receipt_long_rounded,
+                        size: 18,
+                        color: Color(0xFF1E3A8A),
+                      ),
                       SizedBox(width: 10),
                       Text('All Booked Orders'),
                     ],
                   ),
                 ),
               ],
-              if (context.read<AuthProvider>().currentUser?.isSuperAdmin == true) ...[
+              if (context.read<AuthProvider>().currentUser?.isSuperAdmin ==
+                  true) ...[
                 const PopupMenuItem(
                   value: 'live_map',
                   child: Row(
                     children: [
-                      Icon(Icons.route_rounded, size: 18, color: Color(0xFF2563EB)),
+                      Icon(
+                        Icons.route_rounded,
+                        size: 18,
+                        color: Color(0xFF2563EB),
+                      ),
                       SizedBox(width: 10),
                       Text('Staff Timeline & Live GPS'),
                     ],
                   ),
                 ),
               ],
-              if (context.read<AuthProvider>().currentUser?.canAssignRoutes == true) ...[
+              if (context.read<AuthProvider>().currentUser?.canAssignRoutes ==
+                  true) ...[
                 const PopupMenuItem(
                   value: 'assign_driver_routes',
                   child: Row(
                     children: [
-                      Icon(Icons.alt_route_rounded, size: 18, color: Color(0xFF0D9488)),
+                      Icon(
+                        Icons.alt_route_rounded,
+                        size: 18,
+                        color: Color(0xFF0D9488),
+                      ),
                       SizedBox(width: 10),
                       Text('Assign Routes'),
                     ],
@@ -616,7 +735,11 @@ class HomeDashboardScreen extends StatelessWidget {
                 value: 'bank_info',
                 child: Row(
                   children: [
-                    Icon(Icons.send_rounded, size: 18, color: Color(0xFF25D366)),
+                    Icon(
+                      Icons.send_rounded,
+                      size: 18,
+                      color: Color(0xFF25D366),
+                    ),
                     SizedBox(width: 10),
                     Text('Send Payment Info'),
                   ],
@@ -626,7 +749,11 @@ class HomeDashboardScreen extends StatelessWidget {
                 value: 'install',
                 child: Row(
                   children: [
-                    Icon(Icons.install_mobile_rounded, size: 18, color: Color(0xFF10B981)),
+                    Icon(
+                      Icons.install_mobile_rounded,
+                      size: 18,
+                      color: Color(0xFF10B981),
+                    ),
                     SizedBox(width: 10),
                     Text('Install App (PWA)'),
                   ],
@@ -636,7 +763,11 @@ class HomeDashboardScreen extends StatelessWidget {
                 value: 'qr',
                 child: Row(
                   children: [
-                    Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
+                    Icon(
+                      Icons.qr_code_2_rounded,
+                      size: 18,
+                      color: AppTheme.primary,
+                    ),
                     SizedBox(width: 10),
                     Text('Payment QR Code'),
                   ],
@@ -646,7 +777,11 @@ class HomeDashboardScreen extends StatelessWidget {
                 value: 'sync_cloud',
                 child: Row(
                   children: [
-                    Icon(Icons.sync_rounded, size: 18, color: Color(0xFF10B981)),
+                    Icon(
+                      Icons.sync_rounded,
+                      size: 18,
+                      color: Color(0xFF10B981),
+                    ),
                     SizedBox(width: 10),
                     Text('Sync Now (All Devices)'),
                   ],
@@ -656,7 +791,11 @@ class HomeDashboardScreen extends StatelessWidget {
                 value: 'add_store',
                 child: Row(
                   children: [
-                    Icon(Icons.add_business_outlined, size: 18, color: AppTheme.secondary),
+                    Icon(
+                      Icons.add_business_outlined,
+                      size: 18,
+                      color: AppTheme.secondary,
+                    ),
                     SizedBox(width: 10),
                     Text('Add Outlet'),
                   ],
@@ -666,7 +805,11 @@ class HomeDashboardScreen extends StatelessWidget {
                 value: 'share',
                 child: Row(
                   children: [
-                    Icon(Icons.share_outlined, size: 18, color: AppTheme.primary),
+                    Icon(
+                      Icons.share_outlined,
+                      size: 18,
+                      color: AppTheme.primary,
+                    ),
                     SizedBox(width: 10),
                     Text('Share Report'),
                   ],
@@ -687,164 +830,413 @@ class HomeDashboardScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: ResponsiveContent(
-        maxWidth: isDesktop ? 1380 : 860,
-        child: Column(
-          children: [
-          // 1. Integrated Sub-Header Control Bar (Segmented Firm Switcher + Compact Date + Sync)
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Row(
-              children: [
-                // Compact Segmented Firm Pill
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: AppTheme.subtleSurface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.border),
-                    ),
+      body: currentUser?.isCollection == true && !isDesktop
+          ? _buildCollectionMobileDashboard(
+              context: context,
+              provider: provider,
+              currentUser: currentUser!,
+              todayCollections: todayCollections,
+              heroColor: heroColor,
+              heroLabel: heroLabel,
+              dateStr: dateStr,
+              isToday: isToday,
+            )
+          : ResponsiveContent(
+              maxWidth: isDesktop ? 1380 : 860,
+              child: Column(
+                children: [
+                  // 1. Integrated Sub-Header Control Bar (Segmented Firm Switcher + Compact Date + Sync)
+                  Container(
+                    color: Colors.white,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                     child: Row(
                       children: [
-                        _buildFirmTabPill(
-                          label: 'All',
-                          isSelected: provider.filterBusiness == null,
-                          activeColor: AppTheme.primary,
-                          onTap: () => provider.setFilterBusiness(null),
+                        // Compact Segmented Firm Pill
+                        Expanded(
+                          child: ValueListenableBuilder<({double latitude, double longitude})?>(
+                            valueListenable:
+                                LocationTrackingService().livePositionNotifier,
+                            builder: (ctx, livePos, _) {
+                              final crossFirm =
+                                  ShopProximityHelper.computeCrossFirmFlags(
+                                    allBills: provider.pendingBills,
+                                    candidateShops: [
+                                      for (final b in provider.pendingBills)
+                                        if (!b.isPaid &&
+                                            b.balanceDue > 0.50 &&
+                                            (provider.filterBusiness == null ||
+                                                b.firmName ==
+                                                    provider.filterBusiness) &&
+                                            provider.getShopById(b.shopId) !=
+                                                null)
+                                          provider.getShopById(b.shopId)!,
+                                    ],
+                                    allShops: provider.allShops,
+                                    currentPosition: livePos,
+                                  );
+                              final showPurvaRedDot =
+                                  provider.filterBusiness == 'Manas Sales' &&
+                                  crossFirm.hasPurvaAlertDot;
+                              final showManasRedDot =
+                                  provider.filterBusiness ==
+                                      'Purva Enterprises' &&
+                                  crossFirm.hasManasAlertDot;
+                              return Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.subtleSurface,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: AppTheme.border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    _buildFirmTabPill(
+                                      label: 'All',
+                                      isSelected:
+                                          provider.filterBusiness == null,
+                                      activeColor: AppTheme.primary,
+                                      onTap: () =>
+                                          provider.setFilterBusiness(null),
+                                    ),
+                                    _buildFirmTabPill(
+                                      label: 'Purva',
+                                      isSelected:
+                                          provider.filterBusiness ==
+                                          'Purva Enterprises',
+                                      activeColor: AppTheme.purvaPrimary,
+                                      showAlertDot: showPurvaRedDot,
+                                      alertDotKey: const ValueKey(
+                                        'overview_purva_red_dot',
+                                      ),
+                                      onTap: () => provider.setFilterBusiness(
+                                        'Purva Enterprises',
+                                      ),
+                                    ),
+                                    _buildFirmTabPill(
+                                      label: 'Manas',
+                                      isSelected:
+                                          provider.filterBusiness ==
+                                          'Manas Sales',
+                                      activeColor: AppTheme.manasPrimary,
+                                      showAlertDot: showManasRedDot,
+                                      alertDotKey: const ValueKey(
+                                        'overview_manas_red_dot',
+                                      ),
+                                      onTap: () => provider.setFilterBusiness(
+                                        'Manas Sales',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
                         ),
-                        _buildFirmTabPill(
-                          label: 'Purva',
-                          isSelected: provider.filterBusiness == 'Purva Enterprises',
-                          activeColor: AppTheme.purvaPrimary,
-                          onTap: () => provider.setFilterBusiness('Purva Enterprises'),
-                        ),
-                        _buildFirmTabPill(
-                          label: 'Manas',
-                          isSelected: provider.filterBusiness == 'Manas Sales',
-                          activeColor: AppTheme.manasPrimary,
-                          onTap: () => provider.setFilterBusiness('Manas Sales'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
+                        const SizedBox(width: 8),
 
-                // Date Pill
-                InkWell(
-                  onTap: () => _pickDate(context),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: isToday ? AppTheme.subtleSurface : AppTheme.chequeColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isToday ? AppTheme.border : AppTheme.chequeColor.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.calendar_today_outlined,
-                          size: 13,
-                          color: isToday ? AppTheme.primary : AppTheme.chequeColor,
+                        // Date Pill
+                        InkWell(
+                          onTap: () => _pickDate(context),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isToday
+                                  ? AppTheme.subtleSurface
+                                  : AppTheme.chequeColor.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isToday
+                                    ? AppTheme.border
+                                    : AppTheme.chequeColor.withValues(
+                                        alpha: 0.35,
+                                      ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: 13,
+                                  color: isToday
+                                      ? AppTheme.primary
+                                      : AppTheme.chequeColor,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isToday
+                                      ? 'Today'
+                                      : DateFormat(
+                                          'dd MMM',
+                                        ).format(provider.selectedDate),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isToday
+                                        ? AppTheme.primary
+                                        : AppTheme.chequeColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                        const SizedBox(width: 5),
-                        Text(
-                          isToday ? 'Today' : DateFormat('dd MMM').format(provider.selectedDate),
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: isToday ? AppTheme.primary : AppTheme.chequeColor,
+                        const SizedBox(width: 6),
+
+                        // Compact Live Cloud Sync Status Button
+                        InkWell(
+                          onTap: () async {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Syncing data across devices...'),
+                                duration: Duration(seconds: 1),
+                              ),
+                            );
+                            final ok = await provider.syncAllWithCloud(
+                              notify: true,
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    ok
+                                        ? 'Synced ${provider.collections.length} collections & ${provider.pendingBills.length} bills'
+                                        : 'Offline cache active',
+                                  ),
+                                  backgroundColor: ok
+                                      ? AppTheme.manasPrimary
+                                      : AppTheme.textSecondary,
+                                  duration: const Duration(seconds: 2),
+                                ),
+                              );
+                            }
+                          },
+                          borderRadius: BorderRadius.circular(8),
+                          child: Tooltip(
+                            message: provider.isCloudConnected
+                                ? 'Cloud Synced'
+                                : 'Offline Cache',
+                            child: Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: provider.isCloudConnected
+                                    ? AppTheme.manasLight
+                                    : AppTheme.subtleSurface,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: provider.isCloudConnected
+                                      ? AppTheme.manasBorder
+                                      : AppTheme.border,
+                                ),
+                              ),
+                              child: provider.isSyncing
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        valueColor:
+                                            AlwaysStoppedAnimation<Color>(
+                                              AppTheme.manasPrimary,
+                                            ),
+                                      ),
+                                    )
+                                  : Icon(
+                                      provider.isCloudConnected
+                                          ? Icons.cloud_done_outlined
+                                          : Icons.cloud_off_outlined,
+                                      size: 16,
+                                      color: provider.isCloudConnected
+                                          ? AppTheme.manasPrimary
+                                          : AppTheme.textSecondary,
+                                    ),
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
+                  const Divider(height: 1),
 
-                // Compact Live Cloud Sync Status Button
-                InkWell(
-                  onTap: () async {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Syncing data across devices...'),
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
-                    final ok = await provider.syncAllWithCloud(notify: true);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(ok
-                              ? 'Synced ${provider.collections.length} collections & ${provider.pendingBills.length} bills'
-                              : 'Offline cache active'),
-                          backgroundColor: ok ? AppTheme.manasPrimary : AppTheme.textSecondary,
-                          duration: const Duration(seconds: 2),
-                        ),
-                      );
-                    }
-                  },
-                  borderRadius: BorderRadius.circular(8),
-                  child: Tooltip(
-                    message: provider.isCloudConnected ? 'Cloud Synced' : 'Offline Cache',
-                    child: Container(
-                      padding: const EdgeInsets.all(7),
-                      decoration: BoxDecoration(
-                        color: provider.isCloudConnected
-                            ? AppTheme.manasLight
-                            : AppTheme.subtleSurface,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: provider.isCloudConnected
-                              ? AppTheme.manasBorder
-                              : AppTheme.border,
-                        ),
-                      ),
-                      child: provider.isSyncing
-                          ? const SizedBox(
-                              width: 15,
-                              height: 15,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(AppTheme.manasPrimary),
+                  // Scrollable Editorial Dashboard Body
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: () async =>
+                          provider.syncAllWithCloud(notify: true),
+                      child: isDesktop
+                          ? SingleChildScrollView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(
+                                20,
+                                16,
+                                20,
+                                28,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // LEFT COLUMN: Firm Summary + Split KPIs + Primary Actions + 2-Col Tools Grid
+                                  Expanded(
+                                    flex: 6,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        _buildEditorialSummaryCard(
+                                          context: context,
+                                          provider: provider,
+                                          heroColor: heroColor,
+                                          heroLabel: heroLabel,
+                                          dateStr: dateStr,
+                                          isToday: isToday,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: _buildFirmMiniSplitCard(
+                                                tag: 'PURVA',
+                                                amount: purvaTotal,
+                                                pendingAmount: purvaPending,
+                                                billsCount: purvaBills,
+                                                accentColor:
+                                                    AppTheme.purvaPrimary,
+                                                isSelected:
+                                                    provider.filterBusiness ==
+                                                    'Purva Enterprises',
+                                                onTap: () =>
+                                                    provider.setFilterBusiness(
+                                                      provider.filterBusiness ==
+                                                              'Purva Enterprises'
+                                                          ? null
+                                                          : 'Purva Enterprises',
+                                                    ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: _buildFirmMiniSplitCard(
+                                                tag: 'MANAS',
+                                                amount: manasTotal,
+                                                pendingAmount: manasPending,
+                                                billsCount: manasBills,
+                                                accentColor:
+                                                    AppTheme.manasPrimary,
+                                                isSelected:
+                                                    provider.filterBusiness ==
+                                                    'Manas Sales',
+                                                onTap: () =>
+                                                    provider.setFilterBusiness(
+                                                      provider.filterBusiness ==
+                                                              'Manas Sales'
+                                                          ? null
+                                                          : 'Manas Sales',
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 14),
+                                        if (currentUser != null &&
+                                            !currentUser.bypassRouteScoping &&
+                                            provider.routes.isEmpty) ...[
+                                          _buildNoRouteBanner(),
+                                          const SizedBox(height: 14),
+                                        ],
+                                        _buildPrimaryCtaRow(
+                                          context,
+                                          provider,
+                                          heroColor,
+                                        ),
+                                        const SizedBox(height: 20),
+                                        const CleanSectionHeader(
+                                          title: 'Operations & Modules',
+                                        ),
+                                        const SizedBox(height: 8),
+                                        _buildFieldToolsContainer(
+                                          context: context,
+                                          provider: provider,
+                                          currentUser: currentUser,
+                                          canOrders: canOrders,
+                                          canAssign: canAssign,
+                                          canTally: canTally,
+                                          isDesktopGrid: true,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 20),
+                                  // RIGHT COLUMN: Live Collections & Payment Feed
+                                  Expanded(
+                                    flex: 5,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        CleanSectionHeader(
+                                          title: isToday
+                                              ? 'Recent Collections'
+                                              : 'Receipts ($dateStr)',
+                                          trailing: TextButton(
+                                            style: TextButton.styleFrom(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                              minimumSize: Size.zero,
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
+                                            onPressed: onNavigateToCollections,
+                                            child: Text(
+                                              'View Ledger',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: heroColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        if (todayCollections.isEmpty &&
+                                            provider.filterBusiness != null &&
+                                            (purvaTotal + manasTotal) > 0) ...[
+                                          _buildOtherFirmCollectionsBanner(
+                                            context,
+                                            provider,
+                                            purvaTotal + manasTotal,
+                                          ),
+                                          const SizedBox(height: 10),
+                                        ],
+                                        _buildRecentReceiptsCard(
+                                          context,
+                                          todayCollections,
+                                          heroColor,
+                                          maxItems: 10,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                             )
-                          : Icon(
-                              provider.isCloudConnected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
-                              size: 16,
-                              color: provider.isCloudConnected ? AppTheme.manasPrimary : AppTheme.textSecondary,
-                            ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-
-          // Scrollable Editorial Dashboard Body
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () async => provider.syncAllWithCloud(notify: true),
-              child: isDesktop
-                  ? SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // LEFT COLUMN: Firm Summary + Split KPIs + Primary Actions + 2-Col Tools Grid
-                          Expanded(
-                            flex: 6,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                          : ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                14,
+                                16,
+                                24,
+                              ),
                               children: [
+                                // 2. Signature White Architectural Summary Card
                                 _buildEditorialSummaryCard(
                                   context: context,
                                   provider: provider,
@@ -853,7 +1245,9 @@ class HomeDashboardScreen extends StatelessWidget {
                                   dateStr: dateStr,
                                   isToday: isToday,
                                 ),
-                                const SizedBox(height: 12),
+
+                                // 3. Firm Split Bar (Always visible so neither firm's totals are ever hidden)
+                                const SizedBox(height: 10),
                                 Row(
                                   children: [
                                     Expanded(
@@ -863,15 +1257,18 @@ class HomeDashboardScreen extends StatelessWidget {
                                         pendingAmount: purvaPending,
                                         billsCount: purvaBills,
                                         accentColor: AppTheme.purvaPrimary,
-                                        isSelected: provider.filterBusiness == 'Purva Enterprises',
+                                        isSelected:
+                                            provider.filterBusiness ==
+                                            'Purva Enterprises',
                                         onTap: () => provider.setFilterBusiness(
-                                          provider.filterBusiness == 'Purva Enterprises'
+                                          provider.filterBusiness ==
+                                                  'Purva Enterprises'
                                               ? null
                                               : 'Purva Enterprises',
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 12),
+                                    const SizedBox(width: 10),
                                     Expanded(
                                       child: _buildFirmMiniSplitCard(
                                         tag: 'MANAS',
@@ -879,9 +1276,12 @@ class HomeDashboardScreen extends StatelessWidget {
                                         pendingAmount: manasPending,
                                         billsCount: manasBills,
                                         accentColor: AppTheme.manasPrimary,
-                                        isSelected: provider.filterBusiness == 'Manas Sales',
+                                        isSelected:
+                                            provider.filterBusiness ==
+                                            'Manas Sales',
                                         onTap: () => provider.setFilterBusiness(
-                                          provider.filterBusiness == 'Manas Sales'
+                                          provider.filterBusiness ==
+                                                  'Manas Sales'
                                               ? null
                                               : 'Manas Sales',
                                         ),
@@ -890,15 +1290,24 @@ class HomeDashboardScreen extends StatelessWidget {
                                   ],
                                 ),
                                 const SizedBox(height: 14),
+
                                 if (currentUser != null &&
                                     !currentUser.bypassRouteScoping &&
                                     provider.routes.isEmpty) ...[
                                   _buildNoRouteBanner(),
                                   const SizedBox(height: 14),
                                 ],
-                                _buildPrimaryCtaRow(context, provider, heroColor),
-                                const SizedBox(height: 20),
-                                const CleanSectionHeader(title: 'Operations & Modules'),
+
+                                // 4. Primary Split CTA Row (Pending Bills Forward, Collection Backward)
+                                _buildPrimaryCtaRow(
+                                  context,
+                                  provider,
+                                  heroColor,
+                                ),
+                                const SizedBox(height: 18),
+
+                                // 5. Grouped Field Operations List Card (Zero Subheadings, Clean Hairlines)
+                                const CleanSectionHeader(title: 'Field Tools'),
                                 const SizedBox(height: 8),
                                 _buildFieldToolsContainer(
                                   context: context,
@@ -907,25 +1316,24 @@ class HomeDashboardScreen extends StatelessWidget {
                                   canOrders: canOrders,
                                   canAssign: canAssign,
                                   canTally: canTally,
-                                  isDesktopGrid: true,
+                                  isDesktopGrid: false,
                                 ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 20),
-                          // RIGHT COLUMN: Live Collections & Payment Feed
-                          Expanded(
-                            flex: 5,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
+                                const SizedBox(height: 18),
+
+                                // 6. Recent Receipts Feed on Home Dashboard
                                 CleanSectionHeader(
-                                  title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
+                                  title: isToday
+                                      ? 'Recent Collections'
+                                      : 'Receipts ($dateStr)',
                                   trailing: TextButton(
                                     style: TextButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
                                       minimumSize: Size.zero,
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
                                     ),
                                     onPressed: onNavigateToCollections,
                                     child: Text(
@@ -947,136 +1355,239 @@ class HomeDashboardScreen extends StatelessWidget {
                                     provider,
                                     purvaTotal + manasTotal,
                                   ),
-                                  const SizedBox(height: 10),
+                                  const SizedBox(height: 8),
                                 ],
                                 _buildRecentReceiptsCard(
                                   context,
                                   todayCollections,
                                   heroColor,
-                                  maxItems: 10,
                                 ),
                               ],
                             ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                      children: [
-                        // 2. Signature White Architectural Summary Card
-                        _buildEditorialSummaryCard(
-                          context: context,
-                          provider: provider,
-                          heroColor: heroColor,
-                          heroLabel: heroLabel,
-                          dateStr: dateStr,
-                          isToday: isToday,
-                        ),
-
-                        // 3. Firm Split Bar (Always visible so neither firm's totals are ever hidden)
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildFirmMiniSplitCard(
-                                tag: 'PURVA',
-                                amount: purvaTotal,
-                                pendingAmount: purvaPending,
-                                billsCount: purvaBills,
-                                accentColor: AppTheme.purvaPrimary,
-                                isSelected: provider.filterBusiness == 'Purva Enterprises',
-                                onTap: () => provider.setFilterBusiness(
-                                  provider.filterBusiness == 'Purva Enterprises'
-                                      ? null
-                                      : 'Purva Enterprises',
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _buildFirmMiniSplitCard(
-                                tag: 'MANAS',
-                                amount: manasTotal,
-                                pendingAmount: manasPending,
-                                billsCount: manasBills,
-                                accentColor: AppTheme.manasPrimary,
-                                isSelected: provider.filterBusiness == 'Manas Sales',
-                                onTap: () => provider.setFilterBusiness(
-                                  provider.filterBusiness == 'Manas Sales'
-                                      ? null
-                                      : 'Manas Sales',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-
-                        if (currentUser != null &&
-                            !currentUser.bypassRouteScoping &&
-                            provider.routes.isEmpty) ...[
-                          _buildNoRouteBanner(),
-                          const SizedBox(height: 14),
-                        ],
-
-                        // 4. Primary Split CTA Row (Pending Bills Forward, Collection Backward)
-                        _buildPrimaryCtaRow(context, provider, heroColor),
-                        const SizedBox(height: 18),
-
-                        // 5. Grouped Field Operations List Card (Zero Subheadings, Clean Hairlines)
-                        const CleanSectionHeader(title: 'Field Tools'),
-                        const SizedBox(height: 8),
-                        _buildFieldToolsContainer(
-                          context: context,
-                          provider: provider,
-                          currentUser: currentUser,
-                          canOrders: canOrders,
-                          canAssign: canAssign,
-                          canTally: canTally,
-                          isDesktopGrid: false,
-                        ),
-                        const SizedBox(height: 18),
-
-                        // 6. Recent Receipts Feed on Home Dashboard
-                        CleanSectionHeader(
-                          title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
-                          trailing: TextButton(
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            onPressed: onNavigateToCollections,
-                            child: Text(
-                              'View Ledger',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: heroColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (todayCollections.isEmpty &&
-                            provider.filterBusiness != null &&
-                            (purvaTotal + manasTotal) > 0) ...[
-                          _buildOtherFirmCollectionsBanner(
-                            context,
-                            provider,
-                            purvaTotal + manasTotal,
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                        _buildRecentReceiptsCard(context, todayCollections, heroColor),
-                      ],
                     ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _buildCollectionMobileDashboard({
+    required BuildContext context,
+    required CollectionProvider provider,
+    required UserModel currentUser,
+    required List<dynamic> todayCollections,
+    required Color heroColor,
+    required String heroLabel,
+    required String dateStr,
+    required bool isToday,
+  }) {
+    final routeIds = currentUser.effectiveAssignedRouteIds;
+
+    return RefreshIndicator(
+      onRefresh: () async => provider.syncAllWithCloud(notify: true),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        children: [
+          if (routeIds.isEmpty)
+            _buildCollectionNoRouteState()
+          else ...[
+            _buildCollectionRouteHeader(
+              context: context,
+              provider: provider,
+              routeIds: routeIds,
+              dateStr: dateStr,
+              isToday: isToday,
+            ),
+            const SizedBox(height: 12),
+            _buildEditorialSummaryCard(
+              context: context,
+              provider: provider,
+              heroColor: heroColor,
+              heroLabel: heroLabel,
+              dateStr: dateStr,
+              isToday: isToday,
+            ),
+            const SizedBox(height: 14),
+            _buildPrimaryCtaRow(context, provider, heroColor),
+            const SizedBox(height: 20),
+            CleanSectionHeader(
+              title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
+              trailing: TextButton(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: onNavigateToCollections,
+                child: Text(
+                  'View Ledger',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: heroColor,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildRecentReceiptsCard(context, todayCollections, heroColor),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCollectionNoRouteState() {
+    return Container(
+      margin: const EdgeInsets.only(top: 36),
+      padding: const EdgeInsets.fromLTRB(24, 28, 24, 28),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF7E6),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Icon(
+              Icons.route_outlined,
+              color: Color(0xFFD97706),
+              size: 34,
+            ),
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            'No collection route assigned',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppTheme.primary,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Your collection dashboard and outlet map will appear after the office assigns your route.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 13,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Contact your office administrator for help.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Color(0xFF92400E),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildCollectionRouteHeader({
+    required BuildContext context,
+    required CollectionProvider provider,
+    required List<String> routeIds,
+    required String dateStr,
+    required bool isToday,
+  }) {
+    final routesById = {for (final route in provider.routes) route.id: route};
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.manasLight,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.alt_route_rounded,
+                  color: AppTheme.manasPrimary,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'YOUR ASSIGNED ROUTES',
+                  style: TextStyle(
+                    color: AppTheme.textSecondary,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _pickDate(context),
+                icon: const Icon(Icons.calendar_today_outlined, size: 14),
+                label: Text(isToday ? 'Today' : dateStr),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: AppTheme.primary,
+                  textStyle: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: routeIds.map((routeId) {
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.manasLight,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppTheme.manasBorder),
+                ),
+                child: Text(
+                  routesById[routeId]?.name ?? routeId,
+                  style: const TextStyle(
+                    color: AppTheme.manasText,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
       ),
     );
   }
@@ -1086,6 +1597,8 @@ class HomeDashboardScreen extends StatelessWidget {
     required bool isSelected,
     required Color activeColor,
     required VoidCallback onTap,
+    bool showAlertDot = false,
+    Key? alertDotKey,
   }) {
     return Expanded(
       child: InkWell(
@@ -1098,15 +1611,26 @@ class HomeDashboardScreen extends StatelessWidget {
             borderRadius: BorderRadius.circular(7),
           ),
           child: Center(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: isSelected ? Colors.white : AppTheme.textSecondary,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isSelected ? Colors.white : AppTheme.textSecondary,
+                    ),
+                  ),
+                ),
+                if (showAlertDot) ...[
+                  const SizedBox(width: 4),
+                  FirmAlertRedDot(key: alertDotKey),
+                ],
+              ],
             ),
           ),
         ),
@@ -1128,8 +1652,12 @@ class HomeDashboardScreen extends StatelessWidget {
     final cheque = provider.totalCheque;
     final netBank = provider.totalNetBanking;
     final invoiced = provider.totalBillAmount;
-    final pendingDue = provider.getPendingBalanceForBusiness(provider.filterBusiness ?? 'All');
-    final recoveryPct = invoiced > 0 ? ((total / invoiced) * 100).clamp(0, 100).round() : 0;
+    final pendingDue = provider.getPendingBalanceForBusiness(
+      provider.filterBusiness ?? 'All',
+    );
+    final recoveryPct = invoiced > 0
+        ? ((total / invoiced) * 100).clamp(0, 100).round()
+        : 0;
 
     return Container(
       decoration: BoxDecoration(
@@ -1167,7 +1695,10 @@ class HomeDashboardScreen extends StatelessWidget {
                       onTap: onNavigateToCollections,
                       borderRadius: BorderRadius.circular(6),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: heroColor.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(6),
@@ -1184,7 +1715,11 @@ class HomeDashboardScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 3),
-                            Icon(Icons.arrow_forward_ios, size: 9, color: heroColor),
+                            Icon(
+                              Icons.arrow_forward_ios,
+                              size: 9,
+                              color: heroColor,
+                            ),
                           ],
                         ),
                       ),
@@ -1217,7 +1752,10 @@ class HomeDashboardScreen extends StatelessWidget {
                     ),
                     if (invoiced > 0)
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.manasLight,
                           borderRadius: BorderRadius.circular(8),
@@ -1234,7 +1772,11 @@ class HomeDashboardScreen extends StatelessWidget {
                       )
                     else
                       Text(
-                        isToday ? dateStr : DateFormat('dd MMM yyyy').format(provider.selectedDate),
+                        isToday
+                            ? dateStr
+                            : DateFormat(
+                                'dd MMM yyyy',
+                              ).format(provider.selectedDate),
                         style: const TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -1266,13 +1808,21 @@ class HomeDashboardScreen extends StatelessWidget {
                                 ),
                               if (cheque > 0)
                                 Expanded(
-                                  flex: (cheque * 100).round().clamp(1, 1000000),
+                                  flex: (cheque * 100).round().clamp(
+                                    1,
+                                    1000000,
+                                  ),
                                   child: Container(color: AppTheme.chequeColor),
                                 ),
                               if (netBank > 0)
                                 Expanded(
-                                  flex: (netBank * 100).round().clamp(1, 1000000),
-                                  child: Container(color: AppTheme.netBankingColor),
+                                  flex: (netBank * 100).round().clamp(
+                                    1,
+                                    1000000,
+                                  ),
+                                  child: Container(
+                                    color: AppTheme.netBankingColor,
+                                  ),
                                 ),
                             ],
                           ),
@@ -1289,14 +1839,24 @@ class HomeDashboardScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Invoiced', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+                            const Text(
+                              'Invoiced',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                             const SizedBox(height: 2),
                             FittedBox(
                               fit: BoxFit.scaleDown,
                               alignment: Alignment.centerLeft,
                               child: Text(
                                 CurrencyFormatter.format(invoiced),
-                                style: AppTheme.tabularAmount(fontSize: 14, color: AppTheme.primary),
+                                style: AppTheme.tabularAmount(
+                                  fontSize: 14,
+                                  color: AppTheme.primary,
+                                ),
                               ),
                             ),
                           ],
@@ -1310,13 +1870,22 @@ class HomeDashboardScreen extends StatelessWidget {
                         onTap: () {
                           Navigator.push(
                             context,
-                            MaterialPageRoute(builder: (_) => const PendingBillsListScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const PendingBillsListScreen(),
+                            ),
                           );
                         },
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Pending Due', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+                            const Text(
+                              'Pending Due',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                             const SizedBox(height: 2),
                             FittedBox(
                               fit: BoxFit.scaleDown,
@@ -1325,7 +1894,9 @@ class HomeDashboardScreen extends StatelessWidget {
                                 CurrencyFormatter.format(pendingDue),
                                 style: AppTheme.tabularAmount(
                                   fontSize: 14,
-                                  color: pendingDue > 0.50 ? AppTheme.balanceDueColor : AppTheme.cashColor,
+                                  color: pendingDue > 0.50
+                                      ? AppTheme.balanceDueColor
+                                      : AppTheme.cashColor,
                                 ),
                               ),
                             ),
@@ -1341,11 +1912,21 @@ class HomeDashboardScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Visited', style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+                            const Text(
+                              'Visited',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                             const SizedBox(height: 2),
                             Text(
                               '${provider.uniqueShopsCount}',
-                              style: AppTheme.tabularAmount(fontSize: 14, color: AppTheme.primary),
+                              style: AppTheme.tabularAmount(
+                                fontSize: 14,
+                                color: AppTheme.primary,
+                              ),
                             ),
                           ],
                         ),
@@ -1370,25 +1951,35 @@ class HomeDashboardScreen extends StatelessWidget {
                   label: 'Cash',
                   amount: cash,
                   color: AppTheme.cashColor,
-                  onTap: () => _showModeBillsSheet(context, provider, PaymentMode.cash),
+                  onTap: () =>
+                      _showModeBillsSheet(context, provider, PaymentMode.cash),
                 ),
                 _buildInlineModeStat(
                   label: 'UPI',
                   amount: upi,
                   color: AppTheme.upiColor,
-                  onTap: () => _showModeBillsSheet(context, provider, PaymentMode.upi),
+                  onTap: () =>
+                      _showModeBillsSheet(context, provider, PaymentMode.upi),
                 ),
                 _buildInlineModeStat(
                   label: 'Cheque',
                   amount: cheque,
                   color: AppTheme.chequeColor,
-                  onTap: () => _showModeBillsSheet(context, provider, PaymentMode.cheque),
+                  onTap: () => _showModeBillsSheet(
+                    context,
+                    provider,
+                    PaymentMode.cheque,
+                  ),
                 ),
                 _buildInlineModeStat(
                   label: 'Bank',
                   amount: netBank,
                   color: AppTheme.netBankingColor,
-                  onTap: () => _showModeBillsSheet(context, provider, PaymentMode.netBanking),
+                  onTap: () => _showModeBillsSheet(
+                    context,
+                    provider,
+                    PaymentMode.netBanking,
+                  ),
                 ),
               ],
             ),
@@ -1419,7 +2010,10 @@ class HomeDashboardScreen extends StatelessWidget {
                   Container(
                     width: 6,
                     height: 6,
-                    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                   const SizedBox(width: 4),
                   Flexible(
@@ -1444,7 +2038,9 @@ class HomeDashboardScreen extends StatelessWidget {
                   style: AppTheme.tabularAmount(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
-                    color: amount > 0 ? AppTheme.primary : AppTheme.textSecondary,
+                    color: amount > 0
+                        ? AppTheme.primary
+                        : AppTheme.textSecondary,
                   ),
                 ),
               ),
@@ -1516,7 +2112,11 @@ class HomeDashboardScreen extends StatelessWidget {
                             alignment: Alignment.centerRight,
                             child: Text(
                               '$billsCount ${billsCount == 1 ? 'bill' : 'bills'}',
-                              style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                fontSize: 10,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ),
@@ -1534,7 +2134,10 @@ class HomeDashboardScreen extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           child: Text(
                             CurrencyFormatter.format(amount),
-                            style: AppTheme.tabularAmount(fontSize: 14, color: AppTheme.primary),
+                            style: AppTheme.tabularAmount(
+                              fontSize: 14,
+                              color: AppTheme.primary,
+                            ),
                           ),
                         ),
                         if (pendingAmount > 0)
@@ -1589,10 +2192,7 @@ class HomeDashboardScreen extends StatelessWidget {
                 SizedBox(height: 2),
                 Text(
                   'Your route list and outlets stay empty until Super Admin assigns your route (active until 10:00 PM).',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: Color(0xFFB45309),
-                  ),
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFFB45309)),
                 ),
               ],
             ),
@@ -1616,7 +2216,11 @@ class HomeDashboardScreen extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.notifications_active_outlined, size: 18, color: AppTheme.manasPrimary),
+          const Icon(
+            Icons.notifications_active_outlined,
+            size: 18,
+            color: AppTheme.manasPrimary,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -1651,10 +2255,12 @@ class HomeDashboardScreen extends StatelessWidget {
     Color heroColor,
   ) {
     final pendingCount = provider.pendingBills
-        .where((b) =>
-            !provider.isBillAwaitingDelivery(b) &&
-            !b.isPaid &&
-            b.balanceDue > 0.50)
+        .where(
+          (b) =>
+              !provider.isBillAwaitingDelivery(b) &&
+              !b.isPaid &&
+              b.balanceDue > 0.50,
+        )
         .length;
     return Row(
       children: [
@@ -1667,15 +2273,24 @@ class HomeDashboardScreen extends StatelessWidget {
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const PendingBillsListScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const PendingBillsListScreen(),
+                  ),
                 );
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 14,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.receipt_long_outlined, color: Colors.white, size: 19),
+                    const Icon(
+                      Icons.receipt_long_outlined,
+                      color: Colors.white,
+                      size: 19,
+                    ),
                     const SizedBox(width: 7),
                     const Flexible(
                       child: Text(
@@ -1691,7 +2306,10 @@ class HomeDashboardScreen extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.22),
                         borderRadius: BorderRadius.circular(10),
@@ -1721,11 +2339,16 @@ class HomeDashboardScreen extends StatelessWidget {
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const MakeCollectionScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const MakeCollectionScreen(),
+                  ),
                 );
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: heroColor, width: 1.4),
@@ -1822,7 +2445,6 @@ class HomeDashboardScreen extends StatelessWidget {
           title: 'All Booked Orders',
           icon: Icons.receipt_long_outlined,
           color: AppTheme.purvaPrimary,
-          trailingValue: '${provider.getAccessibleSalesOrders(currentUser).length}',
           onTap: () {
             Navigator.push(
               context,
@@ -1839,7 +2461,9 @@ class HomeDashboardScreen extends StatelessWidget {
           onTap: () {
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
+              MaterialPageRoute(
+                builder: (_) => const LiveStaffLocationsScreen(),
+              ),
             );
           },
         ),
@@ -1996,11 +2620,19 @@ class HomeDashboardScreen extends StatelessWidget {
             if (trailingValue != null) ...[
               Text(
                 trailingValue,
-                style: AppTheme.tabularAmount(fontSize: 13, fontWeight: FontWeight.w700, color: color),
+                style: AppTheme.tabularAmount(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
               ),
               const SizedBox(width: 6),
             ],
-            const Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textSecondary),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 18,
+              color: AppTheme.textSecondary,
+            ),
           ],
         ),
       ),
@@ -2029,13 +2661,21 @@ class HomeDashboardScreen extends StatelessWidget {
                 color: AppTheme.subtleSurface,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.receipt_outlined, size: 18, color: AppTheme.textSecondary),
+              child: const Icon(
+                Icons.receipt_outlined,
+                size: 18,
+                color: AppTheme.textSecondary,
+              ),
             ),
             const SizedBox(width: 12),
             const Expanded(
               child: Text(
                 'No receipts recorded for this date yet',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textSecondary,
+                ),
               ),
             ),
           ],
@@ -2043,7 +2683,8 @@ class HomeDashboardScreen extends StatelessWidget {
       );
     }
 
-    final recent = List.of(collections)..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
+    final recent = List.of(collections)
+      ..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
     final visible = recent.take(maxItems).toList();
     final provider = context.watch<CollectionProvider>();
 
@@ -2061,11 +2702,15 @@ class HomeDashboardScreen extends StatelessWidget {
               onTap: () {
                 showDialog(
                   context: context,
-                  builder: (_) => CollectionDetailsDialog(collection: visible[i]),
+                  builder: (_) =>
+                      CollectionDetailsDialog(collection: visible[i]),
                 );
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 11,
+                ),
                 child: Row(
                   children: [
                     Container(
@@ -2074,7 +2719,11 @@ class HomeDashboardScreen extends StatelessWidget {
                         color: AppTheme.manasLight,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.check_circle_outline_rounded, size: 16, color: AppTheme.manasPrimary),
+                      child: const Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 16,
+                        color: AppTheme.manasPrimary,
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -2085,13 +2734,20 @@ class HomeDashboardScreen extends StatelessWidget {
                             provider.formatOutletDisplay(visible[i].shopName),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.primary),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.primary,
+                            ),
                           ),
                           Text(
                             'Bill #${visible[i].billNumber} • ${visible[i].paymentMode.displayName}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppTheme.textSecondary,
+                            ),
                           ),
                         ],
                       ),
@@ -2099,7 +2755,11 @@ class HomeDashboardScreen extends StatelessWidget {
                     const SizedBox(width: 8),
                     Text(
                       CurrencyFormatter.format(visible[i].collectedAmount),
-                      style: AppTheme.tabularAmount(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppTheme.manasPrimary),
+                      style: AppTheme.tabularAmount(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.manasPrimary,
+                      ),
                     ),
                   ],
                 ),
@@ -2198,10 +2858,12 @@ class _PaymentAlertBellState extends State<_PaymentAlertBell> {
     final now = DateTime.now();
     final today = _todayKey();
     final todayIds = widget.provider.collections
-        .where((c) =>
-            c.collectedAt.year == now.year &&
-            c.collectedAt.month == now.month &&
-            c.collectedAt.day == now.day)
+        .where(
+          (c) =>
+              c.collectedAt.year == now.year &&
+              c.collectedAt.month == now.month &&
+              c.collectedAt.day == now.day,
+        )
         .map((c) => c.id)
         .toList();
 
@@ -2255,12 +2917,25 @@ class _PaymentAlertBellState extends State<_PaymentAlertBell> {
       icon: unread > 0
           ? Badge.count(
               count: unread,
-              backgroundColor: const Color(0xFFEF4444), // Red notification badge
+              backgroundColor: const Color(
+                0xFFEF4444,
+              ), // Red notification badge
               textColor: Colors.white,
-              textStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
-              child: const Icon(Icons.notifications_active_rounded, size: 22, color: Color(0xFFD97706)),
+              textStyle: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+              ),
+              child: const Icon(
+                Icons.notifications_active_rounded,
+                size: 22,
+                color: Color(0xFFD97706),
+              ),
             )
-          : const Icon(Icons.notifications_outlined, size: 22, color: AppTheme.primary),
+          : const Icon(
+              Icons.notifications_outlined,
+              size: 22,
+              color: AppTheme.primary,
+            ),
     );
   }
 }
@@ -2268,7 +2943,10 @@ class _PaymentAlertBellState extends State<_PaymentAlertBell> {
 // ─────────────────────────────────────────────────────────────────────────────
 // GOOGLE PAY FOR BUSINESS STYLE PAYMENT ALERTS SHEET
 // ─────────────────────────────────────────────────────────────────────────────
-void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) {
+void _showPaymentAlertsSheet(
+  BuildContext context,
+  CollectionProvider provider,
+) {
   DateTime selectedDate = provider.selectedDate;
 
   showModalBottomSheet(
@@ -2278,7 +2956,8 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
     builder: (ctx) {
       return StatefulBuilder(
         builder: (sheetContext, setSheetState) {
-          final isToday = selectedDate.year == DateTime.now().year &&
+          final isToday =
+              selectedDate.year == DateTime.now().year &&
               selectedDate.month == DateTime.now().month &&
               selectedDate.day == DateTime.now().day;
 
@@ -2287,11 +2966,12 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
             return c.collectedAt.year == selectedDate.year &&
                 c.collectedAt.month == selectedDate.month &&
                 c.collectedAt.day == selectedDate.day;
-          }).toList()
-            ..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
+          }).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
 
-          final double totalReceived =
-              dayCollections.fold(0.0, (sum, c) => sum + c.collectedAmount);
+          final double totalReceived = dayCollections.fold(
+            0.0,
+            (sum, c) => sum + c.collectedAmount,
+          );
 
           return DraggableScrollableSheet(
             initialChildSize: 0.85,
@@ -2318,7 +2998,10 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
 
                     // Top Bar
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 8,
+                      ),
                       child: Row(
                         children: [
                           Container(
@@ -2327,11 +3010,16 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                             decoration: BoxDecoration(
                               color: const Color(0xFFDCFCE7),
                               borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFF86EFAC)),
+                              border: Border.all(
+                                color: const Color(0xFF86EFAC),
+                              ),
                             ),
                             child: const Center(
-                              child: Icon(Icons.notifications_active_rounded,
-                                  color: Color(0xFF15803D), size: 20),
+                              child: Icon(
+                                Icons.notifications_active_rounded,
+                                color: Color(0xFF15803D),
+                                size: 20,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 10),
@@ -2373,7 +3061,10 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                             },
                             borderRadius: BorderRadius.circular(20),
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
                               decoration: BoxDecoration(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(20),
@@ -2389,26 +3080,40 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(Icons.calendar_today_rounded,
-                                      size: 13, color: AppTheme.primary),
+                                  const Icon(
+                                    Icons.calendar_today_rounded,
+                                    size: 13,
+                                    color: AppTheme.primary,
+                                  ),
                                   const SizedBox(width: 5),
                                   Text(
-                                    isToday ? 'Today' : DateFormat('dd MMM').format(selectedDate),
+                                    isToday
+                                        ? 'Today'
+                                        : DateFormat(
+                                            'dd MMM',
+                                          ).format(selectedDate),
                                     style: const TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.bold,
                                       color: Color(0xFF0F172A),
                                     ),
                                   ),
-                                  const Icon(Icons.arrow_drop_down,
-                                      size: 16, color: Colors.blueGrey),
+                                  const Icon(
+                                    Icons.arrow_drop_down,
+                                    size: 16,
+                                    color: Colors.blueGrey,
+                                  ),
                                 ],
                               ),
                             ),
                           ),
                           const SizedBox(width: 6),
                           IconButton(
-                            icon: const Icon(Icons.close, size: 20, color: Colors.blueGrey),
+                            icon: const Icon(
+                              Icons.close,
+                              size: 20,
+                              color: Colors.blueGrey,
+                            ),
                             onPressed: () => Navigator.pop(ctx),
                             visualDensity: VisualDensity.compact,
                           ),
@@ -2418,7 +3123,10 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
 
                     // Total Received Summary Banner (Google Pay for Business style)
                     Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 6,
+                      ),
                       child: Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
@@ -2430,7 +3138,9 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                           borderRadius: BorderRadius.circular(16),
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF047857).withValues(alpha: 0.25),
+                              color: const Color(
+                                0xFF047857,
+                              ).withValues(alpha: 0.25),
                               blurRadius: 10,
                               offset: const Offset(0, 4),
                             ),
@@ -2455,9 +3165,13 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
-                                      DateFormat('dd MMM yyyy').format(selectedDate),
+                                      DateFormat(
+                                        'dd MMM yyyy',
+                                      ).format(selectedDate),
                                       style: TextStyle(
-                                        color: Colors.white.withValues(alpha: 0.8),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.8,
+                                        ),
                                         fontSize: 11,
                                       ),
                                     ),
@@ -2476,11 +3190,16 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                               ],
                             ),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.18),
                                 borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.25),
+                                ),
                               ),
                               child: Column(
                                 children: [
@@ -2519,22 +3238,28 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(Icons.receipt_long_outlined,
-                                        size: 48, color: Colors.blueGrey.shade300),
+                                    Icon(
+                                      Icons.receipt_long_outlined,
+                                      size: 48,
+                                      color: Colors.blueGrey.shade300,
+                                    ),
                                     const SizedBox(height: 12),
                                     Text(
                                       'No payments received on ${DateFormat('dd MMM yyyy').format(selectedDate)}',
                                       style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: Color(0xFF0F172A)),
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: Color(0xFF0F172A),
+                                      ),
                                       textAlign: TextAlign.center,
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
                                       'When payments are recorded via UPI, Cash, or Cheque, they will appear here live with outlet names and amounts.',
                                       style: TextStyle(
-                                          fontSize: 12, color: Colors.blueGrey.shade600),
+                                        fontSize: 12,
+                                        color: Colors.blueGrey.shade600,
+                                      ),
                                       textAlign: TextAlign.center,
                                     ),
                                   ],
@@ -2547,12 +3272,18 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                               itemCount: dayCollections.length,
                               itemBuilder: (context, index) {
                                 final coll = dayCollections[index];
-                                final timeStr = DateFormat('hh:mm a').format(coll.collectedAt);
-                                final isUpi = coll.paymentMode == PaymentMode.upi;
-                                final isCash = coll.paymentMode == PaymentMode.cash;
+                                final timeStr = DateFormat(
+                                  'hh:mm a',
+                                ).format(coll.collectedAt);
+                                final isUpi =
+                                    coll.paymentMode == PaymentMode.upi;
+                                final isCash =
+                                    coll.paymentMode == PaymentMode.cash;
                                 final modeColor = isUpi
                                     ? const Color(0xFF0284C7)
-                                    : (isCash ? const Color(0xFF16A34A) : Colors.orange);
+                                    : (isCash
+                                          ? const Color(0xFF16A34A)
+                                          : Colors.orange);
 
                                 return Container(
                                   margin: const EdgeInsets.only(bottom: 10),
@@ -2562,15 +3293,19 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                                     border: Border.all(color: AppTheme.border),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.03),
+                                        color: Colors.black.withValues(
+                                          alpha: 0.03,
+                                        ),
                                         blurRadius: 4,
                                         offset: const Offset(0, 1),
                                       ),
                                     ],
                                   ),
                                   child: ListTile(
-                                    contentPadding:
-                                        const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 4,
+                                    ),
                                     leading: CircleAvatar(
                                       radius: 20,
                                       backgroundColor: const Color(0xFFDCFCE7),
@@ -2606,7 +3341,8 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                                       ],
                                     ),
                                     subtitle: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         const SizedBox(height: 4),
                                         Row(
@@ -2621,14 +3357,21 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                                             ),
                                             const SizedBox(width: 6),
                                             Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                  horizontal: 5, vertical: 1),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 5,
+                                                    vertical: 1,
+                                                  ),
                                               decoration: BoxDecoration(
-                                                color: modeColor.withValues(alpha: 0.12),
-                                                borderRadius: BorderRadius.circular(4),
+                                                color: modeColor.withValues(
+                                                  alpha: 0.12,
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
                                               ),
                                               child: Text(
-                                                coll.paymentMode.name.toUpperCase(),
+                                                coll.paymentMode.name
+                                                    .toUpperCase(),
                                                 style: TextStyle(
                                                   fontSize: 9.5,
                                                   fontWeight: FontWeight.w800,
@@ -2636,21 +3379,31 @@ void _showPaymentAlertsSheet(BuildContext context, CollectionProvider provider) 
                                                 ),
                                               ),
                                             ),
-                                            if (coll.bankName != null && coll.bankName!.trim().isNotEmpty) ...[
+                                            if (coll.bankName != null &&
+                                                coll.bankName!
+                                                    .trim()
+                                                    .isNotEmpty) ...[
                                               const SizedBox(width: 5),
                                               Container(
-                                                padding: const EdgeInsets.symmetric(
-                                                    horizontal: 5, vertical: 1),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 5,
+                                                      vertical: 1,
+                                                    ),
                                                 decoration: BoxDecoration(
-                                                  color: Colors.blueGrey.shade100,
-                                                  borderRadius: BorderRadius.circular(4),
+                                                  color:
+                                                      Colors.blueGrey.shade100,
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
                                                 ),
                                                 child: Text(
                                                   coll.bankName!.trim(),
                                                   style: TextStyle(
                                                     fontSize: 9.5,
                                                     fontWeight: FontWeight.w800,
-                                                    color: Colors.blueGrey.shade800,
+                                                    color: Colors
+                                                        .blueGrey
+                                                        .shade800,
                                                   ),
                                                 ),
                                               ),

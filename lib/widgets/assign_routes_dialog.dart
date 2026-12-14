@@ -9,7 +9,7 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/quick_alert.dart';
 import '../utils/theme.dart';
 
-/// Production route-assignment dialog usable by Super Admin, Collection, and Sales logins.
+/// Route-assignment dialog for Super Admin, Office, and the designated Akash account.
 /// Supports assigning different routes cleanly per individual login.
 class AssignRoutesDialog extends StatefulWidget {
   final UserModel? initialUser;

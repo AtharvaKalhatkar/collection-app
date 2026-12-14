@@ -70,8 +70,9 @@ class ProductBatch {
 
   double get effectiveRate => saleRate > 0 ? saleRate : purchaseRate;
 
-  String get formattedStock =>
-      stock == stock.roundToDouble() ? '${stock.toInt()}' : stock.toStringAsFixed(2);
+  String get formattedStock => stock == stock.roundToDouble()
+      ? '${stock.toInt()}'
+      : stock.toStringAsFixed(2);
 
   ProductBatch copyWith({
     String? id,
@@ -85,51 +86,53 @@ class ProductBatch {
     String? variantLabel,
     DateTime? receivedDate,
     String? notes,
-  }) =>
-      ProductBatch(
-        id: id ?? this.id,
-        batchNo: batchNo ?? this.batchNo,
-        purchaseRate: purchaseRate ?? this.purchaseRate,
-        saleRate: saleRate ?? this.saleRate,
-        mrp: mrp ?? this.mrp,
-        gstPercent: gstPercent ?? this.gstPercent,
-        stock: stock ?? this.stock,
-        supplierName: supplierName ?? this.supplierName,
-        variantLabel: variantLabel ?? this.variantLabel,
-        receivedDate: receivedDate ?? this.receivedDate,
-        notes: notes ?? this.notes,
-      );
+  }) => ProductBatch(
+    id: id ?? this.id,
+    batchNo: batchNo ?? this.batchNo,
+    purchaseRate: purchaseRate ?? this.purchaseRate,
+    saleRate: saleRate ?? this.saleRate,
+    mrp: mrp ?? this.mrp,
+    gstPercent: gstPercent ?? this.gstPercent,
+    stock: stock ?? this.stock,
+    supplierName: supplierName ?? this.supplierName,
+    variantLabel: variantLabel ?? this.variantLabel,
+    receivedDate: receivedDate ?? this.receivedDate,
+    notes: notes ?? this.notes,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'batchNo': batchNo,
-        'purchaseRate': purchaseRate,
-        'saleRate': saleRate,
-        if (mrp > 0) 'mrp': mrp,
-        if (gstPercent > 0) 'gstPercent': gstPercent,
-        'stock': stock,
-        if (supplierName != null && supplierName!.isNotEmpty)
-          'supplierName': supplierName,
-        if (variantLabel != null && variantLabel!.isNotEmpty)
-          'variantLabel': variantLabel,
-        'receivedDate': receivedDate.toIso8601String(),
-        if (notes != null && notes!.isNotEmpty) 'notes': notes,
-      };
+    'id': id,
+    'batchNo': batchNo,
+    'purchaseRate': purchaseRate,
+    'saleRate': saleRate,
+    if (mrp > 0) 'mrp': mrp,
+    if (gstPercent > 0) 'gstPercent': gstPercent,
+    'stock': stock,
+    if (supplierName != null && supplierName!.isNotEmpty)
+      'supplierName': supplierName,
+    if (variantLabel != null && variantLabel!.isNotEmpty)
+      'variantLabel': variantLabel,
+    'receivedDate': receivedDate.toIso8601String(),
+    if (notes != null && notes!.isNotEmpty) 'notes': notes,
+  };
 
   factory ProductBatch.fromJson(Map<String, dynamic> json) => ProductBatch(
-        id: json['id'] as String? ?? 'batch_${DateTime.now().microsecondsSinceEpoch}',
-        batchNo: json['batchNo'] as String? ?? 'B-01',
-        purchaseRate: (json['purchaseRate'] as num?)?.toDouble() ?? 0.0,
-        saleRate: (json['saleRate'] as num?)?.toDouble() ?? 0.0,
-        mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
-        gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
-        stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
-        supplierName: json['supplierName'] as String?,
-        variantLabel: json['variantLabel'] as String?,
-        receivedDate: DateTime.tryParse(json['receivedDate'] as String? ?? '') ??
-            DateTime.now(),
-        notes: json['notes'] as String?,
-      );
+    id:
+        json['id'] as String? ??
+        'batch_${DateTime.now().microsecondsSinceEpoch}',
+    batchNo: json['batchNo'] as String? ?? 'B-01',
+    purchaseRate: (json['purchaseRate'] as num?)?.toDouble() ?? 0.0,
+    saleRate: (json['saleRate'] as num?)?.toDouble() ?? 0.0,
+    mrp: (json['mrp'] as num?)?.toDouble() ?? 0.0,
+    gstPercent: (json['gstPercent'] as num?)?.toDouble() ?? 0.0,
+    stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
+    supplierName: json['supplierName'] as String?,
+    variantLabel: json['variantLabel'] as String?,
+    receivedDate:
+        DateTime.tryParse(json['receivedDate'] as String? ?? '') ??
+        DateTime.now(),
+    notes: json['notes'] as String?,
+  );
 }
 
 class ProductPackVariant {
@@ -144,6 +147,9 @@ class ProductPackVariant {
   final String hsnCode;
   final double stock;
   final String scheme;
+  final String? freeProductId;
+  final String? freeVariantLabel;
+  final String? freeProductName;
   final String? caseNote;
 
   const ProductPackVariant({
@@ -158,8 +164,18 @@ class ProductPackVariant {
     this.hsnCode = '',
     this.stock = 0.0,
     this.scheme = '',
+    this.freeProductId,
+    this.freeVariantLabel,
+    this.freeProductName,
     this.caseNote,
   });
+
+  String get schemeDisplayLabel {
+    final s = scheme.trim();
+    if (s.isEmpty) return '';
+    final fn = freeProductName?.trim() ?? '';
+    return fn.isNotEmpty ? '$s ($fn Free)' : s;
+  }
 
   double get saleRateWithGst =>
       rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
@@ -176,37 +192,55 @@ class ProductPackVariant {
     String? hsnCode,
     double? stock,
     String? scheme,
+    String? freeProductId,
+    String? freeVariantLabel,
+    String? freeProductName,
+    bool clearFreeProduct = false,
     String? caseNote,
-  }) =>
-      ProductPackVariant(
-        label: label ?? this.label,
-        unitsPerCase: unitsPerCase ?? this.unitsPerCase,
-        margin: margin ?? this.margin,
-        defaultUnit: defaultUnit ?? this.defaultUnit,
-        rate: rate ?? this.rate,
-        purchaseRate: purchaseRate ?? this.purchaseRate,
-        mrp: mrp ?? this.mrp,
-        gstPercent: gstPercent ?? this.gstPercent,
-        hsnCode: hsnCode ?? this.hsnCode,
-        stock: stock ?? this.stock,
-        scheme: scheme ?? this.scheme,
-        caseNote: caseNote ?? this.caseNote,
-      );
+  }) => ProductPackVariant(
+    label: label ?? this.label,
+    unitsPerCase: unitsPerCase ?? this.unitsPerCase,
+    margin: margin ?? this.margin,
+    defaultUnit: defaultUnit ?? this.defaultUnit,
+    rate: rate ?? this.rate,
+    purchaseRate: purchaseRate ?? this.purchaseRate,
+    mrp: mrp ?? this.mrp,
+    gstPercent: gstPercent ?? this.gstPercent,
+    hsnCode: hsnCode ?? this.hsnCode,
+    stock: stock ?? this.stock,
+    scheme: scheme ?? this.scheme,
+    freeProductId: clearFreeProduct
+        ? null
+        : (freeProductId ?? this.freeProductId),
+    freeVariantLabel: clearFreeProduct
+        ? null
+        : (freeVariantLabel ?? this.freeVariantLabel),
+    freeProductName: clearFreeProduct
+        ? null
+        : (freeProductName ?? this.freeProductName),
+    caseNote: caseNote ?? this.caseNote,
+  );
 
   Map<String, dynamic> toJson() => {
-        'label': label,
-        'unitsPerCase': unitsPerCase,
-        if (margin.isNotEmpty) 'margin': margin,
-        if (defaultUnit != 'Pcs') 'defaultUnit': defaultUnit,
-        if (rate > 0) 'rate': rate,
-        if (purchaseRate > 0) 'purchaseRate': purchaseRate,
-        if (mrp > 0) 'mrp': mrp,
-        if (gstPercent > 0) 'gstPercent': gstPercent,
-        if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
-        if (stock > 0) 'stock': stock,
-        if (scheme.isNotEmpty) 'scheme': scheme,
-        if (caseNote != null && caseNote!.isNotEmpty) 'caseNote': caseNote,
-      };
+    'label': label,
+    'unitsPerCase': unitsPerCase,
+    if (margin.isNotEmpty) 'margin': margin,
+    if (defaultUnit != 'Pcs') 'defaultUnit': defaultUnit,
+    if (rate > 0) 'rate': rate,
+    if (purchaseRate > 0) 'purchaseRate': purchaseRate,
+    if (mrp > 0) 'mrp': mrp,
+    if (gstPercent > 0) 'gstPercent': gstPercent,
+    if (hsnCode.isNotEmpty) 'hsnCode': hsnCode,
+    if (stock > 0) 'stock': stock,
+    if (scheme.isNotEmpty) 'scheme': scheme,
+    if (freeProductId != null && freeProductId!.isNotEmpty)
+      'freeProductId': freeProductId,
+    if (freeVariantLabel != null && freeVariantLabel!.isNotEmpty)
+      'freeVariantLabel': freeVariantLabel,
+    if (freeProductName != null && freeProductName!.isNotEmpty)
+      'freeProductName': freeProductName,
+    if (caseNote != null && caseNote!.isNotEmpty) 'caseNote': caseNote,
+  };
 
   factory ProductPackVariant.fromJson(Map<String, dynamic> json) =>
       ProductPackVariant(
@@ -221,12 +255,17 @@ class ProductPackVariant {
         hsnCode: json['hsnCode'] as String? ?? '',
         stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
         scheme: json['scheme'] as String? ?? '',
+        freeProductId: json['freeProductId'] as String?,
+        freeVariantLabel: json['freeVariantLabel'] as String?,
+        freeProductName: json['freeProductName'] as String?,
         caseNote: json['caseNote'] as String?,
       );
 
   /// Sorts variants MRP-wise ascending whenever at least one variant has MRP > 0
   /// (preserving original relative order on ties or when no MRPs exist).
-  static List<ProductPackVariant> sortMrpWise(List<ProductPackVariant> variants) {
+  static List<ProductPackVariant> sortMrpWise(
+    List<ProductPackVariant> variants,
+  ) {
     if (variants.length <= 1) return variants;
     if (!variants.any((v) => v.mrp > 0)) return variants;
     final indexed = variants.asMap().entries.toList();
@@ -251,12 +290,16 @@ class ProductPackVariant {
     final mrpPrefix = (mrp > 0 && !hasLeadingMrp)
         ? 'MRP ₹${mrp == mrp.roundToDouble() ? '${mrp.toInt()}' : mrp.toStringAsFixed(2)} • '
         : '';
-    final hasCaseSuffix =
-        RegExp(r'\([^)]*/CS\)$', caseSensitive: false).hasMatch(trimmed);
-    final casePart =
-        (includeCaseTag && !hasCaseSuffix) ? ' • ${caseNote ?? '$unitsPerCase'}/CS' : '';
-    final marginPart =
-        (includeMargin && margin.trim().isNotEmpty) ? ' • $margin' : '';
+    final hasCaseSuffix = RegExp(
+      r'\([^)]*/CS\)$',
+      caseSensitive: false,
+    ).hasMatch(trimmed);
+    final casePart = (includeCaseTag && !hasCaseSuffix)
+        ? ' • ${caseNote ?? '$unitsPerCase'}/CS'
+        : '';
+    final marginPart = (includeMargin && margin.trim().isNotEmpty)
+        ? ' • $margin'
+        : '';
     return '$mrpPrefix$trimmed$casePart$marginPart';
   }
 }
@@ -283,6 +326,9 @@ class CatalogProduct {
   final String availability;
   final double stock;
   final String scheme;
+  final String? freeProductId;
+  final String? freeVariantLabel;
+  final String? freeProductName;
   final String margin;
   final List<ProductPackVariant> variants;
   final List<ProductBatch> batches;
@@ -319,6 +365,9 @@ class CatalogProduct {
     this.availability = 'In Stock',
     this.stock = 0.0,
     this.scheme = '',
+    this.freeProductId,
+    this.freeVariantLabel,
+    this.freeProductName,
     this.margin = '',
     this.variants = const [],
     this.batches = const [],
@@ -337,6 +386,11 @@ class CatalogProduct {
   bool get hasVariants => variants.isNotEmpty;
   bool get hasBatches => batches.isNotEmpty;
 
+  CatalogProduct withoutBatchTracking() {
+    if (batches.isEmpty && !maintainInBatches) return this;
+    return copyWith(batches: const <ProductBatch>[], maintainInBatches: false);
+  }
+
   String tallyDisplayName([ProductPackVariant? variant]) =>
       formatOfficialTallyStockItemName(
         productId: id,
@@ -354,9 +408,11 @@ class CatalogProduct {
     final norm = variantLabel?.trim().toLowerCase() ?? '';
     if (norm.isEmpty) return batches;
     return batches
-        .where((b) =>
-            (b.variantLabel == null || b.variantLabel!.trim().isEmpty) ||
-            b.variantLabel!.trim().toLowerCase() == norm)
+        .where(
+          (b) =>
+              (b.variantLabel == null || b.variantLabel!.trim().isEmpty) ||
+              b.variantLabel!.trim().toLowerCase() == norm,
+        )
         .toList();
   }
 
@@ -406,20 +462,49 @@ class CatalogProduct {
     return variants.first;
   }
 
+  String get schemeDisplayLabel {
+    final s = scheme.trim();
+    if (s.isEmpty) return '';
+    final fn = freeProductName?.trim() ?? '';
+    return fn.isNotEmpty ? '$s ($fn Free)' : s;
+  }
+
   CatalogProduct resolveVariant(ProductPackVariant? variant) {
     if (variant == null) return this;
+    final useVariantFree =
+        variant.scheme.isNotEmpty &&
+        variant.freeProductId != null &&
+        variant.freeProductId!.isNotEmpty;
     return copyWith(
       packing: variant.label,
-      unitsPerCase: variant.unitsPerCase > 0 ? variant.unitsPerCase : unitsPerCase,
+      unitsPerCase: variant.unitsPerCase > 0
+          ? variant.unitsPerCase
+          : unitsPerCase,
       margin: variant.margin.isNotEmpty ? variant.margin : margin,
-      defaultUnit: variant.defaultUnit.isNotEmpty ? variant.defaultUnit : defaultUnit,
+      defaultUnit: variant.defaultUnit.isNotEmpty
+          ? variant.defaultUnit
+          : defaultUnit,
       rate: variant.rate > 0 ? variant.rate : rate,
-      purchaseRate: variant.purchaseRate > 0 ? variant.purchaseRate : purchaseRate,
+      purchaseRate: variant.purchaseRate > 0
+          ? variant.purchaseRate
+          : purchaseRate,
       mrp: variant.mrp > 0 ? variant.mrp : mrp,
-      gstPercent: variant.gstPercent > 0 ? variant.gstPercent : gstPercent,
+      gstPercent: !gstApplicable
+          ? 0.0
+          : (variant.gstPercent > 0 ? variant.gstPercent : gstPercent),
       hsnCode: (variant.hsnCode.isNotEmpty) ? variant.hsnCode : hsnCode,
       stock: variant.stock,
       scheme: variant.scheme.isNotEmpty ? variant.scheme : scheme,
+      freeProductId: variant.scheme.isNotEmpty
+          ? (useVariantFree ? variant.freeProductId : null)
+          : freeProductId,
+      freeVariantLabel: variant.scheme.isNotEmpty
+          ? (useVariantFree ? variant.freeVariantLabel : null)
+          : freeVariantLabel,
+      freeProductName: variant.scheme.isNotEmpty
+          ? (useVariantFree ? variant.freeProductName : null)
+          : freeProductName,
+      clearFreeProduct: variant.scheme.isNotEmpty && !useVariantFree,
     );
   }
 
@@ -459,6 +544,10 @@ class CatalogProduct {
     String? availability,
     double? stock,
     String? scheme,
+    String? freeProductId,
+    String? freeVariantLabel,
+    String? freeProductName,
+    bool clearFreeProduct = false,
     String? margin,
     List<ProductPackVariant>? variants,
     List<ProductBatch>? batches,
@@ -472,43 +561,51 @@ class CatalogProduct {
     String? reportingUom,
     String? rateOfDuty,
     bool? maintainInBatches,
-  }) =>
-      CatalogProduct(
-        id: id ?? this.id,
-        name: name ?? this.name,
-        category: category ?? this.category,
-        subcategory: subcategory ?? this.subcategory,
-        company: company ?? this.company,
-        firm: firm ?? this.firm,
-        packing: packing ?? this.packing,
-        mrp: mrp ?? this.mrp,
-        rate: rate ?? this.rate,
-        purchaseRate: purchaseRate ?? this.purchaseRate,
-        gstPercent: gstPercent ?? this.gstPercent,
-        defaultUnit: defaultUnit ?? this.defaultUnit,
-        code: code ?? this.code,
-        hsnCode: hsnCode ?? this.hsnCode,
-        unitsPerCase: unitsPerCase ?? this.unitsPerCase,
-        weightKg: weightKg ?? this.weightKg,
-        photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
-        photoBase64: clearPhotoBase64 ? null : (photoBase64 ?? this.photoBase64),
-        availability: availability ?? this.availability,
-        stock: stock ?? this.stock,
-        scheme: scheme ?? this.scheme,
-        margin: margin ?? this.margin,
-        variants: variants ?? this.variants,
-        batches: batches ?? this.batches,
-        alternateUnit: alternateUnit ?? this.alternateUnit,
-        gstApplicable: gstApplicable ?? this.gstApplicable,
-        hsnSource: hsnSource ?? this.hsnSource,
-        hsnDescription: hsnDescription ?? this.hsnDescription,
-        gstRateSource: gstRateSource ?? this.gstRateSource,
-        taxabilityType: taxabilityType ?? this.taxabilityType,
-        typeOfSupply: typeOfSupply ?? this.typeOfSupply,
-        reportingUom: reportingUom ?? this.reportingUom,
-        rateOfDuty: rateOfDuty ?? this.rateOfDuty,
-        maintainInBatches: maintainInBatches ?? this.maintainInBatches,
-      );
+  }) => CatalogProduct(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    category: category ?? this.category,
+    subcategory: subcategory ?? this.subcategory,
+    company: company ?? this.company,
+    firm: firm ?? this.firm,
+    packing: packing ?? this.packing,
+    mrp: mrp ?? this.mrp,
+    rate: rate ?? this.rate,
+    purchaseRate: purchaseRate ?? this.purchaseRate,
+    gstPercent: gstPercent ?? this.gstPercent,
+    defaultUnit: defaultUnit ?? this.defaultUnit,
+    code: code ?? this.code,
+    hsnCode: hsnCode ?? this.hsnCode,
+    unitsPerCase: unitsPerCase ?? this.unitsPerCase,
+    weightKg: weightKg ?? this.weightKg,
+    photoUrl: clearPhotoUrl ? null : (photoUrl ?? this.photoUrl),
+    photoBase64: clearPhotoBase64 ? null : (photoBase64 ?? this.photoBase64),
+    availability: availability ?? this.availability,
+    stock: stock ?? this.stock,
+    scheme: scheme ?? this.scheme,
+    freeProductId: clearFreeProduct
+        ? null
+        : (freeProductId ?? this.freeProductId),
+    freeVariantLabel: clearFreeProduct
+        ? null
+        : (freeVariantLabel ?? this.freeVariantLabel),
+    freeProductName: clearFreeProduct
+        ? null
+        : (freeProductName ?? this.freeProductName),
+    margin: margin ?? this.margin,
+    variants: variants ?? this.variants,
+    batches: batches ?? this.batches,
+    alternateUnit: alternateUnit ?? this.alternateUnit,
+    gstApplicable: gstApplicable ?? this.gstApplicable,
+    hsnSource: hsnSource ?? this.hsnSource,
+    hsnDescription: hsnDescription ?? this.hsnDescription,
+    gstRateSource: gstRateSource ?? this.gstRateSource,
+    taxabilityType: taxabilityType ?? this.taxabilityType,
+    typeOfSupply: typeOfSupply ?? this.typeOfSupply,
+    reportingUom: reportingUom ?? this.reportingUom,
+    rateOfDuty: rateOfDuty ?? this.rateOfDuty,
+    maintainInBatches: maintainInBatches ?? this.maintainInBatches,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -532,11 +629,16 @@ class CatalogProduct {
     'availability': availability,
     'stock': stock,
     'scheme': scheme,
+    if (freeProductId != null && freeProductId!.isNotEmpty)
+      'freeProductId': freeProductId,
+    if (freeVariantLabel != null && freeVariantLabel!.isNotEmpty)
+      'freeVariantLabel': freeVariantLabel,
+    if (freeProductName != null && freeProductName!.isNotEmpty)
+      'freeProductName': freeProductName,
     'margin': margin,
     if (variants.isNotEmpty)
       'variants': variants.map((v) => v.toJson()).toList(),
-    if (batches.isNotEmpty)
-      'batches': batches.map((b) => b.toJson()).toList(),
+    if (batches.isNotEmpty) 'batches': batches.map((b) => b.toJson()).toList(),
     if (alternateUnit != 'CV') 'alternateUnit': alternateUnit,
     if (!gstApplicable) 'gstApplicable': gstApplicable,
     if (hsnSource != 'Specify Details Here') 'hsnSource': hsnSource,
@@ -571,6 +673,9 @@ class CatalogProduct {
     availability: json['availability'] as String? ?? 'In Stock',
     stock: (json['stock'] as num?)?.toDouble() ?? 0.0,
     scheme: json['scheme'] as String? ?? '',
+    freeProductId: json['freeProductId'] as String?,
+    freeVariantLabel: json['freeVariantLabel'] as String?,
+    freeProductName: json['freeProductName'] as String?,
     margin: json['margin'] as String? ?? '',
     variants: (json['variants'] as List<dynamic>? ?? const [])
         .whereType<Map>()
@@ -613,6 +718,7 @@ class OrderItem {
     }
     return (cases: safeCases, units: safeUnits, totalUnits: total);
   }
+
   /// Converts a target selling price for 1 Case (`schemePerCase`, GST-inclusive)
   /// into the equivalent `discountPercent` against the catalog Case value
   /// (`saleRateWithGst * unitsPerCase`).
@@ -720,37 +826,37 @@ class OrderItem {
   String get cartKey => cartKeyFor(productId, variantLabel);
 
   String get displayName => formatOfficialTallyStockItemName(
-        productId: productId,
-        productName: productName,
-        variantLabel: variantLabel,
-        packing: packing,
-        unitsPerCase: unitsPerCase,
-      );
+    productId: productId,
+    productName: productName,
+    variantLabel: variantLabel,
+    packing: packing,
+    unitsPerCase: unitsPerCase,
+  );
 
   OrderItem withoutPhotoBase64() =>
       (photoBase64 == null || photoBase64!.isEmpty)
-          ? this
-          : OrderItem(
-              productId: productId,
-              productName: productName,
-              company: company,
-              category: category,
-              subcategory: subcategory,
-              packing: packing,
-              rate: rate,
-              gstPercent: gstPercent,
-              discountPercent: discountPercent,
-              schemePerCase: schemePerCase,
-              quantity: quantity,
-              unit: unit,
-              cases: cases,
-              units: units,
-              unitsPerCase: unitsPerCase,
-              weightKg: weightKg,
-              photoUrl: photoUrl,
-              photoBase64: null,
-              variantLabel: variantLabel,
-            );
+      ? this
+      : OrderItem(
+          productId: productId,
+          productName: productName,
+          company: company,
+          category: category,
+          subcategory: subcategory,
+          packing: packing,
+          rate: rate,
+          gstPercent: gstPercent,
+          discountPercent: discountPercent,
+          schemePerCase: schemePerCase,
+          quantity: quantity,
+          unit: unit,
+          cases: cases,
+          units: units,
+          unitsPerCase: unitsPerCase,
+          weightKg: weightKg,
+          photoUrl: photoUrl,
+          photoBase64: null,
+          variantLabel: variantLabel,
+        );
 
   double get unitPrice => rate;
 
@@ -833,11 +939,12 @@ class OrderItem {
     gstPercent: ((json['gstPercent'] as num?)?.toDouble() ?? 0.0)
         .clamp(0.0, 100.0)
         .toDouble(),
-    discountPercent: ((json['discountPercent'] as num?)?.toDouble() ??
-            (json['schemePercent'] as num?)?.toDouble() ??
-            0.0)
-        .clamp(0.0, 100.0)
-        .toDouble(),
+    discountPercent:
+        ((json['discountPercent'] as num?)?.toDouble() ??
+                (json['schemePercent'] as num?)?.toDouble() ??
+                0.0)
+            .clamp(0.0, 100.0)
+            .toDouble(),
     schemePerCase: ((json['schemePerCase'] as num?)?.toDouble() ?? 0.0)
         .clamp(0.0, 999999.0)
         .toDouble(),
@@ -899,11 +1006,13 @@ class SalesOrderModel {
   final String shopName;
   final String shopMobile;
   final String salesmanName;
+  final String salesmanPhone;
   final DateTime orderDate;
   final List<OrderItem> items;
   final double totalAmount;
   final int totalQuantity;
-  final String status; // 'Booked', 'Dispatched', 'Billed', 'Delivered', 'Cancelled'
+  final String
+  status; // 'Booked', 'Dispatched', 'Billed', 'Delivered', 'Cancelled'
   final String? notes;
   final DateTime updatedAt;
 
@@ -917,6 +1026,7 @@ class SalesOrderModel {
     required this.shopName,
     required this.shopMobile,
     required this.salesmanName,
+    this.salesmanPhone = '',
     required this.orderDate,
     required this.items,
     required this.totalAmount,
@@ -936,6 +1046,7 @@ class SalesOrderModel {
     String? shopName,
     String? shopMobile,
     String? salesmanName,
+    String? salesmanPhone,
     DateTime? orderDate,
     List<OrderItem>? items,
     double? totalAmount,
@@ -954,6 +1065,7 @@ class SalesOrderModel {
       shopName: shopName ?? this.shopName,
       shopMobile: shopMobile ?? this.shopMobile,
       salesmanName: salesmanName ?? this.salesmanName,
+      salesmanPhone: salesmanPhone ?? this.salesmanPhone,
       orderDate: orderDate ?? this.orderDate,
       items: items ?? this.items,
       totalAmount: totalAmount ?? this.totalAmount,
@@ -968,7 +1080,8 @@ class SalesOrderModel {
 
   int get totalCases => items.fold(0, (sum, i) => sum + i.cases);
   int get totalLooseUnits => items.fold(0, (sum, i) => sum + i.units);
-  double get totalWeightKg => items.fold(0.0, (sum, i) => sum + i.totalWeightKg);
+  double get totalWeightKg =>
+      items.fold(0.0, (sum, i) => sum + i.totalWeightKg);
   int get linesCount => items.length;
 
   Map<String, dynamic> toJson() => {
@@ -981,6 +1094,7 @@ class SalesOrderModel {
     'shopName': shopName,
     'shopMobile': shopMobile,
     'salesmanName': salesmanName,
+    'salesmanPhone': salesmanPhone,
     'orderDate': orderDate.toIso8601String(),
     'items': items.map((i) => i.toJson()).toList(),
     'totalAmount': totalAmount,
@@ -1007,6 +1121,7 @@ class SalesOrderModel {
       shopName: json['shopName'] as String,
       shopMobile: json['shopMobile'] as String? ?? '',
       salesmanName: json['salesmanName'] as String? ?? 'Akash',
+      salesmanPhone: json['salesmanPhone'] as String? ?? '',
       orderDate: parsedOrderDate,
       items: (json['items'] as List<dynamic>? ?? [])
           .map((i) => OrderItem.fromJson(i as Map<String, dynamic>))

@@ -59,27 +59,27 @@ class TallyStockItemOption {
   final CatalogProduct product;
   final ProductPackVariant? variant;
 
-  const TallyStockItemOption({
-    required this.product,
-    this.variant,
-  });
+  static int _optionsCacheRevision = -1;
+  static final Map<String, List<TallyStockItemOption>> _optionsCache = {};
+
+  const TallyStockItemOption({required this.product, this.variant});
 
   String get displayName => product.tallyDisplayName(variant);
 
   String get searchIndex => [
-        product.name,
-        variant?.label ?? '',
-        displayName,
-        product.company,
-        product.category,
-        product.subcategory,
-        product.code ?? '',
-      ].join(' ').toLowerCase();
+    product.name,
+    variant?.label ?? '',
+    displayName,
+    product.company,
+    product.category,
+    product.subcategory,
+    product.code ?? '',
+  ].join(' ').toLowerCase();
 
   double get liveStock => OrderCatalogService.getLiveStock(
-        product.id,
-        variantLabel: variant?.label,
-      );
+    product.id,
+    variantLabel: variant?.label,
+  );
 
   double get saleRate =>
       (variant != null && variant!.rate > 0) ? variant!.rate : product.rate;
@@ -137,8 +137,11 @@ class TallyStockItemOption {
       return List<TallyStockItemOption>.from(options);
     }
 
-    final customIds = OrderCatalogService.customProducts.map((p) => p.id).toSet();
-    final firmLower = (preferredFirm != null &&
+    final customIds = OrderCatalogService.customProducts
+        .map((p) => p.id)
+        .toSet();
+    final firmLower =
+        (preferredFirm != null &&
             preferredFirm.trim().isNotEmpty &&
             preferredFirm.trim() != 'All')
         ? preferredFirm.trim().toLowerCase()
@@ -157,11 +160,6 @@ class TallyStockItemOption {
           t == '2' ||
           t == '3',
     );
-    final tokenWordPatterns = [
-      for (final t in tokens)
-        RegExp('(?<![a-z0-9])${RegExp.escape(t)}(?![a-z0-9])'),
-    ];
-
     int computeScore(
       TallyStockItemOption opt,
       ({String spaced, String compact, String coreText}) corpus,
@@ -174,8 +172,8 @@ class TallyStockItemOption {
         final mrpInt = optMrp > 0 ? optMrp.round().toString() : '';
         final mrpExact = optMrp > 0
             ? (optMrp == optMrp.roundToDouble()
-                ? mrpInt
-                : optMrp.toStringAsFixed(2))
+                  ? mrpInt
+                  : optMrp.toStringAsFixed(2))
             : '';
         if (queryNumbers.any((n) => n == mrpInt || n == mrpExact)) {
           score -= 350;
@@ -183,13 +181,30 @@ class TallyStockItemOption {
       }
 
       var coreHits = 0;
-      for (var i = 0; i < tokens.length; i++) {
-        if (tokenWordPatterns[i].hasMatch(corpus.coreText) ||
-            corpus.coreText.contains(tokens[i])) {
+      final coreCorpus = (
+        spaced: corpus.coreText,
+        compact: corpus.coreText.replaceAll(RegExp(r'[^a-z0-9]'), ''),
+        coreText: corpus.coreText,
+      );
+      for (final token in tokens) {
+        if (OrderCatalogService.tokenMatchesCorpus(coreCorpus, token)) {
           coreHits++;
         }
       }
-      score -= coreHits * 35;
+      score -= coreHits * 250;
+      for (final token in tokens) {
+        final aliases = OrderCatalogService.productSearchAliasesForToken(token);
+        if (aliases.length < 2) continue;
+        if (aliases.any(
+          (alias) => alias.contains(' ') && corpus.coreText.contains(alias),
+        )) {
+          score -= 90;
+        } else if (aliases.any(
+          (alias) => opt.product.name.toLowerCase().contains(alias),
+        )) {
+          score -= 25;
+        }
+      }
 
       if (!queryHasSecondaryHint) {
         final vLower = (opt.variant?.label ?? '').toLowerCase();
@@ -284,30 +299,41 @@ class TallyStockItemOption {
   }
 
   static List<TallyStockItemOption> buildOptions({String? preferredFirm}) {
-    final out = <TallyStockItemOption>[];
-    for (final product in OrderCatalogService.allProducts) {
-      if (product.hasVariants) {
-        for (final v in product.variants) {
-          out.add(TallyStockItemOption(product: product, variant: v));
+    final catalogRevision = OrderCatalogService.catalogRevision;
+    if (_optionsCacheRevision != catalogRevision) {
+      _optionsCache.clear();
+      _optionsCacheRevision = catalogRevision;
+    }
+
+    final firmKey = preferredFirm?.trim().toLowerCase() ?? '';
+    final cacheKey = firmKey == 'all' ? '' : firmKey;
+    return _optionsCache.putIfAbsent(cacheKey, () {
+      final out = <TallyStockItemOption>[];
+      for (final product in OrderCatalogService.allProducts) {
+        if (product.hasVariants) {
+          for (final v in product.variants) {
+            out.add(TallyStockItemOption(product: product, variant: v));
+          }
+        } else {
+          out.add(TallyStockItemOption(product: product));
         }
-      } else {
-        out.add(TallyStockItemOption(product: product));
       }
-    }
-    if (preferredFirm != null &&
-        preferredFirm.trim().isNotEmpty &&
-        preferredFirm != 'All') {
-      final firmLower = preferredFirm.trim().toLowerCase();
-      out.sort((a, b) {
-        final aMatch = a.product.firm.trim().toLowerCase() == firmLower ? 0 : 1;
-        final bMatch = b.product.firm.trim().toLowerCase() == firmLower ? 0 : 1;
-        if (aMatch != bMatch) return aMatch.compareTo(bMatch);
-        return a.displayName.compareTo(b.displayName);
-      });
-    } else {
-      out.sort((a, b) => a.displayName.compareTo(b.displayName));
-    }
-    return out;
+      if (cacheKey.isNotEmpty) {
+        out.sort((a, b) {
+          final aMatch = a.product.firm.trim().toLowerCase() == cacheKey
+              ? 0
+              : 1;
+          final bMatch = b.product.firm.trim().toLowerCase() == cacheKey
+              ? 0
+              : 1;
+          if (aMatch != bMatch) return aMatch.compareTo(bMatch);
+          return a.displayName.compareTo(b.displayName);
+        });
+      } else {
+        out.sort((a, b) => a.displayName.compareTo(b.displayName));
+      }
+      return List<TallyStockItemOption>.unmodifiable(out);
+    });
   }
 }
 
@@ -345,7 +371,9 @@ class TallyKeyHintPill extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: isActive ? const Color(0xFF5EEAD4) : const Color(0xFF334155),
+              color: isActive
+                  ? const Color(0xFF5EEAD4)
+                  : const Color(0xFF334155),
             ),
           ),
           child: Row(
@@ -387,7 +415,8 @@ class TallyKeyHintPill extends StatelessWidget {
 class TallyStockItemAutocompleteBar extends StatefulWidget {
   final bool isSales;
   final String preferredFirm;
-  final void Function(CatalogProduct product, ProductPackVariant? variant) onItemSelected;
+  final void Function(CatalogProduct product, ProductPackVariant? variant)
+  onItemSelected;
   final FocusNode? focusNode;
   final bool refocusOnSelect;
   final bool showCatalogPane;
@@ -519,10 +548,15 @@ class _TallyStockItemAutocompleteBarState
       final minVis = _listScrollCtrl.offset;
       final maxVis = minVis + _listScrollCtrl.position.viewportDimension;
       if (target < minVis) {
-        _listScrollCtrl.jumpTo(target.clamp(0.0, _listScrollCtrl.position.maxScrollExtent));
+        _listScrollCtrl.jumpTo(
+          target.clamp(0.0, _listScrollCtrl.position.maxScrollExtent),
+        );
       } else if (target + estimatedItemHeight > maxVis) {
-        final next = (target + estimatedItemHeight - _listScrollCtrl.position.viewportDimension)
-            .clamp(0.0, _listScrollCtrl.position.maxScrollExtent);
+        final next =
+            (target +
+                    estimatedItemHeight -
+                    _listScrollCtrl.position.viewportDimension)
+                .clamp(0.0, _listScrollCtrl.position.maxScrollExtent);
         _listScrollCtrl.jumpTo(next);
       }
     });
@@ -606,8 +640,9 @@ class _TallyStockItemAutocompleteBarState
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
-            color:
-                _hasFocus ? const Color(0xFFFEF3C7) : const Color(0xFFFEFCE8),
+            color: _hasFocus
+                ? const Color(0xFFFEF3C7)
+                : const Color(0xFFFEFCE8),
             borderRadius: BorderRadius.circular(2),
             border: Border.all(
               color: _hasFocus
@@ -640,8 +675,8 @@ class _TallyStockItemAutocompleteBarState
                       compactBar
                           ? (widget.isSales ? 'F8' : 'F9')
                           : (widget.isSales
-                              ? 'F8 Item Entry'
-                              : 'F9 Item Entry'),
+                                ? 'F8 Item Entry'
+                                : 'F9 Item Entry'),
                       style: const TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
@@ -664,12 +699,17 @@ class _TallyStockItemAutocompleteBarState
                       overlayChildBuilder: (overlayCtx) {
                         final list = _matchingOptions(_controller.text);
                         if (list.isEmpty) return const SizedBox.shrink();
-                        final safeIdx = _highlightedIndex.clamp(0, list.length - 1);
+                        final safeIdx = _highlightedIndex.clamp(
+                          0,
+                          list.length - 1,
+                        );
                         double shiftX = 0;
-                        final targetBox = context.findRenderObject() as RenderBox?;
+                        final targetBox =
+                            context.findRenderObject() as RenderBox?;
                         if (targetBox != null && targetBox.hasSize) {
                           final origin = targetBox.localToGlobal(Offset.zero);
-                          final overflow = (origin.dx + boxWidth) - (screenW - 12);
+                          final overflow =
+                              (origin.dx + boxWidth) - (screenW - 12);
                           if (overflow > 0) {
                             shiftX = -overflow.clamp(0.0, origin.dx - 8);
                           }
@@ -684,13 +724,16 @@ class _TallyStockItemAutocompleteBarState
                             offset: Offset(shiftX, 3),
                             child: TextFieldTapRegion(
                               child: Listener(
-                                onPointerDown: (_) => _ignoreNextBlurHide = true,
+                                onPointerDown: (_) =>
+                                    _ignoreNextBlurHide = true,
                                 child: Material(
                                   elevation: 8,
                                   borderRadius: BorderRadius.circular(8),
                                   child: Container(
                                     width: boxWidth,
-                                    constraints: const BoxConstraints(maxHeight: 260),
+                                    constraints: const BoxConstraints(
+                                      maxHeight: 260,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(8),
@@ -720,7 +763,8 @@ class _TallyStockItemAutocompleteBarState
                                                 child: Text(
                                                   'Matching Stock Items (↑↓ • Enter)',
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w700,
@@ -736,7 +780,8 @@ class _TallyStockItemAutocompleteBarState
                                                     textAlign: TextAlign.right,
                                                     style: TextStyle(
                                                       fontSize: 10.5,
-                                                      fontWeight: FontWeight.w600,
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                       color: Colors.white70,
                                                     ),
                                                   ),
@@ -750,7 +795,8 @@ class _TallyStockItemAutocompleteBarState
                                                     textAlign: TextAlign.right,
                                                     style: const TextStyle(
                                                       fontSize: 10.5,
-                                                      fontWeight: FontWeight.w600,
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                       color: Colors.white70,
                                                     ),
                                                   ),
@@ -765,57 +811,72 @@ class _TallyStockItemAutocompleteBarState
                                             padding: EdgeInsets.zero,
                                             shrinkWrap: true,
                                             itemCount: list.length,
-                                            separatorBuilder: (_, _) => const Divider(
-                                              height: 1,
-                                              color: Color(0xFFE2E8F0),
-                                            ),
+                                            separatorBuilder: (_, _) =>
+                                                const Divider(
+                                                  height: 1,
+                                                  color: Color(0xFFE2E8F0),
+                                                ),
                                             itemBuilder: (context, idx) {
                                               final opt = list[idx];
-                                              final isHighlighted = safeIdx == idx;
+                                              final isHighlighted =
+                                                  safeIdx == idx;
                                               final stk = opt.liveStock;
                                               final rate = widget.isSales
                                                   ? opt.saleRate
                                                   : opt.purchaseRate;
                                               return InkWell(
-                                                onTap: () => _commitSelection(opt),
+                                                onTap: () =>
+                                                    _commitSelection(opt),
                                                 child: Container(
                                                   color: isHighlighted
                                                       ? const Color(0xFFF6CF7D)
                                                       : Colors.white,
-                                                  padding: const EdgeInsets.symmetric(
-                                                    horizontal: 10,
-                                                    vertical: 7,
-                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                        vertical: 7,
+                                                      ),
                                                   child: Row(
                                                     children: [
                                                       Expanded(
                                                         flex: 4,
                                                         child: Column(
                                                           crossAxisAlignment:
-                                                              CrossAxisAlignment.start,
-                                                          mainAxisSize: MainAxisSize.min,
+                                                              CrossAxisAlignment
+                                                                  .start,
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
                                                           children: [
                                                             Text(
                                                               opt.displayName,
                                                               maxLines: 1,
                                                               overflow:
-                                                                  TextOverflow.ellipsis,
+                                                                  TextOverflow
+                                                                      .ellipsis,
                                                               style: const TextStyle(
                                                                 fontSize: 12,
                                                                 fontWeight:
-                                                                    FontWeight.w700,
-                                                                color: Color(0xFF0F172A),
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: Color(
+                                                                  0xFF0F172A,
+                                                                ),
                                                               ),
                                                             ),
                                                             Text(
                                                               '${opt.product.company} • ${opt.product.category}${opt.mrp > 0 ? " • MRP ₹${opt.mrp.toStringAsFixed(0)}" : ""} • GST ${opt.gstPercent.toStringAsFixed(0)}%${opt.product.hsnCode.isNotEmpty ? " • HSN ${opt.product.hsnCode}" : ""}',
                                                               maxLines: 1,
                                                               overflow:
-                                                                  TextOverflow.ellipsis,
-                                                              style: const TextStyle(
-                                                                fontSize: 10.5,
-                                                                color: Color(0xFF64748B),
-                                                              ),
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                    fontSize:
+                                                                        10.5,
+                                                                    color: Color(
+                                                                      0xFF64748B,
+                                                                    ),
+                                                                  ),
                                                             ),
                                                           ],
                                                         ),
@@ -825,16 +886,24 @@ class _TallyStockItemAutocompleteBarState
                                                           width: 78,
                                                           child: Text(
                                                             widget.isSales &&
-                                                                    stk <= 0.0001
+                                                                    stk <=
+                                                                        0.0001
                                                                 ? 'OUT (0 ${opt.unit})'
                                                                 : '${stk.toInt()} ${opt.unit}',
-                                                            textAlign: TextAlign.right,
+                                                            textAlign:
+                                                                TextAlign.right,
                                                             style: TextStyle(
                                                               fontSize: 11.5,
-                                                              fontWeight: FontWeight.w700,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w700,
                                                               color: stk > 0
-                                                                  ? const Color(0xFF15803D)
-                                                                  : const Color(0xFFDC2626),
+                                                                  ? const Color(
+                                                                      0xFF15803D,
+                                                                    )
+                                                                  : const Color(
+                                                                      0xFFDC2626,
+                                                                    ),
                                                             ),
                                                           ),
                                                         ),
@@ -842,12 +911,19 @@ class _TallyStockItemAutocompleteBarState
                                                           width: 74,
                                                           child: Text(
                                                             '₹${rate.toStringAsFixed(2)}',
-                                                            textAlign: TextAlign.right,
-                                                            style: const TextStyle(
-                                                              fontSize: 11.5,
-                                                              fontWeight: FontWeight.w700,
-                                                              color: Color(0xFF0F172A),
-                                                            ),
+                                                            textAlign:
+                                                                TextAlign.right,
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize:
+                                                                      11.5,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w700,
+                                                                  color: Color(
+                                                                    0xFF0F172A,
+                                                                  ),
+                                                                ),
                                                           ),
                                                         ),
                                                       ],
@@ -911,7 +987,7 @@ class _TallyStockItemAutocompleteBarState
                                   setState(() {
                                     _highlightedIndex =
                                         (_highlightedIndex - 1 + opts.length) %
-                                            opts.length;
+                                        opts.length;
                                   });
                                   _scrollHighlightedIntoView();
                                 }
@@ -1016,102 +1092,102 @@ class _TallyStockItemAutocompleteBarState
                   },
                 ),
               ),
-          if (widget.onAddNewItem != null) ...[
-            SizedBox(width: compactBar ? 5 : 8),
-            Tooltip(
-              message: 'Add Dedicated New Item / SKU to Catalog',
-              child: FilledButton.tonalIcon(
-                key: widget.addNewItemKey,
-                onPressed: widget.onAddNewItem,
-                icon: const Icon(Icons.add_box_outlined, size: 15),
-                label: Text(
-                  compactBar ? '+ Item' : '+ Add Item',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
+              if (widget.onAddNewItem != null) ...[
+                SizedBox(width: compactBar ? 5 : 8),
+                Tooltip(
+                  message: 'Add Dedicated New Item / SKU to Catalog',
+                  child: FilledButton.tonalIcon(
+                    key: widget.addNewItemKey,
+                    onPressed: widget.onAddNewItem,
+                    icon: const Icon(Icons.add_box_outlined, size: 15),
+                    label: Text(
+                      compactBar ? '+ Item' : '+ Add Item',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent.withValues(alpha: 0.12),
+                      foregroundColor: accent,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compactBar ? 7 : 10,
+                        vertical: 7,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   ),
                 ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: accent.withValues(alpha: 0.12),
-                  foregroundColor: accent,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compactBar ? 7 : 10,
-                    vertical: 7,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ),
-          ],
-          if (widget.onOpenStockList != null) ...[
-            SizedBox(width: compactBar ? 5 : 8),
-            Tooltip(
-              message: 'Open Complete Stock List (Alt+S)',
-              child: OutlinedButton.icon(
-                key: ValueKey(
-                  widget.isSales
-                      ? 'sales_alt_s_stock_btn'
-                      : 'purchase_alt_s_stock_btn',
-                ),
-                onPressed: widget.onOpenStockList,
-                icon: const Icon(Icons.inventory_2_outlined, size: 15),
-                label: Text(
-                  compactBar ? 'Alt+S' : 'Alt+S Stock',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF0F172A),
-                  side: const BorderSide(color: Color(0xFF94A3B8)),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compactBar ? 7 : 10,
-                    vertical: 7,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ),
-          ],
-          if (widget.onToggleCatalogPane != null) ...[
-            SizedBox(width: compactBar ? 5 : 8),
-            Tooltip(
-              message: 'Show/Hide Left Catalog Browser',
-              child: OutlinedButton.icon(
-                onPressed: widget.onToggleCatalogPane,
-                icon: Icon(
-                  widget.showCatalogPane
-                      ? Icons.chevron_left
-                      : Icons.view_sidebar_outlined,
-                  size: 16,
-                ),
-                label: Text(
-                  compactBar
-                      ? 'F12'
-                      : (widget.showCatalogPane
-                          ? 'Hide Catalog'
-                          : 'F12 Catalog'),
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
+              ],
+              if (widget.onOpenStockList != null) ...[
+                SizedBox(width: compactBar ? 5 : 8),
+                Tooltip(
+                  message: 'Open Complete Stock List (Alt+S)',
+                  child: OutlinedButton.icon(
+                    key: ValueKey(
+                      widget.isSales
+                          ? 'sales_alt_s_stock_btn'
+                          : 'purchase_alt_s_stock_btn',
+                    ),
+                    onPressed: widget.onOpenStockList,
+                    icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                    label: Text(
+                      compactBar ? 'Alt+S' : 'Alt+S Stock',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0F172A),
+                      side: const BorderSide(color: Color(0xFF94A3B8)),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compactBar ? 7 : 10,
+                        vertical: 7,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   ),
                 ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF0F172A),
-                  side: const BorderSide(color: Color(0xFF94A3B8)),
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compactBar ? 7 : 10,
-                    vertical: 7,
+              ],
+              if (widget.onToggleCatalogPane != null) ...[
+                SizedBox(width: compactBar ? 5 : 8),
+                Tooltip(
+                  message: 'Show/Hide Left Catalog Browser',
+                  child: OutlinedButton.icon(
+                    onPressed: widget.onToggleCatalogPane,
+                    icon: Icon(
+                      widget.showCatalogPane
+                          ? Icons.chevron_left
+                          : Icons.view_sidebar_outlined,
+                      size: 16,
+                    ),
+                    label: Text(
+                      compactBar
+                          ? 'F12'
+                          : (widget.showCatalogPane
+                                ? 'Hide Catalog'
+                                : 'F12 Catalog'),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF0F172A),
+                      side: const BorderSide(color: Color(0xFF94A3B8)),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compactBar ? 7 : 10,
+                        vertical: 7,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   ),
-                  visualDensity: VisualDensity.compact,
                 ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
+              ],
+            ],
+          ),
+        );
       },
     );
   }
@@ -1190,10 +1266,14 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                   if (roundOff.abs() > 0.004)
                     _LedgerChip(
                       label: 'Round Off',
-                      value: '${roundOff >= 0 ? '+' : ''}${roundOff.toStringAsFixed(2)}',
+                      value:
+                          '${roundOff >= 0 ? '+' : ''}${roundOff.toStringAsFixed(2)}',
                     ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFECFDF5),
                       borderRadius: BorderRadius.circular(5),
@@ -1350,10 +1430,7 @@ class TallyAcceptVoucherDialog extends StatefulWidget {
     return showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => TallyAcceptVoucherDialog(
-        title: title,
-        message: message,
-      ),
+      builder: (_) => TallyAcceptVoucherDialog(title: title, message: message),
     );
   }
 
@@ -1404,7 +1481,9 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
         if (key == LogicalKeyboardKey.tab) {
           final back = HardwareKeyboard.instance.isShiftPressed;
           setState(() {
-            _selectedIdx = back ? (_selectedIdx + 3) % 4 : (_selectedIdx + 1) % 4;
+            _selectedIdx = back
+                ? (_selectedIdx + 3) % 4
+                : (_selectedIdx + 1) % 4;
           });
           return KeyEventResult.handled;
         }
@@ -1438,7 +1517,10 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
             Expanded(
               child: Text(
                 widget.title,
-                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+                style: const TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
             ),
           ],
@@ -1476,80 +1558,80 @@ class _TallyAcceptVoucherDialogState extends State<TallyAcceptVoucherDialog> {
             runSpacing: 8,
             alignment: WrapAlignment.end,
             children: [
-          OutlinedButton(
-            key: const ValueKey('accept_voucher_cancel_btn'),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: _selectedIdx == 0
-                  ? const Color(0xFF0F172A)
-                  : Colors.white,
-              foregroundColor: _selectedIdx == 0
-                  ? Colors.white
-                  : const Color(0xFF334155),
-              side: BorderSide(
-                color: _selectedIdx == 0
-                    ? const Color(0xFFB45309)
-                    : const Color(0xFFCBD5E1),
-                width: _selectedIdx == 0 ? 2.5 : 1,
+              OutlinedButton(
+                key: const ValueKey('accept_voucher_cancel_btn'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _selectedIdx == 0
+                      ? const Color(0xFF0F172A)
+                      : Colors.white,
+                  foregroundColor: _selectedIdx == 0
+                      ? Colors.white
+                      : const Color(0xFF334155),
+                  side: BorderSide(
+                    color: _selectedIdx == 0
+                        ? const Color(0xFFB45309)
+                        : const Color(0xFFCBD5E1),
+                    width: _selectedIdx == 0 ? 2.5 : 1,
+                  ),
+                ),
+                onPressed: () => Navigator.of(context).pop('cancel'),
+                child: const Text('Back (Esc)'),
               ),
-            ),
-            onPressed: () => Navigator.of(context).pop('cancel'),
-            child: const Text('Back (Esc)'),
-          ),
-          OutlinedButton.icon(
-            key: const ValueKey('accept_voucher_preview_btn'),
-            style: OutlinedButton.styleFrom(
-              backgroundColor: _selectedIdx == 1
-                  ? const Color(0xFFFEF3C7)
-                  : Colors.white,
-              foregroundColor: _selectedIdx == 1
-                  ? const Color(0xFF92400E)
-                  : const Color(0xFF0F172A),
-              side: BorderSide(
-                color: _selectedIdx == 1
-                    ? const Color(0xFFB45309)
-                    : const Color(0xFFCBD5E1),
-                width: _selectedIdx == 1 ? 2.5 : 1,
+              OutlinedButton.icon(
+                key: const ValueKey('accept_voucher_preview_btn'),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: _selectedIdx == 1
+                      ? const Color(0xFFFEF3C7)
+                      : Colors.white,
+                  foregroundColor: _selectedIdx == 1
+                      ? const Color(0xFF92400E)
+                      : const Color(0xFF0F172A),
+                  side: BorderSide(
+                    color: _selectedIdx == 1
+                        ? const Color(0xFFB45309)
+                        : const Color(0xFFCBD5E1),
+                    width: _selectedIdx == 1 ? 2.5 : 1,
+                  ),
+                ),
+                onPressed: () => Navigator.of(context).pop('preview'),
+                icon: const Icon(Icons.visibility_outlined, size: 16),
+                label: const Text('Preview'),
               ),
-            ),
-            onPressed: () => Navigator.of(context).pop('preview'),
-            icon: const Icon(Icons.visibility_outlined, size: 16),
-            label: const Text('Preview'),
-          ),
-          FilledButton(
-            key: const ValueKey('accept_voucher_save_btn'),
-            style: FilledButton.styleFrom(
-              backgroundColor: _selectedIdx == 2
-                  ? const Color(0xFF0F766E)
-                  : const Color(0xFF64748B),
-              foregroundColor: Colors.white,
-              side: BorderSide(
-                color: _selectedIdx == 2
-                    ? const Color(0xFFFACC15)
-                    : Colors.transparent,
-                width: 2.5,
+              FilledButton(
+                key: const ValueKey('accept_voucher_save_btn'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _selectedIdx == 2
+                      ? const Color(0xFF0F766E)
+                      : const Color(0xFF64748B),
+                  foregroundColor: Colors.white,
+                  side: BorderSide(
+                    color: _selectedIdx == 2
+                        ? const Color(0xFFFACC15)
+                        : Colors.transparent,
+                    width: 2.5,
+                  ),
+                ),
+                onPressed: () => Navigator.of(context).pop('save'),
+                child: const Text('Yes, Save (Enter)'),
               ),
-            ),
-            onPressed: () => Navigator.of(context).pop('save'),
-            child: const Text('Yes, Save (Enter)'),
-          ),
-          FilledButton.icon(
-            key: const ValueKey('accept_voucher_save_print_btn'),
-            style: FilledButton.styleFrom(
-              backgroundColor: _selectedIdx == 3
-                  ? const Color(0xFF1D4ED8)
-                  : const Color(0xFF475569),
-              foregroundColor: Colors.white,
-              side: BorderSide(
-                color: _selectedIdx == 3
-                    ? const Color(0xFFFACC15)
-                    : Colors.transparent,
-                width: 2.5,
+              FilledButton.icon(
+                key: const ValueKey('accept_voucher_save_print_btn'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _selectedIdx == 3
+                      ? const Color(0xFF1D4ED8)
+                      : const Color(0xFF475569),
+                  foregroundColor: Colors.white,
+                  side: BorderSide(
+                    color: _selectedIdx == 3
+                        ? const Color(0xFFFACC15)
+                        : Colors.transparent,
+                    width: 2.5,
+                  ),
+                ),
+                onPressed: () => Navigator.of(context).pop('save_print'),
+                icon: const Icon(Icons.print_rounded, size: 16),
+                label: const Text('Save & Print'),
               ),
-            ),
-            onPressed: () => Navigator.of(context).pop('save_print'),
-            icon: const Icon(Icons.print_rounded, size: 16),
-            label: const Text('Save & Print'),
-          ),
             ],
           ),
         ],
@@ -1646,9 +1728,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
           widget.enabled &&
           widget.items.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted &&
-              widget.focusNode.hasFocus &&
-              !_overlayCtrl.isShowing) {
+          if (mounted && widget.focusNode.hasFocus && !_overlayCtrl.isShowing) {
             _overlayCtrl.show();
           }
         });
@@ -1745,8 +1825,9 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final activeBorderColor =
-        _hasFocus ? const Color(0xFFB45309) : const Color(0xFFCBD5E1);
+    final activeBorderColor = _hasFocus
+        ? const Color(0xFFB45309)
+        : const Color(0xFFCBD5E1);
     final radius = widget.compactAccountingStyle ? 2.0 : 8.0;
     final focusBg = widget.compactAccountingStyle
         ? const Color(0xFFF6CF7D)
@@ -1764,96 +1845,97 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
           child: TextFieldTapRegion(
             child: Material(
               elevation: 8,
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              width: widget.popupWidth,
-              constraints: const BoxConstraints(maxHeight: 240),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: const Color(0xFFB45309), width: 1.4),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 5,
-                    ),
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF0F172A),
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(4),
-                      ),
-                    ),
-                    child: Text(
-                      '${widget.labelText} (↑↓ Select • Enter Next)',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        color: Color(0xFFFACC15),
-                      ),
-                    ),
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                width: widget.popupWidth,
+                constraints: const BoxConstraints(maxHeight: 240),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: const Color(0xFFB45309),
+                    width: 1.4,
                   ),
-                  Flexible(
-                    child: ListView.separated(
-                      padding: EdgeInsets.zero,
-                      shrinkWrap: true,
-                      itemCount: widget.items.length,
-                      separatorBuilder: (_, _) => const Divider(
-                        height: 1,
-                        color: Color(0xFFE2E8F0),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
                       ),
-                      itemBuilder: (_, idx) {
-                        final opt = widget.items[idx];
-                        final selected = opt == widget.value;
-                        return InkWell(
-                          onTap: () {
-                            widget.onChanged?.call(opt);
-                            if (_overlayCtrl.isShowing) _overlayCtrl.hide();
-                            widget.onAdvanceFocus?.call();
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7,
-                            ),
-                            color: selected
-                                ? const Color(0xFFF6CF7D)
-                                : Colors.white,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    widget.itemLabel(opt),
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: selected
-                                          ? FontWeight.w800
-                                          : FontWeight.w600,
-                                      color: const Color(0xFF0F172A),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF0F172A),
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(4),
+                        ),
+                      ),
+                      child: Text(
+                        '${widget.labelText} (↑↓ Select • Enter Next)',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFFACC15),
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: ListView.separated(
+                        padding: EdgeInsets.zero,
+                        shrinkWrap: true,
+                        itemCount: widget.items.length,
+                        separatorBuilder: (_, _) =>
+                            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                        itemBuilder: (_, idx) {
+                          final opt = widget.items[idx];
+                          final selected = opt == widget.value;
+                          return InkWell(
+                            onTap: () {
+                              widget.onChanged?.call(opt);
+                              if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+                              widget.onAdvanceFocus?.call();
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 7,
+                              ),
+                              color: selected
+                                  ? const Color(0xFFF6CF7D)
+                                  : Colors.white,
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      widget.itemLabel(opt),
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: selected
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
+                                        color: const Color(0xFF0F172A),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                if (selected)
-                                  const Icon(
-                                    Icons.keyboard_return,
-                                    size: 13,
-                                    color: Color(0xFFB45309),
-                                  ),
-                              ],
+                                  if (selected)
+                                    const Icon(
+                                      Icons.keyboard_return,
+                                      size: 13,
+                                      color: Color(0xFFB45309),
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             ),
           ),
         ),
@@ -1861,120 +1943,123 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
       child: CompositedTransformTarget(
         link: _layerLink,
         child: Focus(
-      focusNode: widget.focusNode,
-      onKeyEvent: (_, event) {
-        if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-          return KeyEventResult.ignored;
-        }
-        final key = event.logicalKey;
-        if (key == LogicalKeyboardKey.escape && _overlayCtrl.isShowing) {
-          _overlayCtrl.hide();
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter) {
-          if (_overlayCtrl.isShowing) _overlayCtrl.hide();
-          widget.onAdvanceFocus?.call();
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowDown) {
-          if (HardwareKeyboard.instance.isAltPressed) {
-            _openMenu();
-          } else {
-            _stepOption(1);
-          }
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowUp) {
-          _stepOption(-1);
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.space) {
-          _openMenu();
-          return KeyEventResult.handled;
-        }
-        if (key == LogicalKeyboardKey.arrowLeft &&
-            widget.onPreviousFocus != null) {
-          if (_overlayCtrl.isShowing) _overlayCtrl.hide();
-          widget.onPreviousFocus!.call();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: InkWell(
-        key: widget.fieldKey,
-        canRequestFocus: false,
-        borderRadius: BorderRadius.circular(radius),
-        onTap: () {
-          widget.focusNode.requestFocus();
-          if (_overlayCtrl.isShowing) _overlayCtrl.hide();
-          _openMenu();
-        },
-        child: InputDecorator(
-          isFocused: _hasFocus,
-          decoration: InputDecoration(
-            labelText: widget.labelText,
-            labelStyle: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color:
-                  _hasFocus ? const Color(0xFFB45309) : const Color(0xFF475569),
-            ),
-            isDense: true,
-            filled: true,
-            fillColor: widget.enabled
-                ? (_hasFocus ? focusBg : Colors.white)
-                : const Color(0xFFF1F5F9),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(radius),
-              borderSide: BorderSide(color: activeBorderColor),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(radius),
-              borderSide: BorderSide(
-                color: activeBorderColor,
-                width: _hasFocus ? 1.8 : 1.0,
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(radius),
-              borderSide: const BorderSide(
-                color: Color(0xFFB45309),
-                width: 1.8,
-              ),
-            ),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.itemLabel(widget.value),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: widget.enabled
-                        ? const Color(0xFF0F172A)
-                        : const Color(0xFF64748B),
+          focusNode: widget.focusNode,
+          onKeyEvent: (_, event) {
+            if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+              return KeyEventResult.ignored;
+            }
+            final key = event.logicalKey;
+            if (key == LogicalKeyboardKey.escape && _overlayCtrl.isShowing) {
+              _overlayCtrl.hide();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.enter ||
+                key == LogicalKeyboardKey.numpadEnter) {
+              if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+              widget.onAdvanceFocus?.call();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.arrowDown) {
+              if (HardwareKeyboard.instance.isAltPressed) {
+                _openMenu();
+              } else {
+                _stepOption(1);
+              }
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.arrowUp) {
+              _stepOption(-1);
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.space) {
+              _openMenu();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.arrowLeft &&
+                widget.onPreviousFocus != null) {
+              if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+              widget.onPreviousFocus!.call();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: InkWell(
+            key: widget.fieldKey,
+            canRequestFocus: false,
+            borderRadius: BorderRadius.circular(radius),
+            onTap: () {
+              widget.focusNode.requestFocus();
+              if (_overlayCtrl.isShowing) _overlayCtrl.hide();
+              _openMenu();
+            },
+            child: InputDecorator(
+              isFocused: _hasFocus,
+              decoration: InputDecoration(
+                labelText: widget.labelText,
+                labelStyle: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: _hasFocus
+                      ? const Color(0xFFB45309)
+                      : const Color(0xFF475569),
+                ),
+                isDense: true,
+                filled: true,
+                fillColor: widget.enabled
+                    ? (_hasFocus ? focusBg : Colors.white)
+                    : const Color(0xFFF1F5F9),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(radius),
+                  borderSide: BorderSide(color: activeBorderColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(radius),
+                  borderSide: BorderSide(
+                    color: activeBorderColor,
+                    width: _hasFocus ? 1.8 : 1.0,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(radius),
+                  borderSide: const BorderSide(
+                    color: Color(0xFFB45309),
+                    width: 1.8,
                   ),
                 ),
               ),
-              Icon(
-                Icons.arrow_drop_down_rounded,
-                size: 18,
-                color: _hasFocus
-                    ? const Color(0xFFB45309)
-                    : const Color(0xFF64748B),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.itemLabel(widget.value),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: widget.enabled
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.arrow_drop_down_rounded,
+                    size: 18,
+                    color: _hasFocus
+                        ? const Color(0xFFB45309)
+                        : const Color(0xFF64748B),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
-    ),
-    ),
     );
   }
 }
@@ -2051,8 +2136,7 @@ class _TallyHeaderTextFieldState extends State<TallyHeaderTextField> {
   Widget build(BuildContext context) {
     final effectiveDecoration = widget.sharpAccountingStyle
         ? widget.decoration.copyWith(
-            fillColor:
-                _hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
+            fillColor: _hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
             border: const OutlineInputBorder(borderRadius: BorderRadius.zero),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.zero,
@@ -2083,7 +2167,8 @@ class _TallyHeaderTextFieldState extends State<TallyHeaderTextField> {
           widget.onAdvanceFocus!();
           return KeyEventResult.handled;
         }
-        if (k == LogicalKeyboardKey.arrowDown && widget.onAdvanceFocus != null) {
+        if (k == LogicalKeyboardKey.arrowDown &&
+            widget.onAdvanceFocus != null) {
           widget.onAdvanceFocus!();
           return KeyEventResult.handled;
         }
@@ -2100,7 +2185,8 @@ class _TallyHeaderTextFieldState extends State<TallyHeaderTextField> {
         textInputAction: TextInputAction.next,
         onSubmitted: (_) => widget.onAdvanceFocus?.call(),
         onChanged: widget.onChanged,
-        style: widget.style ??
+        style:
+            widget.style ??
             const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         decoration: effectiveDecoration,
       ),
@@ -2292,8 +2378,7 @@ class TallyKeyboardDateField extends StatefulWidget {
   });
 
   @override
-  State<TallyKeyboardDateField> createState() =>
-      _TallyKeyboardDateFieldState();
+  State<TallyKeyboardDateField> createState() => _TallyKeyboardDateFieldState();
 }
 
 class _TallyDateAutoFormatter extends TextInputFormatter {
@@ -2335,7 +2420,8 @@ class _TallyDateAutoFormatter extends TextInputFormatter {
     } else {
       final parts = out.split('/');
       if (parts.length == 2) {
-        final dayPart = parts[0].length == 1 && (int.tryParse(parts[0]) ?? 0) >= 1
+        final dayPart =
+            parts[0].length == 1 && (int.tryParse(parts[0]) ?? 0) >= 1
             ? parts[0].padLeft(2, '0')
             : parts[0];
         final monPart = parts[1];
@@ -2353,7 +2439,8 @@ class _TallyDateAutoFormatter extends TextInputFormatter {
         }
       } else if (parts.length >= 3) {
         final dayPart = parts[0].padLeft(2, '0');
-        final monPart = parts[1].length == 1 && (int.tryParse(parts[1]) ?? 0) >= 1
+        final monPart =
+            parts[1].length == 1 && (int.tryParse(parts[1]) ?? 0) >= 1
             ? parts[1].padLeft(2, '0')
             : parts[1];
         final yearPart = parts[2];
@@ -2491,8 +2578,7 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
           _handleSubmit();
           return KeyEventResult.handled;
         }
-        if (k == LogicalKeyboardKey.arrowUp &&
-            widget.onPreviousFocus != null) {
+        if (k == LogicalKeyboardKey.arrowUp && widget.onPreviousFocus != null) {
           widget.onPreviousFocus!.call();
           return KeyEventResult.handled;
         }
@@ -2500,87 +2586,96 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
       },
       child: TextField(
         key: widget.fieldKey,
-      controller: widget.controller,
-      focusNode: widget.focusNode,
-      keyboardType: TextInputType.datetime,
-      textInputAction: TextInputAction.next,
-      inputFormatters: [_TallyDateAutoFormatter()],
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-      onChanged: (raw) {
-        final t = raw.trim();
-        if (t.isEmpty) {
-          if (_errorText != null) setState(() => _errorText = null);
-          widget.onDateChanged(null);
-          return;
-        }
-        final parsed = TallyDateParser.parse(t);
-        if (parsed != null) {
-          if (_errorText != null) setState(() => _errorText = null);
-          widget.onDateChanged(parsed);
-        }
-      },
-      onSubmitted: (_) {
-        if (_handledEnterKey) return;
-        _handleSubmit();
-      },
-      decoration: InputDecoration(
-        labelText: widget.labelText,
-        hintText: widget.hintText,
-        errorText: _errorText,
-        labelStyle: const TextStyle(fontSize: 11),
-        hintStyle: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-        isDense: true,
-        contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
-        filled: true,
-        fillColor: widget.sharpAccountingStyle && _hasFocus
-            ? const Color(0xFFF6CF7D)
-            : Colors.white,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(
-            widget.sharpAccountingStyle ? 2.0 : 8.0,
+        controller: widget.controller,
+        focusNode: widget.focusNode,
+        keyboardType: TextInputType.datetime,
+        textInputAction: TextInputAction.next,
+        inputFormatters: [_TallyDateAutoFormatter()],
+        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        onChanged: (raw) {
+          final t = raw.trim();
+          if (t.isEmpty) {
+            if (_errorText != null) setState(() => _errorText = null);
+            widget.onDateChanged(null);
+            return;
+          }
+          final parsed = TallyDateParser.parse(t);
+          if (parsed != null) {
+            if (_errorText != null) setState(() => _errorText = null);
+            widget.onDateChanged(parsed);
+          }
+        },
+        onSubmitted: (_) {
+          if (_handledEnterKey) return;
+          _handleSubmit();
+        },
+        decoration: InputDecoration(
+          labelText: widget.labelText,
+          hintText: widget.hintText,
+          errorText: _errorText,
+          labelStyle: const TextStyle(fontSize: 11),
+          hintStyle: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          isDense: true,
+          contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
+          filled: true,
+          fillColor: widget.sharpAccountingStyle && _hasFocus
+              ? const Color(0xFFF6CF7D)
+              : Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(
+              widget.sharpAccountingStyle ? 2.0 : 8.0,
+            ),
           ),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(
-            widget.sharpAccountingStyle ? 2.0 : 8.0,
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(
+              widget.sharpAccountingStyle ? 2.0 : 8.0,
+            ),
+            borderSide: BorderSide(
+              color: _hasFocus
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFFCBD5E1),
+            ),
           ),
-          borderSide: BorderSide(
-            color: _hasFocus ? const Color(0xFFB45309) : const Color(0xFFCBD5E1),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(
+              widget.sharpAccountingStyle ? 2.0 : 8.0,
+            ),
+            borderSide: const BorderSide(color: Color(0xFFB45309), width: 1.5),
           ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(
-            widget.sharpAccountingStyle ? 2.0 : 8.0,
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 28,
+            minHeight: 28,
           ),
-          borderSide: const BorderSide(color: Color(0xFFB45309), width: 1.5),
-        ),
-        suffixIconConstraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-        suffixIcon: IconButton(
-          focusNode: _calendarSkipFocus,
-          iconSize: 15,
-          padding: EdgeInsets.zero,
-          tooltip: 'Pick from Calendar',
-          icon: const Icon(Icons.calendar_today_outlined, color: Color(0xFF475569)),
-          onPressed: () async {
-            final init = TallyDateParser.parse(widget.controller.text) ??
-                widget.pickerInitialDate ??
-                DateTime.now();
-            final picked = await showDatePicker(
-              context: context,
-              initialDate: init,
-              firstDate: DateTime(2020),
-              lastDate: DateTime(2035),
-            );
-            if (picked != null && mounted) {
-              widget.controller.text = TallyDateParser.formatDisplay(picked);
-              setState(() => _errorText = null);
-              widget.onDateChanged(picked);
-              widget.onSubmittedFocus?.call();
-            }
-          },
+          suffixIcon: IconButton(
+            focusNode: _calendarSkipFocus,
+            iconSize: 15,
+            padding: EdgeInsets.zero,
+            tooltip: 'Pick from Calendar',
+            icon: const Icon(
+              Icons.calendar_today_outlined,
+              color: Color(0xFF475569),
+            ),
+            onPressed: () async {
+              final init =
+                  TallyDateParser.parse(widget.controller.text) ??
+                  widget.pickerInitialDate ??
+                  DateTime.now();
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: init,
+                firstDate: DateTime(2020),
+                lastDate: DateTime(2035),
+              );
+              if (picked != null && mounted) {
+                widget.controller.text = TallyDateParser.formatDisplay(picked);
+                setState(() => _errorText = null);
+                widget.onDateChanged(picked);
+                widget.onSubmittedFocus?.call();
+              }
+            },
+          ),
         ),
       ),
-    ),
     );
   }
 }
@@ -2680,10 +2775,15 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
       final minVis = _scrollCtrl.offset;
       final maxVis = minVis + _scrollCtrl.position.viewportDimension;
       if (target < minVis) {
-        _scrollCtrl.jumpTo(target.clamp(0.0, _scrollCtrl.position.maxScrollExtent));
+        _scrollCtrl.jumpTo(
+          target.clamp(0.0, _scrollCtrl.position.maxScrollExtent),
+        );
       } else if (target + estimatedRowHeight > maxVis) {
-        final next = (target + estimatedRowHeight - _scrollCtrl.position.viewportDimension)
-            .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+        final next =
+            (target +
+                    estimatedRowHeight -
+                    _scrollCtrl.position.viewportDimension)
+                .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
         _scrollCtrl.jumpTo(next);
       }
     });
@@ -2828,7 +2928,10 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
       overlayChildBuilder: (overlayCtx) {
         final opts = _currentOptions();
         final screenW = MediaQuery.sizeOf(context).width;
-        final safeWidth = widget.dropdownWidth.clamp(220.0, (screenW - 24).clamp(220.0, widget.dropdownWidth));
+        final safeWidth = widget.dropdownWidth.clamp(
+          220.0,
+          (screenW - 24).clamp(220.0, widget.dropdownWidth),
+        );
         double shiftX = 0;
         final targetBox = context.findRenderObject() as RenderBox?;
         if (targetBox != null && targetBox.hasSize) {
@@ -3061,8 +3164,9 @@ class _TallyPostSavePrintDialogState extends State<TallyPostSavePrintDialog> {
             key == LogicalKeyboardKey.arrowDown ||
             key == LogicalKeyboardKey.tab) {
           setState(
-            () => _yesSelected =
-                key == LogicalKeyboardKey.tab ? !_yesSelected : false,
+            () => _yesSelected = key == LogicalKeyboardKey.tab
+                ? !_yesSelected
+                : false,
           );
           return KeyEventResult.handled;
         }
@@ -3422,7 +3526,8 @@ class _TallyGridNumFieldState extends State<TallyGridNumField> {
           }
           if (k == LogicalKeyboardKey.arrowLeft && widget.onPrevious != null) {
             final sel = widget.controller.selection;
-            final atStart = sel.isValid && sel.baseOffset == 0 && sel.isCollapsed;
+            final atStart =
+                sel.isValid && sel.baseOffset == 0 && sel.isCollapsed;
             if (_isAllSelectedOrEmpty || atStart) {
               widget.onPrevious!();
               return KeyEventResult.handled;
@@ -3441,7 +3546,9 @@ class _TallyGridNumFieldState extends State<TallyGridNumField> {
           controller: widget.controller,
           focusNode: widget.focusNode,
           textInputAction: widget.nextAction,
-          keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
+          keyboardType: TextInputType.numberWithOptions(
+            decimal: widget.decimal,
+          ),
           onChanged: (_) => widget.onChanged?.call(),
           onSubmitted: (_) => widget.onAdvance?.call(),
           textAlign: TextAlign.right,
@@ -3456,8 +3563,10 @@ class _TallyGridNumFieldState extends State<TallyGridNumField> {
             fillColor: _hasFocus
                 ? const Color(0xFFF6CF7D)
                 : (widget.warnZero ? const Color(0xFFFFFBEB) : Colors.white),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 5,
+              vertical: 6,
+            ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(2),
               borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -3516,8 +3625,7 @@ class TallyGridDropdownField<T> extends StatefulWidget {
       _TallyGridDropdownFieldState<T>();
 }
 
-class _TallyGridDropdownFieldState<T>
-    extends State<TallyGridDropdownField<T>> {
+class _TallyGridDropdownFieldState<T> extends State<TallyGridDropdownField<T>> {
   bool _hasFocus = false;
 
   @override
@@ -3649,8 +3757,9 @@ class _TallyGridDropdownFieldState<T>
             color: _hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
             borderRadius: BorderRadius.circular(2),
             border: Border.all(
-              color:
-                  _hasFocus ? const Color(0xFFB45309) : const Color(0xFFCBD5E1),
+              color: _hasFocus
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFFCBD5E1),
               width: _hasFocus ? 1.4 : 1.0,
             ),
           ),
@@ -3696,15 +3805,14 @@ class TallyStockListDialog extends StatefulWidget {
     String? preferredFirm,
     bool isSales = true,
     bool pickMode = true,
-  }) =>
-      showDialog<TallyStockItemOption>(
-        context: context,
-        builder: (_) => TallyStockListDialog(
-          preferredFirm: preferredFirm,
-          isSales: isSales,
-          pickMode: pickMode,
-        ),
-      );
+  }) => showDialog<TallyStockItemOption>(
+    context: context,
+    builder: (_) => TallyStockListDialog(
+      preferredFirm: preferredFirm,
+      isSales: isSales,
+      pickMode: pickMode,
+    ),
+  );
 
   @override
   State<TallyStockListDialog> createState() => _TallyStockListDialogState();
@@ -3767,8 +3875,9 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
       includeStockStatusTags: true,
     );
 
-    final outOfStockCount =
-        allOptions.where((o) => o.liveStock <= 0.0001).length;
+    final outOfStockCount = allOptions
+        .where((o) => o.liveStock <= 0.0001)
+        .length;
     final inStockCount = allOptions.length - outOfStockCount;
     final clampedIdx = filtered.isEmpty
         ? 0
@@ -3795,12 +3904,13 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
             children: [
               // Header
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: const BoxDecoration(
                   color: Color(0xFF0F172A),
-                  borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(12)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
                 ),
                 child: Wrap(
                   spacing: 8,
@@ -3813,7 +3923,9 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFFACC15),
                             borderRadius: BorderRadius.circular(4),
@@ -3844,7 +3956,9 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFDCFCE7),
                             borderRadius: BorderRadius.circular(6),
@@ -3860,7 +3974,9 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                         ),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFFEE2E2),
                             borderRadius: BorderRadius.circular(6),
@@ -3876,7 +3992,11 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                         ),
                         IconButton(
                           tooltip: 'Close (Esc)',
-                          icon: const Icon(Icons.close, color: Colors.white70, size: 18),
+                          icon: const Icon(
+                            Icons.close,
+                            color: Colors.white70,
+                            size: 18,
+                          ),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
                           onPressed: () => Navigator.of(context).pop(),
@@ -3976,8 +4096,10 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                   ),
                 ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
                 color: const Color(0xFFF1F5F9),
                 child: Row(
                   children: [
@@ -4086,20 +4208,20 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                               decoration: BoxDecoration(
                                 color: isOut
                                     ? (isSelected
-                                        ? const Color(0xFFFEE2E2)
-                                        : const Color(0xFFFEF2F2))
+                                          ? const Color(0xFFFEE2E2)
+                                          : const Color(0xFFFEF2F2))
                                     : (isSelected
-                                        ? const Color(0xFFFEF9C3)
-                                        : Colors.white),
+                                          ? const Color(0xFFFEF9C3)
+                                          : Colors.white),
                                 borderRadius: BorderRadius.circular(7),
                                 border: Border.all(
                                   color: isOut
                                       ? (isSelected
-                                          ? const Color(0xFFDC2626)
-                                          : const Color(0xFFFCA5A5))
+                                            ? const Color(0xFFDC2626)
+                                            : const Color(0xFFFCA5A5))
                                       : (isSelected
-                                          ? const Color(0xFFF59E0B)
-                                          : const Color(0xFFE2E8F0)),
+                                            ? const Color(0xFFF59E0B)
+                                            : const Color(0xFFE2E8F0)),
                                   width: isSelected ? 1.4 : 0.9,
                                 ),
                               ),
@@ -4143,7 +4265,8 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                                     child: Text(
                                       resolved.mrp > 0
                                           ? CurrencyFormatter.format(
-                                              resolved.mrp)
+                                              resolved.mrp,
+                                            )
                                           : '-',
                                       textAlign: TextAlign.right,
                                       style: const TextStyle(
@@ -4209,12 +4332,15 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
 
               // Footer hint
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF8FAFC),
-                  borderRadius:
-                      BorderRadius.vertical(bottom: Radius.circular(12)),
+                  borderRadius: BorderRadius.vertical(
+                    bottom: Radius.circular(12),
+                  ),
                   border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
                 ),
                 child: Row(
@@ -4306,8 +4432,9 @@ class TallyVoucherModeMenuDialog extends StatefulWidget {
 class _TallyVoucherModeMenuDialogState
     extends State<TallyVoucherModeMenuDialog> {
   final FocusNode _menuFocus = FocusNode();
-  late int _selectedIdx =
-      widget.options.isEmpty ? 0 : widget.initialIndex.clamp(0, widget.options.length - 1);
+  late int _selectedIdx = widget.options.isEmpty
+      ? 0
+      : widget.initialIndex.clamp(0, widget.options.length - 1);
 
   @override
   void initState() {
@@ -4373,7 +4500,7 @@ class _TallyVoucherModeMenuDialogState
           setState(() {
             _selectedIdx = back
                 ? (_selectedIdx - 1 + widget.options.length) %
-                    widget.options.length
+                      widget.options.length
                 : (_selectedIdx + 1) % widget.options.length;
           });
           return KeyEventResult.handled;
@@ -4405,12 +4532,13 @@ class _TallyVoucherModeMenuDialogState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: const BoxDecoration(
                   color: Color(0xFF0F172A),
-                  borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(10)),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
                 ),
                 child: Row(
                   children: [
@@ -4491,7 +4619,9 @@ class _TallyVoucherModeMenuDialogState
                               Container(
                                 padding: const EdgeInsets.all(7),
                                 decoration: BoxDecoration(
-                                  color: opt.accentColor.withValues(alpha: 0.14),
+                                  color: opt.accentColor.withValues(
+                                    alpha: 0.14,
+                                  ),
                                   borderRadius: BorderRadius.circular(7),
                                 ),
                                 child: Icon(
@@ -4557,12 +4687,15 @@ class _TallyVoucherModeMenuDialogState
                 ),
               ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF8FAFC),
-                  borderRadius:
-                      BorderRadius.vertical(bottom: Radius.circular(11)),
+                  borderRadius: BorderRadius.vertical(
+                    bottom: Radius.circular(11),
+                  ),
                   border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
                 ),
                 child: const Text(
@@ -4634,7 +4767,8 @@ class TallyItemAllocationDialog extends StatefulWidget {
     String? variantLabel,
     String? batchId,
     String? batchNo,
-  })? liveStockResolver;
+  })?
+  liveStockResolver;
 
   const TallyItemAllocationDialog({
     super.key,
@@ -4673,11 +4807,8 @@ class TallyItemAllocationDialog extends StatefulWidget {
     double? initialGstPercent,
     double? fixedLedgerGst,
     bool isEditingRow = false,
-    double Function({
-      String? variantLabel,
-      String? batchId,
-      String? batchNo,
-    })? liveStockResolver,
+    double Function({String? variantLabel, String? batchId, String? batchNo})?
+    liveStockResolver,
   }) {
     return showDialog<TallyItemAllocationResult>(
       context: context,
@@ -4741,7 +4872,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
   List<ProductBatch> get _batches =>
       widget.product.batchesForVariant(_variant?.label);
 
-  int get _unitsPerCase => _resolved.unitsPerCase > 0 ? _resolved.unitsPerCase : 24;
+  int get _unitsPerCase =>
+      _resolved.unitsPerCase > 0 ? _resolved.unitsPerCase : 24;
 
   double get _liveStock {
     if (widget.liveStockResolver != null) {
@@ -4762,21 +4894,24 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
   @override
   void initState() {
     super.initState();
-    _variant = widget.initialVariant ??
+    _variant =
+        widget.initialVariant ??
         (widget.product.hasVariants ? widget.product.variants.first : null);
     final vRes = widget.product.resolveVariant(_variant);
-    _batch = widget.initialBatch ??
+    _batch =
+        widget.initialBatch ??
         (widget.isSales
             ? vRes.activeBatchForSale(variantLabel: _variant?.label)
             : null);
     final r = _resolved;
     _gstPercent =
         widget.initialGstPercent ?? widget.fixedLedgerGst ?? r.gstPercent;
-    final defaultRate = widget.initialRate ??
+    final defaultRate =
+        widget.initialRate ??
         (widget.isSales
             ? (widget.rateIncludesGst && _gstPercent > 0
-                ? r.rate * (1 + _gstPercent / 100.0)
-                : r.rate)
+                  ? r.rate * (1 + _gstPercent / 100.0)
+                  : r.rate)
             : r.purchaseRate);
 
     final String csInitialText = widget.initialCases != null
@@ -4847,8 +4982,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     _gstPercent = widget.fixedLedgerGst ?? r.gstPercent;
     final nextRate = widget.isSales
         ? (widget.rateIncludesGst && _gstPercent > 0
-            ? r.rate * (1 + _gstPercent / 100.0)
-            : r.rate)
+              ? r.rate * (1 + _gstPercent / 100.0)
+              : r.rate)
         : r.purchaseRate;
     _rateCtrl.text = nextRate.toStringAsFixed(2);
     _mrpCtrl.text = r.mrp.toStringAsFixed(2);
@@ -4873,12 +5008,18 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
       );
       return;
     }
-    final rate = (double.tryParse(_rateCtrl.text.trim()) ?? 0.0)
-        .clamp(0.0, 9999999.0);
-    final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0)
-        .clamp(0.0, 100.0);
-    final mrp = (double.tryParse(_mrpCtrl.text.trim()) ?? _resolved.mrp)
-        .clamp(0.0, 9999999.0);
+    final rate = (double.tryParse(_rateCtrl.text.trim()) ?? 0.0).clamp(
+      0.0,
+      9999999.0,
+    );
+    final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0).clamp(
+      0.0,
+      100.0,
+    );
+    final mrp = (double.tryParse(_mrpCtrl.text.trim()) ?? _resolved.mrp).clamp(
+      0.0,
+      9999999.0,
+    );
     final sRate = (double.tryParse(_saleRateCtrl.text.trim()) ?? _resolved.rate)
         .clamp(0.0, 9999999.0);
 
@@ -4905,9 +5046,13 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     final freeUt = (int.tryParse(_freeCtrl.text.trim()) ?? 0).clamp(0, 999999);
     final totalBillUnits = (cs * _unitsPerCase) + ut;
     final rawRate = double.tryParse(_rateCtrl.text.trim()) ?? 0.0;
-    final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
+    final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0).clamp(
+      0.0,
+      100.0,
+    );
     final netRate = rawRate * (1.0 - disc / 100.0);
-    final baseUnitRate = (widget.isSales && widget.rateIncludesGst && _gstPercent > 0)
+    final baseUnitRate =
+        (widget.isSales && widget.rateIncludesGst && _gstPercent > 0)
         ? netRate / (1.0 + _gstPercent / 100.0)
         : netRate;
     final taxable = totalBillUnits * baseUnitRate;
@@ -4938,14 +5083,17 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
                 decoration: BoxDecoration(
                   color: widget.isSales
                       ? const Color(0xFF0F766E)
                       : const Color(0xFF1D4B8F),
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(8)),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(8),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -5038,7 +5186,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                                   'alloc_variant_dropdown',
                                 ),
                                 focusNode: _variantFocus,
-                                value: _variant ?? widget.product.variants.first,
+                                value:
+                                    _variant ?? widget.product.variants.first,
                                 items: widget.product.variants,
                                 labelText: 'Pack Variant',
                                 compactAccountingStyle: true,
@@ -5047,7 +5196,9 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                                 onChanged: (v) {
                                   setState(() {
                                     _variant = v;
-                                    final vRes = widget.product.resolveVariant(v);
+                                    final vRes = widget.product.resolveVariant(
+                                      v,
+                                    );
                                     _batch = widget.isSales
                                         ? vRes.activeBatchForSale(
                                             variantLabel: v.label,
@@ -5068,7 +5219,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                                   'alloc_batch_dropdown',
                                 ),
                                 focusNode: _batchFocus,
-                                value: _batch != null &&
+                                value:
+                                    _batch != null &&
                                         batches.any((b) => b.id == _batch!.id)
                                     ? batches.firstWhere(
                                         (b) => b.id == _batch!.id,
@@ -5144,8 +5296,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                           key: const ValueKey('alloc_rate_field'),
                           label: widget.isSales
                               ? (widget.rateIncludesGst
-                                  ? 'Rate ₹ (Incl)'
-                                  : 'Rate ₹ (Excl)')
+                                    ? 'Rate ₹ (Incl)'
+                                    : 'Rate ₹ (Excl)')
                               : 'Pur Rate ₹',
                           controller: _rateCtrl,
                           focusNode: _rateFocus,
@@ -5183,7 +5335,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                             decimal: true,
                             onAdvance: () =>
                                 _focusField(_saleRateFocus, _saleRateCtrl),
-                            onPrevious: () => _focusField(_discFocus, _discCtrl),
+                            onPrevious: () =>
+                                _focusField(_discFocus, _discCtrl),
                           ),
                           _allocNumBox(
                             key: const ValueKey('alloc_salerate_field'),
@@ -5242,12 +5395,15 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                 ),
               ),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF1F5F9),
-                  borderRadius:
-                      BorderRadius.vertical(bottom: Radius.circular(9)),
+                  borderRadius: BorderRadius.vertical(
+                    bottom: Radius.circular(9),
+                  ),
                   border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
                 ),
                 child: Wrap(
@@ -5326,7 +5482,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                   k == LogicalKeyboardKey.arrowUp) &&
               onPrevious != null) {
             final sel = controller.selection;
-            final atStartOrAll = controller.text.isEmpty ||
+            final atStartOrAll =
+                controller.text.isEmpty ||
                 (sel.isValid &&
                     ((sel.start == 0 && sel.end == controller.text.length) ||
                         (sel.baseOffset == 0 && sel.isCollapsed)));
@@ -5337,7 +5494,8 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
           }
           if (k == LogicalKeyboardKey.arrowRight) {
             final sel = controller.selection;
-            final atEndOrAll = controller.text.isEmpty ||
+            final atEndOrAll =
+                controller.text.isEmpty ||
                 (sel.isValid &&
                     ((sel.start == 0 && sel.end == controller.text.length) ||
                         sel.baseOffset == controller.text.length));
@@ -5359,10 +5517,15 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
           decoration: InputDecoration(
             labelText: label,
-            labelStyle: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
+            labelStyle: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+            ),
             isDense: true,
             filled: true,
-            fillColor: focusNode.hasFocus ? const Color(0xFFF6CF7D) : Colors.white,
+            fillColor: focusNode.hasFocus
+                ? const Color(0xFFF6CF7D)
+                : Colors.white,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 8,
               vertical: 9,
@@ -5370,7 +5533,10 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(4)),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(4),
-              borderSide: const BorderSide(color: Color(0xFFB45309), width: 1.8),
+              borderSide: const BorderSide(
+                color: Color(0xFFB45309),
+                width: 1.8,
+              ),
             ),
           ),
         ),

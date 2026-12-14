@@ -20,12 +20,12 @@ import '../services/bill_ocr_service.dart';
 class ProfileScreen extends StatelessWidget {
   final VoidCallback? onBackToOverview;
 
-  const ProfileScreen({
-    super.key,
-    this.onBackToOverview,
-  });
+  const ProfileScreen({super.key, this.onBackToOverview});
 
-  void _showEditProfileDialog(BuildContext context, CollectionProvider provider) {
+  void _showEditProfileDialog(
+    BuildContext context,
+    CollectionProvider provider,
+  ) {
     final nameCtrl = TextEditingController(text: provider.salesmanName);
     final phoneCtrl = TextEditingController(text: provider.salesmanPhone);
     final roleCtrl = TextEditingController(text: provider.salesmanRole);
@@ -74,7 +74,9 @@ class ProfileScreen extends StatelessWidget {
                 labelText: 'Officer Name',
                 hintText: 'e.g. Akash',
                 prefixIcon: const Icon(Icons.person_outline),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -85,7 +87,9 @@ class ProfileScreen extends StatelessWidget {
                 labelText: 'Mobile Number',
                 hintText: 'e.g. 9822012345',
                 prefixIcon: const Icon(Icons.phone_outlined),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -95,7 +99,9 @@ class ProfileScreen extends StatelessWidget {
                 labelText: 'Designation / Role',
                 hintText: 'e.g. Collection & Sales Executive',
                 prefixIcon: const Icon(Icons.badge_outlined),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             ),
             const SizedBox(height: 20),
@@ -112,7 +118,11 @@ class ProfileScreen extends StatelessWidget {
                     const SnackBar(
                       content: Row(
                         children: [
-                          Icon(Icons.check_circle_outline, color: Colors.white, size: 18),
+                          Icon(
+                            Icons.check_circle_outline,
+                            color: Colors.white,
+                            size: 18,
+                          ),
                           SizedBox(width: 8),
                           Text('Profile updated successfully!'),
                         ],
@@ -126,11 +136,17 @@ class ProfileScreen extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.primary,
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
               child: const Text(
                 'Save Changes',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
               ),
             ),
           ],
@@ -139,14 +155,20 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  Future<void> _confirmClearTransactions(BuildContext context, CollectionProvider provider) async {
+  Future<void> _confirmClearTransactions(
+    BuildContext context,
+    CollectionProvider provider,
+  ) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         title: const Row(
           children: [
-            Icon(Icons.cleaning_services_outlined, color: AppTheme.balanceDueColor),
+            Icon(
+              Icons.cleaning_services_outlined,
+              color: AppTheme.balanceDueColor,
+            ),
             SizedBox(width: 8),
             Text('Clear Transactions?'),
           ],
@@ -160,9 +182,14 @@ class ProfileScreen extends StatelessWidget {
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.balanceDueColor),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.balanceDueColor,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Clear & Start Fresh', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Clear & Start Fresh',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -173,7 +200,9 @@ class ProfileScreen extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Transactions cleared! Routes and Outlets preserved.'),
+            content: Text(
+              'Transactions cleared! Routes and Outlets preserved.',
+            ),
             backgroundColor: Color(0xFF10B981),
             behavior: SnackBarBehavior.floating,
           ),
@@ -182,7 +211,10 @@ class ProfileScreen extends StatelessWidget {
     }
   }
 
-  void _showManageEmployeesDialog(BuildContext context, CollectionProvider provider) {
+  void _showManageEmployeesDialog(
+    BuildContext context,
+    CollectionProvider provider,
+  ) {
     final newEmployeeCtrl = TextEditingController();
     showModalBottomSheet(
       context: context,
@@ -210,11 +242,18 @@ class ProfileScreen extends StatelessWidget {
                     children: [
                       const Row(
                         children: [
-                          Icon(Icons.badge_outlined, color: Color(0xFF10B981), size: 22),
+                          Icon(
+                            Icons.badge_outlined,
+                            color: Color(0xFF10B981),
+                            size: 22,
+                          ),
                           SizedBox(width: 8),
                           Text(
                             'Manage Collection Staff',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
                           ),
                         ],
                       ),
@@ -246,19 +285,30 @@ class ProfileScreen extends StatelessWidget {
                         : ListView.separated(
                             shrinkWrap: true,
                             itemCount: employees.length,
-                            separatorBuilder: (context, index) => const Divider(height: 1),
+                            separatorBuilder: (context, index) =>
+                                const Divider(height: 1),
                             itemBuilder: (_, idx) {
                               final e = employees[idx];
                               return ListTile(
                                 dense: true,
-                                leading: const Icon(Icons.person_outline,
-                                    size: 20, color: Color(0xFF10B981)),
+                                leading: const Icon(
+                                  Icons.person_outline,
+                                  size: 20,
+                                  color: Color(0xFF10B981),
+                                ),
                                 title: Text(
                                   e,
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                  ),
                                 ),
                                 trailing: IconButton(
-                                  icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: Colors.redAccent,
+                                  ),
                                   tooltip: 'Delete Employee',
                                   onPressed: () async {
                                     await provider.deleteEmployee(e);
@@ -280,8 +330,13 @@ class ProfileScreen extends StatelessWidget {
                             labelText: 'New Employee Name',
                             hintText: 'e.g. Ramesh',
                             isDense: true,
-                            prefixIcon: const Icon(Icons.person_add_outlined, size: 18),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            prefixIcon: const Icon(
+                              Icons.person_add_outlined,
+                              size: 18,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
                           ),
                         ),
                       ),
@@ -292,8 +347,13 @@ class ProfileScreen extends StatelessWidget {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF10B981),
                           foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         onPressed: () async {
                           final text = newEmployeeCtrl.text.trim();
@@ -325,12 +385,17 @@ class ProfileScreen extends StatelessWidget {
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: const Row(
             children: [
               Icon(Icons.auto_awesome, color: Color(0xFF8B5CF6), size: 22),
               SizedBox(width: 8),
-              Text('Cloud AI Bill Scanner', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              Text(
+                'Cloud AI Bill Scanner',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
             ],
           ),
           content: Column(
@@ -348,13 +413,19 @@ class ProfileScreen extends StatelessWidget {
                   labelText: 'Gemini API Key',
                   hintText: 'AIzaSy...',
                   prefixIcon: const Icon(Icons.key),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
               Text(
                 'Synced automatically across all logins & devices via Supabase cloud.',
-                style: TextStyle(fontSize: 11, color: Colors.green.shade700, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.green.shade700,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ],
           ),
@@ -382,7 +453,9 @@ class ProfileScreen extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF8B5CF6),
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               onPressed: () async {
                 final newKey = ctrl.text.trim();
@@ -391,13 +464,18 @@ class ProfileScreen extends StatelessWidget {
                   Navigator.pop(dlgCtx);
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('Gemini API key saved & synced across all logins!'),
+                      content: Text(
+                        'Gemini API key saved & synced across all logins!',
+                      ),
                       backgroundColor: Colors.green,
                     ),
                   );
                 }
               },
-              child: const Text('Save & Cloud Sync', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text(
+                'Save & Cloud Sync',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         ),
@@ -409,7 +487,10 @@ class ProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
     final todayCollections = provider.getFilteredCollections();
-    final totalCollected = todayCollections.fold<double>(0.0, (sum, c) => sum + c.collectedAmount);
+    final totalCollected = todayCollections.fold<double>(
+      0.0,
+      (sum, c) => sum + c.collectedAmount,
+    );
     final totalBills = todayCollections.length;
     final totalPendingDue = provider.pendingBills
         .where((b) => !b.isPaid)
@@ -481,13 +562,20 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildProfileHeaderCard(BuildContext context, CollectionProvider provider) {
+  Widget _buildProfileHeaderCard(
+    BuildContext context,
+    CollectionProvider provider,
+  ) {
     final auth = context.watch<AuthProvider>();
     final currentUser = auth.currentUser;
 
     final displayName = currentUser?.name ?? provider.salesmanName;
     final displayPhone = currentUser?.phone ?? provider.salesmanPhone;
-    final displayRole = currentUser?.roleDisplayName ?? (provider.salesmanRole.isNotEmpty ? provider.salesmanRole : 'Collection Executive');
+    final displayRole =
+        currentUser?.roleDisplayName ??
+        (provider.salesmanRole.isNotEmpty
+            ? provider.salesmanRole
+            : 'Collection Executive');
 
     final initials = displayName.trim().isNotEmpty
         ? displayName.trim().substring(0, 1).toUpperCase()
@@ -555,11 +643,16 @@ class ProfileScreen extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
                             color: roleBadgeColor.withValues(alpha: 0.25),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: roleBadgeColor.withValues(alpha: 0.6)),
+                            border: Border.all(
+                              color: roleBadgeColor.withValues(alpha: 0.6),
+                            ),
                           ),
                           child: Text(
                             displayRole,
@@ -575,7 +668,11 @@ class ProfileScreen extends StatelessWidget {
                     const SizedBox(height: 6),
                     Row(
                       children: [
-                        const Icon(Icons.phone, size: 12, color: Color(0xFF10B981)),
+                        const Icon(
+                          Icons.phone,
+                          size: 12,
+                          color: Color(0xFF10B981),
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           displayPhone,
@@ -642,7 +739,11 @@ class ProfileScreen extends StatelessWidget {
       children: [
         Text(
           label,
-          style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade400, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            fontSize: 10,
+            color: Colors.blueGrey.shade400,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         const SizedBox(height: 2),
         Row(
@@ -823,12 +924,17 @@ class ProfileScreen extends StatelessWidget {
                     FirmDetailsHelper.showQuickShareModal(context);
                   },
                   icon: const Icon(Icons.send_rounded, size: 16),
-                  label: const Text('Send Bank Info', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  label: const Text(
+                    'Send Bank Info',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF10B981),
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
               ),
@@ -839,12 +945,17 @@ class ProfileScreen extends StatelessWidget {
                     PaymentQrDialog.show(context);
                   },
                   icon: const Icon(Icons.qr_code_2_rounded, size: 16),
-                  label: const Text('Scan QR Code', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  label: const Text(
+                    'Scan QR Code',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppTheme.primary,
                     side: const BorderSide(color: AppTheme.primary),
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
               ),
@@ -887,7 +998,9 @@ class ProfileScreen extends StatelessWidget {
           const SizedBox(height: 8),
 
           // 1. Staff & Role Management (Super Admin & Office)
-          if (currentUser == null || currentUser.isSuperAdmin || currentUser.isOffice) ...[
+          if (currentUser == null ||
+              currentUser.isSuperAdmin ||
+              currentUser.isOffice) ...[
             Material(
               color: Colors.transparent,
               child: ListTile(
@@ -898,14 +1011,27 @@ class ProfileScreen extends StatelessWidget {
                     color: AppTheme.purvaLight,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.manage_accounts_rounded, color: AppTheme.purvaPrimary, size: 20),
+                  child: const Icon(
+                    Icons.manage_accounts_rounded,
+                    color: AppTheme.purvaPrimary,
+                    size: 20,
+                  ),
                 ),
-                title: const Text('Staff & Role Management', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                title: const Text(
+                  'Staff & Role Management',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const UserManagementScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const UserManagementScreen(),
+                    ),
                   );
                 },
               ),
@@ -921,14 +1047,27 @@ class ProfileScreen extends StatelessWidget {
                     color: AppTheme.manasLight,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.share_location_outlined, color: AppTheme.manasPrimary, size: 20),
+                  child: const Icon(
+                    Icons.share_location_outlined,
+                    color: AppTheme.manasPrimary,
+                    size: 20,
+                  ),
                 ),
-                title: const Text('Live Staff Tracking & Timeline', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                title: const Text(
+                  'Live Staff Tracking & Timeline',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const LiveStaffLocationsScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const LiveStaffLocationsScreen(),
+                    ),
                   );
                 },
               ),
@@ -947,17 +1086,30 @@ class ProfileScreen extends StatelessWidget {
                     color: const Color(0xFFFEF3C7),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.inventory_2_outlined, color: Color(0xFFD97706), size: 20),
+                  child: const Icon(
+                    Icons.inventory_2_outlined,
+                    color: Color(0xFFD97706),
+                    size: 20,
+                  ),
                 ),
                 title: Text(
                   'Products, Stock & Schemes (${provider.customProducts.length})',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                  ),
                 ),
-                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const AdminProductsScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const AdminProductsScreen(),
+                    ),
                   );
                 },
               ),
@@ -977,14 +1129,27 @@ class ProfileScreen extends StatelessWidget {
                     color: AppTheme.purvaLight,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.shopping_bag_outlined, color: AppTheme.purvaPrimary, size: 20),
+                  child: const Icon(
+                    Icons.shopping_bag_outlined,
+                    color: AppTheme.purvaPrimary,
+                    size: 20,
+                  ),
                 ),
-                title: const Text('Book Orders', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                title: const Text(
+                  'Book Orders',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const OrderDashboardScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => const OrderDashboardScreen(),
+                    ),
                   );
                 },
               ),
@@ -1001,14 +1166,30 @@ class ProfileScreen extends StatelessWidget {
                       color: AppTheme.purvaLight,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.receipt_long_outlined, color: AppTheme.purvaPrimary, size: 20),
+                    child: const Icon(
+                      Icons.receipt_long_outlined,
+                      color: AppTheme.purvaPrimary,
+                      size: 20,
+                    ),
                   ),
-                  title: const Text('All Booked Orders', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                  trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                  title: const Text(
+                    'All Booked Orders',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    size: 20,
+                    color: AppTheme.textSecondary,
+                  ),
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const AllOrdersScreen()),
+                      MaterialPageRoute(
+                        builder: (_) => const AllOrdersScreen(),
+                      ),
                     );
                   },
                 ),
@@ -1017,7 +1198,7 @@ class ProfileScreen extends StatelessWidget {
             ],
           ],
 
-          // Assign Routes (Super Admin, Collection, Sales & Collection, Sales)
+          // Route assignment (Super Admin, Office, and designated Akash account)
           if (currentUser?.canAssignRoutes == true) ...[
             Material(
               color: Colors.transparent,
@@ -1029,10 +1210,21 @@ class ProfileScreen extends StatelessWidget {
                     color: AppTheme.manasLight,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.alt_route_rounded, color: AppTheme.manasPrimary, size: 20),
+                  child: const Icon(
+                    Icons.alt_route_rounded,
+                    color: AppTheme.manasPrimary,
+                    size: 20,
+                  ),
                 ),
-                title: const Text('Assign Routes', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                title: const Text(
+                  'Assign Routes',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
                 onTap: () => AssignRoutesDialog.show(context),
               ),
             ),
@@ -1050,10 +1242,21 @@ class ProfileScreen extends StatelessWidget {
                   color: AppTheme.secondary.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.description_outlined, color: AppTheme.secondary, size: 20),
+                child: const Icon(
+                  Icons.description_outlined,
+                  color: AppTheme.secondary,
+                  size: 20,
+                ),
               ),
-              title: const Text('Collection Statement & Ledger', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+              title: const Text(
+                'Collection Statement & Ledger',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: AppTheme.textSecondary,
+              ),
               onTap: () {
                 Navigator.push(
                   context,
@@ -1075,10 +1278,21 @@ class ProfileScreen extends StatelessWidget {
                   color: AppTheme.manasLight,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.payments_rounded, color: AppTheme.manasPrimary, size: 20),
+                child: const Icon(
+                  Icons.payments_rounded,
+                  color: AppTheme.manasPrimary,
+                  size: 20,
+                ),
               ),
-              title: const Text('Cash Counter', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+              title: const Text(
+                'Cash Counter',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: AppTheme.textSecondary,
+              ),
               onTap: () {
                 Navigator.push(
                   context,
@@ -1094,45 +1308,72 @@ class ProfileScreen extends StatelessWidget {
           ),
           const Divider(height: 1),
 
-          // Manage Employees / Staff
-          Material(
-            color: Colors.transparent,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppTheme.manasLight,
-                  borderRadius: BorderRadius.circular(8),
+          if (currentUser?.isCollection != true) ...[
+            // Manage Employees / Staff
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.manasLight,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.people_alt_outlined,
+                    color: AppTheme.manasPrimary,
+                    size: 20,
+                  ),
                 ),
-                child: const Icon(Icons.people_alt_outlined, color: AppTheme.manasPrimary, size: 20),
+                title: Text(
+                  'Manage Employees (${provider.employees.length})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
+                onTap: () => _showManageEmployeesDialog(context, provider),
               ),
-              title: Text('Manage Employees (${provider.employees.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
-              onTap: () => _showManageEmployeesDialog(context, provider),
             ),
-          ),
-          const Divider(height: 1),
+            const Divider(height: 1),
 
-          // Cloud AI Bill Scanner (Gemini API Key)
-          Material(
-            color: Colors.transparent,
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF8B5CF6).withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
+            // Cloud AI Bill Scanner (Gemini API Key)
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF8B5CF6).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.auto_awesome,
+                    color: Color(0xFF8B5CF6),
+                    size: 20,
+                  ),
                 ),
-                child: const Icon(Icons.auto_awesome, color: Color(0xFF8B5CF6), size: 20),
+                title: const Text(
+                  'AI Bill Scanner (Cloud Key)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
+                onTap: () => _showGeminiKeyDialog(context),
               ),
-              title: const Text('AI Bill Scanner (Cloud Key)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
-              onTap: () => _showGeminiKeyDialog(context),
             ),
-          ),
-          const Divider(height: 1),
+            const Divider(height: 1),
+          ],
 
           // 3. Automated Cloud Backup (Runs every 4 days)
           Material(
@@ -1145,9 +1386,16 @@ class ProfileScreen extends StatelessWidget {
                   color: AppTheme.manasLight,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.cloud_sync_rounded, color: AppTheme.manasPrimary, size: 20),
+                child: const Icon(
+                  Icons.cloud_sync_rounded,
+                  color: AppTheme.manasPrimary,
+                  size: 20,
+                ),
               ),
-              title: const Text('Cloud Backup', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              title: const Text(
+                'Cloud Backup',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
               subtitle: Text(
                 provider.lastBackupTime != null
                     ? 'Last: ${DateFormat('dd MMM, hh:mm a').format(provider.lastBackupTime!)}'
@@ -1157,14 +1405,22 @@ class ProfileScreen extends StatelessWidget {
               trailing: ElevatedButton(
                 onPressed: () async {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Creating cloud backup snapshot...')),
+                    const SnackBar(
+                      content: Text('Creating cloud backup snapshot...'),
+                    ),
                   );
                   final ok = await provider.triggerManualBackup();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text(ok ? 'Backup completed & verified in cloud!' : 'Backup failed. Check network.'),
-                        backgroundColor: ok ? Colors.green.shade700 : Colors.red.shade700,
+                        content: Text(
+                          ok
+                              ? 'Backup completed & verified in cloud!'
+                              : 'Backup failed. Check network.',
+                        ),
+                        backgroundColor: ok
+                            ? Colors.green.shade700
+                            : Colors.red.shade700,
                       ),
                     );
                   }
@@ -1172,11 +1428,19 @@ class ProfileScreen extends StatelessWidget {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.manasPrimary,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   minimumSize: const Size(0, 32),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
                 ),
-                child: const Text('Backup Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                child: const Text(
+                  'Backup Now',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
               ),
             ),
           ),
@@ -1194,10 +1458,25 @@ class ProfileScreen extends StatelessWidget {
                     color: AppTheme.balanceDueColor.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.cleaning_services_outlined, color: AppTheme.balanceDueColor, size: 20),
+                  child: const Icon(
+                    Icons.cleaning_services_outlined,
+                    color: AppTheme.balanceDueColor,
+                    size: 20,
+                  ),
                 ),
-                title: const Text('Clear Old Transactions', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppTheme.balanceDueColor)),
-                trailing: const Icon(Icons.chevron_right, size: 20, color: AppTheme.textSecondary),
+                title: const Text(
+                  'Clear Old Transactions',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: AppTheme.balanceDueColor,
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
                 onTap: () => _confirmClearTransactions(context, provider),
               ),
             ),
@@ -1215,24 +1494,40 @@ class ProfileScreen extends StatelessWidget {
                   color: Colors.red.shade50,
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Icon(Icons.logout_rounded, color: AppTheme.balanceDueColor, size: 20),
+                child: const Icon(
+                  Icons.logout_rounded,
+                  color: AppTheme.balanceDueColor,
+                  size: 20,
+                ),
               ),
               title: const Text(
                 'Log Out',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: AppTheme.balanceDueColor),
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                  color: AppTheme.balanceDueColor,
+                ),
               ),
               subtitle: Text(
                 'Signed in as ${currentUser?.name ?? provider.salesmanName} (${currentUser?.phone ?? provider.salesmanPhone})',
                 style: const TextStyle(fontSize: 11.5),
               ),
-              trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+              trailing: const Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: Colors.grey,
+              ),
               onTap: () {
                 showDialog(
                   context: context,
                   builder: (dCtx) => AlertDialog(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     title: const Text('Log Out?'),
-                    content: const Text('Are you sure you want to log out of your staff account?'),
+                    content: const Text(
+                      'Are you sure you want to log out of your staff account?',
+                    ),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(dCtx),
@@ -1260,16 +1555,36 @@ class ProfileScreen extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('App Version', style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600)),
-              const Text('v1.0.0 (Field PWA)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+              Text(
+                'App Version',
+                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+              ),
+              const Text(
+                'v1.0.0 (Field PWA)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.blueGrey,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 4),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Storage Engine', style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600)),
-              const Text('Local Cache & Cloud Sync', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF10B981))),
+              Text(
+                'Storage Engine',
+                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+              ),
+              const Text(
+                'Local Cache & Cloud Sync',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF10B981),
+                ),
+              ),
             ],
           ),
         ],

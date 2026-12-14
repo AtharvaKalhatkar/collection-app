@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/collection_provider.dart';
 import '../models/route_model.dart';
 import '../utils/theme.dart';
+import '../utils/marathi_search_helper.dart';
 
 class AddRouteDialog extends StatefulWidget {
   final RouteModel? existingRoute;
@@ -16,8 +17,10 @@ class AddRouteDialog extends StatefulWidget {
 class _AddRouteDialogState extends State<AddRouteDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
+  late final TextEditingController _englishNameController;
   late final TextEditingController _descController;
   bool _isSaving = false;
+  bool _englishNameInitialized = false;
 
   bool get _isEdit => widget.existingRoute != null;
 
@@ -25,12 +28,28 @@ class _AddRouteDialogState extends State<AddRouteDialog> {
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.existingRoute?.name ?? '');
+    _englishNameController = TextEditingController();
     _descController = TextEditingController(text: widget.existingRoute?.description ?? '');
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_englishNameInitialized || widget.existingRoute == null) return;
+    final route = widget.existingRoute!;
+    final provider = context.read<CollectionProvider>();
+    _englishNameController.text = provider.englishNameOverrideFor(route.name);
+    if (_englishNameController.text.isEmpty &&
+        !MarathiSearchHelper.hasDevanagari(route.name)) {
+      _englishNameController.text = route.name;
+    }
+    _englishNameInitialized = true;
   }
 
   @override
   void dispose() {
     _nameController.dispose();
+    _englishNameController.dispose();
     _descController.dispose();
     super.dispose();
   }
@@ -94,6 +113,12 @@ class _AddRouteDialogState extends State<AddRouteDialog> {
           description: _descController.text.trim().isEmpty ? null : _descController.text.trim(),
         );
         await provider.updateRoute(updated);
+        await provider.saveEnglishNameOverride(
+          sourceName: updated.name,
+          englishName: _englishNameController.text.trim().isEmpty
+              ? updated.name
+              : _englishNameController.text.trim(),
+        );
         if (mounted) {
           Navigator.pop(context, updated);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -107,6 +132,12 @@ class _AddRouteDialogState extends State<AddRouteDialog> {
         final newRoute = await provider.addRoute(
           name: _nameController.text.trim(),
           description: _descController.text.trim().isEmpty ? null : _descController.text.trim(),
+        );
+        await provider.saveEnglishNameOverride(
+          sourceName: newRoute.name,
+          englishName: _englishNameController.text.trim().isEmpty
+              ? newRoute.name
+              : _englishNameController.text.trim(),
         );
         if (mounted) {
           Navigator.pop(context, newRoute);
@@ -155,13 +186,35 @@ class _AddRouteDialogState extends State<AddRouteDialog> {
                 controller: _nameController,
                 autofocus: true,
                 decoration: const InputDecoration(
-                  labelText: 'Route / Area Name *',
-                  hintText: 'e.g. Chakan, Bhosari, Talegaon',
+                  labelText: 'Route Name (Marathi / Local) *',
+                  hintText: 'Enter the route name in Marathi or local script',
                   prefixIcon: Icon(Icons.map_outlined),
                 ),
                 validator: (val) {
                   if (val == null || val.trim().isEmpty) {
                     return 'Please enter a route name';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                key: const ValueKey('route_english_name_field'),
+                controller: _englishNameController,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Route Name in English',
+                  hintText: 'Enter the correct English spelling',
+                  helperText:
+                      'Use the proper spelling; it will not be auto-translated.',
+                  prefixIcon: Icon(Icons.translate_outlined),
+                ),
+                validator: (value) {
+                  if (MarathiSearchHelper.hasDevanagari(
+                        _nameController.text,
+                      ) &&
+                      (value == null || value.trim().isEmpty)) {
+                    return 'Enter the correct English spelling for this route';
                   }
                   return null;
                 },

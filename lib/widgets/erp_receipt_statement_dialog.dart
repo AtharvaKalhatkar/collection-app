@@ -113,8 +113,16 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
 
   String _periodSummaryLabel() {
     if (_allDates) return 'All Dates';
-    final s = DateTime(_effectiveStart.year, _effectiveStart.month, _effectiveStart.day);
-    final e = DateTime(_effectiveEnd.year, _effectiveEnd.month, _effectiveEnd.day);
+    final s = DateTime(
+      _effectiveStart.year,
+      _effectiveStart.month,
+      _effectiveStart.day,
+    );
+    final e = DateTime(
+      _effectiveEnd.year,
+      _effectiveEnd.month,
+      _effectiveEnd.day,
+    );
     if (s == e) {
       return TallyDateParser.formatDisplay(s);
     }
@@ -132,7 +140,8 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
     final safeIdx = idx < 0 ? 0 : idx;
     final nextIdx = (safeIdx + delta) % _firmOptions.length;
     setState(() {
-      _selectedFirm = _firmOptions[nextIdx < 0 ? _firmOptions.length - 1 : nextIdx];
+      _selectedFirm =
+          _firmOptions[nextIdx < 0 ? _firmOptions.length - 1 : nextIdx];
     });
   }
 
@@ -159,11 +168,15 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
       context: context,
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
-      initialDateRange: DateTimeRange(start: _effectiveStart, end: _effectiveEnd),
+      initialDateRange: DateTimeRange(
+        start: _effectiveStart,
+        end: _effectiveEnd,
+      ),
       helpText: 'SELECT STATEMENT DATE RANGE',
     );
     if (picked == null || !mounted) return;
-    final sameDay = picked.start.year == picked.end.year &&
+    final sameDay =
+        picked.start.year == picked.end.year &&
         picked.start.month == picked.end.month &&
         picked.start.day == picked.end.day;
     setState(() {
@@ -214,12 +227,15 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
       if (q.isNotEmpty) {
         final shopEn = provider.formatBillingDisplay(c.shopName);
         final routeEn = provider.formatBillingDisplay(c.routeName);
-        final matchShop = MarathiSearchHelper.matches(c.shopName, q) ||
+        final matchShop =
+            MarathiSearchHelper.matches(c.shopName, q) ||
             MarathiSearchHelper.matches(shopEn, q);
         final matchBill = c.billNumber.toLowerCase().contains(q);
-        final matchRoute = MarathiSearchHelper.matches(c.routeName, q) ||
+        final matchRoute =
+            MarathiSearchHelper.matches(c.routeName, q) ||
             MarathiSearchHelper.matches(routeEn, q);
-        final matchRef = (c.referenceNumber ?? '').toLowerCase().contains(q) ||
+        final matchRef =
+            (c.referenceNumber ?? '').toLowerCase().contains(q) ||
             (c.chequeNumber ?? '').toLowerCase().contains(q) ||
             (c.bankName ?? '').toLowerCase().contains(q);
         if (!matchShop && !matchBill && !matchRoute && !matchRef) {
@@ -237,8 +253,12 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
     final records = _filteredRecords(provider);
+    final modeFilterValue = _selectedMode?.name ?? 'ALL';
 
-    final totalCollected = records.fold<double>(0.0, (s, c) => s + c.collectedAmount);
+    final totalCollected = records.fold<double>(
+      0.0,
+      (s, c) => s + c.collectedAmount,
+    );
     final cashTotal = records
         .where((c) => c.paymentMode == PaymentMode.cash)
         .fold<double>(0.0, (s, c) => s + c.collectedAmount);
@@ -268,7 +288,10 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
             children: [
               // ── Header Bar ─────────────────────────────────────────────────
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: const BoxDecoration(
                   color: Color(0xFF0F172A),
                   borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
@@ -279,7 +302,10 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFF0F766E),
                         borderRadius: BorderRadius.circular(5),
@@ -308,16 +334,23 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                         foregroundColor: Colors.white,
                         side: const BorderSide(color: Color(0xFF475569)),
                         visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
                       ),
                       icon: const Icon(Icons.picture_as_pdf_outlined, size: 14),
-                      label: const Text('PDF / Excel', style: TextStyle(fontSize: 11.5)),
+                      label: const Text(
+                        'PDF / Excel',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
                       onPressed: () {
                         Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => StatementScreen(
-                              initialBusiness:
-                                  _selectedFirm == 'ALL' ? null : _selectedFirm,
+                              initialBusiness: _selectedFirm == 'ALL'
+                                  ? null
+                                  : _selectedFirm,
                               initialDateRange: _allDates
                                   ? null
                                   : DateTimeRange(
@@ -331,7 +364,11 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                     ),
                     IconButton(
                       tooltip: 'Close (Esc)',
-                      icon: const Icon(Icons.close, size: 19, color: Colors.white),
+                      icon: const Icon(
+                        Icons.close,
+                        size: 19,
+                        color: Colors.white,
+                      ),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => Navigator.of(context).pop(),
                     ),
@@ -404,7 +441,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     const Padding(
-                                      padding: EdgeInsets.symmetric(horizontal: 6),
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                      ),
                                       child: Text(
                                         '1. Firm:',
                                         style: TextStyle(
@@ -416,25 +455,36 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                     ),
                                     ..._firmOptions.map((firm) {
                                       final sel = _selectedFirm == firm;
-                                      final keyTag = firm == OrderCatalogService.purva
+                                      final keyTag =
+                                          firm == OrderCatalogService.purva
                                           ? 'purva'
                                           : (firm == OrderCatalogService.manas
-                                              ? 'manas'
-                                              : 'all');
+                                                ? 'manas'
+                                                : 'all');
                                       final bg = !sel
                                           ? Colors.transparent
                                           : (firm == OrderCatalogService.manas
-                                              ? AppTheme.manasPrimary
-                                              : (firm == OrderCatalogService.purva
-                                                  ? AppTheme.purvaPrimary
-                                                  : const Color(0xFF0F172A)));
+                                                ? AppTheme.manasPrimary
+                                                : (firm ==
+                                                          OrderCatalogService
+                                                              .purva
+                                                      ? AppTheme.purvaPrimary
+                                                      : const Color(
+                                                          0xFF0F172A,
+                                                        )));
                                       return Padding(
                                         padding: const EdgeInsets.only(left: 3),
                                         child: InkWell(
-                                          key: ValueKey('erp_stmt_firm_$keyTag'),
-                                          borderRadius: BorderRadius.circular(6),
+                                          key: ValueKey(
+                                            'erp_stmt_firm_$keyTag',
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
                                           onTap: () =>
-                                              _confirmFirmAndFocusFromDate(firm),
+                                              _confirmFirmAndFocusFromDate(
+                                                firm,
+                                              ),
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 10,
@@ -448,9 +498,11 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                             child: Text(
                                               firm == OrderCatalogService.purva
                                                   ? 'Purva'
-                                                  : (firm == OrderCatalogService.manas
-                                                      ? 'Manas'
-                                                      : 'All Firms'),
+                                                  : (firm ==
+                                                            OrderCatalogService
+                                                                .manas
+                                                        ? 'Manas'
+                                                        : 'All Firms'),
                                               style: TextStyle(
                                                 fontSize: 11.5,
                                                 fontWeight: FontWeight.w800,
@@ -514,8 +566,10 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                 _toDate = d;
                               });
                             },
-                            onPreviousFocus: () =>
-                                _focusDateSelectAll(_fromDateFocus, _fromDateCtrl),
+                            onPreviousFocus: () => _focusDateSelectAll(
+                              _fromDateFocus,
+                              _fromDateCtrl,
+                            ),
                             onSubmittedFocus: () => _searchFocus.requestFocus(),
                           ),
                         ),
@@ -554,8 +608,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                         FilledButton.icon(
                           key: const ValueKey('erp_stmt_apply_btn'),
                           onPressed: () {
-                            final parsedFrom =
-                                TallyDateParser.parse(_fromDateCtrl.text.trim());
+                            final parsedFrom = TallyDateParser.parse(
+                              _fromDateCtrl.text.trim(),
+                            );
                             final rawTo = _toDateCtrl.text.trim();
                             final parsedTo = rawTo.isEmpty
                                 ? null
@@ -594,7 +649,8 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                               key: const ValueKey('erp_stmt_search_field'),
                               controller: _searchCtrl,
                               focusNode: _searchFocus,
-                              onChanged: (v) => setState(() => _searchQuery = v),
+                              onChanged: (v) =>
+                                  setState(() => _searchQuery = v),
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
@@ -631,40 +687,61 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        Wrap(
-                          spacing: 5,
-                          runSpacing: 4,
-                          children: [
-                            ChoiceChip(
-                              label: const Text(
-                                'All Modes',
-                                style: TextStyle(fontSize: 11),
-                              ),
-                              selected: _selectedMode == null,
-                              visualDensity: VisualDensity.compact,
-                              onSelected: (_) =>
-                                  setState(() => _selectedMode = null),
+                        SizedBox(
+                          width: 150,
+                          height: 38,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              border: Border.all(color: AppTheme.border),
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                            ...[
-                              PaymentMode.cash,
-                              PaymentMode.upi,
-                              PaymentMode.cheque,
-                              PaymentMode.netBanking,
-                            ].map(
-                              (m) => ChoiceChip(
-                                label: Text(
-                                  m.label,
-                                  style: const TextStyle(fontSize: 11),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                key: const ValueKey('erp_stmt_mode_dropdown'),
+                                value: modeFilterValue,
+                                isExpanded: true,
+                                icon: const Icon(
+                                  Icons.arrow_drop_down_rounded,
+                                  color: Color(0xFF475569),
                                 ),
-                                selected: _selectedMode == m,
-                                visualDensity: VisualDensity.compact,
-                                onSelected: (_) => setState(
-                                  () => _selectedMode =
-                                      _selectedMode == m ? null : m,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF334155),
+                                  fontWeight: FontWeight.w600,
                                 ),
+                                items: [
+                                  DropdownMenuItem<String>(
+                                    key: const ValueKey(
+                                      'erp_stmt_mode_option_all',
+                                    ),
+                                    value: 'ALL',
+                                    child: const Text('All Modes'),
+                                  ),
+                                  ...PaymentMode.values.map(
+                                    (mode) => DropdownMenuItem<String>(
+                                      key: ValueKey(
+                                        'erp_stmt_mode_option_${mode.name}',
+                                      ),
+                                      value: mode.name,
+                                      child: Text(mode.label),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (value) {
+                                  if (value == null) return;
+                                  setState(() {
+                                    _selectedMode = value == 'ALL'
+                                        ? null
+                                        : PaymentMode.values.firstWhere(
+                                            (mode) => mode.name == value,
+                                          );
+                                  });
+                                },
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ],
                     ),
@@ -674,7 +751,10 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
 
               // ── Live KPI Summary Strip ─────────────────────────────────────
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: const BoxDecoration(
                   color: Colors.white,
                   border: Border(bottom: BorderSide(color: AppTheme.border)),
@@ -872,10 +952,12 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                   const Divider(height: 1),
                               itemBuilder: (ctx, i) {
                                 final c = records[i];
-                                final shopEn =
-                                    provider.formatBillingDisplay(c.shopName);
-                                final routeEn =
-                                    provider.formatBillingDisplay(c.routeName);
+                                final shopEn = provider.formatBillingDisplay(
+                                  c.shopName,
+                                );
+                                final routeEn = provider.formatBillingDisplay(
+                                  c.routeName,
+                                );
                                 final summary = provider.getBillSummary(
                                   c.shopId,
                                   c.billNumber,
@@ -883,13 +965,13 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                 final due = summary != null
                                     ? summary.balanceDue
                                     : (c.balanceRemaining ?? 0.0);
-                                final firmTag = c.businessName ==
-                                        OrderCatalogService.purva
+                                final firmTag =
+                                    c.businessName == OrderCatalogService.purva
                                     ? 'Purva'
                                     : (c.businessName ==
-                                            OrderCatalogService.manas
-                                        ? 'Manas'
-                                        : c.businessName);
+                                              OrderCatalogService.manas
+                                          ? 'Manas'
+                                          : c.businessName);
                                 return InkWell(
                                   key: ValueKey('erp_stmt_row_${c.id}'),
                                   onTap: () {
@@ -910,8 +992,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                         SizedBox(
                                           width: 92,
                                           child: Text(
-                                            DateFormat('dd MMM yy')
-                                                .format(c.collectedAt),
+                                            DateFormat(
+                                              'dd MMM yy',
+                                            ).format(c.collectedAt),
                                             style: const TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w600,
@@ -947,8 +1030,11 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                               ),
                                               Text(
                                                 '$routeEn • By ${c.salesmanName}'
-                                                '${c.referenceNumber != null && c.referenceNumber!.isNotEmpty ? ' • Ref: ${c.referenceNumber}' : ''}',
-                                                maxLines: 1,
+                                                '${c.bankName != null && c.bankName!.trim().isNotEmpty ? ' • ${c.bankName!.trim()}' : ''}'
+                                                '${c.chequeNumber != null && c.chequeNumber!.trim().isNotEmpty ? ' • Chq #${c.chequeNumber!.trim()}' : ''}'
+                                                '${c.referenceNumber != null && c.referenceNumber!.isNotEmpty ? ' • Ref: ${c.referenceNumber}' : ''}'
+                                                '${c.remarks != null && c.remarks!.trim().isNotEmpty ? ' • ${c.remarks!.trim()}' : ''}',
+                                                maxLines: 2,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
                                                   fontSize: 10.5,

@@ -64,7 +64,7 @@ enum AiCompanyBillFormat {
     companyKey: 'Dabur',
     firmHint: OrderCatalogService.manas,
     rules:
-        'Dabur distributor bills (e.g. Tally Box+Disc% invoices) often show hyphenated "<Cases>-<Pcs> Box" qty (e.g. 3-18 Box = 3 Cases + 18 Pcs, 0-104 Box = 0 CS + 104 Pcs) and stacked Actual vs Billed qty (1-0 Box above 2-0 Box = 1 paid Box + 1 Free Box = 2 Boxes total). Extract the "Disc.%" column into discount_percent and read EACH row\'s exact GST Rate% (5% vs 18%) from its row column / bottom HSN summary.',
+        'Dabur distributor bills (e.g. Box+Disc% invoices) often show hyphenated "<Cases>-<Pcs> Box" qty (e.g. 3-18 Box = 3 Cases + 18 Pcs, 0-104 Box = 0 CS + 104 Pcs) and stacked Actual vs Billed qty (1-0 Box above 2-0 Box = 1 paid Box + 1 Free Box = 2 Boxes total). Extract the "Disc.%" column into discount_percent and read EACH row\'s exact GST Rate% (5% vs 18%) from its row column / bottom HSN summary.',
   ),
   gowardhan(
     label: 'Gowardhan / Parag Milk (Manas)',
@@ -1170,7 +1170,11 @@ Include every product line from the bill table (skip column headers, subtotals, 
         catalogHint.isNotEmpty ? _normalize(_expandFmcgShorts(catalogHint)) : '';
     final rawTokens = _tokenize(_expandFmcgShorts(effectiveQuery));
     final rawSizeTokens = _extractSizeTokens(rawName);
-    final brandLower = brandHint.trim().toLowerCase();
+    // Invoice lines lead with the brand ("Santoor Soap ..."); when the caller
+    // supplies no brand hint, the first significant raw token is it.
+    final brandLower = brandHint.trim().isNotEmpty
+        ? brandHint.trim().toLowerCase()
+        : (rawTokens.isEmpty ? '' : rawTokens.first);
 
     final scored = <AiSkuMatchCandidate>[];
     for (final p in OrderCatalogService.allProducts) {
@@ -1237,7 +1241,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
                 (normTallyCand.contains(normRaw) ||
                     normRaw.contains(normTallyCand))) {
               score = math.max(score, 0.85);
-              reasons.add('Tally SKU match');
+              reasons.add('SKU match');
             } else {
               final tallyTokens = _tokenize(_expandFmcgShorts(tallyExact));
               if (rawTokens.isNotEmpty && tallyTokens.isNotEmpty) {
@@ -1252,19 +1256,27 @@ Include every product line from the bill table (skip column headers, subtotals, 
                       (math.max(tRecall, tCov * 0.85) * 0.56) + (tJaccard * 0.30);
                   if (tScore > score) {
                     score = tScore;
-                    reasons.add('$tInter/${tallyTokens.length} Tally keywords');
+                    reasons.add('$tInter/${tallyTokens.length} keyword matches');
                   }
                 }
               }
             }
           }
 
-          // Company / brand hint agreement boost
-          if (brandLower.isNotEmpty &&
-              (p.company.toLowerCase().contains(brandLower) ||
-                  brandLower.contains(p.company.toLowerCase()))) {
-            score += 0.08;
-            reasons.add(p.company);
+          // Company / brand hint agreement boost. A brand word shared between
+          // the invoice line and the catalog name (e.g. "Santoor" in
+          // "Santoor Soap Classic") is the same evidence as a company hit.
+          if (brandLower.isNotEmpty) {
+            final companyAgrees =
+                p.company.toLowerCase().contains(brandLower) ||
+                brandLower.contains(p.company.toLowerCase());
+            final nameAgrees = effectiveCandTokens.any(
+              (t) => t.toLowerCase() == brandLower,
+            );
+            if (companyAgrees || nameAgrees) {
+              score += 0.08;
+              reasons.add(companyAgrees ? p.company : 'Brand word match');
+            }
           }
 
           // Pack/size agreement or conflict penalty prevents wrong-size auto-picks

@@ -536,11 +536,11 @@ class _ErpStockAllocationDialogState extends State<ErpStockAllocationDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          MarathiSearchHelper.toEnglishDisplay(line.order.shopName),
+                          MarathiSearchHelper.toProperEnglishName(line.order.shopName),
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                         ),
                         Text(
-                          'Ord #${line.order.orderNumber} • ${MarathiSearchHelper.toEnglishDisplay(line.order.routeName)} • Req: ${line.orderedUnits}',
+                          'Ord #${line.order.orderNumber} • ${MarathiSearchHelper.toProperEnglishName(line.order.routeName)} • Req: ${line.orderedUnits}',
                           style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
                         ),
                       ],

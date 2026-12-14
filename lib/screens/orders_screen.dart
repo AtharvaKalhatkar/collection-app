@@ -35,7 +35,8 @@ class OrdersScreen extends StatefulWidget {
   State<OrdersScreen> createState() => _OrdersScreenState();
 }
 
-class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderStateMixin {
+class _OrdersScreenState extends State<OrdersScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
   // Dropdown Selections
@@ -189,7 +190,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       if (qty <= 0) {
         _cart.remove(cartKey);
       } else {
-        final chosenUnit = unit ?? (_cart[cartKey]?.unit ?? effective.defaultUnit);
+        final chosenUnit =
+            unit ?? (_cart[cartKey]?.unit ?? effective.defaultUnit);
         if (_cart.containsKey(cartKey)) {
           _cart[cartKey]!.quantity = qty;
           _cart[cartKey] = _cart[cartKey]!.copyWith(unit: chosenUnit);
@@ -234,7 +236,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   String _getItemUnit(CatalogProduct product) {
     final activeVariant = _activeVariantFor(product);
     final cartKey = OrderItem.cartKeyFor(product.id, activeVariant?.label);
-    return _cart[cartKey]?.unit ?? product.resolveVariant(activeVariant).defaultUnit;
+    return _cart[cartKey]?.unit ??
+        product.resolveVariant(activeVariant).defaultUnit;
   }
 
   int get _totalCartQuantity {
@@ -267,9 +270,17 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       SnackBar(
         content: Row(
           children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+            const Icon(
+              Icons.check_circle_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
             const SizedBox(width: 8),
-            Expanded(child: Text('Added ${pastOrder.items.length} items from previous order to cart!')),
+            Expanded(
+              child: Text(
+                'Added ${pastOrder.items.length} items from previous order to cart!',
+              ),
+            ),
           ],
         ),
         backgroundColor: AppTheme.success,
@@ -280,7 +291,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
 
   bool _canManageCatalog(BuildContext context) {
     try {
-      return context.watch<AuthProvider>().currentUser?.canAccessBillingErp == true;
+      return context.watch<AuthProvider>().currentUser?.canAccessBillingErp ==
+          true;
     } catch (_) {
       return false;
     }
@@ -328,7 +340,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               if (query.isEmpty) return true;
               final q = query.toLowerCase();
               return MarathiSearchHelper.matches(s.name, q) ||
-                  (s.ownerName != null && MarathiSearchHelper.matches(s.ownerName!, q)) ||
+                  (s.ownerName != null &&
+                      MarathiSearchHelper.matches(s.ownerName!, q)) ||
                   s.mobileNumber.contains(q);
             }).toList();
 
@@ -348,9 +361,15 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       children: [
                         const Text(
                           'Select Outlet / Shop',
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                        IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -359,18 +378,26 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       decoration: InputDecoration(
                         hintText: 'Search shop name, owner, or mobile...',
                         prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                       ),
                       onChanged: (val) => setModalState(() => query = val),
                     ),
                     const SizedBox(height: 12),
                     Expanded(
                       child: filtered.isEmpty
-                          ? const Center(child: Text('No matching shops found.'))
+                          ? const Center(
+                              child: Text('No matching shops found.'),
+                            )
                           : ListView.separated(
                               itemCount: filtered.length,
-                              separatorBuilder: (_, _) => const Divider(height: 1),
+                              separatorBuilder: (_, _) =>
+                                  const Divider(height: 1),
                               itemBuilder: (context, idx) {
                                 final s = filtered[idx];
                                 final isSelected = s.id == _selectedShopId;
@@ -379,15 +406,24 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                   title: Text(
                                     s.name,
                                     style: TextStyle(
-                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                                      color: isSelected ? AppTheme.primary : AppTheme.textPrimary,
+                                      fontWeight: isSelected
+                                          ? FontWeight.bold
+                                          : FontWeight.w600,
+                                      color: isSelected
+                                          ? AppTheme.primary
+                                          : AppTheme.textPrimary,
                                     ),
                                   ),
                                   subtitle: Text(
                                     '${s.ownerName != null && s.ownerName!.isNotEmpty ? "${s.ownerName} • " : ""}${s.mobileNumber}',
                                     style: const TextStyle(fontSize: 12),
                                   ),
-                                  trailing: isSelected ? const Icon(Icons.check_circle, color: AppTheme.primary) : null,
+                                  trailing: isSelected
+                                      ? const Icon(
+                                          Icons.check_circle,
+                                          color: AppTheme.primary,
+                                        )
+                                      : null,
                                   onTap: () {
                                     setState(() => _selectedShopId = s.id);
                                     Navigator.pop(ctx);
@@ -408,15 +444,22 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
 
   // Quantity Manual Input Dialog with Unit Selection
   void _showQtyInputDialog(CatalogProduct product, int currentQty) {
-    final controller = TextEditingController(text: currentQty > 0 ? '$currentQty' : '1');
+    final controller = TextEditingController(
+      text: currentQty > 0 ? '$currentQty' : '1',
+    );
     String unit = _getItemUnit(product);
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          title: Text('Quantity & Unit: ${product.name}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          title: Text(
+            'Quantity & Unit: ${product.name}',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -437,7 +480,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       decoration: InputDecoration(
                         labelText: 'Quantity',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
                     ),
                   ),
@@ -449,11 +494,26 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       initialValue: unit,
                       decoration: InputDecoration(
                         labelText: 'Unit',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 12,
+                        ),
                       ),
                       items: OrderCatalogService.availableUnits
-                          .map((u) => DropdownMenuItem(value: u, child: Text(u, style: const TextStyle(fontWeight: FontWeight.bold))))
+                          .map(
+                            (u) => DropdownMenuItem(
+                              value: u,
+                              child: Text(
+                                u,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          )
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setDlgState(() => unit = val);
@@ -470,7 +530,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primary,
+              ),
               onPressed: () {
                 final val = int.tryParse(controller.text.trim()) ?? 0;
                 _setQuantity(product, val, unit: unit);
@@ -488,19 +550,28 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   void _openReviewOrderSheet(CollectionProvider provider) {
     if (_selectedRouteId == null || _selectedRouteId!.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select a route first'), backgroundColor: AppTheme.error),
+        const SnackBar(
+          content: Text('Please select a route first'),
+          backgroundColor: AppTheme.error,
+        ),
       );
       return;
     }
     if (_selectedShopId == null || _selectedShopId!.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an outlet / shop first'), backgroundColor: AppTheme.error),
+        const SnackBar(
+          content: Text('Please select an outlet / shop first'),
+          backgroundColor: AppTheme.error,
+        ),
       );
       return;
     }
     if (_cart.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cart is empty. Please add products first.'), backgroundColor: AppTheme.error),
+        const SnackBar(
+          content: Text('Cart is empty. Please add products first.'),
+          backgroundColor: AppTheme.error,
+        ),
       );
       return;
     }
@@ -511,7 +582,14 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     );
     final shop = provider.shops.firstWhere(
       (s) => s.id == _selectedShopId,
-      orElse: () => ShopModel(id: '', name: 'Shop', routeId: '', routeName: '', mobileNumber: '', address: ''),
+      orElse: () => ShopModel(
+        id: '',
+        name: 'Shop',
+        routeId: '',
+        routeName: '',
+        mobileNumber: '',
+        address: '',
+      ),
     );
 
     showModalBottomSheet(
@@ -550,11 +628,18 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             children: [
                               const Text(
                                 'Review Sales Order',
-                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F172A),
+                                ),
                               ),
                               Text(
                                 'Salesman: ${provider.salesmanName} • ${DateFormat("dd MMM yyyy").format(DateTime.now())}',
-                                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.blueGrey.shade600,
+                                ),
                               ),
                             ],
                           ),
@@ -596,17 +681,26 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                 children: [
                                   Text(
                                     shop.name,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14.5,
+                                    ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     'Route: ${route.name} • Firm: $_selectedFirm',
-                                    style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade700),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.blueGrey.shade700,
+                                    ),
                                   ),
                                   if (shop.mobileNumber.isNotEmpty)
                                     Text(
                                       'Mobile: ${shop.mobileNumber}${shop.ownerName != null ? " (${shop.ownerName})" : ""}',
-                                      style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.blueGrey.shade600,
+                                      ),
                                     ),
                                 ],
                               ),
@@ -622,11 +716,19 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         children: [
                           Text(
                             'ORDER ITEMS (${_cart.length})',
-                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Colors.blueGrey),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.blueGrey,
+                            ),
                           ),
                           Text(
                             '$_totalCartQuantity units total',
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade600),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.blueGrey.shade600,
+                            ),
                           ),
                         ],
                       ),
@@ -647,17 +749,24 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                 children: [
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           item.displayName,
-                                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
                                         ),
                                         Text(
                                           item.rate > 0
                                               ? '${item.company} • ${item.packing} • ${CurrencyFormatter.format(item.saleRateWithGst > 0 ? item.saleRateWithGst : item.rate)} / ${item.unit}'
                                               : '${item.company} • ${item.subcategory} • ${item.unit}',
-                                          style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.blueGrey.shade600,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -666,8 +775,15 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       IconButton(
-                                        icon: const Icon(Icons.remove_circle_outline, size: 20, color: Colors.blueGrey),
-                                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                        icon: const Icon(
+                                          Icons.remove_circle_outline,
+                                          size: 20,
+                                          color: Colors.blueGrey,
+                                        ),
+                                        constraints: const BoxConstraints(
+                                          minWidth: 32,
+                                          minHeight: 32,
+                                        ),
                                         padding: EdgeInsets.zero,
                                         onPressed: () {
                                           setSheetState(() {
@@ -681,15 +797,27 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                         },
                                       ),
                                       Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                        ),
                                         child: Text(
                                           '${item.quantity} ${item.unit}',
-                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
                                         ),
                                       ),
                                       IconButton(
-                                        icon: const Icon(Icons.add_circle_outline, size: 20, color: AppTheme.primary),
-                                        constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                        icon: const Icon(
+                                          Icons.add_circle_outline,
+                                          size: 20,
+                                          color: AppTheme.primary,
+                                        ),
+                                        constraints: const BoxConstraints(
+                                          minWidth: 32,
+                                          minHeight: 32,
+                                        ),
                                         padding: EdgeInsets.zero,
                                         onPressed: () {
                                           setSheetState(() {
@@ -705,7 +833,10 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                     child: Text(
                                       CurrencyFormatter.format(item.subtotal),
                                       textAlign: TextAlign.end,
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -721,10 +852,18 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         controller: _notesController,
                         decoration: InputDecoration(
                           hintText: 'Order notes / delivery instructions...',
-                          prefixIcon: const Icon(Icons.note_alt_outlined, size: 18),
+                          prefixIcon: const Icon(
+                            Icons.note_alt_outlined,
+                            size: 18,
+                          ),
                           isDense: true,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -746,11 +885,19 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                 children: [
                                   Text(
                                     '$_totalCartQuantity UNITS TOTAL',
-                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.blueGrey.shade600),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.blueGrey.shade600,
+                                    ),
                                   ),
                                   Text(
                                     CurrencyFormatter.format(_totalCartAmount),
-                                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+                                    style: const TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w900,
+                                      color: Color(0xFF0F172A),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -759,15 +906,27 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF10B981),
                                 foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                               ),
                               icon: const Icon(Icons.check_circle, size: 18),
-                              label: const Text('Confirm & Book', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                              label: const Text(
+                                'Confirm & Book',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
                               onPressed: () async {
                                 final order = SalesOrderModel(
                                   id: _uuid.v4(),
-                                  orderNumber: 'ORD-${DateFormat("yyMMdd").format(DateTime.now())}-${(1000 + provider.salesOrders.length + 1)}',
+                                  orderNumber:
+                                      'ORD-${DateFormat("yyMMdd").format(DateTime.now())}-${(1000 + provider.salesOrders.length + 1)}',
                                   firm: _selectedFirm,
                                   routeId: route.id,
                                   routeName: route.name,
@@ -776,10 +935,14 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                                   shopMobile: shop.mobileNumber,
                                   salesmanName: provider.salesmanName,
                                   orderDate: DateTime.now(),
-                                  items: _cart.values.map((i) => i.copyWith()).toList(),
+                                  items: _cart.values
+                                      .map((i) => i.copyWith())
+                                      .toList(),
                                   totalAmount: _totalCartAmount,
                                   totalQuantity: _totalCartQuantity,
-                                  notes: _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
+                                  notes: _notesController.text.trim().isEmpty
+                                      ? null
+                                      : _notesController.text.trim(),
                                 );
 
                                 await provider.addSalesOrder(order);
@@ -808,7 +971,10 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   }
 
   // Order Placed Success Dialog - Share to Godown/Billing
-  void _showOrderSuccessDialog(SalesOrderModel order, CollectionProvider provider) {
+  void _showOrderSuccessDialog(
+    SalesOrderModel order,
+    CollectionProvider provider,
+  ) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -822,11 +988,18 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               child: Icon(Icons.check, size: 32, color: Colors.white),
             ),
             const SizedBox(height: 12),
-            const Text('Order Booked!', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const Text(
+              'Order Booked!',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 4),
             Text(
               order.orderNumber,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade600),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Colors.blueGrey.shade600,
+              ),
             ),
           ],
         ),
@@ -837,8 +1010,15 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
             _buildDialogRow('Outlet:', order.shopName),
             _buildDialogRow('Route:', order.routeName),
             _buildDialogRow('Firm:', order.firm),
-            _buildDialogRow('Items:', '${order.items.length} items (${order.totalQuantity} units)'),
-            _buildDialogRow('Total Value:', CurrencyFormatter.format(order.totalAmount), isBold: true),
+            _buildDialogRow(
+              'Items:',
+              '${order.items.length} items (${order.totalQuantity} units)',
+            ),
+            _buildDialogRow(
+              'Total Value:',
+              CurrencyFormatter.format(order.totalAmount),
+              isBold: true,
+            ),
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(8),
@@ -854,7 +1034,11 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   Expanded(
                     child: Text(
                       'Ready for Godown Picking & Billing staff dispatch.',
-                      style: TextStyle(fontSize: 11.5, color: Colors.blue, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.blue,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -864,7 +1048,11 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
         ),
         actions: [
           OutlinedButton.icon(
-            icon: const Icon(Icons.picture_as_pdf_rounded, size: 16, color: AppTheme.primary),
+            icon: const Icon(
+              Icons.picture_as_pdf_rounded,
+              size: 16,
+              color: AppTheme.primary,
+            ),
             label: const Text('Godown Slip (PDF)'),
             onPressed: () {
               GodownBillingPdfService.previewOrSharePdf(
@@ -906,13 +1094,18 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: TextStyle(fontSize: 12.5, color: Colors.blueGrey.shade600)),
+          Text(
+            label,
+            style: TextStyle(fontSize: 12.5, color: Colors.blueGrey.shade600),
+          ),
           Text(
             value,
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
-              color: isBold ? const Color(0xFF0F172A) : Colors.blueGrey.shade800,
+              color: isBold
+                  ? const Color(0xFF0F172A)
+                  : Colors.blueGrey.shade800,
             ),
           ),
         ],
@@ -923,7 +1116,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   // Format message tailored for Godown and Billing staff with date first
   String _formatGodownWhatsAppMessage(SalesOrderModel order) {
     final buffer = StringBuffer();
-    buffer.writeln('📅 *DATE: ${DateFormat("dd-MMM-yyyy, hh:mm a").format(order.orderDate)}*');
+    buffer.writeln(
+      '📅 *DATE: ${DateFormat("dd-MMM-yyyy, hh:mm a").format(order.orderDate)}*',
+    );
     buffer.writeln('📦 *ORDER: ${order.orderNumber}* (${order.firm})');
     buffer.writeln('🏪 *OUTLET: ${order.shopName}*');
     buffer.writeln('📍 *ROUTE: ${order.routeName}*');
@@ -934,7 +1129,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       final it = order.items[i];
       buffer.writeln('${i + 1}. *${it.displayName}* (${it.packing})');
       if (it.rate > 0) {
-        buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}* @ ${CurrencyFormatter.format(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate)} = ${CurrencyFormatter.format(it.subtotal)}');
+        buffer.writeln(
+          '   👉 Qty: *${it.quantity} ${it.unit}* @ ${CurrencyFormatter.format(it.saleRateWithGst > 0 ? it.saleRateWithGst : it.rate)} = ${CurrencyFormatter.format(it.subtotal)}',
+        );
       } else {
         buffer.writeln('   👉 Qty: *${it.quantity} ${it.unit}*');
       }
@@ -942,7 +1139,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     buffer.writeln('----------------------------------------');
     buffer.writeln('*TOTAL UNITS:* ${order.totalQuantity}');
     if (order.totalAmount > 0) {
-      buffer.writeln('*EST. INVOICE AMOUNT:* ${CurrencyFormatter.format(order.totalAmount)}');
+      buffer.writeln(
+        '*EST. INVOICE AMOUNT:* ${CurrencyFormatter.format(order.totalAmount)}',
+      );
     }
     if (order.notes != null && order.notes!.isNotEmpty) {
       buffer.writeln('📝 Special Instructions: *${order.notes}*');
@@ -959,12 +1158,19 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     );
 
     try {
-      final launched = await launchUrl(whatsappUrl, mode: LaunchMode.externalApplication);
+      final launched = await launchUrl(
+        whatsappUrl,
+        mode: LaunchMode.externalApplication,
+      );
       if (!launched) {
         await Clipboard.setData(ClipboardData(text: text));
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Order dispatch details copied to clipboard! Paste in WhatsApp.')),
+            const SnackBar(
+              content: Text(
+                'Order dispatch details copied to clipboard! Paste in WhatsApp.',
+              ),
+            ),
           );
         }
       }
@@ -972,7 +1178,11 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       await Clipboard.setData(ClipboardData(text: text));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Order dispatch details copied to clipboard! Paste in WhatsApp.')),
+          const SnackBar(
+            content: Text(
+              'Order dispatch details copied to clipboard! Paste in WhatsApp.',
+            ),
+          ),
         );
       }
     }
@@ -995,7 +1205,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
     // Default shop selection if not set or invalid for route
     if (_selectedShopId == null && shopsOnRoute.isNotEmpty) {
       _selectedShopId = shopsOnRoute.first.id;
-    } else if (_selectedShopId != null && !shopsOnRoute.any((s) => s.id == _selectedShopId)) {
+    } else if (_selectedShopId != null &&
+        !shopsOnRoute.any((s) => s.id == _selectedShopId)) {
       _selectedShopId = shopsOnRoute.isNotEmpty ? shopsOnRoute.first.id : null;
     }
 
@@ -1004,7 +1215,10 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       _selectedCompany = companies.first;
     }
 
-    final categories = OrderCatalogService.getCategories(_selectedFirm, _selectedCompany);
+    final categories = OrderCatalogService.getCategories(
+      _selectedFirm,
+      _selectedCompany,
+    );
     if (_selectedCategory != null && !categories.contains(_selectedCategory)) {
       _selectedCategory = null;
     }
@@ -1014,7 +1228,8 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       _selectedCompany,
       _selectedCategory,
     );
-    if (_selectedSubcategory != null && !subcategories.contains(_selectedSubcategory)) {
+    if (_selectedSubcategory != null &&
+        !subcategories.contains(_selectedSubcategory)) {
       _selectedSubcategory = null;
     }
 
@@ -1059,456 +1274,767 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   },
                 )
               : null,
-        actions: [
-          if (_canManageCatalog(context)) ...[
-            TextButton.icon(
-              icon: const Icon(Icons.add_circle_outline, color: AppTheme.purvaPrimary, size: 18),
-              label: const Text('Add SKU', style: TextStyle(color: AppTheme.purvaPrimary, fontWeight: FontWeight.w700, fontSize: 13)),
-              onPressed: _openAddProductDialog,
-            ),
-            const SizedBox(width: 8),
-          ],
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: AppTheme.border)),
-            ),
-            child: TabBar(
-              controller: _tabController,
-              labelColor: AppTheme.purvaPrimary,
-              unselectedLabelColor: AppTheme.textSecondary,
-              indicatorColor: AppTheme.purvaPrimary,
-              tabs: [
-                const Tab(
-                  icon: Icon(Icons.edit_note_outlined, size: 18),
-                  text: 'Take Order',
+          actions: [
+            if (_canManageCatalog(context)) ...[
+              TextButton.icon(
+                icon: const Icon(
+                  Icons.add_circle_outline,
+                  color: AppTheme.purvaPrimary,
+                  size: 18,
                 ),
-                Tab(
-                  icon: Badge(
-                    label: Text('${provider.salesOrders.length}'),
-                    isLabelVisible: provider.salesOrders.isNotEmpty,
-                    child: const Icon(Icons.receipt_long_outlined, size: 18),
+                label: const Text(
+                  'Add SKU',
+                  style: TextStyle(
+                    color: AppTheme.purvaPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
                   ),
-                  text: 'Booked Orders',
                 ),
-              ],
+                onPressed: _openAddProductDialog,
+              ),
+              const SizedBox(width: 8),
+            ],
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(48),
+            child: Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: AppTheme.border)),
+              ),
+              child: TabBar(
+                controller: _tabController,
+                labelColor: AppTheme.purvaPrimary,
+                unselectedLabelColor: AppTheme.textSecondary,
+                indicatorColor: AppTheme.purvaPrimary,
+                tabs: [
+                  const Tab(
+                    icon: Icon(Icons.edit_note_outlined, size: 18),
+                    text: 'Take Order',
+                  ),
+                  Tab(
+                    icon: Badge(
+                      label: Text('${provider.salesOrders.length}'),
+                      isLabelVisible: provider.salesOrders.isNotEmpty,
+                      child: const Icon(Icons.receipt_long_outlined, size: 18),
+                    ),
+                    text: 'Booked Orders',
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          // TAB 1: TAKE ORDER
-          Column(
-            children: [
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.all(14),
-                  children: [
-                    // MASTER DROPDOWN CONTROLS CARD
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppTheme.border),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.03),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // 1. FIRM DROPDOWN
-                          const Text('1. Distributing Firm', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                          const SizedBox(height: 6),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('order_firm_$_selectedFirm'),
-                            initialValue: _selectedFirm,
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.business_rounded, color: AppTheme.primary, size: 20),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        body: TabBarView(
+          controller: _tabController,
+          children: [
+            // TAB 1: TAKE ORDER
+            Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.all(14),
+                    children: [
+                      // MASTER DROPDOWN CONTROLS CARD
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppTheme.border),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.03),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
                             ),
-                            items: const [
-                              DropdownMenuItem(value: OrderCatalogService.purva, child: Text('Purva Enterprises')),
-                              DropdownMenuItem(value: OrderCatalogService.manas, child: Text('Manas Sales')),
-                            ],
-                            onChanged: (val) {
-                              if (val != null) _onFirmChanged(val);
-                            },
-                          ),
-                          const SizedBox(height: 12),
-
-                          // 2. ROUTE DROPDOWN
-                          const Text('2. Route Beat', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                          const SizedBox(height: 6),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('order_route_${routes.any((r) => r.id == _selectedRouteId) ? _selectedRouteId : "none"}'),
-                            initialValue: routes.any((r) => r.id == _selectedRouteId) ? _selectedRouteId : null,
-                            hint: const Text('Select Route Beat'),
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.alt_route_rounded, color: AppTheme.primary, size: 20),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            ),
-                            items: routes.map((r) {
-                              final count = provider.getShopsForRoute(r.id).length;
-                              return DropdownMenuItem<String>(
-                                value: r.id,
-                                child: Text('${r.priority}. ${r.name} ($count shops)', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5)),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              setState(() {
-                                _selectedRouteId = val;
-                                _selectedShopId = null;
-                              });
-                            },
-                          ),
-                          const SizedBox(height: 12),
-
-                          // 3. OUTLET / SHOP DROPDOWN
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('3. Customer / Outlet', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                              if (shopsOnRoute.isNotEmpty)
-                                InkWell(
-                                  onTap: () => _openShopPicker(shopsOnRoute),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.search_rounded, size: 14, color: AppTheme.purvaPrimary),
-                                      SizedBox(width: 4),
-                                      Text('Search Shop', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.purvaPrimary)),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('order_shop_${shopsOnRoute.any((s) => s.id == _selectedShopId) ? _selectedShopId : "none"}'),
-                            initialValue: shopsOnRoute.any((s) => s.id == _selectedShopId) ? _selectedShopId : null,
-                            hint: Text(shopsOnRoute.isEmpty ? 'No shops on this route' : 'Select Customer / Outlet'),
-                            isExpanded: true,
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.storefront_rounded, color: Color(0xFF10B981), size: 20),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            ),
-                            items: shopsOnRoute.map((s) {
-                              return DropdownMenuItem<String>(
-                                value: s.id,
-                                child: Text(
-                                  '${s.name}${s.ownerName != null && s.ownerName!.isNotEmpty ? " (${s.ownerName})" : ""}',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                                ),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              setState(() => _selectedShopId = val);
-                            },
-                          ),
-
-                          // CUSTOMER'S PREVIOUS 3 ORDERS / BILLS HISTORY CARD
-                          if (_selectedShopId != null && (previousOrders.isNotEmpty || previousBills.isNotEmpty)) ...[
-                            const SizedBox(height: 12),
-                            _buildCustomerHistoryCard(previousOrders, previousBills),
                           ],
-
-                          const Divider(height: 24),
-
-                          // 4. COMPANY DROPDOWN
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('4. Company / Brand', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                              Text('${companies.length} Companies', style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600)),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('order_company_${_selectedFirm}_${companies.contains(_selectedCompany) ? _selectedCompany : "none"}'),
-                            initialValue: companies.contains(_selectedCompany) ? _selectedCompany : null,
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.apartment_rounded, color: AppTheme.primary, size: 20),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            ),
-                            items: companies.map((c) {
-                              final count = _cart.values.where((i) => i.company.toLowerCase() == c.toLowerCase()).fold(0, (s, i) => s + i.quantity);
-                              return DropdownMenuItem(
-                                value: c,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(c, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
-                                    if (count > 0)
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.primary,
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: Text('$count in cart', style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                      ),
-                                  ],
-                                ),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              if (val != null) _onCompanyChanged(val);
-                            },
-                          ),
-                          const SizedBox(height: 12),
-
-                          // 5. CATEGORY DROPDOWN
-                          if (categories.isNotEmpty) ...[
-                            const Text('5. Category', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String?>(
-                              key: ValueKey('order_category_${_selectedCompany}_${categories.contains(_selectedCategory) ? _selectedCategory : "all"}'),
-                              initialValue: categories.contains(_selectedCategory) ? _selectedCategory : null,
-                              decoration: InputDecoration(
-                                prefixIcon: const Icon(Icons.category_rounded, color: AppTheme.primary, size: 20),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. FIRM DROPDOWN
+                            const Text(
+                              '1. Distributing Firm',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                                color: AppTheme.textSecondary,
                               ),
-                              items: [
-                                const DropdownMenuItem<String?>(
-                                  value: null,
-                                  child: Text('All Categories (सर्व कॅटेगरीज)', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey('order_firm_$_selectedFirm'),
+                              initialValue: _selectedFirm,
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(
+                                  Icons.business_rounded,
+                                  color: AppTheme.primary,
+                                  size: 20,
                                 ),
-                                ...categories.map(
-                                  (cat) => DropdownMenuItem<String?>(
-                                    value: cat,
-                                    child: Text(cat, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                  ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: OrderCatalogService.purva,
+                                  child: Text('Purva Enterprises'),
+                                ),
+                                DropdownMenuItem(
+                                  value: OrderCatalogService.manas,
+                                  child: Text('Manas Sales'),
                                 ),
                               ],
-                              onChanged: (val) => _onCategoryChanged(val),
+                              onChanged: (val) {
+                                if (val != null) _onFirmChanged(val);
+                              },
                             ),
                             const SizedBox(height: 12),
-                          ],
 
-                          // 5b. SUBCATEGORY DROPDOWN
-                          if (subcategories.isNotEmpty) ...[
-                            const Text('Subcategory', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                            const SizedBox(height: 6),
-                            DropdownButtonFormField<String?>(
-                              key: ValueKey('order_subcategory_${_selectedCompany}_${_selectedCategory ?? "all"}_${subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : "all"}'),
-                              initialValue: subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : null,
-                              decoration: InputDecoration(
-                                prefixIcon: const Icon(Icons.account_tree_outlined, color: AppTheme.primary, size: 20),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            // 2. ROUTE DROPDOWN
+                            const Text(
+                              '2. Route Beat',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                                color: AppTheme.textSecondary,
                               ),
-                              items: [
-                                const DropdownMenuItem<String?>(
-                                  value: null,
-                                  child: Text('All Subcategories', style: TextStyle(fontWeight: FontWeight.w600)),
+                            ),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey(
+                                'order_route_${routes.any((r) => r.id == _selectedRouteId) ? _selectedRouteId : "none"}',
+                              ),
+                              initialValue:
+                                  routes.any((r) => r.id == _selectedRouteId)
+                                  ? _selectedRouteId
+                                  : null,
+                              hint: const Text('Select Route Beat'),
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(
+                                  Icons.alt_route_rounded,
+                                  color: AppTheme.primary,
+                                  size: 20,
                                 ),
-                                ...subcategories.map(
-                                  (sub) => DropdownMenuItem<String?>(
-                                    value: sub,
-                                    child: Text(sub, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                              ),
+                              items: routes.map((r) {
+                                final count = provider
+                                    .getShopsForRoute(r.id)
+                                    .length;
+                                return DropdownMenuItem<String>(
+                                  value: r.id,
+                                  child: Text(
+                                    '${r.priority}. ${r.name} ($count shops)',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
-                                ),
-                              ],
-                              onChanged: (val) => _onSubcategoryChanged(val),
+                                );
+                              }).toList(),
+                              onChanged: (val) {
+                                setState(() {
+                                  _selectedRouteId = val;
+                                  _selectedShopId = null;
+                                });
+                              },
                             ),
                             const SizedBox(height: 12),
-                          ],
 
-                          // 6. QUICK PRODUCT DROPDOWN SELECTOR
-                          if (products.isNotEmpty) ...[
+                            // 3. OUTLET / SHOP DROPDOWN
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('6. Quick SKU Select (उत्पादन निवडा)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppTheme.textSecondary)),
-                                Text('${products.length} Products', style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600)),
+                                const Text(
+                                  '3. Customer / Outlet',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                                if (shopsOnRoute.isNotEmpty)
+                                  InkWell(
+                                    onTap: () => _openShopPicker(shopsOnRoute),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.search_rounded,
+                                          size: 14,
+                                          color: AppTheme.purvaPrimary,
+                                        ),
+                                        SizedBox(width: 4),
+                                        Text(
+                                          'Search Shop',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.purvaPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                               ],
                             ),
                             const SizedBox(height: 6),
                             DropdownButtonFormField<String>(
-                              key: ValueKey('order_quick_sku_${products.any((p) => p.id == _quickSelectedProductId) ? _quickSelectedProductId : "none"}'),
-                              initialValue: products.any((p) => p.id == _quickSelectedProductId) ? _quickSelectedProductId : null,
-                              hint: const Text('Pick a product to add directly...'),
+                              key: ValueKey(
+                                'order_shop_${shopsOnRoute.any((s) => s.id == _selectedShopId) ? _selectedShopId : "none"}',
+                              ),
+                              initialValue:
+                                  shopsOnRoute.any(
+                                    (s) => s.id == _selectedShopId,
+                                  )
+                                  ? _selectedShopId
+                                  : null,
+                              hint: Text(
+                                shopsOnRoute.isEmpty
+                                    ? 'No shops on this route'
+                                    : 'Select Customer / Outlet',
+                              ),
                               isExpanded: true,
                               decoration: InputDecoration(
-                                prefixIcon: const Icon(Icons.shopping_bag_outlined, color: AppTheme.primary, size: 20),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                                prefixIcon: const Icon(
+                                  Icons.storefront_rounded,
+                                  color: Color(0xFF10B981),
+                                  size: 20,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
                               ),
-                              items: products.map((p) {
+                              items: shopsOnRoute.map((s) {
                                 return DropdownMenuItem<String>(
-                                  value: p.id,
+                                  value: s.id,
                                   child: Text(
-                                    p.rate > 0
-                                        ? '${p.name} (${p.packing}) - ${CurrencyFormatter.format(p.rate)}'
-                                        : '${p.name} (${p.defaultUnit} • 1 CS = ${p.unitsPerCase})',
+                                    '${s.name}${s.ownerName != null && s.ownerName!.isNotEmpty ? " (${s.ownerName})" : ""}',
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
                                 );
                               }).toList(),
-                              onChanged: (prodId) {
-                                if (prodId != null) {
-                                  final p = products.firstWhere((item) => item.id == prodId);
-                                  setState(() => _quickSelectedProductId = prodId);
-                                  _addProduct(p, qtyToAdd: 1);
-                                }
+                              onChanged: (val) {
+                                setState(() => _selectedShopId = val);
                               },
                             ),
+
+                            // CUSTOMER'S PREVIOUS 3 ORDERS / BILLS HISTORY CARD
+                            if (_selectedShopId != null &&
+                                (previousOrders.isNotEmpty ||
+                                    previousBills.isNotEmpty)) ...[
+                              const SizedBox(height: 12),
+                              _buildCustomerHistoryCard(
+                                previousOrders,
+                                previousBills,
+                              ),
+                            ],
+
+                            const Divider(height: 24),
+
+                            // 4. COMPANY DROPDOWN
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  '4. Company / Brand',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  '${companies.length} Companies',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.blueGrey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey(
+                                'order_company_${_selectedFirm}_${companies.contains(_selectedCompany) ? _selectedCompany : "none"}',
+                              ),
+                              initialValue: companies.contains(_selectedCompany)
+                                  ? _selectedCompany
+                                  : null,
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(
+                                  Icons.apartment_rounded,
+                                  color: AppTheme.primary,
+                                  size: 20,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                              ),
+                              items: companies.map((c) {
+                                final count = _cart.values
+                                    .where(
+                                      (i) =>
+                                          i.company.toLowerCase() ==
+                                          c.toLowerCase(),
+                                    )
+                                    .fold(0, (s, i) => s + i.quantity);
+                                return DropdownMenuItem(
+                                  value: c,
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        c,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      if (count > 0)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primary,
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '$count in cart',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              }).toList(),
+                              onChanged: (val) {
+                                if (val != null) _onCompanyChanged(val);
+                              },
+                            ),
+                            const SizedBox(height: 12),
+
+                            // 5. CATEGORY DROPDOWN
+                            if (categories.isNotEmpty) ...[
+                              const Text(
+                                '5. Category',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              DropdownButtonFormField<String?>(
+                                key: ValueKey(
+                                  'order_category_${_selectedCompany}_${categories.contains(_selectedCategory) ? _selectedCategory : "all"}',
+                                ),
+                                initialValue:
+                                    categories.contains(_selectedCategory)
+                                    ? _selectedCategory
+                                    : null,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(
+                                    Icons.category_rounded,
+                                    color: AppTheme.primary,
+                                    size: 20,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text(
+                                      'All Categories (सर्व कॅटेगरीज)',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  ...categories.map(
+                                    (cat) => DropdownMenuItem<String?>(
+                                      value: cat,
+                                      child: Text(
+                                        cat,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (val) => _onCategoryChanged(val),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+
+                            // 5b. SUBCATEGORY DROPDOWN
+                            if (subcategories.isNotEmpty) ...[
+                              const Text(
+                                'Subcategory',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              DropdownButtonFormField<String?>(
+                                key: ValueKey(
+                                  'order_subcategory_${_selectedCompany}_${_selectedCategory ?? "all"}_${subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : "all"}',
+                                ),
+                                initialValue:
+                                    subcategories.contains(_selectedSubcategory)
+                                    ? _selectedSubcategory
+                                    : null,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(
+                                    Icons.account_tree_outlined,
+                                    color: AppTheme.primary,
+                                    size: 20,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text(
+                                      'All Subcategories',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  ...subcategories.map(
+                                    (sub) => DropdownMenuItem<String?>(
+                                      value: sub,
+                                      child: Text(
+                                        sub,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (val) => _onSubcategoryChanged(val),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+
+                            // 6. QUICK PRODUCT DROPDOWN SELECTOR
+                            if (products.isNotEmpty) ...[
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    '6. Quick SKU Select (उत्पादन निवडा)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${products.length} Products',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.blueGrey.shade600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              DropdownButtonFormField<String>(
+                                key: ValueKey(
+                                  'order_quick_sku_${products.any((p) => p.id == _quickSelectedProductId) ? _quickSelectedProductId : "none"}',
+                                ),
+                                initialValue:
+                                    products.any(
+                                      (p) => p.id == _quickSelectedProductId,
+                                    )
+                                    ? _quickSelectedProductId
+                                    : null,
+                                hint: const Text(
+                                  'Pick a product to add directly...',
+                                ),
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(
+                                    Icons.shopping_bag_outlined,
+                                    color: AppTheme.primary,
+                                    size: 20,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 12,
+                                  ),
+                                ),
+                                items: products.map((p) {
+                                  return DropdownMenuItem<String>(
+                                    value: p.id,
+                                    child: Text(
+                                      p.rate > 0
+                                          ? '${p.name} (${p.packing}) - ${CurrencyFormatter.format(p.rate)}'
+                                          : '${p.name} (${p.defaultUnit} • 1 CS = ${p.unitsPerCase})',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                  );
+                                }).toList(),
+                                onChanged: (prodId) {
+                                  if (prodId != null) {
+                                    final p = products.firstWhere(
+                                      (item) => item.id == prodId,
+                                    );
+                                    setState(
+                                      () => _quickSelectedProductId = prodId,
+                                    );
+                                    _addProduct(p, qtyToAdd: 1);
+                                  }
+                                },
+                              ),
+                            ],
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // PRODUCTS LIST HEADER
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'PRODUCTS CATALOG (${products.length})',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.5,
+                              color: Colors.blueGrey,
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              if (_canManageCatalog(context))
+                                InkWell(
+                                  onTap: _openAddProductDialog,
+                                  child: const Text(
+                                    '+ Add SKU',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.primary,
+                                    ),
+                                  ),
+                                ),
+                              if (_cart.isNotEmpty) ...[
+                                const SizedBox(width: 12),
+                                InkWell(
+                                  onTap: _clearCart,
+                                  child: const Text(
+                                    'Clear Cart',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppTheme.error,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // PRODUCTS LIST
+                      if (products.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          alignment: Alignment.center,
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.inventory_2_outlined,
+                                size: 36,
+                                color: Colors.blueGrey,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'No products found under this category.',
+                                style: TextStyle(
+                                  color: Colors.blueGrey.shade700,
+                                ),
+                              ),
+                              if (_canManageCatalog(context)) ...[
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  onPressed: _openAddProductDialog,
+                                  icon: const Icon(Icons.add, size: 16),
+                                  label: const Text(
+                                    'Add New Product to Catalog',
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        )
+                      else
+                        ...products.map((prod) {
+                          final qty = _getItemQuantity(prod);
+                          final unit = _getItemUnit(prod);
+                          return _buildProductCard(prod, qty, unit);
+                        }),
+
+                      const SizedBox(
+                        height: 90,
+                      ), // Bottom padding for sticky cart bar
+                    ],
+                  ),
+                ),
+
+                // STICKY BOTTOM CART BAR
+                if (_totalCartQuantity > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          offset: const Offset(0, -3),
+                          blurRadius: 10,
+                        ),
+                      ],
+                    ),
+                    child: SafeArea(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${_cart.length} SKUs • $_totalCartQuantity units',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.blueGrey.shade600,
+                                ),
+                              ),
+                              Text(
+                                CurrencyFormatter.format(_totalCartAmount),
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ],
+                          ),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF10B981),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 18,
+                            ),
+                            label: const Text(
+                              'Review Order',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                            onPressed: () => _openReviewOrderSheet(provider),
+                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
-
-                    // PRODUCTS LIST HEADER
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'PRODUCTS CATALOG (${products.length})',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.5, color: Colors.blueGrey),
-                        ),
-                        Row(
-                          children: [
-                            if (_canManageCatalog(context))
-                              InkWell(
-                                onTap: _openAddProductDialog,
-                                child: const Text(
-                                  '+ Add SKU',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                                ),
-                              ),
-                            if (_cart.isNotEmpty) ...[
-                              const SizedBox(width: 12),
-                              InkWell(
-                                onTap: _clearCart,
-                                child: const Text(
-                                  'Clear Cart',
-                                  style: TextStyle(fontSize: 12, color: AppTheme.error, fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-
-                    // PRODUCTS LIST
-                    if (products.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppTheme.border),
-                        ),
-                        alignment: Alignment.center,
-                        child: Column(
-                          children: [
-                            const Icon(Icons.inventory_2_outlined, size: 36, color: Colors.blueGrey),
-                            const SizedBox(height: 8),
-                            Text('No products found under this category.', style: TextStyle(color: Colors.blueGrey.shade700)),
-                            if (_canManageCatalog(context)) ...[
-                              const SizedBox(height: 8),
-                              OutlinedButton.icon(
-                                onPressed: _openAddProductDialog,
-                                icon: const Icon(Icons.add, size: 16),
-                                label: const Text('Add New Product to Catalog'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      )
-                    else
-                      ...products.map((prod) {
-                        final qty = _getItemQuantity(prod);
-                        final unit = _getItemUnit(prod);
-                        return _buildProductCard(prod, qty, unit);
-                      }),
-
-                    const SizedBox(height: 90), // Bottom padding for sticky cart bar
-                  ],
-                ),
-              ),
-
-              // STICKY BOTTOM CART BAR
-              if (_totalCartQuantity > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        offset: const Offset(0, -3),
-                        blurRadius: 10,
-                      ),
-                    ],
                   ),
-                  child: SafeArea(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${_cart.length} SKUs • $_totalCartQuantity units',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade600),
-                            ),
-                            Text(
-                              CurrencyFormatter.format(_totalCartAmount),
-                              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
-                            ),
-                          ],
-                        ),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF10B981),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                          label: const Text('Review Order', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          onPressed: () => _openReviewOrderSheet(provider),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
+              ],
+            ),
 
-          // TAB 2: BOOKED ORDERS HISTORY
-          _buildBookedOrdersTab(provider),
-        ],
+            // TAB 2: BOOKED ORDERS HISTORY
+            _buildBookedOrdersTab(provider),
+          ],
+        ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   // Customer Previous 3 Orders & Bills History Card
-  Widget _buildCustomerHistoryCard(List<SalesOrderModel> orders, List<PendingBillModel> bills) {
+  Widget _buildCustomerHistoryCard(
+    List<SalesOrderModel> orders,
+    List<PendingBillModel> bills,
+  ) {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFFF1F5F9),
@@ -1518,33 +2044,55 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
       child: Column(
         children: [
           InkWell(
-            onTap: () => setState(() => _isHistoryExpanded = !_isHistoryExpanded),
+            onTap: () =>
+                setState(() => _isHistoryExpanded = !_isHistoryExpanded),
             borderRadius: BorderRadius.circular(10),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
                 children: [
-                  const Icon(Icons.history_rounded, size: 18, color: AppTheme.primary),
+                  const Icon(
+                    Icons.history_rounded,
+                    size: 18,
+                    color: AppTheme.primary,
+                  ),
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
                       'Customer Previous Purchases (मागील ऑर्डर्स व बिले)',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1E293B),
+                      ),
                     ),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
                       color: AppTheme.primary.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
                       '${orders.isNotEmpty ? orders.length : bills.length} past records',
-                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: AppTheme.primary),
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.primary,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 4),
-                  Icon(_isHistoryExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down, size: 20, color: Colors.blueGrey),
+                  Icon(
+                    _isHistoryExpanded
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
+                    size: 20,
+                    color: Colors.blueGrey,
+                  ),
                 ],
               ),
             ),
@@ -1563,24 +2111,42 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         children: [
                           Text(
                             '${past.orderNumber} • ${DateFormat("dd MMM yyyy").format(past.orderDate)}',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                           Row(
                             children: [
                               Text(
                                 CurrencyFormatter.format(past.totalAmount),
-                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF10B981)),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                  color: Color(0xFF10B981),
+                                ),
                               ),
                               const SizedBox(width: 8),
                               InkWell(
                                 onTap: () => _reorderPreviousOrder(past),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: AppTheme.primary,
                                     borderRadius: BorderRadius.circular(6),
                                   ),
-                                  child: const Text('Re-order', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                                  child: const Text(
+                                    'Re-order',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
@@ -1589,8 +2155,16 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        past.items.map((i) => '${i.displayName} (${i.quantity} ${i.unit})').join(', '),
-                        style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade700),
+                        past.items
+                            .map(
+                              (i) =>
+                                  '${i.displayName} (${i.quantity} ${i.unit})',
+                            )
+                            .join(', '),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.blueGrey.shade700,
+                        ),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -1609,11 +2183,30 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Bill: ${bill.billNumber}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                          Text(DateFormat("dd MMM yyyy").format(bill.billDate), style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600)),
+                          Text(
+                            'Bill: ${bill.billNumber}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                          Text(
+                            DateFormat("dd MMM yyyy").format(bill.billDate),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.blueGrey.shade600,
+                            ),
+                          ),
                         ],
                       ),
-                      Text(CurrencyFormatter.format(bill.billAmount), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF10B981))),
+                      Text(
+                        CurrencyFormatter.format(bill.billAmount),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
                     ],
                   ),
                 );
@@ -1625,10 +2218,16 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   }
 
   // Individual Product Card with Unit and Stepper
-  Widget _buildProductCard(CatalogProduct baseProduct, int qty, String currentUnit) {
+  Widget _buildProductCard(
+    CatalogProduct baseProduct,
+    int qty,
+    String currentUnit,
+  ) {
     final activeVariant = _activeVariantFor(baseProduct);
     final product = baseProduct.resolveVariant(activeVariant);
-    final hasPhoto = (product.photoBase64 != null && product.photoBase64!.trim().isNotEmpty) ||
+    final hasPhoto =
+        (product.photoBase64 != null &&
+            product.photoBase64!.trim().isNotEmpty) ||
         (product.photoUrl != null && product.photoUrl!.trim().isNotEmpty);
 
     return Container(
@@ -1638,7 +2237,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: qty > 0 ? AppTheme.primary.withValues(alpha: 0.5) : AppTheme.border,
+          color: qty > 0
+              ? AppTheme.primary.withValues(alpha: 0.5)
+              : AppTheme.border,
           width: qty > 0 ? 1.5 : 1.0,
         ),
       ),
@@ -1673,12 +2274,19 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   children: [
                     Text(
                       product.name,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: Color(0xFF0F172A),
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',
-                      style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.blueGrey.shade600,
+                      ),
                     ),
                     if (baseProduct.hasVariants && activeVariant != null) ...[
                       const SizedBox(height: 5),
@@ -1695,21 +2303,33 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                             value: activeVariant.label,
                             isDense: true,
                             isExpanded: true,
-                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                            items: ProductPackVariant.sortMrpWise(baseProduct.variants).map((v) {
-                              final vCart = _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)];
-                              return DropdownMenuItem<String>(
-                                value: v.label,
-                                child: Text(
-                                  '${v.dropdownDisplayLabel(includeMargin: false)}${vCart != null ? " (${vCart.quantity})" : ""}',
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              );
-                            }).toList(),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
+                            items:
+                                ProductPackVariant.sortMrpWise(
+                                  baseProduct.variants,
+                                ).map((v) {
+                                  final vCart =
+                                      _cart[OrderItem.cartKeyFor(
+                                        baseProduct.id,
+                                        v.label,
+                                      )];
+                                  return DropdownMenuItem<String>(
+                                    value: v.label,
+                                    child: Text(
+                                      '${v.dropdownDisplayLabel(includeMargin: false)}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  );
+                                }).toList(),
                             onChanged: (val) {
                               if (val != null) {
                                 setState(() {
-                                  _selectedVariantByProduct[baseProduct.id] = val;
+                                  _selectedVariantByProduct[baseProduct.id] =
+                                      val;
                                 });
                               }
                             },
@@ -1717,7 +2337,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         ),
                       ),
                     ],
-                    if (product.saleRateWithGst > 0 || product.gstPercent > 0 || product.mrp > 0) ...[
+                    if (product.saleRateWithGst > 0 ||
+                        product.gstPercent > 0 ||
+                        product.mrp > 0) ...[
                       const SizedBox(height: 4),
                       Wrap(
                         spacing: 8,
@@ -1727,12 +2349,20 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                           if (product.saleRateWithGst > 0)
                             Text(
                               'Sale Rate ${product.saleRateWithGst.toStringAsFixed(2)}',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFFC2410C)),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                                color: Color(0xFFC2410C),
+                              ),
                             ),
                           if (product.gstPercent > 0)
                             Text(
                               'GST ${product.gstPercent % 1 == 0 ? '${product.gstPercent.toInt()}%' : '${product.gstPercent.toStringAsFixed(1)}%'}',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.blueGrey.shade600),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.blueGrey.shade600,
+                              ),
                             ),
                           if (product.mrp > 0)
                             Text(
@@ -1760,11 +2390,16 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
-                    value: OrderCatalogService.availableUnits.contains(currentUnit)
+                    value:
+                        OrderCatalogService.availableUnits.contains(currentUnit)
                         ? currentUnit
                         : OrderCatalogService.availableUnits.first,
                     isDense: true,
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.textPrimary,
+                    ),
                     items: OrderCatalogService.availableUnits
                         .map((u) => DropdownMenuItem(value: u, child: Text(u)))
                         .toList(),
@@ -1784,11 +2419,19 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.primary,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                   icon: const Icon(Icons.add, size: 16),
-                  label: const Text('ADD', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  label: const Text(
+                    'ADD',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
                   onPressed: () => _addProduct(baseProduct, unit: currentUnit),
                 )
               else
@@ -1799,32 +2442,55 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       decoration: BoxDecoration(
                         color: AppTheme.primary.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+                        border: Border.all(
+                          color: AppTheme.primary.withValues(alpha: 0.3),
+                        ),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.remove, size: 18, color: AppTheme.primary),
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                            icon: const Icon(
+                              Icons.remove,
+                              size: 18,
+                              color: AppTheme.primary,
+                            ),
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
                             padding: EdgeInsets.zero,
                             onPressed: () => _removeProduct(baseProduct),
                           ),
                           InkWell(
                             onTap: () => _showQtyInputDialog(baseProduct, qty),
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
                               child: Text(
                                 '$qty $currentUnit',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppTheme.primary),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: AppTheme.primary,
+                                ),
                               ),
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.add, size: 18, color: AppTheme.primary),
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                            icon: const Icon(
+                              Icons.add,
+                              size: 18,
+                              color: AppTheme.primary,
+                            ),
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
                             padding: EdgeInsets.zero,
-                            onPressed: () => _addProduct(baseProduct, unit: currentUnit),
+                            onPressed: () =>
+                                _addProduct(baseProduct, unit: currentUnit),
                           ),
                         ],
                       ),
@@ -1835,28 +2501,54 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         InkWell(
-                          onTap: () => _addProduct(baseProduct, qtyToAdd: 6, unit: currentUnit),
+                          onTap: () => _addProduct(
+                            baseProduct,
+                            qtyToAdd: 6,
+                            unit: currentUnit,
+                          ),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             margin: const EdgeInsets.only(right: 4),
                             decoration: BoxDecoration(
                               color: Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(color: Colors.grey.shade300),
                             ),
-                            child: const Text('+6', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                            child: const Text(
+                              '+6',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
                         ),
                         InkWell(
-                          onTap: () => _addProduct(baseProduct, qtyToAdd: 12, unit: currentUnit),
+                          onTap: () => _addProduct(
+                            baseProduct,
+                            qtyToAdd: 12,
+                            unit: currentUnit,
+                          ),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(color: Colors.grey.shade300),
                             ),
-                            child: const Text('+12', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                            child: const Text(
+                              '+12',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -1874,11 +2566,13 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
   Widget _buildBookedOrdersTab(CollectionProvider provider) {
     final allOrders = provider.salesOrders;
     final orders = allOrders.where((o) {
-      if (_bookedOrdersFirmFilter != 'All' && o.firm != _bookedOrdersFirmFilter) {
+      if (_bookedOrdersFirmFilter != 'All' &&
+          o.firm != _bookedOrdersFirmFilter) {
         return false;
       }
       if (_selectedOrderDate != null) {
-        final sameDay = o.orderDate.year == _selectedOrderDate!.year &&
+        final sameDay =
+            o.orderDate.year == _selectedOrderDate!.year &&
             o.orderDate.month == _selectedOrderDate!.month &&
             o.orderDate.day == _selectedOrderDate!.day;
         if (!sameDay) return false;
@@ -1903,12 +2597,20 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   color: AppTheme.primary.withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.receipt_long_outlined, size: 36, color: AppTheme.primary),
+                child: const Icon(
+                  Icons.receipt_long_outlined,
+                  size: 36,
+                  color: AppTheme.primary,
+                ),
               ),
               const SizedBox(height: 16),
               const Text(
                 'No Orders Booked Yet',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0F172A),
+                ),
               ),
               const SizedBox(height: 6),
               Text(
@@ -1918,7 +2620,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               ),
               const SizedBox(height: 20),
               ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                ),
                 icon: const Icon(Icons.add, size: 16),
                 label: const Text('Start Taking Orders'),
                 onPressed: () => _tabController.animateTo(0),
@@ -1961,18 +2665,31 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     children: [
                       const Text(
                         'ORDERS DISPATCH',
-                        style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.5),
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         '${orders.length} Orders • $totalUnits Units',
-                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ],
                   ),
                   Text(
                     CurrencyFormatter.format(totalAmount),
-                    style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w900),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ],
               ),
@@ -1982,10 +2699,16 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   backgroundColor: Colors.white,
                   foregroundColor: const Color(0xFF1E3A8A),
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                   elevation: 2,
                 ),
-                icon: const Icon(Icons.picture_as_pdf_rounded, size: 20, color: Color(0xFFDC2626)),
+                icon: const Icon(
+                  Icons.picture_as_pdf_rounded,
+                  size: 20,
+                  color: Color(0xFFDC2626),
+                ),
                 label: const Text(
                   'Share Orders PDF',
                   style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
@@ -2018,7 +2741,13 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               // Row 1: Firm Filter
               Row(
                 children: [
-                  const Text('Firm: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                  const Text(
+                    'Firm: ',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Container(
@@ -2033,14 +2762,28 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                         child: DropdownButton<String>(
                           value: _bookedOrdersFirmFilter,
                           isExpanded: true,
-                          style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
                           items: const [
-                            DropdownMenuItem(value: 'All', child: Text('All Businesses (Purva & Manas)')),
-                            DropdownMenuItem(value: OrderCatalogService.purva, child: Text('Purva Enterprises')),
-                            DropdownMenuItem(value: OrderCatalogService.manas, child: Text('Manas Sales')),
+                            DropdownMenuItem(
+                              value: 'All',
+                              child: Text('All Businesses (Purva & Manas)'),
+                            ),
+                            DropdownMenuItem(
+                              value: OrderCatalogService.purva,
+                              child: Text('Purva Enterprises'),
+                            ),
+                            DropdownMenuItem(
+                              value: OrderCatalogService.manas,
+                              child: Text('Manas Sales'),
+                            ),
                           ],
                           onChanged: (val) {
-                            if (val != null) setState(() => _bookedOrdersFirmFilter = val);
+                            if (val != null)
+                              setState(() => _bookedOrdersFirmFilter = val);
                           },
                         ),
                       ),
@@ -2053,7 +2796,13 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
               // Row 2: Date Filter
               Row(
                 children: [
-                  const Text('Date: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
+                  const Text(
+                    'Date: ',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: InkWell(
@@ -2062,7 +2811,9 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                           context: context,
                           initialDate: _selectedOrderDate ?? DateTime.now(),
                           firstDate: DateTime(2020),
-                          lastDate: DateTime.now().add(const Duration(days: 365)),
+                          lastDate: DateTime.now().add(
+                            const Duration(days: 365),
+                          ),
                           helpText: 'SELECT ORDER DATE',
                         );
                         if (picked != null) {
@@ -2082,17 +2833,31 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                           children: [
                             Row(
                               children: [
-                                const Icon(Icons.calendar_month_outlined, size: 16, color: AppTheme.primary),
+                                const Icon(
+                                  Icons.calendar_month_outlined,
+                                  size: 16,
+                                  color: AppTheme.primary,
+                                ),
                                 const SizedBox(width: 6),
                                 Text(
                                   _selectedOrderDate != null
-                                      ? DateFormat('dd MMM yyyy').format(_selectedOrderDate!)
+                                      ? DateFormat(
+                                          'dd MMM yyyy',
+                                        ).format(_selectedOrderDate!)
                                       : 'All Dates (सर्व तारखा)',
-                                  style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ],
                             ),
-                            const Icon(Icons.arrow_drop_down, color: Colors.blueGrey, size: 20),
+                            const Icon(
+                              Icons.arrow_drop_down,
+                              color: Colors.blueGrey,
+                              size: 20,
+                            ),
                           ],
                         ),
                       ),
@@ -2102,24 +2867,48 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   if (_selectedOrderDate != null)
                     OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 0,
+                        ),
                         minimumSize: const Size(0, 36),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
-                      onPressed: () => setState(() => _selectedOrderDate = null),
-                      child: const Text('All', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      onPressed: () =>
+                          setState(() => _selectedOrderDate = null),
+                      child: const Text(
+                        'All',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     )
                   else
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.primary,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 0,
+                        ),
                         minimumSize: const Size(0, 36),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
-                      onPressed: () => setState(() => _selectedOrderDate = DateTime.now()),
-                      child: const Text('Today', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                      onPressed: () =>
+                          setState(() => _selectedOrderDate = DateTime.now()),
+                      child: const Text(
+                        'Today',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -2137,17 +2926,28 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.search_off_rounded, size: 44, color: Colors.blueGrey),
+                        const Icon(
+                          Icons.search_off_rounded,
+                          size: 44,
+                          color: Colors.blueGrey,
+                        ),
                         const SizedBox(height: 10),
                         const Text(
                           'No orders match this date / firm filter',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                            color: Color(0xFF0F172A),
+                          ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'Try selecting a different date or showing all dates.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.blueGrey.shade600,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         OutlinedButton(
@@ -2164,128 +2964,205 @@ class _OrdersScreenState extends State<OrdersScreen> with SingleTickerProviderSt
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
                   itemCount: orders.length,
                   itemBuilder: (context, idx) {
-              final order = orders[idx];
-              final isPurva = order.firm == OrderCatalogService.purva;
+                    final order = orders[idx];
+                    final isPurva = order.firm == OrderCatalogService.purva;
 
-              return Card(
-                elevation: 1.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Top Row: Order # and Firm Badge
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            order.orderNumber,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: isPurva ? AppTheme.purvaPrimary.withValues(alpha: 0.12) : AppTheme.manasPrimary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              isPurva ? 'Purva' : 'Manas',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: isPurva ? AppTheme.purvaPrimary : AppTheme.manasPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
+                    return Card(
+                      elevation: 1.5,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      const SizedBox(height: 4),
-
-                      // Shop & Route
-                      Text(
-                        order.shopName,
-                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
-                      ),
-                      Text(
-                        'Route: ${order.routeName} • ${DateFormat("dd MMM yyyy, hh:mm a").format(order.orderDate)}',
-                        style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
-                      ),
-                      const Divider(height: 14),
-
-                      // Items preview
-                      Text(
-                        '${order.items.map((i) => "${i.displayName} (${i.quantity} ${i.unit})").take(3).join(', ')}${order.items.length > 3 ? " +${order.items.length - 3} more" : ""}',
-                        style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade800),
-                      ),
-                      const SizedBox(height: 8),
-
-                      // Bottom row: Total amount & Actions
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            '${order.totalQuantity} units • ${CurrencyFormatter.format(order.totalAmount)}',
-                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: Color(0xFF10B981)),
-                          ),
-                          Row(
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.picture_as_pdf_rounded, size: 20, color: Color(0xFFDC2626)),
-                                tooltip: 'Godown Slip PDF',
-                                onPressed: () {
-                                  GodownBillingPdfService.previewOrSharePdf(
-                                    context,
-                                    orders: [order],
-                                    salesmanName: provider.salesmanName,
-                                    firmFilter: order.firm,
-                                    reportDate: order.orderDate,
-                                  );
-                                },
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.chat, size: 20, color: Color(0xFF25D366)),
-                                tooltip: 'WhatsApp to Staff',
-                                onPressed: () => _shareGodownOrderOnWhatsApp(order),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline, size: 20, color: Colors.blueGrey),
-                                tooltip: 'Delete Order',
-                                onPressed: () async {
-                                  final ok = await showDialog<bool>(
-                                    context: context,
-                                    builder: (ctx) => AlertDialog(
-                                      title: const Text('Delete Order?'),
-                                      content: Text('Are you sure you want to delete order ${order.orderNumber}?'),
-                                      actions: [
-                                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                                        ElevatedButton(
-                                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.error),
-                                          onPressed: () => Navigator.pop(ctx, true),
-                                          child: const Text('Delete'),
-                                        ),
-                                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Top Row: Order # and Firm Badge
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  order.orderNumber,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isPurva
+                                        ? AppTheme.purvaPrimary.withValues(
+                                            alpha: 0.12,
+                                          )
+                                        : AppTheme.manasPrimary.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isPurva ? 'Purva' : 'Manas',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: isPurva
+                                          ? AppTheme.purvaPrimary
+                                          : AppTheme.manasPrimary,
                                     ),
-                                  );
-                                  if (ok == true) {
-                                    await provider.deleteSalesOrder(order.id);
-                                  }
-                                },
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+
+                            // Shop & Route
+                            Text(
+                              order.shopName,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
                               ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            Text(
+                              'Route: ${order.routeName} • ${DateFormat("dd MMM yyyy, hh:mm a").format(order.orderDate)}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.blueGrey.shade600,
+                              ),
+                            ),
+                            const Divider(height: 14),
+
+                            // Items preview
+                            Text(
+                              '${order.items.map((i) => "${i.displayName} (${i.quantity} ${i.unit})").take(3).join(', ')}${order.items.length > 3 ? " +${order.items.length - 3} more" : ""}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.blueGrey.shade800,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+
+                            // Bottom row: Total amount & Actions
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '${order.totalQuantity} units • ${CurrencyFormatter.format(order.totalAmount)}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 14.5,
+                                    color: Color(0xFF10B981),
+                                  ),
+                                ),
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.picture_as_pdf_rounded,
+                                        size: 20,
+                                        color: Color(0xFFDC2626),
+                                      ),
+                                      tooltip: 'Godown Slip PDF',
+                                      onPressed: () {
+                                        GodownBillingPdfService.previewOrSharePdf(
+                                          context,
+                                          orders: [order],
+                                          salesmanName: provider.salesmanName,
+                                          firmFilter: order.firm,
+                                          reportDate: order.orderDate,
+                                        );
+                                      },
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.chat,
+                                        size: 20,
+                                        color: Color(0xFF25D366),
+                                      ),
+                                      tooltip: 'WhatsApp to Staff',
+                                      onPressed: () =>
+                                          _shareGodownOrderOnWhatsApp(order),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.cancel_outlined,
+                                        size: 20,
+                                        color: Colors.blueGrey,
+                                      ),
+                                      tooltip: 'Cancel Order',
+                                      onPressed: () async {
+                                        if (order.status.trim().toLowerCase() ==
+                                            'cancelled') {
+                                          return;
+                                        }
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text('Cancel Order?'),
+                                            content: Text(
+                                              'Cancel order ${order.orderNumber}? A linked unpaid invoice will also be canceled and its stock restored.',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              ElevatedButton(
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor:
+                                                      AppTheme.error,
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, true),
+                                                child: const Text(
+                                                  'Cancel Order',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          final result = await provider
+                                              .cancelSalesOrder(order.id);
+                                          if (context.mounted &&
+                                              result ==
+                                                  SalesCancellationResult
+                                                      .paymentReceived) {
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'This order has received payment and cannot be canceled.',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );

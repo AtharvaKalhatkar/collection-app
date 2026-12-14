@@ -132,6 +132,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
         .toList();
     final dispatchBills = provider.allPendingBills
         .where((b) =>
+            (activeFirm == null || b.businessName == activeFirm) &&
             provider.isBillAwaitingDelivery(b) &&
             !b.isPaid &&
             b.balanceDue > 0.50)

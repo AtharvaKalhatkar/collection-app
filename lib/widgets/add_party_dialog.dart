@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/erp_billing_models.dart';
 import '../models/shop_model.dart';
 import '../providers/collection_provider.dart';
+import '../utils/marathi_search_helper.dart';
 import 'tally_creation_chrome.dart';
 
 enum PartyCreationType { salesOutlet, purchaseSupplier }
@@ -78,6 +79,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   final _formKey = GlobalKey<FormState>();
 
   final _nameCtrl = TextEditingController();
+  final _englishNameCtrl = TextEditingController();
   final _aliasCtrl = TextEditingController();
   final _creditPeriodCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
@@ -95,8 +97,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   final _panCtrl = TextEditingController();
   final _gstinCtrl = TextEditingController();
   final _newRouteCtrl = TextEditingController();
+  final _newRouteEnglishCtrl = TextEditingController();
 
   final _nameFocus = FocusNode();
+  final _englishNameFocus = FocusNode();
   final _aliasFocus = FocusNode();
   final _groupFocus = FocusNode();
   final _billByBillFocus = FocusNode();
@@ -104,6 +108,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   final _checkCreditFocus = FocusNode();
   final _routeFocus = FocusNode();
   final _newRouteFocus = FocusNode();
+  final _newRouteEnglishFocus = FocusNode();
   final _mobileFocus = FocusNode();
   final _openingBalFocus = FocusNode();
   final _drCrFocus = FocusNode();
@@ -164,8 +169,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       _linkedLedger = provider.tallyLedgerForShop(_linkedShop!.id);
     }
     if (_linkedLedger == null && _linkedSupplier != null) {
-      _linkedLedger =
-          provider.tallyLedgerForPurchaseParty(_linkedSupplier!.id);
+      _linkedLedger = provider.tallyLedgerForPurchaseParty(_linkedSupplier!.id);
     }
     if (_linkedLedger != null) {
       if (_linkedShop == null && _linkedLedger!.linkedShopId != null) {
@@ -200,6 +204,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     }
 
     _openingDrCr = TallyLedgerGroups.defaultDrCr(_selectedGroup);
+    if (!_isAltering && _isBankGroup(_selectedGroup)) {
+      _provideBankDetails = true;
+    }
 
     if (_linkedLedger != null) {
       final l = _linkedLedger!;
@@ -253,6 +260,16 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       if (parsed.state != null) _selectedState = parsed.state!;
     }
 
+    if (_linkedShop != null) {
+      _englishNameCtrl.text = provider.englishNameOverrideFor(
+        _linkedShop!.name,
+      );
+      if (_englishNameCtrl.text.isEmpty &&
+          !MarathiSearchHelper.hasDevanagari(_linkedShop!.name)) {
+        _englishNameCtrl.text = _linkedShop!.name;
+      }
+    }
+
     // Fallback initial route for Debtors
     final routes = provider.allRoutes;
     if (_selectedRouteId == null || _selectedRouteId!.isEmpty) {
@@ -271,6 +288,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _englishNameCtrl.dispose();
     _aliasCtrl.dispose();
     _creditPeriodCtrl.dispose();
     _mobileCtrl.dispose();
@@ -285,8 +303,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     _panCtrl.dispose();
     _gstinCtrl.dispose();
     _newRouteCtrl.dispose();
+    _newRouteEnglishCtrl.dispose();
     for (final fn in [
       _nameFocus,
+      _englishNameFocus,
       _aliasFocus,
       _groupFocus,
       _billByBillFocus,
@@ -294,6 +314,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       _checkCreditFocus,
       _routeFocus,
       _newRouteFocus,
+      _newRouteEnglishFocus,
       _mobileFocus,
       _openingBalFocus,
       _drCrFocus,
@@ -318,38 +339,35 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
   }
 
   List<FocusNode> _orderedFocusNodes() => [
-        _nameFocus,
-        _aliasFocus,
-        _groupFocus,
-        if (TallyLedgerGroups.isPartyGroup(_selectedGroup)) ...[
-          _billByBillFocus,
-          _creditPeriodFocus,
-          _checkCreditFocus,
-        ],
-        if (_selectedGroup == TallyLedgerGroups.sundryDebtors) ...[
-          _routeFocus,
-          if (_creatingNewRoute) _newRouteFocus,
-        ],
-        _mobileFocus,
-        _openingBalFocus,
-        _drCrFocus,
-        _mailingNameFocus,
-        _addressFocus,
-        _stateFocus,
-        _countryFocus,
-        _pincodeFocus,
-        _bankToggleFocus,
-        if (_provideBankDetails) ...[
-          _bankNameFocus,
-          _bankAccFocus,
-          _bankIfscFocus,
-        ],
-        _panFocus,
-        _regTypeFocus,
-        if (_regType != 'Unregistered/Consumer') _gstinFocus,
-        _addlGstFocus,
-        _acceptFocus,
-      ];
+    _nameFocus,
+    if (_selectedGroup == TallyLedgerGroups.sundryDebtors) _englishNameFocus,
+    _aliasFocus,
+    _groupFocus,
+    if (TallyLedgerGroups.isPartyGroup(_selectedGroup)) ...[
+      _billByBillFocus,
+      _creditPeriodFocus,
+      _checkCreditFocus,
+    ],
+    if (_selectedGroup == TallyLedgerGroups.sundryDebtors) ...[
+      _routeFocus,
+      if (_creatingNewRoute) ...[_newRouteFocus, _newRouteEnglishFocus],
+    ],
+    _mobileFocus,
+    _openingBalFocus,
+    _drCrFocus,
+    _mailingNameFocus,
+    _addressFocus,
+    _stateFocus,
+    _countryFocus,
+    _pincodeFocus,
+    _bankToggleFocus,
+    if (_provideBankDetails) ...[_bankNameFocus, _bankAccFocus, _bankIfscFocus],
+    _panFocus,
+    _regTypeFocus,
+    if (_regType != 'Unregistered/Consumer') _gstinFocus,
+    _addlGstFocus,
+    _acceptFocus,
+  ];
 
   void _focusNext(FocusNode current) {
     final nodes = _orderedFocusNodes();
@@ -383,8 +401,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
               spec.selectedValue.trim().toLowerCase(),
     );
     final start = currentIdx >= 0 ? currentIdx : 0;
-    final nextIdx =
-        (start + delta + spec.options.length) % spec.options.length;
+    final nextIdx = (start + delta + spec.options.length) % spec.options.length;
     spec.onSelected(spec.options[nextIdx].effectiveValue);
   }
 
@@ -394,7 +411,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
 
   void _toggleFirm() {
     setState(() {
-      _firm = _firm == 'Purva Enterprises' ? 'Manas Sales' : 'Purva Enterprises';
+      _firm = _firm == 'Purva Enterprises'
+          ? 'Manas Sales'
+          : 'Purva Enterprises';
     });
   }
 
@@ -447,11 +466,22 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     });
   }
 
+  static bool _isBankGroup(String group) =>
+      group == 'Bank Accounts' ||
+      group == 'Bank OCC A/c' ||
+      group == 'Bank OD A/c';
+
   void _selectGroup(String group) {
     setState(() {
       _selectedGroup = group;
       if (!_drCrManuallyChosen) {
         _openingDrCr = TallyLedgerGroups.defaultDrCr(group);
+      }
+      if (_isBankGroup(group)) {
+        _provideBankDetails = true;
+      }
+      if (group != TallyLedgerGroups.sundryDebtors) {
+        _creatingNewRoute = false;
       }
       if (group == TallyLedgerGroups.sundryDebtors &&
           _selectedRouteId == null) {
@@ -473,10 +503,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           selectedValue: _regType,
           options: [
             for (final t in TallyLedgerGroups.gstRegistrationTypes)
-              TallySelectionOption(
-                label: t,
-                isPrimaryMarker: t == 'Unknown',
-              ),
+              TallySelectionOption(label: t, isPrimaryMarker: t == 'Unknown'),
           ],
           onSelected: (val) => setState(() => _regType = val),
         );
@@ -524,9 +551,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           title: 'List of Groups',
           selectedValue: _selectedGroup,
           filterHint: 'Filter group...',
-          options: [
-            for (final g in groups) TallySelectionOption(label: g),
-          ],
+          options: [for (final g in groups) TallySelectionOption(label: g)],
           onSelected: _selectGroup,
         );
     }
@@ -610,7 +635,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
           (_selectedRouteId == null || _selectedRouteId!.isEmpty)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Please select a Beat / Route for this Sundry Debtor.'),
+            content: Text(
+              'Please select a Beat / Route for this Sundry Debtor.',
+            ),
           ),
         );
         return;
@@ -626,8 +653,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       final mailingName = _mailingNameCtrl.text.trim().isNotEmpty
           ? _mailingNameCtrl.text.trim()
           : cleanName;
-      final openingBal =
-          double.tryParse(_openingBalCtrl.text.trim()) ?? 0.0;
+      final openingBal = double.tryParse(_openingBalCtrl.text.trim()) ?? 0.0;
 
       ShopModel? savedShop;
       PurchasePartyModel? savedSupplier;
@@ -636,8 +662,15 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
 
       if (isDebtor) {
         if (_creatingNewRoute) {
-          final createdRoute =
-              await provider.addRoute(name: _newRouteCtrl.text.trim());
+          final createdRoute = await provider.addRoute(
+            name: _newRouteCtrl.text.trim(),
+          );
+          await provider.saveEnglishNameOverride(
+            sourceName: createdRoute.name,
+            englishName: _newRouteEnglishCtrl.text.trim().isEmpty
+                ? createdRoute.name
+                : _newRouteEnglishCtrl.text.trim(),
+          );
           resolvedRouteId = createdRoute.id;
           resolvedRouteName = createdRoute.name;
         } else {
@@ -676,6 +709,12 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             );
           }
         }
+        await provider.saveEnglishNameOverride(
+          sourceName: savedShop!.name,
+          englishName: _englishNameCtrl.text.trim().isEmpty
+              ? savedShop.name
+              : _englishNameCtrl.text.trim(),
+        );
       } else if (isCreditor) {
         savedSupplier = await provider.addPurchaseParty(
           existingId: _linkedSupplier?.id,
@@ -766,10 +805,30 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
               if (v == null || v.trim().isEmpty) {
                 return 'Ledger Name is required';
               }
+              if (_selectedGroup == TallyLedgerGroups.sundryDebtors &&
+                  MarathiSearchHelper.hasDevanagari(v) &&
+                  _englishNameCtrl.text.trim().isEmpty) {
+                return 'Enter the correct English spelling for this outlet';
+              }
               return null;
             },
           ),
         ),
+        if (_selectedGroup == TallyLedgerGroups.sundryDebtors)
+          TallyFieldRow(
+            label: 'English Name',
+            labelWidth: 86,
+            italicSubLabel: true,
+            valueWidget: TallyInlineTextField(
+              fieldKey: const ValueKey('add_party_english_name_field'),
+              controller: _englishNameCtrl,
+              focusNode: _englishNameFocus,
+              hintText: 'Enter the correct spelling',
+              textCapitalization: TextCapitalization.words,
+              onNextFocus: () => _focusNext(_englishNameFocus),
+              onPreviousFocus: () => _focusPrev(_englishNameFocus),
+            ),
+          ),
         TallyFieldRow(
           label: '(alias)',
           labelWidth: 86,
@@ -796,8 +855,9 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     if (_creatingNewRoute) {
       routeDisplay = '+ New Route';
     } else if (_selectedRouteId != null) {
-      final hit =
-          provider.allRoutes.where((r) => r.id == _selectedRouteId).toList();
+      final hit = provider.allRoutes
+          .where((r) => r.id == _selectedRouteId)
+          .toList();
       if (hit.isNotEmpty) {
         routeDisplay = provider.formatBillingDisplay(hit.first.name);
       }
@@ -832,12 +892,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
               focusNode: _billByBillFocus,
               value: _maintainBillByBill ? 'Yes' : 'No',
               isFocused: false,
-              onArrowStep: (_) => setState(
-                () => _maintainBillByBill = !_maintainBillByBill,
-              ),
-              onSpaceOrToggle: () => setState(
-                () => _maintainBillByBill = !_maintainBillByBill,
-              ),
+              onArrowStep: (_) =>
+                  setState(() => _maintainBillByBill = !_maintainBillByBill),
+              onSpaceOrToggle: () =>
+                  setState(() => _maintainBillByBill = !_maintainBillByBill),
               onNextFocus: () => _focusNext(_billByBillFocus),
               onPreviousFocus: () => _focusPrev(_billByBillFocus),
               onTap: () =>
@@ -868,8 +926,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                   setState(() => _checkCreditDays = !_checkCreditDays),
               onNextFocus: () => _focusNext(_checkCreditFocus),
               onPreviousFocus: () => _focusPrev(_checkCreditFocus),
-              onTap: () =>
-                  setState(() => _checkCreditDays = !_checkCreditDays),
+              onTap: () => setState(() => _checkCreditDays = !_checkCreditDays),
             ),
           ),
         ],
@@ -910,8 +967,29 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                       (v == null || v.trim().isEmpty)) {
                     return 'Route name required';
                   }
+                  if (_creatingNewRoute &&
+                      v != null &&
+                      MarathiSearchHelper.hasDevanagari(v) &&
+                      _newRouteEnglishCtrl.text.trim().isEmpty) {
+                    return 'Enter the correct English spelling for this route';
+                  }
                   return null;
                 },
+              ),
+            ),
+          if (_creatingNewRoute)
+            TallyFieldRow(
+              label: 'English Route',
+              labelWidth: 138,
+              italicSubLabel: true,
+              valueWidget: TallyInlineTextField(
+                fieldKey: const ValueKey('add_party_new_route_english_field'),
+                controller: _newRouteEnglishCtrl,
+                focusNode: _newRouteEnglishFocus,
+                hintText: 'Correct English spelling',
+                textCapitalization: TextCapitalization.words,
+                onNextFocus: () => _focusNext(_newRouteEnglishFocus),
+                onPreviousFocus: () => _focusPrev(_newRouteEnglishFocus),
               ),
             ),
         ],
@@ -940,10 +1018,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
                   fieldKey: const ValueKey('add_party_opening_bal_field'),
                   controller: _openingBalCtrl,
                   focusNode: _openingBalFocus,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                    FilteringTextInputFormatter.allow(
+                      RegExp(r'^\d*\.?\d{0,2}'),
+                    ),
                   ],
                   hintText: '0.00',
                   onNextFocus: () => _focusNext(_openingBalFocus),
@@ -1035,7 +1116,10 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const TallySectionTitle('Mailing Details', padding: EdgeInsets.only(bottom: 4)),
+        const TallySectionTitle(
+          'Mailing Details',
+          padding: EdgeInsets.only(bottom: 4),
+        ),
         TallyFieldRow(
           label: 'Name',
           labelWidth: 134,
@@ -1297,11 +1381,7 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
     final selectionSpec = _buildSelectionSpec(provider);
 
     final sideActions = <TallyFKeyAction>[
-      TallyFKeyAction(
-        keyCode: 'F3',
-        label: 'Company',
-        onPressed: _toggleFirm,
-      ),
+      TallyFKeyAction(keyCode: 'F3', label: 'Company', onPressed: _toggleFirm),
       TallyFKeyAction(
         keyCode: 'F4',
         label: 'Groups',

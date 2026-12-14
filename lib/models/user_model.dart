@@ -1,11 +1,4 @@
-enum UserRole {
-  superAdmin,
-  office,
-  salesman,
-  collection,
-  driver,
-  order,
-}
+enum UserRole { superAdmin, office, salesman, collection, driver, order }
 
 class UserModel {
   final String id;
@@ -95,22 +88,27 @@ class UserModel {
 
   static String cleanPlainName(String name) {
     var s = name.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
-    s = s.replaceAll(RegExp(r'\s*-\s*(Office Staff|Sales & Collection|Sales|Collection|Driver|Helper|Super Admin|Office|Order Booking|Order)$', caseSensitive: false), '').trim();
+    s = s
+        .replaceAll(
+          RegExp(
+            r'\s*-\s*(Office Staff|Sales & Collection|Sales|Collection|Driver|Helper|Super Admin|Office|Order Booking|Order)$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
     return s.isEmpty ? name : s;
   }
 
   String get plainName => cleanPlainName(name);
 
-  /// Super Admin, Office/Billing, Collection, and Sales & Collection logins can assign routes.
-  /// Dedicated Order and Delivery Driver logins cannot assign routes.
-  bool get canAssignRoutes =>
-      isSuperAdmin || isOffice || isSalesman || isCollection;
+  /// Route assignment is limited to management logins and the designated Akash account.
+  bool get canAssignRoutes => isSuperAdmin || isOffice || isAkashUser;
 
   /// Order Booking & Booked Orders visibility:
   /// Enabled for Super Admin, Office Staff, Sales & Collection, and Sales (Order).
   /// Hidden for dedicated Collection-only and Driver logins.
-  bool get canAccessOrders =>
-      isSuperAdmin || isOffice || isSalesman || isOrder;
+  bool get canAccessOrders => isSuperAdmin || isOffice || isSalesman || isOrder;
 
   /// Only Super Admin and Office Staff have permission to access Tally integration Hub
   bool get canAccessTally => isSuperAdmin || isOffice;
@@ -120,7 +118,8 @@ class UserModel {
 
   bool get hasLocation => latitude != null && longitude != null;
 
-  String get mapsUrl => hasLocation ? 'https://maps.google.com/?q=$latitude,$longitude' : '';
+  String get mapsUrl =>
+      hasLocation ? 'https://maps.google.com/?q=$latitude,$longitude' : '';
 
   bool get isOnline {
     if (locationUpdatedAt == null) return false;
@@ -216,7 +215,9 @@ class UserModel {
     }
     if (hasLocation) {
       final timeStr = (locationUpdatedAt ?? DateTime.now()).toIso8601String();
-      final cleanLandmark = (locationLandmark ?? '').replaceAll(':::', '').replaceAll(',', ';');
+      final cleanLandmark = (locationLandmark ?? '')
+          .replaceAll(':::', '')
+          .replaceAll(',', ';');
       storedPassword += ':::loc=$latitude,$longitude,$timeStr,$cleanLandmark';
     }
 
@@ -243,7 +244,10 @@ class UserModel {
       parsedRole = UserRole.collection;
     } else if (roleStr == 'driver') {
       parsedRole = UserRole.driver;
-    } else if (roleStr == 'order' || roleStr == 'order_man' || roleStr == 'orderman' || roleStr.contains('order')) {
+    } else if (roleStr == 'order' ||
+        roleStr == 'order_man' ||
+        roleStr == 'orderman' ||
+        roleStr.contains('order')) {
       parsedRole = UserRole.order;
     } else {
       parsedRole = UserRole.salesman;
@@ -267,7 +271,12 @@ class UserModel {
     }
     if (rawPassword.contains(':::routeExp=')) {
       parsedPassword = rawPassword.split(':::').first;
-      final expStr = rawPassword.split(':::routeExp=').last.split(':::').first.trim();
+      final expStr = rawPassword
+          .split(':::routeExp=')
+          .last
+          .split(':::')
+          .first
+          .trim();
       parsedRouteExpiry = DateTime.tryParse(expStr);
     }
     if (json['assignedRouteIds'] is List) {
@@ -312,7 +321,9 @@ class UserModel {
     }
 
     return UserModel(
-      id: json['id'] as String? ?? 'user_${DateTime.now().millisecondsSinceEpoch}',
+      id:
+          json['id'] as String? ??
+          'user_${DateTime.now().millisecondsSinceEpoch}',
       phone: normalizePhone(json['phone'] as String? ?? ''),
       name: cleanPlainName(json['name'] as String? ?? 'Staff Member'),
       role: parsedRole,

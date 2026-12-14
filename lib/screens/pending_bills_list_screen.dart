@@ -11,9 +11,12 @@ import 'add_pending_bill_screen.dart';
 import 'make_collection_screen.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/quick_alert.dart';
+import '../services/location_tracking_service.dart';
+import '../utils/shop_proximity_helper.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/nearby_proximity_trigger.dart';
 
 class PendingBillsListScreen extends StatefulWidget {
   final DateTime? initialInvoiceDate;
@@ -41,6 +44,11 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
     super.initState();
     _selectedInvoiceDate = widget.initialInvoiceDate;
     _selectedFirm = widget.initialFirm ?? 'Purva Enterprises';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        LocationTrackingService().ensureFreshPosition();
+      }
+    });
   }
 
   Future<void> _pickInvoiceDate() async {
@@ -75,7 +83,9 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
     if (added != null && mounted) {
       setState(() {
         _selectedInvoiceDate = null;
-        _selectedFirm = added.firmName.isNotEmpty ? added.firmName : _selectedFirm;
+        _selectedFirm = added.firmName.isNotEmpty
+            ? added.firmName
+            : _selectedFirm;
         _selectedRouteId = null;
         _statusFilter = 'pending';
         _searchQuery = '';
@@ -88,7 +98,9 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Bill?'),
-        content: Text('Delete Bill No: ${bill.billNumber} for "${bill.shopName}"?\nThis cannot be undone.'),
+        content: Text(
+          'Delete Bill No: ${bill.billNumber} for "${bill.shopName}"?\nThis cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -134,7 +146,9 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
 
       // Invoice Date filter
       if (_selectedInvoiceDate != null) {
-        final filterStr = DateFormat('yyyy-MM-dd').format(_selectedInvoiceDate!);
+        final filterStr = DateFormat(
+          'yyyy-MM-dd',
+        ).format(_selectedInvoiceDate!);
         final billDateStr = DateFormat('yyyy-MM-dd').format(b.invoiceDate);
         if (billDateStr != filterStr) return false;
       }
@@ -150,23 +164,39 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
         final q = _searchQuery.toLowerCase().trim();
         return b.billNumber.toLowerCase().contains(q) ||
             MarathiSearchHelper.matches(b.shopName, q) ||
-            provider.formatOutletDisplay(b.shopName).toLowerCase().contains(q) ||
+            provider
+                .formatOutletDisplay(b.shopName)
+                .toLowerCase()
+                .contains(q) ||
             MarathiSearchHelper.matches(b.routeName, q);
       }
 
       return true;
-    }).toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     // Summary calculations
-    final totalPendingAmount = filteredBills.fold(0.0, (sum, b) => sum + b.balanceDue);
-    final totalBilledAmount = filteredBills.fold(0.0, (sum, b) => sum + b.totalAmount);
+    final totalPendingAmount = filteredBills.fold(
+      0.0,
+      (sum, b) => sum + b.balanceDue,
+    );
+    final totalBilledAmount = filteredBills.fold(
+      0.0,
+      (sum, b) => sum + b.totalAmount,
+    );
 
     final purvaPendingCount = allBills
-        .where((b) => b.firmName == 'Purva Enterprises' && !b.isPaid && b.balanceDue > 0.50)
+        .where(
+          (b) =>
+              b.firmName == 'Purva Enterprises' &&
+              !b.isPaid &&
+              b.balanceDue > 0.50,
+        )
         .length;
     final manasPendingCount = allBills
-        .where((b) => b.firmName == 'Manas Sales' && !b.isPaid && b.balanceDue > 0.50)
+        .where(
+          (b) =>
+              b.firmName == 'Manas Sales' && !b.isPaid && b.balanceDue > 0.50,
+        )
         .length;
 
     return Scaffold(
@@ -196,8 +226,14 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
             icon: const Icon(Icons.sync_rounded),
             tooltip: 'Sync Bills across Devices',
             onPressed: () async {
-              QuickAlert.show(context, 'Syncing with cloud...', duration: const Duration(seconds: 1));
-              await context.read<CollectionProvider>().syncPendingBillsFromCloud();
+              QuickAlert.show(
+                context,
+                'Syncing with cloud...',
+                duration: const Duration(seconds: 1),
+              );
+              await context
+                  .read<CollectionProvider>()
+                  .syncPendingBillsFromCloud();
               if (context.mounted) {
                 QuickAlert.success(context, 'Synced successfully!');
               }
@@ -210,748 +246,1217 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
           ),
         ],
       ),
-      body: ResponsiveContent(
-        maxWidth: 860,
-        child: Column(
-          children: [
-          // Filter Bar
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-            color: Colors.white,
+      body: ValueListenableBuilder<({double latitude, double longitude})?>(
+        valueListenable: LocationTrackingService().livePositionNotifier,
+        builder: (context, livePos, _) {
+          final provider = context.read<CollectionProvider>();
+          final auth = context.read<AuthProvider>();
+          final sortedBills = ShopProximityHelper.sortByProximity(
+            filteredBills,
+            shopFor: (b) => provider.getShopById(b.shopId),
+            currentPosition: livePos,
+          );
+          final crossFirm = ShopProximityHelper.computeCrossFirmFlags(
+            allBills: allBills,
+            candidateShops: [
+              for (final b in sortedBills)
+                if (provider.getShopById(b.shopId) != null)
+                  provider.getShopById(b.shopId)!,
+            ],
+            allShops: provider.allShops,
+            currentPosition: livePos,
+          );
+          final showPurvaRedDot =
+              _selectedFirm != 'Purva Enterprises' &&
+              crossFirm.hasPurvaAlertDot;
+          final showManasRedDot =
+              _selectedFirm != 'Manas Sales' && crossFirm.hasManasAlertDot;
+
+          return ResponsiveContent(
+            maxWidth: 860,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Firm Selector (Purva / Manas)
+                NearbyProximityTrigger(
+                  auth: auth,
+                  provider: provider,
+                  hintWhenNearby:
+                      'Location on • Stores within 100 m rise to the top & highlight light green',
+                  hintWhenOffline:
+                      'Location off • Tap “Refresh Location” so nearby pending-bill stores rise to the top',
+                ),
+                // Filter Bar
                 Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Row(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                  color: Colors.white,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Purva
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(() => _selectedFirm = 'Purva Enterprises'),
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            decoration: BoxDecoration(
-                              color: _selectedFirm == 'Purva Enterprises' ? AppTheme.purvaPrimary : Colors.transparent,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Purva ($purvaPendingCount)',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: _selectedFirm == 'Purva Enterprises' ? Colors.white : AppTheme.purvaText,
+                      // Firm Selector (Purva / Manas)
+                      Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade100,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        child: Row(
+                          children: [
+                            // Purva
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () => _selectedFirm = 'Purva Enterprises',
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-
-                      // Manas
-                      Expanded(
-                        child: InkWell(
-                          onTap: () => setState(() => _selectedFirm = 'Manas Sales'),
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            decoration: BoxDecoration(
-                              color: _selectedFirm == 'Manas Sales' ? AppTheme.manasPrimary : Colors.transparent,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Manas ($manasPendingCount)',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                  color: _selectedFirm == 'Manas Sales' ? Colors.white : AppTheme.manasText,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-
-                // Invoice Date Filter Bar
-                Row(
-                  children: [
-                    // Date Pill with Calendar Picker
-                    Expanded(
-                      child: InkWell(
-                        onTap: _pickInvoiceDate,
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: _selectedInvoiceDate != null
-                                ? AppTheme.primary.withValues(alpha: 0.08)
-                                : Colors.grey.shade50,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _selectedInvoiceDate != null ? AppTheme.primary : AppTheme.border,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.calendar_today_outlined,
-                                size: 16,
-                                color: _selectedInvoiceDate != null ? AppTheme.primary : Colors.blueGrey,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _selectedInvoiceDate != null
-                                      ? 'Invoice Date: ${DateFormat('dd MMM yyyy').format(_selectedInvoiceDate!)}'
-                                      : 'All Dates',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: _selectedInvoiceDate != null ? AppTheme.primary : Colors.blueGrey.shade800,
+                                borderRadius: BorderRadius.circular(6),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
                                   ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    if (_selectedInvoiceDate != null) ...[
-                      const SizedBox(width: 4),
-                      // Previous Day (<)
-                      IconButton(
-                        icon: const Icon(Icons.chevron_left, size: 20),
-                        tooltip: 'Previous Day',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => _stepDate(-1),
-                      ),
-                      // Next Day (>)
-                      IconButton(
-                        icon: const Icon(Icons.chevron_right, size: 20),
-                        tooltip: 'Next Day',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => _stepDate(1),
-                      ),
-                      // Clear (All Dates)
-                      InkWell(
-                        onTap: () => setState(() => _selectedInvoiceDate = null),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.all(7),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade200,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: const Icon(Icons.close, size: 16, color: Colors.blueGrey),
-                        ),
-                      ),
-                    ] else ...[
-                      const SizedBox(width: 6),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.grey.shade100,
-                          foregroundColor: Colors.blueGrey.shade800,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                        onPressed: () => setState(() => _selectedInvoiceDate = DateTime.now()),
-                        child: const Text('Today', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // Route Filter Dropdown & Status Filter Chips
-                Row(
-                  children: [
-                    // Route Dropdown
-                    Expanded(
-                      child: DropdownButtonFormField<String?>(
-                        initialValue: routes.any((r) => r.id == _selectedRouteId)
-                            ? _selectedRouteId
-                            : null,
-                        isExpanded: true,
-                        decoration: InputDecoration(
-                          hintText: 'All Routes',
-                          prefixIcon: const Icon(Icons.location_on_outlined, size: 16),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('All Routes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                          ),
-                          ...routes.map(
-                            (r) => DropdownMenuItem<String?>(
-                              value: r.id,
-                              child: Text(provider.formatOutletDisplay(r.name), style: const TextStyle(fontSize: 12)),
-                            ),
-                          ),
-                        ],
-                        onChanged: (val) => setState(() => _selectedRouteId = val),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // Status Dropdown
-                    DropdownButton<String>(
-                      value: _statusFilter,
-                      underline: const SizedBox(),
-                      borderRadius: BorderRadius.circular(8),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'pending',
-                          child: Text('Pending Only', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFFD97706))),
-                        ),
-                        DropdownMenuItem(
-                          value: 'all',
-                          child: Text('All Bills', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        ),
-                        DropdownMenuItem(
-                          value: 'paid',
-                          child: Text('Paid Only', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF16A34A))),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) setState(() => _statusFilter = val);
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // Search Box
-                TextField(
-                  decoration: InputDecoration(
-                    hintText: 'Search bill, store...',
-                    prefixIcon: const Icon(Icons.search, size: 18),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 16),
-                            onPressed: () => setState(() => _searchQuery = ''),
-                          )
-                        : null,
-                  ),
-                  onChanged: (val) => setState(() => _searchQuery = val),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-
-          // Subtotal Bar
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            color: Colors.grey.shade50,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '${filteredBills.length} Bills',
-                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade800, fontWeight: FontWeight.w700),
-                ),
-                Row(
-                  children: [
-                    Text(
-                      'Billed: ${CurrencyFormatter.format(totalBilledAmount)}  |  ',
-                      style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
-                    ),
-                    Text(
-                      'Due: ${CurrencyFormatter.format(totalPendingAmount)}',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.partialBadgeColor,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // List of Pending Bills
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () => context.read<CollectionProvider>().syncPendingBillsFromCloud(),
-              child: filteredBills.isEmpty
-                  ? ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        SizedBox(
-                          height: MediaQuery.of(context).size.height * 0.45,
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24.0),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(
-                                    allBills.isNotEmpty
-                                        ? Icons.filter_alt_off_outlined
-                                        : Icons.receipt_long_outlined,
-                                    size: 54,
-                                    color: Colors.blueGrey.shade300,
+                                  decoration: BoxDecoration(
+                                    color: _selectedFirm == 'Purva Enterprises'
+                                        ? AppTheme.purvaPrimary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(6),
                                   ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    allBills.isNotEmpty
-                                        ? 'No bills match active filters'
-                                        : 'No pending bills recorded yet',
-                                    style: TextStyle(
-                                      color: Colors.blueGrey.shade800,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    allBills.isNotEmpty
-                                        ? 'There are ${allBills.length} total bills, but they are filtered out by current date, firm, route or status.'
-                                        : 'Delivered bills uploaded by delivery staff will appear here for collection.',
-                                    style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 12),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  if (allBills.isNotEmpty) ...[
-                                    ElevatedButton.icon(
-                                      icon: const Icon(Icons.clear_all, size: 18),
-                                      label: const Text('Reset Filters'),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppTheme.primary,
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                      ),
-                                      onPressed: () {
-                                        setState(() {
-                                          _selectedInvoiceDate = null;
-                                          _selectedFirm = 'Purva Enterprises';
-                                          _selectedRouteId = null;
-                                          _statusFilter = 'pending';
-                                          _searchQuery = '';
-                                        });
-                                      },
-                                    ),
-                                    const SizedBox(height: 10),
-                                    OutlinedButton.icon(
-                                      icon: const Icon(Icons.add, size: 16),
-                                      label: const Text('Add Another Bill'),
-                                      onPressed: _navigateToAddBill,
-                                    ),
-                                  ] else ...[
-                                    ElevatedButton.icon(
-                                      icon: const Icon(Icons.add, size: 18),
-                                      label: const Text('Add Bill'),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppTheme.primary,
-                                        foregroundColor: Colors.white,
-                                      ),
-                                      onPressed: _navigateToAddBill,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
-                  : ListView.builder(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(12, 8, 12, responsiveListBottomPadding(context)),
-                      itemCount: filteredBills.length,
-                    itemBuilder: (context, index) {
-                      final bill = filteredBills[index];
-                      final isPurva = bill.firmName == 'Purva Enterprises';
-                      final isPaid = bill.isPaid;
-                      final isPartial = !isPaid && bill.status == 'partial' && bill.balanceDue > 0.50;
-
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        elevation: 1,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          side: BorderSide(
-                            color: isPaid
-                                ? Colors.green.shade200
-                                : (isPartial ? Colors.amber.shade200 : AppTheme.border),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Header: Bill Number, Firm Tag, Status Badge, & Menu
-                              Row(
-                                children: [
-                                  // Firm Tag
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isPurva ? AppTheme.purvaLight : AppTheme.manasLight,
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(
-                                        color: isPurva ? AppTheme.purvaBorder : AppTheme.manasBorder,
-                                        width: 0.8,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      isPurva ? 'PURVA' : 'MANAS',
-                                      style: TextStyle(
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: isPurva ? AppTheme.purvaText : AppTheme.manasText,
-                                        letterSpacing: 0.4,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-
-                                  // Bill Number
-                                  Expanded(
-                                    child: Text(
-                                      'Bill No: ${bill.billNumber}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-
-                                  // Status Badge
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isPaid
-                                          ? const Color(0xFFDCFCE7)
-                                          : (isPartial ? const Color(0xFFFEF3C7) : const Color(0xFFFEE2E2)),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      isPaid ? 'PAID' : (isPartial ? 'PARTIAL' : 'PENDING'),
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w800,
-                                        color: isPaid
-                                            ? const Color(0xFF166534)
-                                            : (isPartial ? const Color(0xFF92400E) : const Color(0xFF991B1B)),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-
-                                  // Delete / Options
-                                  PopupMenuButton<String>(
-                                    icon: const Icon(Icons.more_vert, size: 18, color: Colors.blueGrey),
-                                    padding: EdgeInsets.zero,
-                                    tooltip: 'Options',
-                                    onSelected: (val) {
-                                      if (val == 'delete') {
-                                        _confirmDelete(bill);
-                                      }
-                                    },
-                                    itemBuilder: (ctx) => [
-                                      const PopupMenuItem(
-                                        value: 'delete',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.delete_outline, color: AppTheme.error, size: 18),
-                                            SizedBox(width: 8),
-                                            Text('Delete Bill', style: TextStyle(color: AppTheme.error)),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 6),
-
-                              // Store Name & Route
-                              Row(
-                                children: [
-                                  const Icon(Icons.storefront, size: 16, color: AppTheme.primary),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      provider.formatOutletDisplay(bill.shopName),
-                                      style: const TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF0F172A),
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  const Icon(Icons.place_outlined, size: 13, color: Colors.blueGrey),
-                                  const SizedBox(width: 4),
-                                  Expanded(
-                                    child: Text(
-                                      provider.formatOutletDisplay(bill.routeName),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-
-                              // Dates Row (Invoice Date & Delivery Date)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.grey.shade50,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Row(
-                                        children: [
-                                          const Icon(Icons.event_note, size: 13, color: Colors.blueGrey),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              'Inv: ${DateFormat('dd MMM yyyy').format(bill.invoiceDate)}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade800, fontWeight: FontWeight.w600),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    Container(width: 1, height: 14, color: Colors.grey.shade300),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Row(
-                                        children: [
-                                          const Icon(Icons.local_shipping_outlined, size: 13, color: Colors.blueGrey),
-                                          const SizedBox(width: 4),
-                                          Expanded(
-                                            child: Text(
-                                              'Del: ${DateFormat('dd MMM yyyy').format(bill.deliveryDate)}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade800, fontWeight: FontWeight.w600),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-
-                              // Amounts and Photo Thumbnail Row
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  // Photo thumbnail if uploaded
-                                  if (bill.hasPhoto) ...[
-                                    InkWell(
-                                      onTap: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) => FullScreenImageViewer(
-                                              imagesBase64: bill.allPhotos,
-                                              title: 'Bill No: ${bill.billNumber} - ${bill.shopName}',
-                                              subtitle: bill.photosCount > 1 ? '${bill.photosCount} Photos Attached' : null,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                      child: Stack(
-                                        alignment: Alignment.bottomRight,
-                                        children: [
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(6),
-                                            child: Builder(
-                                              builder: (ctx) {
-                                                final firstPhoto = bill.allPhotos.isNotEmpty ? bill.allPhotos.first.trim() : '';
-                                                final isUrlOrAsset = firstPhoto.startsWith('http://') ||
-                                                    firstPhoto.startsWith('https://') ||
-                                                    firstPhoto.startsWith('asset:');
-                                                final bytes = isUrlOrAsset ? null : ImageCompressHelper.safeBase64Decode(firstPhoto);
-                                                if (firstPhoto.isEmpty || (!isUrlOrAsset && bytes == null)) {
-                                                  return Container(
-                                                    width: 52,
-                                                    height: 52,
-                                                    color: Colors.grey.shade200,
-                                                    child: const Icon(Icons.broken_image, size: 20),
-                                                  );
-                                                }
-                                                return SizedBox(
-                                                  width: 52,
-                                                  height: 52,
-                                                  child: CatalogProductImage(
-                                                    photoBase64: isUrlOrAsset ? null : firstPhoto,
-                                                    photoUrl: isUrlOrAsset ? firstPhoto : null,
-                                                    fit: BoxFit.cover,
-                                                    cacheWidth: 140,
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                          if (bill.photosCount > 1)
-                                            Positioned(
-                                              top: 2,
-                                              left: 2,
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(0xFF0F172A),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  '${bill.photosCount}P',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 9,
-                                                    fontWeight: FontWeight.bold,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          Container(
-                                            padding: const EdgeInsets.all(2),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black.withValues(alpha: 0.6),
-                                              borderRadius: BorderRadius.circular(4),
-                                            ),
-                                            child: const Icon(Icons.zoom_in, size: 12, color: Colors.white),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                  ],
-
-                                  // Financials
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                  child: Center(
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              'Total Bill: ${CurrencyFormatter.format(bill.totalAmount)}',
-                                              style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
-                                            ),
-                                            if (bill.collectedAmount > 0)
-                                              Text(
-                                                'Paid: ${CurrencyFormatter.format(bill.collectedAmount)}',
-                                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF16A34A), fontWeight: FontWeight.w600),
-                                              ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 2),
                                         Text(
-                                          isPaid
-                                              ? 'Balance: Cleared'
-                                              : 'Due: ${CurrencyFormatter.format(bill.balanceDue)}',
+                                          'Purva ($purvaPendingCount)',
                                           style: TextStyle(
-                                            fontSize: 14,
+                                            fontSize: 12,
                                             fontWeight: FontWeight.w800,
-                                            color: isPaid ? const Color(0xFF16A34A) : AppTheme.partialBadgeColor,
+                                            color:
+                                                _selectedFirm ==
+                                                    'Purva Enterprises'
+                                                ? Colors.white
+                                                : AppTheme.purvaText,
                                           ),
                                         ),
+                                        if (showPurvaRedDot) ...[
+                                          const SizedBox(width: 5),
+                                          const FirmAlertRedDot(
+                                            key: ValueKey(
+                                              'pending_bills_purva_red_dot',
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
+                            ),
+                            const SizedBox(width: 4),
 
-                              // Collect Action Button
-                              if (!isPaid) ...[
-                                const Divider(height: 14),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: ElevatedButton.icon(
-                                        icon: const Icon(Icons.payments_outlined, size: 16),
-                                        label: Text(
-                                          'Collect ${CurrencyFormatter.format(bill.balanceDue)}',
-                                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            // Manas
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => setState(
+                                  () => _selectedFirm = 'Manas Sales',
+                                ),
+                                borderRadius: BorderRadius.circular(6),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _selectedFirm == 'Manas Sales'
+                                        ? AppTheme.manasPrimary
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Center(
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          'Manas ($manasPendingCount)',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color:
+                                                _selectedFirm == 'Manas Sales'
+                                                ? Colors.white
+                                                : AppTheme.manasText,
+                                          ),
                                         ),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: const Color(0xFF0D9488),
-                                          foregroundColor: Colors.white,
-                                          padding: const EdgeInsets.symmetric(vertical: 8),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                        ),
-                                        onPressed: () {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) => MakeCollectionScreen(
-                                                initialBusiness: bill.firmName,
-                                                initialRouteId: bill.routeId,
-                                                initialPendingBillId: bill.id,
-                                              ),
+                                        if (showManasRedDot) ...[
+                                          const SizedBox(width: 5),
+                                          const FirmAlertRedDot(
+                                            key: ValueKey(
+                                              'pending_bills_manas_red_dot',
                                             ),
-                                          );
-                                        },
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Invoice Date Filter Bar
+                      Row(
+                        children: [
+                          // Date Pill with Calendar Picker
+                          Expanded(
+                            child: InkWell(
+                              onTap: _pickInvoiceDate,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _selectedInvoiceDate != null
+                                      ? AppTheme.primary.withValues(alpha: 0.08)
+                                      : Colors.grey.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: _selectedInvoiceDate != null
+                                        ? AppTheme.primary
+                                        : AppTheme.border,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 16,
+                                      color: _selectedInvoiceDate != null
+                                          ? AppTheme.primary
+                                          : Colors.blueGrey,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _selectedInvoiceDate != null
+                                            ? 'Invoice Date: ${DateFormat('dd MMM yyyy').format(_selectedInvoiceDate!)}'
+                                            : 'All Dates',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: _selectedInvoiceDate != null
+                                              ? AppTheme.primary
+                                              : Colors.blueGrey.shade800,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                   ],
                                 ),
+                              ),
+                            ),
+                          ),
+
+                          if (_selectedInvoiceDate != null) ...[
+                            const SizedBox(width: 4),
+                            // Previous Day (<)
+                            IconButton(
+                              icon: const Icon(Icons.chevron_left, size: 20),
+                              tooltip: 'Previous Day',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _stepDate(-1),
+                            ),
+                            // Next Day (>)
+                            IconButton(
+                              icon: const Icon(Icons.chevron_right, size: 20),
+                              tooltip: 'Next Day',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _stepDate(1),
+                            ),
+                            // Clear (All Dates)
+                            InkWell(
+                              onTap: () =>
+                                  setState(() => _selectedInvoiceDate = null),
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey.shade200,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Icon(
+                                  Icons.close,
+                                  size: 16,
+                                  color: Colors.blueGrey,
+                                ),
+                              ),
+                            ),
+                          ] else ...[
+                            const SizedBox(width: 6),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.grey.shade100,
+                                foregroundColor: Colors.blueGrey.shade800,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              onPressed: () => setState(
+                                () => _selectedInvoiceDate = DateTime.now(),
+                              ),
+                              child: const Text(
+                                'Today',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Route Filter Dropdown & Status Filter Chips
+                      Row(
+                        children: [
+                          // Route Dropdown
+                          Expanded(
+                            child: DropdownButtonFormField<String?>(
+                              initialValue:
+                                  routes.any((r) => r.id == _selectedRouteId)
+                                  ? _selectedRouteId
+                                  : null,
+                              isExpanded: true,
+                              decoration: InputDecoration(
+                                hintText: 'All Routes',
+                                prefixIcon: const Icon(
+                                  Icons.location_on_outlined,
+                                  size: 16,
+                                ),
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              items: [
+                                const DropdownMenuItem<String?>(
+                                  value: null,
+                                  child: Text(
+                                    'All Routes',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                ...routes.map(
+                                  (r) => DropdownMenuItem<String?>(
+                                    value: r.id,
+                                    child: Text(
+                                      provider.formatOutletDisplay(r.name),
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                ),
                               ],
+                              onChanged: (val) =>
+                                  setState(() => _selectedRouteId = val),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+
+                          // Status Dropdown
+                          DropdownButton<String>(
+                            value: _statusFilter,
+                            underline: const SizedBox(),
+                            borderRadius: BorderRadius.circular(8),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'pending',
+                                child: Text(
+                                  'Pending Only',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFD97706),
+                                  ),
+                                ),
+                              ),
+                              DropdownMenuItem(
+                                value: 'all',
+                                child: Text(
+                                  'All Bills',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              DropdownMenuItem(
+                                value: 'paid',
+                                child: Text(
+                                  'Paid Only',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF16A34A),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              if (val != null)
+                                setState(() => _statusFilter = val);
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Search Box
+                      TextField(
+                        decoration: InputDecoration(
+                          hintText: 'Search bill, store...',
+                          prefixIcon: const Icon(Icons.search, size: 18),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear, size: 16),
+                                  onPressed: () =>
+                                      setState(() => _searchQuery = ''),
+                                )
+                              : null,
+                        ),
+                        onChanged: (val) => setState(() => _searchQuery = val),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+
+                // Subtotal Bar
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  color: Colors.grey.shade50,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${filteredBills.length} Bills',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.blueGrey.shade800,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            children: [
+                              Text(
+                                'Billed: ${CurrencyFormatter.format(totalBilledAmount)}  |  ',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.blueGrey.shade600,
+                                ),
+                              ),
+                              Text(
+                                'Due: ${CurrencyFormatter.format(totalPendingAmount)}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.partialBadgeColor,
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                      );
-                    },
+                      ),
+                    ],
                   ),
+                ),
+
+                // List of Pending Bills
+                Expanded(
+                  child: RefreshIndicator(
+                    onRefresh: () => context
+                        .read<CollectionProvider>()
+                        .syncPendingBillsFromCloud(),
+                    child: filteredBills.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              SizedBox(
+                                height:
+                                    MediaQuery.of(context).size.height * 0.45,
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(24.0),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          allBills.isNotEmpty
+                                              ? Icons.filter_alt_off_outlined
+                                              : Icons.receipt_long_outlined,
+                                          size: 54,
+                                          color: Colors.blueGrey.shade300,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          allBills.isNotEmpty
+                                              ? 'No bills match active filters'
+                                              : 'No pending bills recorded yet',
+                                          style: TextStyle(
+                                            color: Colors.blueGrey.shade800,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          allBills.isNotEmpty
+                                              ? 'There are ${allBills.length} total bills, but they are filtered out by current date, firm, route or status.'
+                                              : 'Delivered bills uploaded by delivery staff will appear here for collection.',
+                                          style: TextStyle(
+                                            color: Colors.blueGrey.shade600,
+                                            fontSize: 12,
+                                          ),
+                                          textAlign: TextAlign.center,
+                                        ),
+                                        const SizedBox(height: 16),
+                                        if (allBills.isNotEmpty) ...[
+                                          ElevatedButton.icon(
+                                            icon: const Icon(
+                                              Icons.clear_all,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Reset Filters'),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.primary,
+                                              foregroundColor: Colors.white,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 16,
+                                                    vertical: 10,
+                                                  ),
+                                            ),
+                                            onPressed: () {
+                                              setState(() {
+                                                _selectedInvoiceDate = null;
+                                                _selectedFirm =
+                                                    'Purva Enterprises';
+                                                _selectedRouteId = null;
+                                                _statusFilter = 'pending';
+                                                _searchQuery = '';
+                                              });
+                                            },
+                                          ),
+                                          const SizedBox(height: 10),
+                                          OutlinedButton.icon(
+                                            icon: const Icon(
+                                              Icons.add,
+                                              size: 16,
+                                            ),
+                                            label: const Text(
+                                              'Add Another Bill',
+                                            ),
+                                            onPressed: _navigateToAddBill,
+                                          ),
+                                        ] else ...[
+                                          ElevatedButton.icon(
+                                            icon: const Icon(
+                                              Icons.add,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Add Bill'),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.primary,
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            onPressed: _navigateToAddBill,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(
+                              12,
+                              8,
+                              12,
+                              responsiveListBottomPadding(context),
+                            ),
+                            itemCount: sortedBills.length,
+                            itemBuilder: (context, index) {
+                              final bill = sortedBills[index];
+                              final shop = provider.getShopById(bill.shopId);
+                              final distMeters =
+                                  ShopProximityHelper.distanceMeters(
+                                    shop: shop,
+                                    currentPosition: livePos,
+                                  );
+                              final isNearby =
+                                  ShopProximityHelper.isWithinRadius(
+                                    distMeters,
+                                  );
+                              final otherFirmDue = crossFirm.dueInOtherFirm(
+                                bill.shopId,
+                                currentFirm: bill.firmName,
+                              );
+                              final isPurva =
+                                  bill.firmName == 'Purva Enterprises';
+                              final isPaid = bill.isPaid;
+                              final isPartial =
+                                  !isPaid &&
+                                  bill.status == 'partial' &&
+                                  bill.balanceDue > 0.50;
+
+                              return Card(
+                                key: ValueKey('pending_bill_card_${bill.id}'),
+                                margin: const EdgeInsets.only(bottom: 10),
+                                color: isNearby
+                                    ? ShopProximityHelper.nearbyFillColor
+                                    : Colors.white,
+                                elevation: 1,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  side: BorderSide(
+                                    color: isNearby
+                                        ? ShopProximityHelper.nearbyBorderColor
+                                        : (isPaid
+                                              ? Colors.green.shade200
+                                              : (isPartial
+                                                    ? Colors.amber.shade200
+                                                    : AppTheme.border)),
+                                    width: isNearby ? 1.5 : 1.0,
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12.0),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (isNearby || otherFirmDue > 0.50) ...[
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          children: [
+                                            if (isNearby)
+                                              NearbyStoreBadge(
+                                                distanceMeters: distMeters!,
+                                              ),
+                                            if (otherFirmDue > 0.50)
+                                              CrossFirmDueBadge(
+                                                otherFirmShortName: crossFirm
+                                                    .otherFirmShortLabel(
+                                                      currentFirm:
+                                                          bill.firmName,
+                                                    ),
+                                                amount: otherFirmDue,
+                                                onTap: () => setState(() {
+                                                  _selectedFirm =
+                                                      bill.firmName ==
+                                                          'Purva Enterprises'
+                                                      ? 'Manas Sales'
+                                                      : 'Purva Enterprises';
+                                                }),
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                      ],
+                                      // Header: Bill Number, Firm Tag, Status Badge, & Menu
+                                      Row(
+                                        children: [
+                                          // Firm Tag
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isPurva
+                                                  ? AppTheme.purvaLight
+                                                  : AppTheme.manasLight,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                              border: Border.all(
+                                                color: isPurva
+                                                    ? AppTheme.purvaBorder
+                                                    : AppTheme.manasBorder,
+                                                width: 0.8,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              isPurva ? 'PURVA' : 'MANAS',
+                                              style: TextStyle(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: isPurva
+                                                    ? AppTheme.purvaText
+                                                    : AppTheme.manasText,
+                                                letterSpacing: 0.4,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+
+                                          // Bill Number
+                                          Expanded(
+                                            child: Text(
+                                              'Bill No: ${bill.billNumber}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w800,
+                                                color: Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+
+                                          // Status Badge
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: isPaid
+                                                  ? const Color(0xFFDCFCE7)
+                                                  : (isPartial
+                                                        ? const Color(
+                                                            0xFFFEF3C7,
+                                                          )
+                                                        : const Color(
+                                                            0xFFFEE2E2,
+                                                          )),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              isPaid
+                                                  ? 'PAID'
+                                                  : (isPartial
+                                                        ? 'PARTIAL'
+                                                        : 'PENDING'),
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                color: isPaid
+                                                    ? const Color(0xFF166534)
+                                                    : (isPartial
+                                                          ? const Color(
+                                                              0xFF92400E,
+                                                            )
+                                                          : const Color(
+                                                              0xFF991B1B,
+                                                            )),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+
+                                          // Delete / Options
+                                          PopupMenuButton<String>(
+                                            icon: const Icon(
+                                              Icons.more_vert,
+                                              size: 18,
+                                              color: Colors.blueGrey,
+                                            ),
+                                            padding: EdgeInsets.zero,
+                                            tooltip: 'Options',
+                                            onSelected: (val) {
+                                              if (val == 'delete') {
+                                                _confirmDelete(bill);
+                                              }
+                                            },
+                                            itemBuilder: (ctx) => [
+                                              const PopupMenuItem(
+                                                value: 'delete',
+                                                child: Row(
+                                                  children: [
+                                                    Icon(
+                                                      Icons.delete_outline,
+                                                      color: AppTheme.error,
+                                                      size: 18,
+                                                    ),
+                                                    SizedBox(width: 8),
+                                                    Text(
+                                                      'Delete Bill',
+                                                      style: TextStyle(
+                                                        color: AppTheme.error,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+
+                                      // Store Name & Route
+                                      Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.storefront,
+                                            size: 16,
+                                            color: AppTheme.primary,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              provider.formatOutletDisplay(
+                                                bill.shopName,
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF0F172A),
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.place_outlined,
+                                            size: 13,
+                                            color: Colors.blueGrey,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Expanded(
+                                            child: Text(
+                                              provider.formatOutletDisplay(
+                                                bill.routeName,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: Colors.blueGrey.shade600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+
+                                      // Dates Row (Invoice Date & Delivery Date)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.grey.shade50,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.event_note,
+                                                    size: 13,
+                                                    color: Colors.blueGrey,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Expanded(
+                                                    child: Text(
+                                                      'Inv: ${DateFormat('dd MMM yyyy').format(bill.invoiceDate)}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: Colors
+                                                            .blueGrey
+                                                            .shade800,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            Container(
+                                              width: 1,
+                                              height: 14,
+                                              color: Colors.grey.shade300,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons
+                                                        .local_shipping_outlined,
+                                                    size: 13,
+                                                    color: Colors.blueGrey,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Expanded(
+                                                    child: Text(
+                                                      'Del: ${DateFormat('dd MMM yyyy').format(bill.deliveryDate)}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: Colors
+                                                            .blueGrey
+                                                            .shade800,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+
+                                      // Amounts and Photo Thumbnail Row
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          // Photo thumbnail if uploaded
+                                          if (bill.hasPhoto) ...[
+                                            InkWell(
+                                              onTap: () {
+                                                Navigator.push(
+                                                  context,
+                                                  MaterialPageRoute(
+                                                    builder: (_) =>
+                                                        FullScreenImageViewer(
+                                                          imagesBase64:
+                                                              bill.allPhotos,
+                                                          title:
+                                                              'Bill No: ${bill.billNumber} - ${bill.shopName}',
+                                                          subtitle:
+                                                              bill.photosCount >
+                                                                  1
+                                                              ? '${bill.photosCount} Photos Attached'
+                                                              : null,
+                                                        ),
+                                                  ),
+                                                );
+                                              },
+                                              child: Stack(
+                                                alignment:
+                                                    Alignment.bottomRight,
+                                                children: [
+                                                  ClipRRect(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                    child: Builder(
+                                                      builder: (ctx) {
+                                                        final firstPhoto =
+                                                            bill
+                                                                .allPhotos
+                                                                .isNotEmpty
+                                                            ? bill
+                                                                  .allPhotos
+                                                                  .first
+                                                                  .trim()
+                                                            : '';
+                                                        final isUrlOrAsset =
+                                                            firstPhoto
+                                                                .startsWith(
+                                                                  'http://',
+                                                                ) ||
+                                                            firstPhoto
+                                                                .startsWith(
+                                                                  'https://',
+                                                                ) ||
+                                                            firstPhoto
+                                                                .startsWith(
+                                                                  'asset:',
+                                                                );
+                                                        final bytes =
+                                                            isUrlOrAsset
+                                                            ? null
+                                                            : ImageCompressHelper.safeBase64Decode(
+                                                                firstPhoto,
+                                                              );
+                                                        if (firstPhoto
+                                                                .isEmpty ||
+                                                            (!isUrlOrAsset &&
+                                                                bytes ==
+                                                                    null)) {
+                                                          return Container(
+                                                            width: 52,
+                                                            height: 52,
+                                                            color: Colors
+                                                                .grey
+                                                                .shade200,
+                                                            child: const Icon(
+                                                              Icons
+                                                                  .broken_image,
+                                                              size: 20,
+                                                            ),
+                                                          );
+                                                        }
+                                                        return SizedBox(
+                                                          width: 52,
+                                                          height: 52,
+                                                          child:
+                                                              CatalogProductImage(
+                                                                photoBase64:
+                                                                    isUrlOrAsset
+                                                                    ? null
+                                                                    : firstPhoto,
+                                                                photoUrl:
+                                                                    isUrlOrAsset
+                                                                    ? firstPhoto
+                                                                    : null,
+                                                                fit: BoxFit
+                                                                    .cover,
+                                                                cacheWidth: 140,
+                                                              ),
+                                                        );
+                                                      },
+                                                    ),
+                                                  ),
+                                                  if (bill.photosCount > 1)
+                                                    Positioned(
+                                                      top: 2,
+                                                      left: 2,
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 4,
+                                                              vertical: 1,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: const Color(
+                                                            0xFF0F172A,
+                                                          ),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                4,
+                                                              ),
+                                                        ),
+                                                        child: Text(
+                                                          '${bill.photosCount}P',
+                                                          style:
+                                                              const TextStyle(
+                                                                color: Colors
+                                                                    .white,
+                                                                fontSize: 9,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.all(2),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.black
+                                                          .withValues(
+                                                            alpha: 0.6,
+                                                          ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
+                                                    ),
+                                                    child: const Icon(
+                                                      Icons.zoom_in,
+                                                      size: 12,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                          ],
+
+                                          // Financials
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment
+                                                          .spaceBetween,
+                                                  children: [
+                                                    Text(
+                                                      'Total Bill: ${CurrencyFormatter.format(bill.totalAmount)}',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors
+                                                            .blueGrey
+                                                            .shade700,
+                                                      ),
+                                                    ),
+                                                    if (bill.collectedAmount >
+                                                        0)
+                                                      Text(
+                                                        'Paid: ${CurrencyFormatter.format(bill.collectedAmount)}',
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          color: Color(
+                                                            0xFF16A34A,
+                                                          ),
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  isPaid
+                                                      ? 'Balance: Cleared'
+                                                      : 'Due: ${CurrencyFormatter.format(bill.balanceDue)}',
+                                                  style: TextStyle(
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: isPaid
+                                                        ? const Color(
+                                                            0xFF16A34A,
+                                                          )
+                                                        : AppTheme
+                                                              .partialBadgeColor,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+
+                                      // Collect Action Button
+                                      if (!isPaid) ...[
+                                        const Divider(height: 14),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: ElevatedButton.icon(
+                                                icon: const Icon(
+                                                  Icons.payments_outlined,
+                                                  size: 16,
+                                                ),
+                                                label: Text(
+                                                  'Collect ${CurrencyFormatter.format(bill.balanceDue)}',
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor: const Color(
+                                                    0xFF0D9488,
+                                                  ),
+                                                  foregroundColor: Colors.white,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 8,
+                                                      ),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                  ),
+                                                ),
+                                                onPressed: () {
+                                                  Navigator.push(
+                                                    context,
+                                                    MaterialPageRoute(
+                                                      builder: (_) =>
+                                                          MakeCollectionScreen(
+                                                            initialBusiness:
+                                                                bill.firmName,
+                                                            initialRouteId:
+                                                                bill.routeId,
+                                                            initialPendingBillId:
+                                                                bill.id,
+                                                          ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
+          );
+        },
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'pending_bills_list_fab',
         backgroundColor: AppTheme.primary,
         icon: const Icon(Icons.add, color: Colors.white),
-        label: const Text('Add Bill', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        label: const Text(
+          'Add Bill',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
         onPressed: _navigateToAddBill,
       ),
     );

@@ -9,13 +9,12 @@ import '../services/order_catalog_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import 'clean_ui.dart';
-import 'product_batch_dialog.dart';
 import 'tally_creation_chrome.dart';
 
 /// Tally Prime Silver `Stock Item Creation` / `Stock Item Alteration (Secondary)` screen.
 ///
 /// Mirrors Tally's 2-column Stock Item layout (Name / alias, Under Group, Category / Subcategory,
-/// Units & Alternate units conversion `where : 1 CV = N PCS`, Additional Details `Maintain in batches`,
+/// Units & Alternate units conversion `where : 1 CV = N PCS`, Additional Details,
 /// Right Statutory Details with HSN/SAC & GST Rate Details, and Bottom Opening Balance Strip).
 class AddProductDialog extends StatefulWidget {
   final String? initialFirm;
@@ -34,6 +33,132 @@ class AddProductDialog extends StatefulWidget {
     this.existingProduct,
     this.enableSchemeAndStock = false,
   });
+
+  /// Reusable searchable SKU + pack variant picker for selecting what free gift
+  /// product is given on a cross-product scheme (e.g. Buy 25 Bulbs -> Get 2 Soap FREE).
+  static Future<({String productId, String? variantLabel, String displayName})?>
+  pickFreeProductDialog(BuildContext context, {required String firm}) {
+    final allProducts = OrderCatalogService.getProducts(firm: firm);
+    final entries =
+        <
+          ({
+            String productId,
+            String? variantLabel,
+            String displayName,
+            String sub,
+          })
+        >[];
+    for (final p in allProducts) {
+      if (p.hasVariants) {
+        for (final v in p.variants) {
+          entries.add((
+            productId: p.id,
+            variantLabel: v.label,
+            displayName: p.tallyDisplayName(v),
+            sub: '${p.company} • ${v.label}',
+          ));
+        }
+      } else {
+        entries.add((
+          productId: p.id,
+          variantLabel: null,
+          displayName: p.tallyDisplayName(),
+          sub: '${p.company} • ${p.packing}',
+        ));
+      }
+    }
+    String q = '';
+    return showDialog<
+      ({String productId, String? variantLabel, String displayName})
+    >(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final cleanQ = q.trim().toLowerCase();
+          final filtered = cleanQ.isEmpty
+              ? entries.take(60).toList()
+              : entries
+                    .where(
+                      (e) =>
+                          e.displayName.toLowerCase().contains(cleanQ) ||
+                          e.sub.toLowerCase().contains(cleanQ),
+                    )
+                    .take(60)
+                    .toList();
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            title: Text(
+              'Select Free Gift Product ($firm)',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            content: SizedBox(
+              width: 440,
+              height: 380,
+              child: Column(
+                children: [
+                  TextField(
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search, size: 18),
+                      hintText: 'Search product or pack...',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setDlgState(() => q = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text(
+                              'No matching products found.',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(height: 1),
+                            itemBuilder: (_, idx) {
+                              final item = filtered[idx];
+                              return ListTile(
+                                dense: true,
+                                title: Text(
+                                  item.displayName,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  item.sub,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                onTap: () => Navigator.of(dlgCtx).pop((
+                                  productId: item.productId,
+                                  variantLabel: item.variantLabel,
+                                  displayName: item.displayName,
+                                )),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dlgCtx).pop(),
+                child: const Text('Cancel'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   @override
   State<AddProductDialog> createState() => _AddProductDialogState();
@@ -74,7 +199,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
   String _gstRateSource = 'Specify Details Here';
   String _taxabilityType = 'Taxable';
   String _typeOfSupply = 'Goods';
-  bool _maintainInBatches = false;
 
   bool _isNewCompany = false;
   bool _isNewCategory = false;
@@ -83,7 +207,14 @@ class _AddProductDialogState extends State<AddProductDialog> {
   bool _manualPhotoOverride = false;
   bool _isSaving = false;
   String? _photoBase64;
-  List<ProductBatch> _batches = const [];
+  List<ProductPackVariant> _variants = [];
+  int _selectedVariantIndex = 0;
+  double _initialVariantGst = 0.0;
+  bool _initialGstApplicable = true;
+  String _initialVariantHsn = '';
+  String? _freeProductId;
+  String? _freeVariantLabel;
+  String? _freeProductName;
   late final String _draftId = 'cust-${DateTime.now().millisecondsSinceEpoch}';
 
   String _activeSelector = 'company';
@@ -99,7 +230,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
   final _unitFocus = FocusNode();
   final _altUnitFocus = FocusNode();
   final _upcFocus = FocusNode();
-  final _batchesFocus = FocusNode();
   final _mrpFocus = FocusNode();
   final _saleRateFocus = FocusNode();
   final _schemeFocus = FocusNode();
@@ -137,21 +267,23 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _unitsPerCaseController.text = '${existing.unitsPerCase}';
       _selectedUnit =
           OrderCatalogService.availableUnits.contains(existing.defaultUnit)
-              ? existing.defaultUnit
-              : 'Pcs';
+          ? existing.defaultUnit
+          : 'Pcs';
       _alternateUnit = existing.alternateUnit.isNotEmpty
           ? existing.alternateUnit
           : 'CV';
       _photoBase64 = existing.photoBase64;
       if (existing.photoUrl != null && existing.photoUrl!.isNotEmpty) {
         _photoUrlController.text = existing.photoUrl!;
-        _showUrlField = !existing.photoUrl!.startsWith('asset:') &&
+        _showUrlField =
+            !existing.photoUrl!.startsWith('asset:') &&
             !existing.photoUrl!.contains('/storage/v1/object/');
       }
       _schemeController.text = existing.scheme;
       _marginController.text = existing.margin;
-      _stockController.text =
-          existing.stock > 0 ? existing.formattedStock : '0';
+      _stockController.text = existing.stock > 0
+          ? existing.formattedStock
+          : '0';
       if (existing.purchaseRate > 0) {
         _purchaseRateController.text = existing.purchaseRate.toStringAsFixed(2);
       }
@@ -173,9 +305,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
           ? existing.reportingUom
           : _selectedUnit.toUpperCase();
       _rateOfDutyController.text = existing.rateOfDuty;
-      _batches = List<ProductBatch>.from(existing.batches);
-      _maintainInBatches =
-          existing.maintainInBatches || existing.batches.isNotEmpty;
+      _initialVariantGst = existing.gstPercent;
+      _initialGstApplicable = existing.gstApplicable;
+      _initialVariantHsn = existing.hsnCode;
+      if (existing.variants.isNotEmpty) {
+        _variants = List<ProductPackVariant>.from(existing.variants);
+        _selectedVariantIndex = 0;
+        _loadVariantIntoForm(_variants.first, existing);
+      } else {
+        _freeProductId = existing.freeProductId;
+        _freeVariantLabel = existing.freeVariantLabel;
+        _freeProductName = existing.freeProductName;
+      }
       _syncOpeningValue();
       _initFromExisting(existing);
     } else {
@@ -184,12 +325,107 @@ class _AddProductDialogState extends State<AddProductDialog> {
     }
   }
 
+  void _loadVariantIntoForm(ProductPackVariant v, CatalogProduct parent) {
+    _unitsPerCaseController.text =
+        '${v.unitsPerCase > 0 ? v.unitsPerCase : parent.unitsPerCase}';
+    _schemeController.text = v.scheme.isNotEmpty ? v.scheme : parent.scheme;
+    _marginController.text = v.margin.isNotEmpty ? v.margin : parent.margin;
+    if (v.freeProductId != null && v.freeProductId!.isNotEmpty) {
+      _freeProductId = v.freeProductId;
+      _freeVariantLabel = v.freeVariantLabel;
+      _freeProductName = v.freeProductName;
+    } else if (v.scheme.isEmpty) {
+      _freeProductId = parent.freeProductId;
+      _freeVariantLabel = parent.freeVariantLabel;
+      _freeProductName = parent.freeProductName;
+    } else {
+      _freeProductId = null;
+      _freeVariantLabel = null;
+      _freeProductName = null;
+    }
+    _stockController.text = v.stock == v.stock.roundToDouble()
+        ? '${v.stock.toInt()}'
+        : v.stock.toStringAsFixed(2);
+    _purchaseRateController.text = v.purchaseRate > 0
+        ? v.purchaseRate.toStringAsFixed(2)
+        : (parent.purchaseRate > 0
+              ? parent.purchaseRate.toStringAsFixed(2)
+              : '');
+    _saleRateController.text = v.rate > 0
+        ? v.rate.toStringAsFixed(2)
+        : (parent.rate > 0 ? parent.rate.toStringAsFixed(2) : '');
+    _mrpController.text = v.mrp > 0
+        ? v.mrp.toStringAsFixed(2)
+        : (parent.mrp > 0 ? parent.mrp.toStringAsFixed(2) : '');
+    _gstPercent = v.gstPercent > 0 ? v.gstPercent : parent.gstPercent;
+    _hsnController.text = v.hsnCode.isNotEmpty ? v.hsnCode : parent.hsnCode;
+    _initialVariantGst = _gstPercent;
+    _initialVariantHsn = _hsnController.text.trim();
+    _syncOpeningValue();
+  }
+
+  void _commitCurrentVariantToList() {
+    if (_variants.isEmpty ||
+        _selectedVariantIndex < 0 ||
+        _selectedVariantIndex >= _variants.length) {
+      return;
+    }
+    final cur = _variants[_selectedVariantIndex];
+    final parsedUpc =
+        int.tryParse(_unitsPerCaseController.text.trim()) ?? cur.unitsPerCase;
+    final parsedSale =
+        double.tryParse(_saleRateController.text.trim()) ?? cur.rate;
+    final parsedPur =
+        double.tryParse(_purchaseRateController.text.trim()) ??
+        cur.purchaseRate;
+    final parsedMrp = double.tryParse(_mrpController.text.trim()) ?? cur.mrp;
+    final parsedStock =
+        double.tryParse(_stockController.text.trim()) ?? cur.stock;
+    final resolvedGst = _showSchemeAndStock
+        ? (_gstApplicable ? _gstPercent : 0.0)
+        : cur.gstPercent;
+    _variants[_selectedVariantIndex] = cur.copyWith(
+      unitsPerCase: parsedUpc > 0 ? parsedUpc : cur.unitsPerCase,
+      rate: _showSchemeAndStock
+          ? (parsedSale < 0 ? 0.0 : parsedSale)
+          : cur.rate,
+      purchaseRate: _showSchemeAndStock
+          ? (parsedPur < 0 ? 0.0 : parsedPur)
+          : cur.purchaseRate,
+      mrp: _showSchemeAndStock ? (parsedMrp < 0 ? 0.0 : parsedMrp) : cur.mrp,
+      gstPercent: resolvedGst,
+      hsnCode: _showSchemeAndStock ? _hsnController.text.trim() : cur.hsnCode,
+      stock: _showSchemeAndStock
+          ? (parsedStock < 0 ? 0.0 : parsedStock)
+          : cur.stock,
+      scheme: _showSchemeAndStock ? _schemeController.text.trim() : cur.scheme,
+      margin: _showSchemeAndStock ? _marginController.text.trim() : cur.margin,
+      freeProductId: _freeProductId,
+      freeVariantLabel: _freeVariantLabel,
+      freeProductName: _freeProductName,
+      clearFreeProduct: _freeProductId == null || _freeProductId!.isEmpty,
+    );
+  }
+
+  void _switchVariantIndex(int nextIdx) {
+    final parent = widget.existingProduct;
+    if (parent == null ||
+        nextIdx < 0 ||
+        nextIdx >= _variants.length ||
+        nextIdx == _selectedVariantIndex) {
+      return;
+    }
+    setState(() {
+      _commitCurrentVariantToList();
+      _selectedVariantIndex = nextIdx;
+      _loadVariantIntoForm(_variants[nextIdx], parent);
+    });
+  }
+
   void _initFromExisting(CatalogProduct existing) {
     final companies = OrderCatalogService.getCompanies(_firm);
     final compMatch = companies
-        .where(
-          (c) => c.toLowerCase() == existing.company.trim().toLowerCase(),
-        )
+        .where((c) => c.toLowerCase() == existing.company.trim().toLowerCase())
         .firstOrNull;
     if (compMatch != null) {
       _selectedCompany = compMatch;
@@ -206,9 +442,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         ? OrderCatalogService.getCategories(_firm, _selectedCompany!)
         : OrderCatalogService.getCategories(_firm);
     final catMatch = categories
-        .where(
-          (c) => c.toLowerCase() == existing.category.trim().toLowerCase(),
-        )
+        .where((c) => c.toLowerCase() == existing.category.trim().toLowerCase())
         .firstOrNull;
     if (catMatch != null) {
       _selectedCategory = catMatch;
@@ -254,8 +488,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
 
   void _updateCategories() {
     if (_selectedCompany != null && !_isNewCompany) {
-      final categories =
-          OrderCatalogService.getCategories(_firm, _selectedCompany!);
+      final categories = OrderCatalogService.getCategories(
+        _firm,
+        _selectedCompany!,
+      );
       if (widget.initialCategory != null &&
           categories.contains(widget.initialCategory)) {
         _selectedCategory = widget.initialCategory;
@@ -277,8 +513,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
   void _updateSubcategories() {
     final comp = _isNewCompany ? null : _selectedCompany;
     final cat = _isNewCategory ? null : _selectedCategory;
-    final subcategories =
-        OrderCatalogService.getSubcategories(_firm, comp, cat);
+    final subcategories = OrderCatalogService.getSubcategories(
+      _firm,
+      comp,
+      cat,
+    );
     if (widget.initialSubcategory != null &&
         subcategories.contains(widget.initialSubcategory)) {
       _selectedSubcategory = widget.initialSubcategory;
@@ -323,7 +562,6 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _unitFocus.dispose();
     _altUnitFocus.dispose();
     _upcFocus.dispose();
-    _batchesFocus.dispose();
     _mrpFocus.dispose();
     _saleRateFocus.dispose();
     _schemeFocus.dispose();
@@ -347,44 +585,43 @@ class _AddProductDialogState extends State<AddProductDialog> {
   }
 
   List<FocusNode> _orderedFocusNodes() => [
-        _nameFocus,
-        _aliasFocus,
-        _companyFocus,
-        if (_isNewCompany) _newCompanyFocus,
-        _categoryFocus,
-        if (_isNewCategory) _newCategoryFocus,
-        _subcategoryFocus,
-        if (_isNewSubcategory) _newSubcategoryFocus,
-        _unitFocus,
-        _altUnitFocus,
-        if (_alternateUnit != 'Not Applicable') _upcFocus,
-        _batchesFocus,
-        if (_showSchemeAndStock) ...[
-          _mrpFocus,
-          _saleRateFocus,
-          _schemeFocus,
-          _marginFocus,
-        ],
-        if (_showUrlField) _photoUrlFocus,
-        if (_showSchemeAndStock) ...[
-          _gstAvailFocus,
-          if (_gstApplicable) ...[
-            _hsnSourceFocus,
-            _hsnFocus,
-            _hsnDescFocus,
-            _gstSourceFocus,
-            _taxabilityFocus,
-            _gstRateFocus,
-          ],
-          _supplyTypeFocus,
-          _reportingUomFocus,
-          _rateOfDutyFocus,
-          _stockFocus,
-          _purRateFocus,
-          _openingValFocus,
-        ],
-        _acceptFocus,
-      ];
+    _nameFocus,
+    _aliasFocus,
+    _companyFocus,
+    if (_isNewCompany) _newCompanyFocus,
+    _categoryFocus,
+    if (_isNewCategory) _newCategoryFocus,
+    _subcategoryFocus,
+    if (_isNewSubcategory) _newSubcategoryFocus,
+    _unitFocus,
+    _altUnitFocus,
+    if (_alternateUnit != 'Not Applicable') _upcFocus,
+    if (_showSchemeAndStock) ...[
+      _mrpFocus,
+      _saleRateFocus,
+      _schemeFocus,
+      _marginFocus,
+    ],
+    if (_showUrlField) _photoUrlFocus,
+    if (_showSchemeAndStock) ...[
+      _gstAvailFocus,
+      if (_gstApplicable) ...[
+        _hsnSourceFocus,
+        _hsnFocus,
+        _hsnDescFocus,
+        _gstSourceFocus,
+        _taxabilityFocus,
+        _gstRateFocus,
+      ],
+      _supplyTypeFocus,
+      _reportingUomFocus,
+      _rateOfDutyFocus,
+      _stockFocus,
+      _purRateFocus,
+      _openingValFocus,
+    ],
+    _acceptFocus,
+  ];
 
   void _focusNext(FocusNode current) {
     final order = _orderedFocusNodes();
@@ -409,7 +646,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
     final spec = _buildSelectionSpec();
     if (spec.options.isEmpty) return;
     var currentIdx = spec.options.indexWhere(
-      (o) => o.effectiveValue == spec.selectedValue || o.label == spec.selectedValue,
+      (o) =>
+          o.effectiveValue == spec.selectedValue ||
+          o.label == spec.selectedValue,
     );
     if (currentIdx < 0) {
       currentIdx = delta > 0 ? 0 : spec.options.length - 1;
@@ -494,7 +733,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
       );
       if (picked != null && mounted) {
         final bytes = await picked.readAsBytes();
-        final compressed = ImageCompressHelper.compressProductPhotoBase64(bytes);
+        final compressed = ImageCompressHelper.compressProductPhotoBase64(
+          bytes,
+        );
         setState(() {
           _manualPhotoOverride = true;
           _photoUrlController.clear();
@@ -528,9 +769,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             _isNewCategory = true;
             _selectedCategory = null;
           }),
-          options: [
-            for (final c in cats) TallySelectionOption(label: c),
-          ],
+          options: [for (final c in cats) TallySelectionOption(label: c)],
           onSelected: (val) => setState(() {
             _isNewCategory = false;
             _selectedCategory = val;
@@ -546,17 +785,16 @@ class _AddProductDialogState extends State<AddProductDialog> {
         );
         return TallySelectionListSpec(
           title: 'List of Subcategories',
-          selectedValue:
-              _isNewSubcategory ? '__new__' : (_selectedSubcategory ?? ''),
+          selectedValue: _isNewSubcategory
+              ? '__new__'
+              : (_selectedSubcategory ?? ''),
           createLabel: 'Create',
           filterHint: 'Filter...',
           onCreateNew: () => setState(() {
             _isNewSubcategory = true;
             _selectedSubcategory = null;
           }),
-          options: [
-            for (final s in subs) TallySelectionOption(label: s),
-          ],
+          options: [for (final s in subs) TallySelectionOption(label: s)],
           onSelected: (val) => setState(() {
             _isNewSubcategory = false;
             _selectedSubcategory = val;
@@ -587,9 +825,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         return TallySelectionListSpec(
           title: 'Alternate Units',
           selectedValue: _alternateUnit,
-          options: [
-            for (final a in altUnits) TallySelectionOption(label: a),
-          ],
+          options: [for (final a in altUnits) TallySelectionOption(label: a)],
           onSelected: (val) => setState(() => _alternateUnit = val),
         );
       case 'gstAvail':
@@ -784,8 +1020,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
           ? _photoUrlController.text.trim()
           : null;
       final existing = widget.existingProduct;
+      if (_variants.isNotEmpty) {
+        _commitCurrentVariantToList();
+      }
       final parsedStock =
-          double.tryParse(_stockController.text.trim()) ?? (existing?.stock ?? 0.0);
+          double.tryParse(_stockController.text.trim()) ??
+          (existing?.stock ?? 0.0);
       final stock = parsedStock < 0 ? 0.0 : parsedStock;
       final scheme = _showSchemeAndStock
           ? _schemeController.text.trim()
@@ -795,49 +1035,44 @@ class _AddProductDialogState extends State<AddProductDialog> {
           : (existing?.margin ?? '');
       final parsedPurchaseRate = _showSchemeAndStock
           ? (double.tryParse(_purchaseRateController.text.trim()) ??
-              (existing?.purchaseRate ?? 0.0))
+                (existing?.purchaseRate ?? 0.0))
           : (existing?.purchaseRate ?? 0.0);
       final parsedSaleRate = _showSchemeAndStock
           ? (double.tryParse(_saleRateController.text.trim()) ??
-              (existing?.rate ?? 0.0))
+                (existing?.rate ?? 0.0))
           : (existing?.rate ?? 0.0);
       final parsedMrp = _showSchemeAndStock
           ? (double.tryParse(_mrpController.text.trim()) ??
-              (existing?.mrp ?? 0.0))
+                (existing?.mrp ?? 0.0))
           : (existing?.mrp ?? 0.0);
       final resolvedGst = _showSchemeAndStock
           ? (_gstApplicable ? _gstPercent : 0.0)
           : (existing?.gstPercent ?? 0.0);
       final aliasText = _aliasController.text.trim();
+      final hsnEdited = _hsnController.text.trim();
+      final gstModifiedForAll =
+          _showSchemeAndStock &&
+          ((resolvedGst - _initialVariantGst).abs() > 0.001 ||
+              _gstApplicable != _initialGstApplicable);
+      final hsnModifiedForAll =
+          _showSchemeAndStock &&
+          hsnEdited.isNotEmpty &&
+          hsnEdited != _initialVariantHsn;
 
-      final resolvedVariants = existing?.variants.isNotEmpty == true
-          ? [
-              for (int i = 0; i < existing!.variants.length; i++)
-                i == 0
-                    ? existing.variants[i].copyWith(
-                        rate: _showSchemeAndStock
-                            ? (parsedSaleRate < 0 ? 0.0 : parsedSaleRate)
-                            : existing.variants[i].rate,
-                        purchaseRate: _showSchemeAndStock
-                            ? (parsedPurchaseRate < 0
-                                ? 0.0
-                                : parsedPurchaseRate)
-                            : existing.variants[i].purchaseRate,
-                        mrp: _showSchemeAndStock
-                            ? (parsedMrp < 0 ? 0.0 : parsedMrp)
-                            : existing.variants[i].mrp,
-                        gstPercent: _showSchemeAndStock
-                            ? resolvedGst
-                            : existing.variants[i].gstPercent,
-                        hsnCode: _showSchemeAndStock
-                            ? _hsnController.text.trim()
-                            : existing.variants[i].hsnCode,
-                        scheme: scheme,
-                        margin: margin,
-                      )
-                    : existing.variants[i],
-            ]
+      final List<ProductPackVariant> resolvedVariants = _variants.isNotEmpty
+          ? _variants
+                .map(
+                  (v) => v.copyWith(
+                    gstPercent: gstModifiedForAll ? resolvedGst : v.gstPercent,
+                    hsnCode: hsnModifiedForAll ? hsnEdited : v.hsnCode,
+                  ),
+                )
+                .toList()
           : const <ProductPackVariant>[];
+
+      final ProductPackVariant? primaryVar = resolvedVariants.isNotEmpty
+          ? resolvedVariants.first
+          : null;
 
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
@@ -846,27 +1081,50 @@ class _AddProductDialogState extends State<AddProductDialog> {
         subcategory: subcategory,
         company: company,
         firm: _firm,
-        packing: _selectedUnit,
-        rate: parsedSaleRate < 0 ? 0.0 : parsedSaleRate,
-        purchaseRate: parsedPurchaseRate < 0 ? 0.0 : parsedPurchaseRate,
-        mrp: parsedMrp < 0 ? 0.0 : parsedMrp,
-        gstPercent: resolvedGst,
-        hsnCode: _showSchemeAndStock
-            ? _hsnController.text.trim()
-            : (existing?.hsnCode ?? ''),
+        packing: primaryVar != null ? primaryVar.label : _selectedUnit,
+        rate: primaryVar != null
+            ? primaryVar.rate
+            : (parsedSaleRate < 0 ? 0.0 : parsedSaleRate),
+        purchaseRate: primaryVar != null
+            ? primaryVar.purchaseRate
+            : (parsedPurchaseRate < 0 ? 0.0 : parsedPurchaseRate),
+        mrp: primaryVar != null
+            ? primaryVar.mrp
+            : (parsedMrp < 0 ? 0.0 : parsedMrp),
+        gstPercent: primaryVar != null
+            ? (_gstApplicable ? primaryVar.gstPercent : 0.0)
+            : resolvedGst,
+        hsnCode: primaryVar != null
+            ? primaryVar.hsnCode
+            : (_showSchemeAndStock
+                  ? _hsnController.text.trim()
+                  : (existing?.hsnCode ?? '')),
         defaultUnit: _selectedUnit,
         code: aliasText.isNotEmpty ? aliasText : existing?.code,
-        unitsPerCase: unitsPerCase,
+        unitsPerCase: primaryVar != null && primaryVar.unitsPerCase > 0
+            ? primaryVar.unitsPerCase
+            : unitsPerCase,
         weightKg: existing?.weightKg ?? 0.0,
         photoUrl: photoUrl,
         photoBase64: _photoBase64,
-        availability:
-            stock > 0 ? 'In Stock' : (existing?.availability ?? 'Out of Stock'),
-        stock: _showSchemeAndStock ? stock : (existing?.stock ?? 0.0),
-        scheme: scheme,
-        margin: margin,
+        availability: stock > 0
+            ? 'In Stock'
+            : (existing?.availability ?? 'Out of Stock'),
+        stock: primaryVar != null
+            ? primaryVar.stock
+            : (_showSchemeAndStock ? stock : (existing?.stock ?? 0.0)),
+        scheme: primaryVar != null ? primaryVar.scheme : scheme,
+        freeProductId: primaryVar != null
+            ? primaryVar.freeProductId
+            : _freeProductId,
+        freeVariantLabel: primaryVar != null
+            ? primaryVar.freeVariantLabel
+            : _freeVariantLabel,
+        freeProductName: primaryVar != null
+            ? primaryVar.freeProductName
+            : _freeProductName,
+        margin: primaryVar != null ? primaryVar.margin : margin,
         variants: resolvedVariants,
-        batches: _batches,
         alternateUnit: _alternateUnit,
         gstApplicable: _gstApplicable,
         hsnSource: _hsnSource,
@@ -876,7 +1134,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         typeOfSupply: _typeOfSupply,
         reportingUom: _reportingUomController.text.trim(),
         rateOfDuty: _rateOfDutyController.text.trim(),
-        maintainInBatches: _maintainInBatches,
+        maintainInBatches: false,
       );
 
       final provider = Provider.of<CollectionProvider>(context, listen: false);
@@ -1095,10 +1353,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
             value: compLabel,
             showPrimaryDiamond: !_isNewCompany && _selectedCompany == null,
             isFocused: _activeSelector == 'company',
-            onFocusGained: () => _activateSelector(
-              'company',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('company', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('company', d),
             onNextFocus: () => _focusNext(_companyFocus),
             onPreviousFocus: () => _focusPrev(_companyFocus),
@@ -1133,10 +1389,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
             focusNode: _categoryFocus,
             value: catLabel,
             isFocused: _activeSelector == 'category',
-            onFocusGained: () => _activateSelector(
-              'category',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('category', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('category', d),
             onNextFocus: () => _focusNext(_categoryFocus),
             onPreviousFocus: () => _focusPrev(_categoryFocus),
@@ -1165,17 +1419,13 @@ class _AddProductDialogState extends State<AddProductDialog> {
             focusNode: _subcategoryFocus,
             value: subLabel,
             isFocused: _activeSelector == 'subcategory',
-            onFocusGained: () => _activateSelector(
-              'subcategory',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('subcategory', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('subcategory', d),
             onNextFocus: () => _focusNext(_subcategoryFocus),
             onPreviousFocus: () => _focusPrev(_subcategoryFocus),
-            onTap: () => _activateSelector(
-              'subcategory',
-              focusNode: _subcategoryFocus,
-            ),
+            onTap: () =>
+                _activateSelector('subcategory', focusNode: _subcategoryFocus),
           ),
         ),
         if (_isNewSubcategory)
@@ -1199,10 +1449,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
             focusNode: _unitFocus,
             value: _selectedUnit.toUpperCase(),
             isFocused: _activeSelector == 'unit',
-            onFocusGained: () => _activateSelector(
-              'unit',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('unit', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('unit', d),
             onNextFocus: () => _focusNext(_unitFocus),
             onPreviousFocus: () => _focusPrev(_unitFocus),
@@ -1217,15 +1465,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
             focusNode: _altUnitFocus,
             value: _alternateUnit,
             isFocused: _activeSelector == 'altUnit',
-            onFocusGained: () => _activateSelector(
-              'altUnit',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('altUnit', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('altUnit', d),
             onNextFocus: () => _focusNext(_altUnitFocus),
             onPreviousFocus: () => _focusPrev(_altUnitFocus),
-            onTap: () =>
-                _activateSelector('altUnit', focusNode: _altUnitFocus),
+            onTap: () => _activateSelector('altUnit', focusNode: _altUnitFocus),
           ),
         ),
         if (_alternateUnit != 'Not Applicable')
@@ -1276,95 +1521,47 @@ class _AddProductDialogState extends State<AddProductDialog> {
             ),
           ),
         const TallySectionTitle('Additional Details'),
-        TallyFieldRow(
-          label: 'Maintain in batches',
-          labelWidth: 120,
-          valueWidget: Row(
-            children: [
-              Expanded(
-                child: TallySelectorBox(
-                  boxKey: const ValueKey('add_prod_batches_toggle'),
-                  focusNode: _batchesFocus,
-                  value: _maintainInBatches ? 'Yes' : 'No',
-                  isFocused: _batchesFocus.hasFocus,
-                  onArrowStep: (_) =>
-                      setState(() => _maintainInBatches = !_maintainInBatches),
-                  onSpaceOrToggle: () =>
-                      setState(() => _maintainInBatches = !_maintainInBatches),
-                  onNextFocus: () => _focusNext(_batchesFocus),
-                  onPreviousFocus: () => _focusPrev(_batchesFocus),
-                  onTap: () {
-                    _batchesFocus.requestFocus();
-                    setState(() => _maintainInBatches = !_maintainInBatches);
+        if (_showSchemeAndStock) ...[
+          if (_variants.length > 1)
+            TallyFieldRow(
+              label: 'Pack Variant',
+              labelWidth: 120,
+              valueWidget: ExcludeFocus(
+                child: DropdownButtonFormField<int>(
+                  key: const ValueKey('add_prod_variant_selector'),
+                  initialValue: _selectedVariantIndex,
+                  isExpanded: true,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    border: OutlineInputBorder(),
+                    fillColor: Colors.white,
+                    filled: true,
+                  ),
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: TallyPalette.textDark,
+                  ),
+                  items: [
+                    for (int idx = 0; idx < _variants.length; idx++)
+                      DropdownMenuItem<int>(
+                        value: idx,
+                        child: Text(
+                          '${_variants[idx].label} (${_variants[idx].unitsPerCase}/CS)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (idx) {
+                    if (idx != null) _switchVariantIndex(idx);
                   },
                 ),
               ),
-              if (_isEditing || (_showSchemeAndStock && _maintainInBatches))
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: ExcludeFocus(
-                    child: InkWell(
-                    key: const ValueKey('add_prod_manage_batches_btn'),
-                    onTap: () async {
-                      final base = widget.existingProduct ??
-                          CatalogProduct(
-                            id: _draftId,
-                            name: _productNameController.text.trim(),
-                            category: _currentCategoryName(),
-                            company: _currentCompanyName(),
-                            firm: _firm,
-                            packing: _selectedUnit,
-                            rate: double.tryParse(
-                                  _saleRateController.text.trim(),
-                                ) ??
-                                0.0,
-                            batches: _batches,
-                          );
-                      final updated = await ProductBatchManagerDialog.show(
-                        context,
-                        product: base.copyWith(batches: _batches),
-                      );
-                      if (updated != null && mounted) {
-                        setState(() {
-                          _batches = List<ProductBatch>.from(updated.batches);
-                          _stockController.text = updated.formattedStock;
-                          if (updated.purchaseRate > 0) {
-                            _purchaseRateController.text =
-                                updated.purchaseRate.toStringAsFixed(2);
-                          }
-                          if (updated.rate > 0) {
-                            _saleRateController.text =
-                                updated.rate.toStringAsFixed(2);
-                          }
-                          _syncOpeningValue();
-                        });
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: TallyPalette.fKeyPanelBg,
-                        border: Border.all(color: const Color(0xFF93C5FD)),
-                      ),
-                      child: Text(
-                        'Batches (${_batches.length})',
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          color: TallyPalette.navyHeader,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                ),
-            ],
-          ),
-        ),
-        if (_showSchemeAndStock) ...[
+            ),
           TallyFieldRow(
             label: 'MRP (₹)',
             labelWidth: 120,
@@ -1372,8 +1569,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
               fieldKey: const ValueKey('add_prod_mrp'),
               controller: _mrpController,
               focusNode: _mrpFocus,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               hintText: '0.00',
               onNextFocus: () => _focusNext(_mrpFocus),
               onPreviousFocus: () => _focusPrev(_mrpFocus),
@@ -1386,8 +1584,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
               fieldKey: const ValueKey('add_prod_sale_rate'),
               controller: _saleRateController,
               focusNode: _saleRateFocus,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               hintText: '0.00',
               onNextFocus: () => _focusNext(_saleRateFocus),
               onPreviousFocus: () => _focusPrev(_saleRateFocus),
@@ -1400,9 +1599,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
               children: [
                 Expanded(
                   child: TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_scheme'),
                     controller: _schemeController,
                     focusNode: _schemeFocus,
-                    hintText: 'Scheme (e.g. 5%)',
+                    hintText: 'Scheme (e.g. 25 + 2 free)',
                     onNextFocus: () => _focusNext(_schemeFocus),
                     onPreviousFocus: () => _focusPrev(_schemeFocus),
                   ),
@@ -1418,6 +1618,87 @@ class _AddProductDialogState extends State<AddProductDialog> {
                   ),
                 ),
               ],
+            ),
+          ),
+          TallyFieldRow(
+            label: 'Free Gift Item',
+            labelWidth: 120,
+            valueWidget: ExcludeFocus(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _freeProductId != null
+                            ? const Color(0xFFFEF3C7)
+                            : Colors.white,
+                        border: Border.all(
+                          color: _freeProductId != null
+                              ? const Color(0xFFF59E0B)
+                              : TallyPalette.borderSlate,
+                        ),
+                      ),
+                      child: Text(
+                        _freeProductId != null &&
+                                (_freeProductName ?? '').isNotEmpty
+                            ? _freeProductName!
+                            : 'Same Item (Default)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: _freeProductId != null
+                              ? FontWeight.w800
+                              : FontWeight.w500,
+                          color: _freeProductId != null
+                              ? const Color(0xFFB45309)
+                              : TallyPalette.textMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  _MiniTallyChip(
+                    chipKey: const ValueKey('add_prod_pick_free_item_btn'),
+                    icon: Icons.card_giftcard_outlined,
+                    label: _freeProductId == null ? 'Other SKU' : 'Change',
+                    onTap: () async {
+                      final picked =
+                          await AddProductDialog.pickFreeProductDialog(
+                            context,
+                            firm: _firm,
+                          );
+                      if (picked != null && mounted) {
+                        setState(() {
+                          _freeProductId = picked.productId;
+                          _freeVariantLabel = picked.variantLabel;
+                          _freeProductName = picked.displayName;
+                        });
+                      }
+                    },
+                  ),
+                  if (_freeProductId != null) ...[
+                    const SizedBox(width: 3),
+                    InkWell(
+                      key: const ValueKey('add_prod_clear_free_item_btn'),
+                      onTap: () => setState(() {
+                        _freeProductId = null;
+                        _freeVariantLabel = null;
+                        _freeProductName = null;
+                      }),
+                      child: const Icon(
+                        Icons.close,
+                        size: 16,
+                        color: TallyPalette.textMuted,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ],
@@ -1491,10 +1772,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
             value: _gstApplicable ? 'Applicable' : 'Not Applicable',
             showPrimaryDiamond: _gstApplicable,
             isFocused: _activeSelector == 'gstAvail',
-            onFocusGained: () => _activateSelector(
-              'gstAvail',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('gstAvail', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('gstAvail', d),
             onNextFocus: () => _focusNext(_gstAvailFocus),
             onPreviousFocus: () => _focusPrev(_gstAvailFocus),
@@ -1511,10 +1790,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
               focusNode: _hsnSourceFocus,
               value: _hsnSource,
               isFocused: _activeSelector == 'hsnSource',
-              onFocusGained: () => _activateSelector(
-                'hsnSource',
-                openMobileSheet: false,
-              ),
+              onFocusGained: () =>
+                  _activateSelector('hsnSource', openMobileSheet: false),
               onArrowStep: (d) => _stepSelector('hsnSource', d),
               onNextFocus: () => _focusNext(_hsnSourceFocus),
               onPreviousFocus: () => _focusPrev(_hsnSourceFocus),
@@ -1554,10 +1831,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
               focusNode: _gstSourceFocus,
               value: _gstRateSource,
               isFocused: _activeSelector == 'gstSource',
-              onFocusGained: () => _activateSelector(
-                'gstSource',
-                openMobileSheet: false,
-              ),
+              onFocusGained: () =>
+                  _activateSelector('gstSource', openMobileSheet: false),
               onArrowStep: (d) => _stepSelector('gstSource', d),
               onNextFocus: () => _focusNext(_gstSourceFocus),
               onPreviousFocus: () => _focusPrev(_gstSourceFocus),
@@ -1572,10 +1847,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
               focusNode: _taxabilityFocus,
               value: _taxabilityType,
               isFocused: _activeSelector == 'taxability',
-              onFocusGained: () => _activateSelector(
-                'taxability',
-                openMobileSheet: false,
-              ),
+              onFocusGained: () =>
+                  _activateSelector('taxability', openMobileSheet: false),
               onArrowStep: (d) => _stepSelector('taxability', d),
               onNextFocus: () => _focusNext(_taxabilityFocus),
               onPreviousFocus: () => _focusPrev(_taxabilityFocus),
@@ -1591,10 +1864,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
               focusNode: _gstRateFocus,
               value: gstLabel,
               isFocused: _activeSelector == 'gstRate',
-              onFocusGained: () => _activateSelector(
-                'gstRate',
-                openMobileSheet: false,
-              ),
+              onFocusGained: () =>
+                  _activateSelector('gstRate', openMobileSheet: false),
               onArrowStep: (d) => _stepSelector('gstRate', d),
               onNextFocus: () => _focusNext(_gstRateFocus),
               onPreviousFocus: () => _focusPrev(_gstRateFocus),
@@ -1611,10 +1882,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
             focusNode: _supplyTypeFocus,
             value: _typeOfSupply,
             isFocused: _activeSelector == 'supplyType',
-            onFocusGained: () => _activateSelector(
-              'supplyType',
-              openMobileSheet: false,
-            ),
+            onFocusGained: () =>
+                _activateSelector('supplyType', openMobileSheet: false),
             onArrowStep: (d) => _stepSelector('supplyType', d),
             onNextFocus: () => _focusNext(_supplyTypeFocus),
             onPreviousFocus: () => _focusPrev(_supplyTypeFocus),
@@ -1640,8 +1909,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
           valueWidget: TallyInlineTextField(
             controller: _rateOfDutyController,
             focusNode: _rateOfDutyFocus,
-            keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onNextFocus: () => _focusNext(_rateOfDutyFocus),
             onPreviousFocus: () => _focusPrev(_rateOfDutyFocus),
           ),
@@ -1686,8 +1954,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     fieldKey: const ValueKey('add_prod_stock_field'),
                     controller: _stockController,
                     focusNode: _stockFocus,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     suffixText: unitTag,
                     onChanged: (_) => setState(_syncOpeningValue),
                     onNextFocus: () => _focusNext(_stockFocus),
@@ -1714,7 +1983,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   const Text(
-                    'Rate per',
+                    'Cost / Pur. Rate',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -1726,8 +1997,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     fieldKey: const ValueKey('add_prod_pur_rate'),
                     controller: _purchaseRateController,
                     focusNode: _purRateFocus,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     suffixText: unitTag,
                     hintText: '0.00',
                     onChanged: (_) => setState(_syncOpeningValue),
@@ -1755,8 +2027,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
                     fieldKey: const ValueKey('add_prod_opening_val'),
                     controller: _openingValueController,
                     focusNode: _openingValFocus,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     hintText: '0.00',
                     onChanged: (v) => setState(() => _onOpeningValueEdited(v)),
                     onNextFocus: () => _focusNext(_openingValFocus),
@@ -1822,17 +2095,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
   Widget build(BuildContext context) {
     final selectionSpec = _buildSelectionSpec();
     final sideActions = <TallyFKeyAction>[
-      TallyFKeyAction(
-        keyCode: 'F3',
-        label: 'Company',
-        onPressed: _toggleFirm,
-      ),
+      TallyFKeyAction(keyCode: 'F3', label: 'Company', onPressed: _toggleFirm),
       TallyFKeyAction(
         keyCode: 'F4',
         label: 'Groups',
         highlighted: _activeSelector == 'company',
-        onPressed: () =>
-            _activateSelector('company', focusNode: _companyFocus),
+        onPressed: () => _activateSelector('company', focusNode: _companyFocus),
       ),
       TallyFKeyAction(
         keyCode: 'F5',
@@ -1883,8 +2151,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
             topHeaderFields: _buildTopHeaderFields(),
             leftColumn: _buildLeftColumn(),
             rightColumn: _buildRightColumn(),
-            bottomStrip:
-                _showSchemeAndStock ? _buildOpeningBalanceStrip() : null,
+            bottomStrip: _showSchemeAndStock
+                ? _buildOpeningBalanceStrip()
+                : null,
           ),
         ),
       ),

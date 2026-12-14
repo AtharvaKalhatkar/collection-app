@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/firm_details.dart';
 import '../utils/theme.dart';
 
 class SendReminderDialog extends StatefulWidget {
@@ -44,22 +45,53 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
     super.dispose();
   }
 
+  String get _paymentLink {
+    if (widget.balanceAmount <= 0) return '';
+    final firm = FirmDetailsHelper.getInfo(widget.businessName);
+    if (firm.upiId.trim().isEmpty) return '';
+
+    final billNumber = widget.billNumber?.trim();
+    return Uri(
+      scheme: 'upi',
+      host: 'pay',
+      queryParameters: {
+        'pa': firm.upiId,
+        'pn': firm.firmName,
+        'am': widget.balanceAmount.toStringAsFixed(2),
+        'cu': 'INR',
+        'tn': billNumber?.isNotEmpty == true
+            ? 'Bill $billNumber'
+            : 'Outstanding payment',
+      },
+    ).toString();
+  }
+
   String _generateMessage(int templateIndex) {
     final balanceStr = CurrencyFormatter.format(widget.balanceAmount);
+    final paymentLink = _paymentLink;
+    final paymentLine = paymentLink.isEmpty
+        ? ''
+        : 'Pay this amount via UPI: $paymentLink\n';
 
     if (templateIndex == 0) {
       if (widget.billNumber != null && widget.billNumber!.isNotEmpty) {
         return 'Dear ${widget.shopName},\n'
             'Payment reminder: Bill No: ${widget.billNumber} has a pending balance of $balanceStr with ${widget.businessName}. Kindly arrange payment.\n'
+            '$paymentLine'
             '- ${widget.salesmanName}';
       } else {
         return 'Dear ${widget.shopName},\n'
             'Payment reminder: Outstanding balance of $balanceStr is pending with ${widget.businessName}. Kindly arrange payment.\n'
+            '$paymentLine'
             '- ${widget.salesmanName}';
       }
     } else {
-      final billTotalStr = widget.billTotal != null ? CurrencyFormatter.format(widget.billTotal!) : '';
-      final billLine = widget.billNumber != null ? 'Bill No: ${widget.billNumber}\n' : '';
+      final billTotalStr = widget.billTotal != null
+          ? CurrencyFormatter.format(widget.billTotal!)
+          : '';
+      final billLine = widget.billNumber != null
+          ? 'Bill No: ${widget.billNumber}\n'
+          : '';
       final totalLine = billTotalStr.isNotEmpty ? 'Total: $billTotalStr\n' : '';
 
       return 'Payment Reminder\n'
@@ -69,6 +101,7 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
           '$billLine$totalLine'
           'Due: $balanceStr\n'
           '----------------------------------\n'
+          '$paymentLine'
           'Kindly clear the pending balance.\n'
           'Thank you,\n'
           '${widget.salesmanName} (${widget.businessName})';
@@ -84,7 +117,9 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
 
   Future<void> _launchWhatsApp() async {
     final cleanPhone = widget.mobileNumber.replaceAll(RegExp(r'[^0-9]'), '');
-    final formattedPhone = cleanPhone.length == 10 ? '91$cleanPhone' : cleanPhone;
+    final formattedPhone = cleanPhone.length == 10
+        ? '91$cleanPhone'
+        : cleanPhone;
     final text = _messageController.text.trim();
 
     final whatsappUrl = Uri.parse(
@@ -92,13 +127,20 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
     );
 
     try {
-      final launched = await launchUrl(whatsappUrl, mode: LaunchMode.externalApplication);
+      final launched = await launchUrl(
+        whatsappUrl,
+        mode: LaunchMode.externalApplication,
+      );
       if (!launched && mounted) {
-        _copyAndNotify('Could not launch WhatsApp. Message copied to clipboard!');
+        _copyAndNotify(
+          'Could not launch WhatsApp. Message copied to clipboard!',
+        );
       }
     } catch (_) {
       if (mounted) {
-        _copyAndNotify('Message copied to clipboard! You can paste it into WhatsApp.');
+        _copyAndNotify(
+          'Message copied to clipboard! You can paste it into WhatsApp.',
+        );
       }
     }
   }
@@ -119,7 +161,9 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
       }
     } catch (_) {
       if (mounted) {
-        _copyAndNotify('Message copied to clipboard! You can paste it into Messages.');
+        _copyAndNotify(
+          'Message copied to clipboard! You can paste it into Messages.',
+        );
       }
     }
   }
@@ -197,7 +241,10 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
 
                 // Shop & Outstanding Balance Card
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(10),
@@ -277,7 +324,9 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 7),
                             decoration: BoxDecoration(
-                              color: _selectedTemplate == 0 ? AppTheme.primary : Colors.transparent,
+                              color: _selectedTemplate == 0
+                                  ? AppTheme.primary
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Center(
@@ -286,7 +335,9 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.bold,
-                                  color: _selectedTemplate == 0 ? Colors.white : Colors.blueGrey.shade800,
+                                  color: _selectedTemplate == 0
+                                      ? Colors.white
+                                      : Colors.blueGrey.shade800,
                                 ),
                               ),
                             ),
@@ -300,7 +351,9 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 7),
                             decoration: BoxDecoration(
-                              color: _selectedTemplate == 1 ? AppTheme.primary : Colors.transparent,
+                              color: _selectedTemplate == 1
+                                  ? AppTheme.primary
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Center(
@@ -309,7 +362,9 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.bold,
-                                  color: _selectedTemplate == 1 ? Colors.white : Colors.blueGrey.shade800,
+                                  color: _selectedTemplate == 1
+                                      ? Colors.white
+                                      : Colors.blueGrey.shade800,
                                 ),
                               ),
                             ),
@@ -325,10 +380,17 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                 TextField(
                   controller: _messageController,
                   maxLines: 4,
-                  style: const TextStyle(fontSize: 12.5, height: 1.35, color: Color(0xFF0F172A)),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: Color(0xFF0F172A),
+                  ),
                   decoration: InputDecoration(
                     labelText: 'Message (Editable)',
-                    labelStyle: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                    labelStyle: TextStyle(
+                      fontSize: 12,
+                      color: Colors.blueGrey.shade600,
+                    ),
                     alignLabelWithHint: true,
                     contentPadding: const EdgeInsets.all(12),
                     filled: true,
@@ -339,7 +401,10 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: AppTheme.primary, width: 1.5),
+                      borderSide: const BorderSide(
+                        color: AppTheme.primary,
+                        width: 1.5,
+                      ),
                     ),
                   ),
                 ),
@@ -352,13 +417,20 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                     icon: const Icon(Icons.chat, size: 18),
                     label: const Text(
                       'Send on WhatsApp',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF25D366), // WhatsApp Green
+                      backgroundColor: const Color(
+                        0xFF25D366,
+                      ), // WhatsApp Green
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                       elevation: 1,
                     ),
                     onPressed: _launchWhatsApp,
@@ -374,13 +446,18 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                         icon: const Icon(Icons.sms_outlined, size: 15),
                         label: const Text(
                           'Send SMS',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppTheme.secondary,
                           side: const BorderSide(color: AppTheme.secondary),
                           padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         onPressed: _launchSms,
                       ),
@@ -391,13 +468,18 @@ class _SendReminderDialogState extends State<SendReminderDialog> {
                         icon: const Icon(Icons.copy_outlined, size: 15),
                         label: const Text(
                           'Copy Text',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.blueGrey.shade700,
                           side: const BorderSide(color: AppTheme.border),
                           padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
                         onPressed: () => _copyAndNotify('Reminder copied!'),
                       ),

@@ -59,6 +59,7 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
   String _query = '';
   String _firmFilter = 'All';
   String _groupFilter = 'All Groups';
+  String _routeFilter = 'All Routes';
 
   @override
   void initState() {
@@ -200,10 +201,23 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
 
     final activeGroups = <String>{
       'All Groups',
+      'Other Groups',
       TallyLedgerGroups.sundryDebtors,
       TallyLedgerGroups.sundryCreditors,
       for (final e in allEntries) e.groupName,
     }.toList();
+    final routeNames = <String>{
+      for (final route in provider.routes)
+        if (route.name.trim().isNotEmpty) route.name,
+      for (final e in allEntries)
+        if ((e.shop?.routeName ?? e.ledger?.routeName ?? '').trim().isNotEmpty)
+          (e.shop?.routeName ?? e.ledger?.routeName)!,
+    }.toList()
+      ..sort();
+    final routeOptions = ['All Routes', ...routeNames];
+    final activeRouteFilter = routeOptions.contains(_routeFilter)
+        ? _routeFilter
+        : 'All Routes';
 
     final q = _query.trim().toLowerCase();
     final filtered = allEntries.where((e) {
@@ -213,8 +227,18 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
           !e.firm.contains('Shared')) {
         return false;
       }
-      if (_groupFilter != 'All Groups' && e.groupName != _groupFilter) {
+      if (_groupFilter == 'Other Groups') {
+        if (e.groupName == TallyLedgerGroups.sundryDebtors ||
+            e.groupName == TallyLedgerGroups.sundryCreditors) {
+          return false;
+        }
+      } else if (_groupFilter != 'All Groups' &&
+          e.groupName != _groupFilter) {
         return false;
+      }
+      if (activeRouteFilter != 'All Routes') {
+        final entryRoute = e.shop?.routeName ?? e.ledger?.routeName ?? '';
+        if (entryRoute != activeRouteFilter) return false;
       }
       if (q.isNotEmpty) {
         final hay =
@@ -295,6 +319,25 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
                   if (v != null) setState(() => _groupFilter = v);
                 },
               ),
+              DropdownButton<String>(
+                key: const ValueKey('ledger_browser_route_filter'),
+                value: activeRouteFilter,
+                items: routeOptions
+                    .map(
+                      (route) => DropdownMenuItem(
+                        value: route,
+                        child: Text(
+                          route == 'All Routes'
+                              ? route
+                              : provider.formatBillingDisplay(route),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _routeFilter = v);
+                },
+              ),
               FilledButton.icon(
                 key: const ValueKey('ledger_browser_create_btn'),
                 style: FilledButton.styleFrom(
@@ -316,16 +359,36 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
               label: 'Sundry Debtors (Outlets)',
               count: debtorsCount,
               color: Colors.teal.shade700,
+              selected: _groupFilter == TallyLedgerGroups.sundryDebtors,
+              onTap: () => setState(
+                () => _groupFilter =
+                    _groupFilter == TallyLedgerGroups.sundryDebtors
+                    ? 'All Groups'
+                    : TallyLedgerGroups.sundryDebtors,
+              ),
             ),
             _LedgerSummaryBadge(
               label: 'Sundry Creditors (Suppliers)',
               count: creditorsCount,
               color: Colors.indigo.shade700,
+              selected: _groupFilter == TallyLedgerGroups.sundryCreditors,
+              onTap: () => setState(
+                () => _groupFilter =
+                    _groupFilter == TallyLedgerGroups.sundryCreditors
+                    ? 'All Groups'
+                    : TallyLedgerGroups.sundryCreditors,
+              ),
             ),
             _LedgerSummaryBadge(
               label: 'Other Groups',
               count: otherCount,
               color: TallyPalette.navyHeader,
+              selected: _groupFilter == 'Other Groups',
+              onTap: () => setState(
+                () => _groupFilter = _groupFilter == 'Other Groups'
+                    ? 'All Groups'
+                    : 'Other Groups',
+              ),
             ),
           ],
         ),
@@ -496,21 +559,29 @@ class _LedgerSummaryBadge extends StatelessWidget {
   final String label;
   final int count;
   final Color color;
+  final bool selected;
+  final VoidCallback? onTap;
 
   const _LedgerSummaryBadge({
     required this.label,
     required this.count,
     required this.color,
+    this.selected = false,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final badge = AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.08),
+        color: color.withValues(alpha: selected ? 0.18 : 0.08),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
+        border: Border.all(
+          color: color.withValues(alpha: selected ? 0.75 : 0.25),
+          width: selected ? 1.4 : 1,
+        ),
       ),
       child: Text(
         '$label: $count',
@@ -520,6 +591,12 @@ class _LedgerSummaryBadge extends StatelessWidget {
           color: color,
         ),
       ),
+    );
+    if (onTap == null) return badge;
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: badge,
     );
   }
 }

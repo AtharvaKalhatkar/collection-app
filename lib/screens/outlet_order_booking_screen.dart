@@ -32,7 +32,8 @@ class OutletOrderBookingScreen extends StatefulWidget {
   });
 
   @override
-  State<OutletOrderBookingScreen> createState() => _OutletOrderBookingScreenState();
+  State<OutletOrderBookingScreen> createState() =>
+      _OutletOrderBookingScreenState();
 }
 
 class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
@@ -89,12 +90,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       (double.tryParse(raw.trim()) ?? 0.0).clamp(0.0, 999999.0).toDouble();
 
   static double _caseSaleValueFor(CatalogProduct effective) {
-    final effectiveRate =
-        effective.rate > 0 ? effective.rate : effective.purchaseRate;
+    final effectiveRate = effective.rate > 0
+        ? effective.rate
+        : effective.purchaseRate;
     if (effectiveRate <= 0) return 0.0;
     final upc = effective.unitsPerCase > 0 ? effective.unitsPerCase : 1;
     final saleRateWithGst =
-        effectiveRate * (1.0 + (effective.gstPercent.clamp(0.0, 100.0) / 100.0));
+        effectiveRate *
+        (1.0 + (effective.gstPercent.clamp(0.0, 100.0) / 100.0));
     return saleRateWithGst * upc;
   }
 
@@ -155,15 +158,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
 
-    // Sync latest operational stock/sales deductions if stale (>45s) & record store visit
+    // Sync latest operational stock/catalog rates/GST/schemes if stale (>20s) & record store visit
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      context
-          .read<CollectionProvider>()
-          .syncLightweightOperationalIfStale(
-            minAge: const Duration(seconds: 45),
-            notify: false,
-          );
+      context.read<CollectionProvider>().syncLightweightOperationalIfStale(
+        minAge: const Duration(seconds: 20),
+        notify: false,
+      );
       final user = context.read<AuthProvider>().currentUser;
       if (user != null && !user.isSuperAdmin && !user.isOffice) {
         LocationTrackingService().recordCustomEvent(
@@ -190,6 +191,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         if (v.label.trim().toLowerCase() == norm) return v;
       }
     }
+    final searchTokens = OrderCatalogService.tokenizeProductQuery(_searchQuery);
+    if (searchTokens.isNotEmpty) {
+      for (final variant in sorted) {
+        final corpus = OrderCatalogService.buildSearchCorpus(
+          product,
+          variant: variant,
+        );
+        if (searchTokens.every(
+          (token) => OrderCatalogService.tokenMatchesCorpus(corpus, token),
+        )) {
+          return variant;
+        }
+      }
+    }
     return sorted.first;
   }
 
@@ -198,7 +213,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   }
 
   void _initCatalogHierarchy() {
-    final companies = ['All Companies', ...OrderCatalogService.getCompanies(_selectedFirm)];
+    final companies = [
+      'All Companies',
+      ...OrderCatalogService.getCompanies(_selectedFirm),
+    ];
     if (!companies.contains(_selectedCompany)) {
       _selectedCompany = 'All Companies';
     }
@@ -303,7 +321,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ? double.parse(
               OrderItem.caseSchemeFromDiscountPercent(
                 discountPercent: curPct,
-                rate: effective.rate > 0 ? effective.rate : effective.purchaseRate,
+                rate: effective.rate > 0
+                    ? effective.rate
+                    : effective.purchaseRate,
                 gstPercent: effective.gstPercent,
                 unitsPerCase: effective.unitsPerCase,
               ).toStringAsFixed(2),
@@ -440,9 +460,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   int get _totalCases => _cart.values.fold(0, (sum, i) => sum + i.cases);
   int get _totalUnits => _cart.values.fold(0, (sum, i) => sum + i.units);
-  int get _totalAllUnits => _cart.values.fold(0, (sum, i) => sum + i.totalUnits);
-  double get _totalKg => _cart.values.fold(0.0, (sum, i) => sum + i.totalWeightKg);
-  double get _totalAmount => _cart.values.fold(0.0, (sum, i) => sum + i.subtotal);
+  int get _totalAllUnits =>
+      _cart.values.fold(0, (sum, i) => sum + i.totalUnits);
+  double get _totalKg =>
+      _cart.values.fold(0.0, (sum, i) => sum + i.totalWeightKg);
+  double get _totalAmount =>
+      _cart.values.fold(0.0, (sum, i) => sum + i.subtotal);
 
   void _updateCartItem(
     CatalogProduct product, {
@@ -470,8 +493,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         units: rawUnits,
         unitsPerCase: effective.unitsPerCase,
       );
-      final effectiveOrderRate =
-          effective.rate > 0 ? effective.rate : effective.purchaseRate;
+      final effectiveOrderRate = effective.rate > 0
+          ? effective.rate
+          : effective.purchaseRate;
 
       late final double resolvedScheme;
       late final double resolvedCaseAmt;
@@ -558,14 +582,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   Future<void> _openAddProduct() async {
     final cur = context.read<AuthProvider>().currentUser;
-    final canManageStock = cur?.isSuperAdmin == true || cur?.canAccessBillingErp == true;
+    final canManageStock =
+        cur?.isSuperAdmin == true || cur?.canAccessBillingErp == true;
     final added = await showDialog<CatalogProduct>(
       context: context,
       builder: (_) => AddProductDialog(
         initialFirm: _selectedFirm,
-        initialCompany: _selectedCompany != 'All Companies' ? _selectedCompany : null,
-        initialCategory: _selectedCategory != 'All Category' ? _selectedCategory : null,
-        initialSubcategory: _selectedSubcategory != 'All Subcategory' ? _selectedSubcategory : null,
+        initialCompany: _selectedCompany != 'All Companies'
+            ? _selectedCompany
+            : null,
+        initialCategory: _selectedCategory != 'All Category'
+            ? _selectedCategory
+            : null,
+        initialSubcategory: _selectedSubcategory != 'All Subcategory'
+            ? _selectedSubcategory
+            : null,
         enableSchemeAndStock: canManageStock,
       ),
     );
@@ -579,7 +610,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     }
   }
 
-  /// Shared MRP / Sale Rate (incl. GST) / Active Scheme / Live Stock pills
+  /// Shared MRP / Sale Rate / Net Rate / Active Scheme / Live Stock pills
   /// for Order cards & detail modal (omits GST%, Margin & Unit Price on Order screen).
   Widget _buildOrderPriceBadges(
     CatalogProduct prod, {
@@ -599,15 +630,35 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
     final displaySaleRate = prod.saleRateWithGst;
     final caseSaleVal = _caseSaleValueFor(prod);
+    final effectiveDiscountPct = isCaseAmtMode && activeSchemePerCase > 0
+        ? OrderItem.discountPercentForCaseScheme(
+            schemePerCase: activeSchemePerCase,
+            rate: prod.rate > 0 ? prod.rate : prod.purchaseRate,
+            gstPercent: prod.gstPercent,
+            unitsPerCase: prod.unitsPerCase,
+          )
+        : activeSchemePct.clamp(0.0, 100.0).toDouble();
+    final effectiveCaseRate = activeSchemePerCase > 0
+        ? activeSchemePerCase
+        : caseSaleVal * (1.0 - (effectiveDiscountPct / 100.0));
+    final netRate = prod.unitsPerCase > 0
+        ? effectiveCaseRate / prod.unitsPerCase
+        : displaySaleRate * (1.0 - (effectiveDiscountPct / 100.0));
+    final showNetRate =
+        displaySaleRate > 0 &&
+        effectiveDiscountPct > 0 &&
+        netRate < displaySaleRate - 0.005;
     final showLiveScheme =
         activeSchemePct > 0 || (isCaseAmtMode && activeSchemePerCase > 0);
-    final showStock = baseStock > 0 ||
+    final showStock =
+        baseStock > 0 ||
         liveStock > 0 ||
         prod.stock > 0 ||
         prod.hasBatches ||
         prod.availability == 'Out of Stock' ||
         OrderCatalogService.customProducts.any((c) => c.id == prod.id);
-    final hasAny = prod.mrp > 0 ||
+    final hasAny =
+        prod.mrp > 0 ||
         displaySaleRate > 0 ||
         prod.scheme.trim().isNotEmpty ||
         showLiveScheme ||
@@ -628,8 +679,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final effCaseAmt = activeSchemePerCase > 0
           ? activeSchemePerCase
           : (caseSaleVal > 0
-              ? caseSaleVal * (1.0 - (activeSchemePct / 100.0))
-              : 0.0);
+                ? caseSaleVal * (1.0 - (activeSchemePct / 100.0))
+                : 0.0);
       if (isCaseAmtMode && effCaseAmt > 0) {
         liveSchemeLabel = activeSchemePct > 0
             ? 'Case ${_formatRupeeCompact(effCaseAmt)}/CS • Disc ${_formatPercentLabel(activeSchemePct)}'
@@ -656,7 +707,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             ),
             child: Text(
               'MRP ₹${prod.mrp == prod.mrp.roundToDouble() ? '${prod.mrp.toInt()}' : prod.mrp.toStringAsFixed(2)}',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: fontSize, color: const Color(0xFF0369A1)),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: fontSize,
+                color: const Color(0xFF0369A1),
+              ),
             ),
           ),
         if (displaySaleRate > 0)
@@ -669,12 +724,36 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             ),
             child: Text(
               'Sale Rate ${displaySaleRate.toStringAsFixed(2)}',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: fontSize, color: const Color(0xFFC2410C)),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: fontSize,
+                color: const Color(0xFFC2410C),
+              ),
+            ),
+          ),
+        if (showNetRate)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFF86EFAC)),
+            ),
+            child: Text(
+              'Net Rate ${netRate.toStringAsFixed(2)}',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: fontSize,
+                color: const Color(0xFF15803D),
+              ),
             ),
           ),
         if (liveSchemeLabel != null)
           Container(
-            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: padV),
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 6 : 9,
+              vertical: padV,
+            ),
             decoration: BoxDecoration(
               color: const Color(0xFFFEF3C7),
               borderRadius: BorderRadius.circular(radius),
@@ -691,7 +770,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           )
         else if (prod.scheme.trim().isNotEmpty)
           Container(
-            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: padV),
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 6 : 9,
+              vertical: padV,
+            ),
             decoration: BoxDecoration(
               color: const Color(0xFFFEF3C7),
               borderRadius: BorderRadius.circular(radius),
@@ -700,14 +782,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.local_offer_rounded, size: dense ? 10.5 : 13, color: const Color(0xFFB45309)),
+                Icon(
+                  Icons.local_offer_rounded,
+                  size: dense ? 10.5 : 13,
+                  color: const Color(0xFFB45309),
+                ),
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(
-                    'Scheme: ${prod.scheme}',
+                    'Scheme: ${prod.schemeDisplayLabel}',
                     maxLines: dense ? 2 : null,
-                    overflow: dense ? TextOverflow.ellipsis : TextOverflow.visible,
-                    style: TextStyle(fontSize: smallFont, fontWeight: FontWeight.w700, color: const Color(0xFFB45309)),
+                    overflow: dense
+                        ? TextOverflow.ellipsis
+                        : TextOverflow.visible,
+                    style: TextStyle(
+                      fontSize: smallFont,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFFB45309),
+                    ),
                   ),
                 ),
               ],
@@ -715,7 +807,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ),
         if (showStock)
           Container(
-            padding: EdgeInsets.symmetric(horizontal: dense ? 6 : 9, vertical: padV),
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 6 : 9,
+              vertical: padV,
+            ),
             decoration: BoxDecoration(
               color: liveStock > 0
                   ? const Color(0xFFDCFCE7)
@@ -740,7 +835,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   }
 
   /// Dedicated Product Photo Detail View with Prev/Next Switcher & Live CS/UT/Scheme Inputs
-  void _showProductDetailSheet(List<CatalogProduct> productList, int initialIndex) {
+  void _showProductDetailSheet(
+    List<CatalogProduct> productList,
+    int initialIndex,
+  ) {
     int currentIndex = initialIndex;
     final currentProd = productList[currentIndex];
     final initVariant = _activeVariantFor(currentProd);
@@ -751,14 +849,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final utModalCtrl = TextEditingController(
       text: (_cart[initKey]?.units ?? 0) > 0 ? '${_cart[initKey]!.units}' : '',
     );
-    final initScheme = _cart[initKey]?.discountPercent ?? _schemeByKey[initKey] ?? 0.0;
+    final initScheme =
+        _cart[initKey]?.discountPercent ?? _schemeByKey[initKey] ?? 0.0;
     final initIsAmtMode = _schemeAmtModeKeys.contains(initKey);
     final schemeModalCtrl = TextEditingController(
       text: _formatNumInput(
         initIsAmtMode
             ? (_schemeCaseAmtByKey[initKey] ??
-                _cart[initKey]?.schemePerCase ??
-                0.0)
+                  _cart[initKey]?.schemePerCase ??
+                  0.0)
             : initScheme,
       ),
     );
@@ -786,9 +885,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           final baseProd = productList[currentIndex];
           final activeVariant = _activeVariantFor(baseProd);
           final prod = baseProd.resolveVariant(activeVariant);
-          final modalCartKey = OrderItem.cartKeyFor(baseProd.id, activeVariant?.label);
+          final modalCartKey = OrderItem.cartKeyFor(
+            baseProd.id,
+            activeVariant?.label,
+          );
           return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.of(dlgCtx).viewInsets.bottom),
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(dlgCtx).viewInsets.bottom,
+            ),
             child: Container(
               decoration: const BoxDecoration(
                 color: Colors.white,
@@ -819,7 +923,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               shape: BoxShape.circle,
                               border: Border.all(color: Colors.grey.shade300),
                             ),
-                            child: const Icon(Icons.chevron_left_rounded, size: 20, color: Color(0xFF334155)),
+                            child: const Icon(
+                              Icons.chevron_left_rounded,
+                              size: 20,
+                              color: Color(0xFF334155),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -829,7 +937,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             textAlign: TextAlign.center,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5, color: Color(0xFF0F172A)),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -848,12 +960,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 shape: BoxShape.circle,
                                 border: Border.all(color: Colors.grey.shade300),
                               ),
-                              child: const Icon(Icons.chevron_right_rounded, size: 20, color: Color(0xFF334155)),
+                              child: const Icon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: Color(0xFF334155),
+                              ),
                             ),
                           )
                         else
                           IconButton(
-                            icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B)),
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              color: Color(0xFF64748B),
+                            ),
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(),
                             onPressed: () => Navigator.pop(ctx),
@@ -873,7 +992,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: _buildProductImage(prod, iconSize: 72, fit: BoxFit.contain, cacheWidth: null),
+                        child: _buildProductImage(
+                          prod,
+                          iconSize: 72,
+                          fit: BoxFit.contain,
+                          cacheWidth: null,
+                        ),
                       ),
                     ),
                     if (baseProd.hasVariants && activeVariant != null) ...[
@@ -890,26 +1014,42 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           child: DropdownButton<String>(
                             value: activeVariant.label,
                             isExpanded: true,
-                            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: _bookingBlue),
-                            items: ProductPackVariant.sortMrpWise(baseProd.variants).map((v) {
-                              final inCart = _cart[OrderItem.cartKeyFor(baseProd.id, v.label)];
-                              return DropdownMenuItem<String>(
-                                value: v.label,
-                                child: Text(
-                                  '${baseProd.tallyDisplayName(v)}${inCart != null ? "  ✓" : ""}',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: inCart != null ? const Color(0xFF15803D) : const Color(0xFF0F172A),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
+                            icon: const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 20,
+                              color: _bookingBlue,
+                            ),
+                            items:
+                                ProductPackVariant.sortMrpWise(
+                                  baseProd.variants,
+                                ).map((v) {
+                                  final inCart =
+                                      _cart[OrderItem.cartKeyFor(
+                                        baseProd.id,
+                                        v.label,
+                                      )];
+                                  return DropdownMenuItem<String>(
+                                    value: v.label,
+                                    child: Text(
+                                      '${baseProd.tallyDisplayName(v)}${inCart != null ? "  ✓" : ""}',
+                                      maxLines: 2,
+                                      softWrap: true,
+                                      overflow: TextOverflow.visible,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: inCart != null
+                                            ? const Color(0xFF15803D)
+                                            : const Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
                             onChanged: (val) {
                               if (val == null) return;
                               setState(() {
-                                _selectedVariantLabelByProduct[baseProd.id] = val;
+                                _selectedVariantLabelByProduct[baseProd.id] =
+                                    val;
                               });
                               setModalState(() {
                                 loadProd(baseProd);
@@ -921,17 +1061,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ],
                     const SizedBox(height: 12),
 
-                    // Optional MRP, Sale Rate, Active Scheme & Stock (No GST%, No Margin, No Unit Price)
+                    // Optional MRP, Sale Rate, Net Rate, Active Scheme & Stock
                     _buildOrderPriceBadges(
                       prod,
                       dense: false,
-                      activeSchemePct: _cart[modalCartKey]?.discountPercent ??
+                      activeSchemePct:
+                          _cart[modalCartKey]?.discountPercent ??
                           _schemeByKey[modalCartKey] ??
                           0.0,
                       activeSchemePerCase:
                           _cart[modalCartKey]?.schemePerCase ??
-                              _schemeCaseAmtByKey[modalCartKey] ??
-                              0.0,
+                          _schemeCaseAmtByKey[modalCartKey] ??
+                          0.0,
                       isCaseAmtMode: _schemeAmtModeKeys.contains(modalCartKey),
                     ),
                     const SizedBox(height: 14),
@@ -947,22 +1088,38 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 'CS (${prod.unitsPerCase} UT)',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Color(0xFF64748B),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                               const SizedBox(height: 4),
                               TextField(
                                 controller: csModalCtrl,
                                 keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
                                 decoration: InputDecoration(
                                   hintText: '0',
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
                                 onChanged: (val) {
-                                  final newCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                  final curUt = int.tryParse(utModalCtrl.text.trim()) ?? 0;
-                                  final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
+                                  final newCs = (int.tryParse(val.trim()) ?? 0)
+                                      .clamp(0, 99999);
+                                  final curUt =
+                                      int.tryParse(utModalCtrl.text.trim()) ??
+                                      0;
+                                  final isAmt = _schemeAmtModeKeys.contains(
+                                    modalCartKey,
+                                  );
                                   setModalState(() {
                                     _updateCartItem(
                                       baseProd,
@@ -971,26 +1128,38 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       units: curUt,
                                       discountPercent: isAmt
                                           ? null
-                                          : _parsePercentInput(schemeModalCtrl.text),
+                                          : _parsePercentInput(
+                                              schemeModalCtrl.text,
+                                            ),
                                       schemePerCase: isAmt
-                                          ? _parseCaseAmountInput(schemeModalCtrl.text)
+                                          ? _parseCaseAmountInput(
+                                              schemeModalCtrl.text,
+                                            )
                                           : null,
                                       syncInputs: true,
                                     );
                                   });
                                   final updated = _cart[modalCartKey];
-                                  final normCsStr = (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '';
-                                  final normUtStr = (updated?.units ?? 0) > 0 ? '${updated!.units}' : '';
+                                  final normCsStr = (updated?.cases ?? 0) > 0
+                                      ? '${updated!.cases}'
+                                      : '';
+                                  final normUtStr = (updated?.units ?? 0) > 0
+                                      ? '${updated!.units}'
+                                      : '';
                                   if (csModalCtrl.text != normCsStr) {
                                     csModalCtrl.value = TextEditingValue(
                                       text: normCsStr,
-                                      selection: TextSelection.collapsed(offset: normCsStr.length),
+                                      selection: TextSelection.collapsed(
+                                        offset: normCsStr.length,
+                                      ),
                                     );
                                   }
                                   if (utModalCtrl.text != normUtStr) {
                                     utModalCtrl.value = TextEditingValue(
                                       text: normUtStr,
-                                      selection: TextSelection.collapsed(offset: normUtStr.length),
+                                      selection: TextSelection.collapsed(
+                                        offset: normUtStr.length,
+                                      ),
                                     );
                                   }
                                 },
@@ -1007,22 +1176,38 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 'UT (1 ${prod.defaultUnit})',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: Color(0xFF64748B),
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                               const SizedBox(height: 4),
                               TextField(
                                 controller: utModalCtrl,
                                 keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
                                 decoration: InputDecoration(
                                   hintText: '0',
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
                                 onChanged: (val) {
-                                  final newUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                  final curCs = int.tryParse(csModalCtrl.text.trim()) ?? 0;
-                                  final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
+                                  final newUt = (int.tryParse(val.trim()) ?? 0)
+                                      .clamp(0, 99999);
+                                  final curCs =
+                                      int.tryParse(csModalCtrl.text.trim()) ??
+                                      0;
+                                  final isAmt = _schemeAmtModeKeys.contains(
+                                    modalCartKey,
+                                  );
                                   setModalState(() {
                                     _updateCartItem(
                                       baseProd,
@@ -1031,26 +1216,38 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       units: newUt,
                                       discountPercent: isAmt
                                           ? null
-                                          : _parsePercentInput(schemeModalCtrl.text),
+                                          : _parsePercentInput(
+                                              schemeModalCtrl.text,
+                                            ),
                                       schemePerCase: isAmt
-                                          ? _parseCaseAmountInput(schemeModalCtrl.text)
+                                          ? _parseCaseAmountInput(
+                                              schemeModalCtrl.text,
+                                            )
                                           : null,
                                       syncInputs: true,
                                     );
                                   });
                                   final updated = _cart[modalCartKey];
-                                  final normCsStr = (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '';
-                                  final normUtStr = (updated?.units ?? 0) > 0 ? '${updated!.units}' : '';
+                                  final normCsStr = (updated?.cases ?? 0) > 0
+                                      ? '${updated!.cases}'
+                                      : '';
+                                  final normUtStr = (updated?.units ?? 0) > 0
+                                      ? '${updated!.units}'
+                                      : '';
                                   if (csModalCtrl.text != normCsStr) {
                                     csModalCtrl.value = TextEditingValue(
                                       text: normCsStr,
-                                      selection: TextSelection.collapsed(offset: normCsStr.length),
+                                      selection: TextSelection.collapsed(
+                                        offset: normCsStr.length,
+                                      ),
                                     );
                                   }
                                   if (utModalCtrl.text != normUtStr) {
                                     utModalCtrl.value = TextEditingValue(
                                       text: normUtStr,
-                                      selection: TextSelection.collapsed(offset: normUtStr.length),
+                                      selection: TextSelection.collapsed(
+                                        offset: normUtStr.length,
+                                      ),
                                     );
                                   }
                                 },
@@ -1070,24 +1267,44 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           children: [
                             const Text(
                               'Scheme',
-                              style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF64748B),
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                             const SizedBox(height: 4),
                             SizedBox(
                               height: 40,
                               child: TextField(
                                 controller: schemeModalCtrl,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
                                 inputFormatters: [
-                                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                                  FilteringTextInputFormatter.allow(
+                                    RegExp(r'^\d*\.?\d{0,2}'),
+                                  ),
                                 ],
                                 decoration: InputDecoration(
                                   hintText: '0',
-                                  contentPadding: const EdgeInsets.only(left: 10, right: 4, top: 8, bottom: 8),
-                                  suffixIconConstraints: const BoxConstraints.tightFor(width: 48, height: 32),
+                                  contentPadding: const EdgeInsets.only(
+                                    left: 10,
+                                    right: 4,
+                                    top: 8,
+                                    bottom: 8,
+                                  ),
+                                  suffixIconConstraints:
+                                      const BoxConstraints.tightFor(
+                                        width: 48,
+                                        height: 32,
+                                      ),
                                   suffixIcon: _buildSchemeModeToggle(
                                     modalCartKey,
-                                    isCaseAmtMode: _schemeAmtModeKeys.contains(modalCartKey),
+                                    isCaseAmtMode: _schemeAmtModeKeys.contains(
+                                      modalCartKey,
+                                    ),
                                     keyPrefix: 'modal_scheme_mode',
                                     height: 40,
                                     onSelectMode: (useAmt) => _setSchemeMode(
@@ -1101,16 +1318,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       },
                                     ),
                                   ),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
                                 onChanged: (val) {
-                                  final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
+                                  final isAmt = _schemeAmtModeKeys.contains(
+                                    modalCartKey,
+                                  );
                                   setModalState(() {
                                     _updateCartItem(
                                       baseProd,
                                       variant: activeVariant,
-                                      discountPercent: isAmt ? null : _parsePercentInput(val),
-                                      schemePerCase: isAmt ? _parseCaseAmountInput(val) : null,
+                                      discountPercent: isAmt
+                                          ? null
+                                          : _parsePercentInput(val),
+                                      schemePerCase: isAmt
+                                          ? _parseCaseAmountInput(val)
+                                          : null,
                                       syncSchemeText: true,
                                     );
                                   });
@@ -1128,10 +1353,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         backgroundColor: _bookingBlue,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                       onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Done', style: TextStyle(fontWeight: FontWeight.w700)),
+                      child: const Text(
+                        'Done',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ],
                 ),
@@ -1152,14 +1382,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     double iconSize = 26,
     BoxFit fit = BoxFit.cover,
     int? cacheWidth = 180,
-  }) =>
-      CatalogProductImage(
-        photoBase64: product.photoBase64,
-        photoUrl: product.photoUrl,
-        iconSize: iconSize,
-        fit: fit,
-        cacheWidth: cacheWidth,
-      );
+  }) => CatalogProductImage(
+    photoBase64: product.photoBase64,
+    photoUrl: product.photoUrl,
+    iconSize: iconSize,
+    fit: fit,
+    cacheWidth: cacheWidth,
+  );
 
   Future<void> _submitOrder() async {
     if (_isSubmitting) return;
@@ -1200,11 +1429,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         shopName: widget.shop.name,
         shopMobile: widget.shop.mobileNumber,
         salesmanName: isEditing ? existing.salesmanName : salesmanName,
+        salesmanPhone: isEditing
+            ? (existing.salesmanPhone.isNotEmpty
+                  ? existing.salesmanPhone
+                  : (user?.plainName.trim().toLowerCase() ==
+                            existing.salesmanName.trim().toLowerCase()
+                        ? user?.phone ?? ''
+                        : ''))
+            : (user?.phone ?? ''),
         orderDate: isEditing ? existing.orderDate : widget.selectedDate,
         items: _cart.values.toList(),
         totalAmount: _totalAmount,
         totalQuantity: _totalAllUnits,
-        notes: _notesController.text.trim().isNotEmpty ? _notesController.text.trim() : null,
+        notes: _notesController.text.trim().isNotEmpty
+            ? _notesController.text.trim()
+            : null,
         status: isEditing ? existing.status : 'Booked',
       );
 
@@ -1220,15 +1459,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         context: context,
         barrierDismissible: false,
         builder: (dialogCtx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: Row(
             children: [
-              const Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A), size: 28),
+              const Icon(
+                Icons.check_circle_rounded,
+                color: Color(0xFF16A34A),
+                size: 28,
+              ),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
                   isEditing ? 'Order Updated!' : 'Order Booked!',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                  ),
                 ),
               ),
             ],
@@ -1237,18 +1485,30 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Order #$orderNum', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              Text(
+                'Order #$orderNum',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
+              ),
               const SizedBox(height: 6),
               Text(
                 'Outlet: ${provider.formatBillingDisplay(widget.shop.name)}',
-                style: const TextStyle(fontSize: 13.5, color: Color(0xFF334155), fontWeight: FontWeight.w500),
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  color: Color(0xFF334155),
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ],
           ),
           actions: [
             OutlinedButton(
               style: OutlinedButton.styleFrom(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               onPressed: () {
                 Navigator.pop(dialogCtx);
@@ -1262,7 +1522,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               style: ElevatedButton.styleFrom(
                 backgroundColor: _bookingBlue,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               onPressed: () {
                 Navigator.pop(dialogCtx);
@@ -1297,12 +1559,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           children: [
             Text(
               provider.formatOutletDisplay(widget.shop.name).toUpperCase(),
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white),
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 15,
+                color: Colors.white,
+              ),
               overflow: TextOverflow.ellipsis,
             ),
             Text(
               '${widget.shop.routeName.toUpperCase()} • $_selectedFirm',
-              style: TextStyle(fontSize: 11, color: Colors.white.withValues(alpha: 0.85)),
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
               overflow: TextOverflow.ellipsis,
             ),
           ],
@@ -1314,7 +1583,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ),
           if (_tabController.index == 0)
             IconButton(
-              icon: Icon(_showSearchBar ? Icons.search_off_rounded : Icons.search_rounded),
+              icon: Icon(
+                _showSearchBar
+                    ? Icons.search_off_rounded
+                    : Icons.search_rounded,
+              ),
               tooltip: 'Search SKU',
               onPressed: () {
                 setState(() {
@@ -1326,7 +1599,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 });
               },
             ),
-          if (context.watch<AuthProvider>().currentUser?.canAccessBillingErp == true)
+          if (context.watch<AuthProvider>().currentUser?.canAccessBillingErp ==
+              true)
             IconButton(
               icon: const Icon(Icons.add_box_outlined),
               tooltip: 'Add Product to Catalog',
@@ -1348,7 +1622,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               indicatorWeight: 2.5,
               labelColor: _bookingBlue,
               unselectedLabelColor: const Color(0xFF64748B),
-              labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              labelStyle: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
               labelPadding: const EdgeInsets.symmetric(horizontal: 6),
               tabs: [
                 const Tab(text: 'Order'),
@@ -1363,14 +1640,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         if (_cart.isNotEmpty) ...[
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             decoration: const BoxDecoration(
                               color: AppTheme.balanceDueColor,
                               shape: BoxShape.circle,
                             ),
                             child: Text(
                               '${_cart.length}',
-                              style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ],
@@ -1426,12 +1710,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               children: [
                                 RichText(
                                   text: TextSpan(
-                                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF64748B),
+                                    ),
                                     children: [
                                       const TextSpan(text: 'CS: '),
                                       TextSpan(
                                         text: '$_totalCases',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F172A),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -1439,12 +1729,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 const SizedBox(width: 12),
                                 RichText(
                                   text: TextSpan(
-                                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF64748B),
+                                    ),
                                     children: [
                                       const TextSpan(text: 'UT: '),
                                       TextSpan(
                                         text: '$_totalUnits',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F172A),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -1452,14 +1748,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 const SizedBox(width: 12),
                                 RichText(
                                   text: TextSpan(
-                                    style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF64748B),
+                                    ),
                                     children: [
-                                      TextSpan(text: _totalAmount > 0 ? 'Total: ' : 'Lines: '),
+                                      TextSpan(
+                                        text: _totalAmount > 0
+                                            ? 'Total: '
+                                            : 'Lines: ',
+                                      ),
                                       TextSpan(
                                         text: _totalAmount > 0
                                             ? _totalAmount.toStringAsFixed(0)
                                             : '${_cart.length}',
-                                        style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F172A),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -1478,14 +1784,27 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           backgroundColor: const Color(0xFF16A34A),
                           foregroundColor: Colors.white,
                           elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                         onPressed: () => _tabController.animateTo(2),
-                        icon: const Icon(Icons.shopping_cart_outlined, size: 18, color: Colors.white),
+                        icon: const Icon(
+                          Icons.shopping_cart_outlined,
+                          size: 18,
+                          color: Colors.white,
+                        ),
                         label: Text(
                           _cart.isEmpty ? 'Cart' : 'Review (${_cart.length})',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Colors.white),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
@@ -1500,14 +1819,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   Widget _buildOrderTab() {
     final rawCompanies = OrderCatalogService.getCompanies(_selectedFirm);
     final companies = ['All Companies', ...rawCompanies];
-    final validCompany = companies.contains(_selectedCompany) ? _selectedCompany : 'All Companies';
+    final validCompany = companies.contains(_selectedCompany)
+        ? _selectedCompany
+        : 'All Companies';
 
     final rawCategories = OrderCatalogService.getCategories(
       _selectedFirm,
       validCompany != 'All Companies' ? validCompany : null,
     );
     final categories = ['All Category', ...rawCategories];
-    final validCategory = categories.contains(_selectedCategory) ? _selectedCategory : 'All Category';
+    final validCategory = categories.contains(_selectedCategory)
+        ? _selectedCategory
+        : 'All Category';
 
     final rawSubcategories = OrderCatalogService.getSubcategories(
       _selectedFirm,
@@ -1515,18 +1838,25 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       validCategory != 'All Category' ? validCategory : null,
     );
     final subcategories = ['All Subcategory', ...rawSubcategories];
-    final validSubcategory = subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : 'All Subcategory';
+    final validSubcategory = subcategories.contains(_selectedSubcategory)
+        ? _selectedSubcategory
+        : 'All Subcategory';
 
     final products = OrderCatalogService.getProducts(
       firm: _selectedFirm,
       company: validCompany != 'All Companies' ? validCompany : null,
       category: validCategory != 'All Category' ? validCategory : null,
-      subcategory: validSubcategory != 'All Subcategory' ? validSubcategory : null,
+      subcategory: validSubcategory != 'All Subcategory'
+          ? validSubcategory
+          : null,
       query: _searchQuery,
     );
 
     final provider = context.watch<CollectionProvider>();
-    final shopHistory = provider.getPreviousOrdersForShop(widget.shop.id, limit: 10);
+    final shopHistory = provider.getPreviousOrdersForShop(
+      widget.shop.id,
+      limit: 10,
+    );
 
     return Column(
       children: [
@@ -1537,17 +1867,28 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             color: const Color(0xFFEFF6FF),
             child: Row(
               children: [
-                const Icon(Icons.edit_note_rounded, size: 17, color: _bookingBlue),
+                const Icon(
+                  Icons.edit_note_rounded,
+                  size: 17,
+                  color: _bookingBlue,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Editing Order: ${_activeEditingOrder!.orderNumber}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _bookingBlue),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: _bookingBlue,
+                    ),
                   ),
                 ),
                 Text(
                   DateFormat('dd MMM').format(_activeEditingOrder!.orderDate),
-                  style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF475569),
+                  ),
                 ),
               ],
             ),
@@ -1578,8 +1919,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     autofocus: _showSearchBar && _searchQuery.isEmpty,
                     decoration: InputDecoration(
                       hintText: 'Search SKU / Product name...',
-                      hintStyle: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
-                      prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF64748B)),
+                      hintStyle: const TextStyle(
+                        fontSize: 12.5,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      prefixIcon: const Icon(
+                        Icons.search,
+                        size: 18,
+                        color: Color(0xFF64748B),
+                      ),
                       suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, size: 16),
@@ -1611,9 +1959,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _buildCompactFirmBtn('Purva', OrderCatalogService.purva, _bookingBlue),
+                        _buildCompactFirmBtn(
+                          'Purva',
+                          OrderCatalogService.purva,
+                          _bookingBlue,
+                        ),
                         const SizedBox(width: 2),
-                        _buildCompactFirmBtn('Manas', OrderCatalogService.manas, const Color(0xFF0F766E)),
+                        _buildCompactFirmBtn(
+                          'Manas',
+                          OrderCatalogService.manas,
+                          const Color(0xFF0F766E),
+                        ),
                       ],
                     ),
                   ),
@@ -1631,13 +1987,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         child: DropdownButton<String>(
                           value: validCompany,
                           isExpanded: true,
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: _bookingBlue, size: 18),
+                          icon: const Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            color: _bookingBlue,
+                            size: 18,
+                          ),
                           items: companies.map((c) {
                             return DropdownMenuItem<String>(
                               value: c,
                               child: Text(
                                 c,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF0F172A),
+                                ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             );
@@ -1666,7 +2030,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Category', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                        const Text(
+                          'Category',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF64748B),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         const SizedBox(height: 3),
                         Container(
                           height: 36,
@@ -1680,13 +2051,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             child: DropdownButton<String>(
                               value: validCategory,
                               isExpanded: true,
-                              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF475569), size: 18),
+                              icon: const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: Color(0xFF475569),
+                                size: 18,
+                              ),
                               items: categories.map((cat) {
                                 return DropdownMenuItem<String>(
                                   value: cat,
                                   child: Text(
                                     cat,
-                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF0F172A),
+                                    ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 );
@@ -1710,7 +2089,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Subcategory', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                        const Text(
+                          'Subcategory',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF64748B),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         const SizedBox(height: 3),
                         Container(
                           height: 36,
@@ -1724,13 +2110,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             child: DropdownButton<String>(
                               value: validSubcategory,
                               isExpanded: true,
-                              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF475569), size: 18),
+                              icon: const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: Color(0xFF475569),
+                                size: 18,
+                              ),
                               items: subcategories.map((sub) {
                                 return DropdownMenuItem<String>(
                                   value: sub,
                                   child: Text(
                                     sub,
-                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF0F172A),
+                                    ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 );
@@ -1762,28 +2156,52 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       mainAxisAlignment: MainAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.inventory_2_outlined, size: 56, color: Color(0xFFCBD5E1)),
+                        const Icon(
+                          Icons.inventory_2_outlined,
+                          size: 56,
+                          color: Color(0xFFCBD5E1),
+                        ),
                         const SizedBox(height: 12),
                         Text(
                           'No products found in $_selectedCompany > $_selectedCategory',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF475569),
+                          ),
                         ),
-                        if (context.watch<AuthProvider>().currentUser?.canAccessBillingErp == true) ...[
+                        if (context
+                                .watch<AuthProvider>()
+                                .currentUser
+                                ?.canAccessBillingErp ==
+                            true) ...[
                           const SizedBox(height: 6),
                           const Text(
                             'Tap below to add products with category, unit & case details.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF94A3B8),
+                            ),
                           ),
                           const SizedBox(height: 16),
                           ElevatedButton.icon(
                             onPressed: _openAddProduct,
-                            icon: const Icon(Icons.add, size: 18, color: Colors.white),
-                            label: const Text('Add Product to Catalog', style: TextStyle(color: Colors.white)),
+                            icon: const Icon(
+                              Icons.add,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                            label: const Text(
+                              'Add Product to Catalog',
+                              style: TextStyle(color: Colors.white),
+                            ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: _bookingBlue,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
                             ),
                           ),
                         ],
@@ -1794,19 +2212,30 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(10, 10, 10, 20),
                   itemCount: products.length,
-                  separatorBuilder: (context, index) => const SizedBox(height: 8),
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(height: 8),
                   itemBuilder: (ctx, index) {
                     final baseProduct = products[index];
                     final activeVariant = _activeVariantFor(baseProduct);
                     final product = baseProduct.resolveVariant(activeVariant);
-                    final cartKey = OrderItem.cartKeyFor(baseProduct.id, activeVariant?.label);
+                    final cartKey = OrderItem.cartKeyFor(
+                      baseProduct.id,
+                      activeVariant?.label,
+                    );
                     final cartItem = _cart[cartKey];
                     final casesVal = cartItem?.cases ?? 0;
                     final unitsVal = cartItem?.units ?? 0;
-                    final schemeVal = cartItem?.discountPercent ?? _schemeByKey[cartKey] ?? 0.0;
-                    final isSchemeAmtMode = _schemeAmtModeKeys.contains(cartKey);
+                    final schemeVal =
+                        cartItem?.discountPercent ??
+                        _schemeByKey[cartKey] ??
+                        0.0;
+                    final isSchemeAmtMode = _schemeAmtModeKeys.contains(
+                      cartKey,
+                    );
                     final schemeCaseAmtVal =
-                        cartItem?.schemePerCase ?? _schemeCaseAmtByKey[cartKey] ?? 0.0;
+                        cartItem?.schemePerCase ??
+                        _schemeCaseAmtByKey[cartKey] ??
+                        0.0;
 
                     final csCtrl = _getCsController(cartKey, casesVal);
                     final utCtrl = _getUtController(cartKey, unitsVal);
@@ -1814,13 +2243,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
                     final otherPackItems = baseProduct.hasVariants
                         ? _cart.values
-                            .where((it) =>
-                                it.productId == baseProduct.id &&
-                                it.variantLabel != activeVariant?.label)
-                            .toList()
+                              .where(
+                                (it) =>
+                                    it.productId == baseProduct.id &&
+                                    it.variantLabel != activeVariant?.label,
+                              )
+                              .toList()
                         : const <OrderItem>[];
                     final totalCartPacksForProduct = baseProduct.hasVariants
-                        ? _cart.values.where((it) => it.productId == baseProduct.id).length
+                        ? _cart.values
+                              .where((it) => it.productId == baseProduct.id)
+                              .length
                         : (cartItem != null ? 1 : 0);
 
                     // Check last order for this SKU in shop history
@@ -1828,11 +2261,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     int lastOrderUnits = 0;
                     for (final ord in shopHistory) {
                       for (final it in ord.items) {
-                        final sameVariant = activeVariant == null ||
+                        final sameVariant =
+                            activeVariant == null ||
                             it.variantLabel == null ||
                             it.variantLabel == activeVariant.label;
                         if ((it.productId == baseProduct.id && sameVariant) ||
-                            it.productName.toLowerCase() == product.name.toLowerCase()) {
+                            it.productName.toLowerCase() ==
+                                product.name.toLowerCase()) {
                           lastOrderCases = it.cases;
                           lastOrderUnits = it.units;
                           break;
@@ -1849,7 +2284,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: hasQty ? _bookingBlue : const Color(0xFFE2E8F0),
+                          color: hasQty
+                              ? _bookingBlue
+                              : const Color(0xFFE2E8F0),
                           width: hasQty ? 1.5 : 1.0,
                         ),
                       ),
@@ -1863,7 +2300,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 padding: const EdgeInsets.only(bottom: 2),
                                 child: Text(
                                   'LO: ${lastOrderCases > 0 ? "$lastOrderCases CS" : ""}${lastOrderUnits > 0 ? " $lastOrderUnits UT" : ""}',
-                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF475569)),
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF475569),
+                                  ),
                                 ),
                               ),
                             ),
@@ -1873,7 +2314,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             children: [
                               // Left Thumbnail (Tap -> Product Detail Modal)
                               InkWell(
-                                onTap: () => _showProductDetailSheet(products, index),
+                                onTap: () =>
+                                    _showProductDetailSheet(products, index),
                                 borderRadius: BorderRadius.circular(8),
                                 child: Container(
                                   width: 66,
@@ -1881,11 +2323,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   decoration: BoxDecoration(
                                     color: const Color(0xFFF8FAFC),
                                     borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: Colors.grey.shade200),
+                                    border: Border.all(
+                                      color: Colors.grey.shade200,
+                                    ),
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(8),
-                                    child: _buildProductImage(product, iconSize: 28, fit: BoxFit.contain),
+                                    child: _buildProductImage(
+                                      product,
+                                      iconSize: 28,
+                                      fit: BoxFit.contain,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1897,9 +2345,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     InkWell(
-                                      onTap: () => _showProductDetailSheet(products, index),
+                                      onTap: () => _showProductDetailSheet(
+                                        products,
+                                        index,
+                                      ),
                                       child: Text(
-                                        baseProduct.tallyDisplayName(activeVariant),
+                                        baseProduct.tallyDisplayName(
+                                          activeVariant,
+                                        ),
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 13.5,
@@ -1907,17 +2360,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         ),
                                       ),
                                     ),
-                                    if (baseProduct.hasVariants && activeVariant != null) ...[
+                                    if (baseProduct.hasVariants &&
+                                        activeVariant != null) ...[
                                       const SizedBox(height: 5),
                                       Container(
                                         height: 32,
-                                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFFF8FAFC),
-                                          borderRadius: BorderRadius.circular(7),
+                                          borderRadius: BorderRadius.circular(
+                                            7,
+                                          ),
                                           border: Border.all(
                                             color: casesVal > 0 || unitsVal > 0
-                                                ? _bookingBlue.withValues(alpha: 0.65)
+                                                ? _bookingBlue.withValues(
+                                                    alpha: 0.65,
+                                                  )
                                                 : const Color(0xFFCBD5E1),
                                           ),
                                         ),
@@ -1926,76 +2386,132 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             value: activeVariant.label,
                                             isDense: true,
                                             isExpanded: true,
+                                            itemHeight: null,
+                                            menuWidth:
+                                                (MediaQuery.sizeOf(
+                                                          context,
+                                                        ).width -
+                                                        24)
+                                                    .clamp(280.0, 560.0)
+                                                    .toDouble(),
                                             icon: const Icon(
                                               Icons.keyboard_arrow_down_rounded,
                                               size: 18,
                                               color: _bookingBlue,
                                             ),
-                                              selectedItemBuilder: (context) {
-                                                return ProductPackVariant.sortMrpWise(baseProduct.variants).map((v) {
-                                                  return Align(
-                                                    alignment: Alignment.centerLeft,
-                                                    child: Text(
-                                                      baseProduct.tallyDisplayName(v),
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 11.5,
-                                                        fontWeight: FontWeight.w700,
-                                                        color: Color(0xFF1E293B),
-                                                      ),
+                                            selectedItemBuilder: (context) {
+                                              return ProductPackVariant.sortMrpWise(
+                                                baseProduct.variants,
+                                              ).map((v) {
+                                                return Align(
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Text(
+                                                    baseProduct
+                                                        .tallyDisplayName(v),
+                                                    maxLines: 2,
+                                                    softWrap: true,
+                                                    overflow:
+                                                        TextOverflow.visible,
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: Color(0xFF1E293B),
                                                     ),
-                                                  );
-                                                }).toList();
-                                              },
-                                              items: ProductPackVariant.sortMrpWise(baseProduct.variants).map((v) {
-                                                final vKey = OrderItem.cartKeyFor(baseProduct.id, v.label);
-                                                final vCart = _cart[vKey];
-                                                return DropdownMenuItem<String>(
-                                                  value: v.label,
-                                                  child: Row(
-                                                    children: [
-                                                      Expanded(
-                                                        child: Text(
-                                                          baseProduct.tallyDisplayName(v),
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow.ellipsis,
-                                                          style: TextStyle(
-                                                            fontSize: 12,
-                                                            fontWeight: vCart != null
-                                                                ? FontWeight.w800
-                                                                : FontWeight.w600,
-                                                            color: vCart != null
-                                                                ? const Color(0xFF15803D)
-                                                                : const Color(0xFF0F172A),
+                                                  ),
+                                                );
+                                              }).toList();
+                                            },
+                                            items:
+                                                ProductPackVariant.sortMrpWise(
+                                                  baseProduct.variants,
+                                                ).map((v) {
+                                                  final vKey =
+                                                      OrderItem.cartKeyFor(
+                                                        baseProduct.id,
+                                                        v.label,
+                                                      );
+                                                  final vCart = _cart[vKey];
+                                                  return DropdownMenuItem<
+                                                    String
+                                                  >(
+                                                    value: v.label,
+                                                    child: Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: Text(
+                                                            baseProduct
+                                                                .tallyDisplayName(
+                                                                  v,
+                                                                ),
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 12,
+                                                              fontWeight:
+                                                                  vCart != null
+                                                                  ? FontWeight
+                                                                        .w800
+                                                                  : FontWeight
+                                                                        .w600,
+                                                              color:
+                                                                  vCart != null
+                                                                  ? const Color(
+                                                                      0xFF15803D,
+                                                                    )
+                                                                  : const Color(
+                                                                      0xFF0F172A,
+                                                                    ),
+                                                            ),
                                                           ),
                                                         ),
-                                                      ),
-                                                    if (vCart != null)
-                                                      Text(
-                                                        '${vCart.cases}C ${vCart.units}U',
-                                                        style: const TextStyle(
-                                                          fontSize: 10.5,
-                                                          fontWeight: FontWeight.w800,
-                                                          color: Color(0xFF15803D),
-                                                        ),
-                                                      ),
-                                                  ],
-                                                ),
-                                              );
-                                            }).toList(),
+                                                        if (vCart != null)
+                                                          Text(
+                                                            '${vCart.cases}C ${vCart.units}U',
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize:
+                                                                      10.5,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w800,
+                                                                  color: Color(
+                                                                    0xFF15803D,
+                                                                  ),
+                                                                ),
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  );
+                                                }).toList(),
                                             onChanged: (val) {
                                               if (val == null) return;
                                               setState(() {
-                                                _selectedVariantLabelByProduct[baseProduct.id] = val;
-                                                final nextKey = OrderItem.cartKeyFor(baseProduct.id, val);
+                                                _selectedVariantLabelByProduct[baseProduct
+                                                        .id] =
+                                                    val;
+                                                final nextKey =
+                                                    OrderItem.cartKeyFor(
+                                                      baseProduct.id,
+                                                      val,
+                                                    );
                                                 final existing = _cart[nextKey];
                                                 _syncControllersForProduct(
                                                   nextKey,
                                                   existing?.cases ?? 0,
                                                   existing?.units ?? 0,
-                                                  discountPercent: existing?.discountPercent ?? _schemeByKey[nextKey] ?? 0.0,
-                                                  schemePerCase: existing?.schemePerCase ?? _schemeCaseAmtByKey[nextKey] ?? 0.0,
+                                                  discountPercent:
+                                                      existing
+                                                          ?.discountPercent ??
+                                                      _schemeByKey[nextKey] ??
+                                                      0.0,
+                                                  schemePerCase:
+                                                      existing?.schemePerCase ??
+                                                      _schemeCaseAmtByKey[nextKey] ??
+                                                      0.0,
                                                   syncSchemeText: true,
                                                 );
                                               });
@@ -2019,43 +2535,70 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     LayoutBuilder(
                                       builder: (context, inputBox) {
                                         final csInput = _buildCompactOrderInput(
-                                          key: ValueKey('order_cs_input_$cartKey'),
-                                          label: 'CS (${product.unitsPerCase} UT)',
+                                          key: ValueKey(
+                                            'order_cs_input_$cartKey',
+                                          ),
+                                          label:
+                                              'CS (${product.unitsPerCase} UT)',
                                           controller: csCtrl,
                                           isActive: casesVal > 0,
                                           onChanged: (val) {
-                                            final parsedCs = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                            _updateCartItem(baseProduct, variant: activeVariant, cases: parsedCs);
+                                            final parsedCs =
+                                                (int.tryParse(val.trim()) ?? 0)
+                                                    .clamp(0, 99999);
+                                            _updateCartItem(
+                                              baseProduct,
+                                              variant: activeVariant,
+                                              cases: parsedCs,
+                                            );
                                           },
                                         );
                                         final utInput = _buildCompactOrderInput(
-                                          key: ValueKey('order_ut_input_$cartKey'),
-                                          label: 'UT (1 ${product.defaultUnit})',
+                                          key: ValueKey(
+                                            'order_ut_input_$cartKey',
+                                          ),
+                                          label:
+                                              'UT (1 ${product.defaultUnit})',
                                           controller: utCtrl,
                                           isActive: unitsVal > 0,
                                           onChanged: (val) {
-                                            final parsedUt = (int.tryParse(val.trim()) ?? 0).clamp(0, 99999);
-                                            _updateCartItem(baseProduct, variant: activeVariant, units: parsedUt);
+                                            final parsedUt =
+                                                (int.tryParse(val.trim()) ?? 0)
+                                                    .clamp(0, 99999);
+                                            _updateCartItem(
+                                              baseProduct,
+                                              variant: activeVariant,
+                                              units: parsedUt,
+                                            );
                                           },
                                         );
-                                        final schemeToggle = _buildSchemeModeToggle(
-                                          cartKey,
-                                          isCaseAmtMode: isSchemeAmtMode,
-                                          height: 38,
-                                          onSelectMode: (useAmt) => _setSchemeMode(
-                                            baseProduct,
-                                            activeVariant,
-                                            useCaseAmount: useAmt,
-                                          ),
-                                        );
+                                        final schemeToggle =
+                                            _buildSchemeModeToggle(
+                                              cartKey,
+                                              isCaseAmtMode: isSchemeAmtMode,
+                                              height: 38,
+                                              onSelectMode: (useAmt) =>
+                                                  _setSchemeMode(
+                                                    baseProduct,
+                                                    activeVariant,
+                                                    useCaseAmount: useAmt,
+                                                  ),
+                                            );
                                         final schemeField = SizedBox(
                                           height: 38,
                                           child: TextField(
-                                            key: ValueKey('order_scheme_input_$cartKey'),
+                                            key: ValueKey(
+                                              'order_scheme_input_$cartKey',
+                                            ),
                                             controller: schemeCtrl,
-                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                            keyboardType:
+                                                const TextInputType.numberWithOptions(
+                                                  decimal: true,
+                                                ),
                                             inputFormatters: [
-                                              FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+                                              FilteringTextInputFormatter.allow(
+                                                RegExp(r'^\d*\.?\d{0,2}'),
+                                              ),
                                             ],
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w700,
@@ -2063,8 +2606,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                               color: Color(0xFF0F172A),
                                             ),
                                             decoration: InputDecoration(
-                                              contentPadding: const EdgeInsets.only(left: 10, right: 4, top: 8, bottom: 8),
-                                              hintText: isSchemeAmtMode && _caseSaleValueFor(product) > 0
+                                              contentPadding:
+                                                  const EdgeInsets.only(
+                                                    left: 10,
+                                                    right: 4,
+                                                    top: 8,
+                                                    bottom: 8,
+                                                  ),
+                                              hintText:
+                                                  isSchemeAmtMode &&
+                                                      _caseSaleValueFor(
+                                                            product,
+                                                          ) >
+                                                          0
                                                   ? '${_caseSaleValueFor(product).round()}'
                                                   : '0',
                                               hintStyle: const TextStyle(
@@ -2072,43 +2626,67 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                 fontWeight: FontWeight.w500,
                                                 color: Color(0xFF94A3B8),
                                               ),
-                                              suffixIconConstraints: const BoxConstraints.tightFor(
-                                                width: 48,
-                                                height: 32,
-                                              ),
+                                              suffixIconConstraints:
+                                                  const BoxConstraints.tightFor(
+                                                    width: 48,
+                                                    height: 32,
+                                                  ),
                                               suffixIcon: schemeToggle,
                                               filled: true,
-                                              fillColor: (schemeVal > 0 || (isSchemeAmtMode && schemeCaseAmtVal > 0))
+                                              fillColor:
+                                                  (schemeVal > 0 ||
+                                                      (isSchemeAmtMode &&
+                                                          schemeCaseAmtVal > 0))
                                                   ? const Color(0xFFFEF3C7)
                                                   : Colors.white,
                                               border: OutlineInputBorder(
-                                                borderRadius: BorderRadius.circular(8),
-                                                borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                borderSide: const BorderSide(
+                                                  color: Color(0xFFCBD5E1),
+                                                ),
                                               ),
                                               enabledBorder: OutlineInputBorder(
-                                                borderRadius: BorderRadius.circular(8),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
                                                 borderSide: BorderSide(
-                                                  color: (schemeVal > 0 || (isSchemeAmtMode && schemeCaseAmtVal > 0))
+                                                  color:
+                                                      (schemeVal > 0 ||
+                                                          (isSchemeAmtMode &&
+                                                              schemeCaseAmtVal >
+                                                                  0))
                                                       ? const Color(0xFFD97706)
                                                       : const Color(0xFFCBD5E1),
-                                                  width: (schemeVal > 0 || (isSchemeAmtMode && schemeCaseAmtVal > 0)) ? 1.4 : 1.0,
+                                                  width:
+                                                      (schemeVal > 0 ||
+                                                          (isSchemeAmtMode &&
+                                                              schemeCaseAmtVal >
+                                                                  0))
+                                                      ? 1.4
+                                                      : 1.0,
                                                 ),
                                               ),
                                               focusedBorder: OutlineInputBorder(
-                                                borderRadius: BorderRadius.circular(8),
-                                                borderSide: const BorderSide(color: Color(0xFFD97706), width: 1.6),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                borderSide: const BorderSide(
+                                                  color: Color(0xFFD97706),
+                                                  width: 1.6,
+                                                ),
                                               ),
                                             ),
                                             onChanged: (val) {
                                               if (isSchemeAmtMode) {
-                                                final parsedAmt = _parseCaseAmountInput(val);
+                                                final parsedAmt =
+                                                    _parseCaseAmountInput(val);
                                                 _updateCartItem(
                                                   baseProduct,
                                                   variant: activeVariant,
                                                   schemePerCase: parsedAmt,
                                                 );
                                               } else {
-                                                final parsedSch = _parsePercentInput(val);
+                                                final parsedSch =
+                                                    _parsePercentInput(val);
                                                 _updateCartItem(
                                                   baseProduct,
                                                   variant: activeVariant,
@@ -2120,7 +2698,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         );
 
                                         return Column(
-                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
                                           children: [
                                             Row(
                                               children: [
@@ -2134,17 +2713,23 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                               child: SizedBox(
                                                 width: 158,
                                                 child: Column(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.center,
                                                   children: [
                                                     const Text(
                                                       'Scheme',
                                                       maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
                                                       style: TextStyle(
                                                         fontSize: 10.5,
-                                                        color: Color(0xFF64748B),
-                                                        fontWeight: FontWeight.w600,
+                                                        color: Color(
+                                                          0xFF64748B,
+                                                        ),
+                                                        fontWeight:
+                                                            FontWeight.w600,
                                                       ),
                                                     ),
                                                     const SizedBox(height: 3),
@@ -2163,7 +2748,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         spacing: 6,
                                         runSpacing: 4,
                                         children: otherPackItems.map((it) {
-                                          final lbl = it.variantLabel ?? it.packing;
+                                          final lbl =
+                                              it.variantLabel ?? it.packing;
                                           final qtyStr = [
                                             if (it.cases > 0) '${it.cases} CS',
                                             if (it.units > 0) '${it.units} UT',
@@ -2172,17 +2758,30 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             onTap: () {
                                               if (it.variantLabel != null) {
                                                 setState(() {
-                                                  _selectedVariantLabelByProduct[baseProduct.id] = it.variantLabel!;
+                                                  _selectedVariantLabelByProduct[baseProduct
+                                                          .id] =
+                                                      it.variantLabel!;
                                                 });
                                               }
                                             },
-                                            borderRadius: BorderRadius.circular(6),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
                                             child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 2,
+                                                  ),
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFFF0FDF4),
-                                                borderRadius: BorderRadius.circular(6),
-                                                border: Border.all(color: const Color(0xFFBBF7D0)),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: const Color(
+                                                    0xFFBBF7D0,
+                                                  ),
+                                                ),
                                               ),
                                               child: Text(
                                                 '✓ $lbl: $qtyStr',
@@ -2250,7 +2849,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               keyboardType: TextInputType.numberWithOptions(decimal: decimal),
               inputFormatters: [
                 decimal
-                    ? FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))
+                    ? FilteringTextInputFormatter.allow(
+                        RegExp(r'^\d*\.?\d{0,2}'),
+                      )
                     : FilteringTextInputFormatter.digitsOnly,
               ],
               style: const TextStyle(
@@ -2259,7 +2860,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 color: Color(0xFF0F172A),
               ),
               decoration: InputDecoration(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 7,
+                  vertical: 8,
+                ),
                 hintText: hintText,
                 hintStyle: const TextStyle(
                   fontSize: 11.5,
@@ -2274,7 +2878,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 ),
                 suffixText: suffixText,
                 suffixStyle: TextStyle(
-                  fontSize: suffixText != null && suffixText.length > 1 ? 9.5 : 11,
+                  fontSize: suffixText != null && suffixText.length > 1
+                      ? 9.5
+                      : 11,
                   fontWeight: FontWeight.w700,
                   color: const Color(0xFF64748B),
                 ),
@@ -2287,7 +2893,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
                   borderSide: BorderSide(
-                    color: isActive ? activeBorderColor : const Color(0xFFCBD5E1),
+                    color: isActive
+                        ? activeBorderColor
+                        : const Color(0xFFCBD5E1),
                     width: isActive ? 1.4 : 1.0,
                   ),
                 ),
@@ -2355,17 +2963,44 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               children: [
                 Text(
                   widget.shop.name.toUpperCase(),
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
                 const SizedBox(height: 4),
-                Text('Owner: ${widget.shop.ownerName ?? 'Not set'}', style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-                Text('Address: ${widget.shop.address}', style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-                Text('Mobile: ${widget.shop.mobileNumber}', style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+                Text(
+                  'Owner: ${widget.shop.ownerName ?? 'Not set'}',
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 13,
+                  ),
+                ),
+                Text(
+                  'Address: ${widget.shop.address}',
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 13,
+                  ),
+                ),
+                Text(
+                  'Mobile: ${widget.shop.mobileNumber}',
+                  style: const TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 13,
+                  ),
+                ),
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
-                    color: pendingDue > 0 ? const Color(0xFFFEF2F2) : AppTheme.manasLight,
+                    color: pendingDue > 0
+                        ? const Color(0xFFFEF2F2)
+                        : AppTheme.manasLight,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
                       color: pendingDue > 0
@@ -2379,7 +3014,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       Icon(
                         Icons.account_balance_wallet_outlined,
                         size: 15,
-                        color: pendingDue > 0 ? AppTheme.balanceDueColor : AppTheme.manasPrimary,
+                        color: pendingDue > 0
+                            ? AppTheme.balanceDueColor
+                            : AppTheme.manasPrimary,
                       ),
                       const SizedBox(width: 6),
                       Text(
@@ -2387,7 +3024,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: pendingDue > 0 ? AppTheme.balanceDueColor : AppTheme.manasPrimary,
+                          color: pendingDue > 0
+                              ? AppTheme.balanceDueColor
+                              : AppTheme.manasPrimary,
                         ),
                       ),
                     ],
@@ -2401,20 +3040,35 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         icon: const Icon(Icons.phone_rounded, size: 16),
                         label: const Text('Call'),
                         onPressed: widget.shop.mobileNumber.isNotEmpty
-                            ? () => launchUrl(Uri.parse('tel:${widget.shop.mobileNumber}'))
+                            ? () => launchUrl(
+                                Uri.parse('tel:${widget.shop.mobileNumber}'),
+                              )
                             : null,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        icon: const Icon(Icons.chat_outlined, size: 16, color: Color(0xFF16A34A)),
-                        label: const Text('WhatsApp', style: TextStyle(color: Color(0xFF16A34A))),
+                        icon: const Icon(
+                          Icons.chat_outlined,
+                          size: 16,
+                          color: Color(0xFF16A34A),
+                        ),
+                        label: const Text(
+                          'WhatsApp',
+                          style: TextStyle(color: Color(0xFF16A34A)),
+                        ),
                         onPressed: widget.shop.mobileNumber.isNotEmpty
                             ? () {
-                                final clean = widget.shop.mobileNumber.replaceAll(RegExp(r'[^0-9]'), '');
-                                final phone = clean.length == 10 ? '91$clean' : clean;
-                                launchUrl(Uri.parse('https://wa.me/$phone'), mode: LaunchMode.externalApplication);
+                                final clean = widget.shop.mobileNumber
+                                    .replaceAll(RegExp(r'[^0-9]'), '');
+                                final phone = clean.length == 10
+                                    ? '91$clean'
+                                    : clean;
+                                launchUrl(
+                                  Uri.parse('https://wa.me/$phone'),
+                                  mode: LaunchMode.externalApplication,
+                                );
                               }
                             : null,
                       ),
@@ -2425,7 +3079,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         icon: const Icon(Icons.navigation_rounded, size: 16),
                         label: const Text('Map'),
                         onPressed: widget.shop.mapsUrl != null
-                            ? () => launchUrl(Uri.parse(widget.shop.mapsUrl!), mode: LaunchMode.externalApplication)
+                            ? () => launchUrl(
+                                Uri.parse(widget.shop.mapsUrl!),
+                                mode: LaunchMode.externalApplication,
+                              )
                             : null,
                       ),
                     ),
@@ -2473,7 +3130,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
-                      'Loaded ${ord.items.length} item(s) from #${ord.orderNumber}'),
+                    'Loaded ${ord.items.length} item(s) from #${ord.orderNumber}',
+                  ),
                   duration: const Duration(seconds: 2),
                 ),
               );
@@ -2494,14 +3152,31 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.shopping_cart_outlined, size: 56, color: Color(0xFFCBD5E1)),
+              const Icon(
+                Icons.shopping_cart_outlined,
+                size: 56,
+                color: Color(0xFFCBD5E1),
+              ),
               const SizedBox(height: 12),
-              const Text('Your cart is empty', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF475569))),
+              const Text(
+                'Your cart is empty',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  color: Color(0xFF475569),
+                ),
+              ),
               const SizedBox(height: 6),
-              const Text('Add products from the Order tab to submit.', style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13)),
+              const Text(
+                'Add products from the Order tab to submit.',
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+              ),
               const SizedBox(height: 16),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: _bookingBlue, foregroundColor: Colors.white),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _bookingBlue,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: () => _tabController.animateTo(0),
                 child: const Text('Go to Products'),
               ),
@@ -2526,7 +3201,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             spacing: 14,
             runSpacing: 8,
             children: [
-              if (hasAmount) _buildSummaryPill('Amount', _totalAmount.toStringAsFixed(2)),
+              if (hasAmount)
+                _buildSummaryPill('Amount', _totalAmount.toStringAsFixed(2)),
               _buildSummaryPill('Lines', '${_cart.length}'),
               _buildSummaryPill('Case/Bags', '$_totalCases'),
               _buildSummaryPill('Unit', '$_totalUnits'),
@@ -2557,7 +3233,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       filled: true,
                       fillColor: Colors.white,
                       isDense: true,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                   ),
                 );
@@ -2584,11 +3262,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           Expanded(
                             child: Text(
                               item.displayName,
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Color(0xFF0F172A)),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(Icons.edit_outlined, size: 18, color: _bookingBlue),
+                            icon: const Icon(
+                              Icons.edit_outlined,
+                              size: 18,
+                              color: _bookingBlue,
+                            ),
                             tooltip: 'Edit CS / UT',
                             padding: const EdgeInsets.all(4),
                             constraints: const BoxConstraints(),
@@ -2596,7 +3282,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           ),
                           const SizedBox(width: 4),
                           IconButton(
-                            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: Color(0xFFDC2626)),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 20,
+                              color: Color(0xFFDC2626),
+                            ),
                             tooltip: 'Remove item',
                             padding: const EdgeInsets.all(4),
                             constraints: const BoxConstraints(),
@@ -2636,15 +3326,29 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           else
                             Expanded(
                               flex: 3,
-                              child: _buildTableCell('Pack / Unit', '1 CS = ${item.unitsPerCase} ${item.unit}', align: TextAlign.left),
+                              child: _buildTableCell(
+                                'Pack / Unit',
+                                '1 CS = ${item.unitsPerCase} ${item.unit}',
+                                align: TextAlign.left,
+                              ),
                             ),
                           Expanded(
                             flex: 2,
-                            child: _buildTableCell('CS', '${item.cases}', align: TextAlign.center, isBoldVal: true),
+                            child: _buildTableCell(
+                              'CS',
+                              '${item.cases}',
+                              align: TextAlign.center,
+                              isBoldVal: true,
+                            ),
                           ),
                           Expanded(
                             flex: 2,
-                            child: _buildTableCell('UT', '${item.units}', align: TextAlign.center, isBoldVal: true),
+                            child: _buildTableCell(
+                              'UT',
+                              '${item.units}',
+                              align: TextAlign.center,
+                              isBoldVal: true,
+                            ),
                           ),
                           if (item.discountPercent > 0)
                             Expanded(
@@ -2659,17 +3363,30 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           if (item.totalWeightKg > 0)
                             Expanded(
                               flex: 2,
-                              child: _buildTableCell('Kg', item.totalWeightKg.toStringAsFixed(2), align: TextAlign.right),
+                              child: _buildTableCell(
+                                'Kg',
+                                item.totalWeightKg.toStringAsFixed(2),
+                                align: TextAlign.right,
+                              ),
                             )
                           else
                             Expanded(
                               flex: 2,
-                              child: _buildTableCell('Total', '${item.totalUnits}', align: TextAlign.right),
+                              child: _buildTableCell(
+                                'Total',
+                                '${item.totalUnits}',
+                                align: TextAlign.right,
+                              ),
                             ),
                           if (item.subtotal > 0)
                             Expanded(
                               flex: 2,
-                              child: _buildTableCell('Amount', item.subtotal.toStringAsFixed(2), align: TextAlign.right, isBoldVal: true),
+                              child: _buildTableCell(
+                                'Amount',
+                                item.subtotal.toStringAsFixed(2),
+                                align: TextAlign.right,
+                                isBoldVal: true,
+                              ),
                             ),
                         ],
                       ),
@@ -2681,10 +3398,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Total', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF475569))),
+                            const Text(
+                              'Total',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF475569),
+                              ),
+                            ),
                             Text(
                               item.subtotal.toStringAsFixed(2),
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
                           ],
                         ),
@@ -2721,7 +3449,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     children: [
                       Text(
                         _totalAmount > 0 ? 'TOTAL AMOUNT:' : 'TOTAL ORDER:',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF16A34A)),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF16A34A),
+                        ),
                       ),
                       FittedBox(
                         fit: BoxFit.scaleDown,
@@ -2730,7 +3462,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           _totalAmount > 0
                               ? CurrencyFormatter.format(_totalAmount)
                               : '$_totalCases CS, $_totalUnits UT',
-                          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Color(0xFF16A34A)),
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF16A34A),
+                          ),
                         ),
                       ),
                     ],
@@ -2741,17 +3477,31 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _bookingBlue,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   onPressed: _isSubmitting ? null : _submitOrder,
                   child: _isSubmitting
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
-                      : const Text('Submit Order', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5)),
+                      : const Text(
+                          'Submit Order',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14.5,
+                          ),
+                        ),
                 ),
               ],
             ),
@@ -2761,10 +3511,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
   }
 
-  Widget _buildTableCell(String header, String value, {TextAlign align = TextAlign.left, bool isBoldVal = false}) {
+  Widget _buildTableCell(
+    String header,
+    String value, {
+    TextAlign align = TextAlign.left,
+    bool isBoldVal = false,
+  }) {
     final crossAlign = align == TextAlign.right
         ? CrossAxisAlignment.end
-        : (align == TextAlign.center ? CrossAxisAlignment.center : CrossAxisAlignment.start);
+        : (align == TextAlign.center
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start);
     return Column(
       crossAxisAlignment: crossAlign,
       children: [
@@ -2772,7 +3529,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           header,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+          style: const TextStyle(
+            fontSize: 10.5,
+            color: Color(0xFF64748B),
+            fontWeight: FontWeight.w600,
+          ),
         ),
         const SizedBox(height: 3),
         FittedBox(
@@ -2798,24 +3559,26 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final double initCaseAmt = item.schemePerCase > 0
         ? item.schemePerCase
         : (_schemeCaseAmtByKey[item.cartKey] ??
-            OrderItem.caseSchemeFromDiscountPercent(
-              discountPercent: item.discountPercent,
-              rate: item.rate,
-              gstPercent: item.gstPercent,
-              unitsPerCase: item.unitsPerCase,
-            ));
+              OrderItem.caseSchemeFromDiscountPercent(
+                discountPercent: item.discountPercent,
+                rate: item.rate,
+                gstPercent: item.gstPercent,
+                unitsPerCase: item.unitsPerCase,
+              ));
     final schemeCtrl = TextEditingController(
       text: _formatNumInput(editCaseAmt ? initCaseAmt : item.discountPercent),
     );
     final double itemCaseSaleVal =
         (item.saleRateWithGst > 0 ? item.saleRateWithGst : item.rate) *
-            (item.unitsPerCase > 0 ? item.unitsPerCase : 1);
+        (item.unitsPerCase > 0 ? item.unitsPerCase : 1);
 
     showDialog<void>(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (stCtx, setDlgState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
           title: Text(
             item.displayName,
             maxLines: 2,
@@ -2829,7 +3592,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 item.rate > 0
                     ? 'Sale Rate ₹${(item.saleRateWithGst > 0 ? item.saleRateWithGst : item.rate).toStringAsFixed(2)}/${item.unit}  •  1 CS = ${item.unitsPerCase} UT'
                     : '1 CS = ${item.unitsPerCase} ${item.unit}',
-                style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
               ),
               const SizedBox(height: 12),
               Row(
@@ -2840,102 +3606,130 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       controller: csCtrl,
                       keyboardType: TextInputType.number,
                       inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(labelText: 'Cases (CS)'),
+                      decoration: const InputDecoration(
+                        labelText: 'Cases (CS)',
+                      ),
                     ),
                   ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: utCtrl,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: 'Units (UT)'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Center(
-              child: SizedBox(
-                width: 156,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    const Text(
-                      'Scheme',
-                      style: TextStyle(fontSize: 11, color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: utCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Units (UT)',
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    SizedBox(
-                      height: 40,
-                      child: TextField(
-                        controller: schemeCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-                        ],
-                        decoration: InputDecoration(
-                          hintText: editCaseAmt && itemCaseSaleVal > 0
-                              ? '${itemCaseSaleVal.round()}'
-                              : '0',
-                          isDense: true,
-                          contentPadding: const EdgeInsets.only(left: 10, right: 4, top: 8, bottom: 8),
-                          suffixIconConstraints: const BoxConstraints.tightFor(width: 48, height: 32),
-                          suffixIcon: _buildSchemeModeToggle(
-                            item.cartKey,
-                            isCaseAmtMode: editCaseAmt,
-                            keyPrefix: 'edit_scheme_mode',
-                            height: 40,
-                            onSelectMode: (useAmt) {
-                              if (useAmt == editCaseAmt) return;
-                              if (useAmt && itemCaseSaleVal <= 0) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Sale Rate is ₹0 — enter Scheme % instead.'),
-                                    behavior: SnackBarBehavior.floating,
-                                    duration: Duration(seconds: 2),
-                                  ),
-                                );
-                                return;
-                              }
-                              setDlgState(() {
-                                if (useAmt) {
-                                  final pct = _parsePercentInput(schemeCtrl.text);
-                                  final amt = pct > 0
-                                      ? double.parse(
-                                          OrderItem.caseSchemeFromDiscountPercent(
-                                            discountPercent: pct,
-                                            rate: item.rate,
-                                            gstPercent: item.gstPercent,
-                                            unitsPerCase: item.unitsPerCase,
-                                          ).toStringAsFixed(2),
-                                        )
-                                      : 0.0;
-                                  editCaseAmt = true;
-                                  schemeCtrl.text = _formatNumInput(amt);
-                                } else {
-                                  final amt = _parseCaseAmountInput(schemeCtrl.text);
-                                  final pct = OrderItem.discountPercentForCaseScheme(
-                                    schemePerCase: amt,
-                                    rate: item.rate,
-                                    gstPercent: item.gstPercent,
-                                    unitsPerCase: item.unitsPerCase,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: SizedBox(
+                  width: 156,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Scheme',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SizedBox(
+                        height: 40,
+                        child: TextField(
+                          controller: schemeCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'^\d*\.?\d{0,2}'),
+                            ),
+                          ],
+                          decoration: InputDecoration(
+                            hintText: editCaseAmt && itemCaseSaleVal > 0
+                                ? '${itemCaseSaleVal.round()}'
+                                : '0',
+                            isDense: true,
+                            contentPadding: const EdgeInsets.only(
+                              left: 10,
+                              right: 4,
+                              top: 8,
+                              bottom: 8,
+                            ),
+                            suffixIconConstraints:
+                                const BoxConstraints.tightFor(
+                                  width: 48,
+                                  height: 32,
+                                ),
+                            suffixIcon: _buildSchemeModeToggle(
+                              item.cartKey,
+                              isCaseAmtMode: editCaseAmt,
+                              keyPrefix: 'edit_scheme_mode',
+                              height: 40,
+                              onSelectMode: (useAmt) {
+                                if (useAmt == editCaseAmt) return;
+                                if (useAmt && itemCaseSaleVal <= 0) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Sale Rate is ₹0 — enter Scheme % instead.',
+                                      ),
+                                      behavior: SnackBarBehavior.floating,
+                                      duration: Duration(seconds: 2),
+                                    ),
                                   );
-                                  editCaseAmt = false;
-                                  schemeCtrl.text = _formatNumInput(pct);
+                                  return;
                                 }
-                              });
-                            },
+                                setDlgState(() {
+                                  if (useAmt) {
+                                    final pct = _parsePercentInput(
+                                      schemeCtrl.text,
+                                    );
+                                    final amt = pct > 0
+                                        ? double.parse(
+                                            OrderItem.caseSchemeFromDiscountPercent(
+                                              discountPercent: pct,
+                                              rate: item.rate,
+                                              gstPercent: item.gstPercent,
+                                              unitsPerCase: item.unitsPerCase,
+                                            ).toStringAsFixed(2),
+                                          )
+                                        : 0.0;
+                                    editCaseAmt = true;
+                                    schemeCtrl.text = _formatNumInput(amt);
+                                  } else {
+                                    final amt = _parseCaseAmountInput(
+                                      schemeCtrl.text,
+                                    );
+                                    final pct =
+                                        OrderItem.discountPercentForCaseScheme(
+                                          schemePerCase: amt,
+                                          rate: item.rate,
+                                          gstPercent: item.gstPercent,
+                                          unitsPerCase: item.unitsPerCase,
+                                        );
+                                    editCaseAmt = false;
+                                    schemeCtrl.text = _formatNumInput(pct);
+                                  }
+                                });
+                              },
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
           ),
           actions: [
             TextButton(
@@ -2955,13 +3749,25 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   );
                 });
               },
-              child: const Text('Remove', style: TextStyle(color: AppTheme.balanceDueColor)),
+              child: const Text(
+                'Remove',
+                style: TextStyle(color: AppTheme.balanceDueColor),
+              ),
             ),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: _bookingBlue, foregroundColor: Colors.white),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _bookingBlue,
+                foregroundColor: Colors.white,
+              ),
               onPressed: () {
-                final newCs = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(0, 99999);
-                final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(0, 99999);
+                final newCs = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(
+                  0,
+                  99999,
+                );
+                final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(
+                  0,
+                  99999,
+                );
                 final double newCaseAmt = editCaseAmt
                     ? _parseCaseAmountInput(schemeCtrl.text)
                     : 0.0;
@@ -3032,9 +3838,23 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   Widget _buildSummaryPill(String label, String value) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF475569), fontWeight: FontWeight.w500)),
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            color: Color(0xFF475569),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
         const SizedBox(height: 2),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Color(0xFF0F172A))),
+        Text(
+          value,
+          style: const TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 13.5,
+            color: Color(0xFF0F172A),
+          ),
+        ),
       ],
     );
   }

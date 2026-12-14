@@ -43,6 +43,10 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
   final Uuid _uuid = const Uuid();
   bool _isSaving = false;
 
+  /// Set when a handover for this date/firm already exists, so saving again
+  /// updates it instead of creating a duplicate.
+  String? _existingHandoverId;
+
   @override
   void initState() {
     super.initState();
@@ -61,6 +65,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         business: _selectedBusiness == 'All' ? null : _selectedBusiness);
     if (existing != null) {
       setState(() {
+        _existingHandoverId = existing.id;
         _noteControllers[500]?.text = existing.count500.toString();
         _noteControllers[200]?.text = existing.count200.toString();
         _noteControllers[100]?.text = existing.count100.toString();
@@ -111,15 +116,22 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
   }
 
   double _getExpectedCash(CollectionProvider provider) {
+    // Expected cash is what THIS collector is still holding: their own cash
+    // collections for the day, less whatever they have already handed over.
+    final staff = provider.salesmanName;
+    double cashFor(String firm) => provider.getCashForBusiness(
+      firm,
+      forDate: _selectedDate,
+      forSalesman: staff,
+      excludeHandoverId: _existingHandoverId,
+    );
     if (_selectedBusiness == 'Purva Enterprises') {
-      return provider.getCashForBusiness('Purva Enterprises', forDate: _selectedDate);
+      return cashFor('Purva Enterprises');
     } else if (_selectedBusiness == 'Manas Sales') {
-      return provider.getCashForBusiness('Manas Sales', forDate: _selectedDate);
+      return cashFor('Manas Sales');
     } else {
       // Both firms combined for that day
-      final purvaCash = provider.getCashForBusiness('Purva Enterprises', forDate: _selectedDate);
-      final manasCash = provider.getCashForBusiness('Manas Sales', forDate: _selectedDate);
-      return purvaCash + manasCash;
+      return cashFor('Purva Enterprises') + cashFor('Manas Sales');
     }
   }
 
@@ -151,7 +163,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     final variance = totalCounted - totalExpected;
 
     return CashHandoverModel(
-      id: _uuid.v4(),
+      id: _existingHandoverId ?? _uuid.v4(),
       date: _selectedDate,
       businessName: _selectedBusiness,
       salesmanName: provider.salesmanName,

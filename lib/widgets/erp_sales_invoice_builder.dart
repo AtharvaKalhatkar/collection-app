@@ -78,8 +78,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   String _salesLedger = TallyLedgerCatalog.autoLedger;
   final List<_SalesDraftRow> _rows = [];
 
-  Iterable<_SalesDraftRow> get _includedRows =>
-      _rows.where((r) => r.included);
+  Iterable<_SalesDraftRow> get _includedRows => _rows.where((r) => r.included);
 
   @override
   void initState() {
@@ -87,7 +86,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final provider = context.read<CollectionProvider>();
     final order = widget.sourceOrder;
     final existing = widget.existingBill;
-    _firm = existing?.firm ??
+    _firm =
+        existing?.firm ??
         order?.firm ??
         widget.firmNotifier?.value ??
         OrderCatalogService.purva;
@@ -99,8 +99,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       _selectedRouteId = existing.routeId.isNotEmpty ? existing.routeId : null;
       _selectedShop = provider.getShopById(existing.shopId);
       _notesCtrl.text = existing.notes ?? '';
-      for (final it in existing.items) {
-        _rows.add(_SalesDraftRow.fromLineItem(it));
+      for (final it in existing.items.where((item) => !item.isSchemeFree)) {
+        _rows.add(
+          _SalesDraftRow.fromLineItem(it, applyCatalogSchemeWhenMissing: false),
+        );
       }
     } else if (order != null) {
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
@@ -119,7 +121,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
       if (provider.allShops.isNotEmpty) {
         _selectedShop = provider.allShops.first;
-        _shopSearchCtrl.text = provider.formatBillingDisplay(_selectedShop!.name);
+        _shopSearchCtrl.text = provider.formatBillingDisplay(
+          _selectedShop!.name,
+        );
       }
     }
     _billDateCtrl.text = TallyIntegrationService.formatDisplayDate(_billDate);
@@ -226,10 +230,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   Future<void> _openCreateStockDialog() async {
     final created = await showDialog<CatalogProduct>(
       context: context,
-      builder: (_) => AddProductDialog(
-        initialFirm: _firm,
-        enableSchemeAndStock: true,
-      ),
+      builder: (_) =>
+          AddProductDialog(initialFirm: _firm, enableSchemeAndStock: true),
     );
     if (!mounted) return;
     if (created != null) {
@@ -251,8 +253,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         final oldGst = r.gstPercent;
         if (_rateIncludesGst && r.rate > 0) {
           final taxable = oldGst > 0 ? r.rate / (1.0 + oldGst / 100.0) : r.rate;
-          final nextIncl =
-              fixedGst > 0 ? taxable * (1.0 + fixedGst / 100.0) : taxable;
+          final nextIncl = fixedGst > 0
+              ? taxable * (1.0 + fixedGst / 100.0)
+              : taxable;
           r.rateCtrl.text = nextIncl.toStringAsFixed(2);
         }
         r.gstPercent = fixedGst;
@@ -296,8 +299,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               _firm = val;
               widget.firmNotifier?.value = val;
               if (!_billNoManuallyEdited) {
-                _billNoCtrl.text =
-                    provider.generateNextSalesInvoiceNumber(_firm);
+                _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(
+                  _firm,
+                );
               }
             });
             _focusAndSelect(_billNoFocus, _billNoCtrl);
@@ -344,8 +348,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               );
               if (matching.isNotEmpty) {
                 _selectedShop = matching.first;
-                _shopSearchCtrl.text =
-                    provider.formatBillingDisplay(_selectedShop!.name);
+                _shopSearchCtrl.text = provider.formatBillingDisplay(
+                  _selectedShop!.name,
+                );
               }
             });
             _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
@@ -388,79 +393,77 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   List<TallyFKeyAction> _buildSalesFKeyActions(
     CollectionProvider provider,
     bool isWide,
-  ) =>
-      [
-        TallyFKeyAction(
-          keyCode: 'F2',
-          label: 'Date',
-          highlighted: _sideContext == 'date',
-          onPressed: () => _focusAndSelect(_billDateFocus, _billDateCtrl),
-        ),
-        if (widget.sourceOrder == null)
-          TallyFKeyAction(
-            keyCode: 'F3',
-            label: 'Company',
-            highlighted: _sideContext == 'firm',
-            onPressed: () {
-              setState(() {
-                _firm = _firm == OrderCatalogService.purva
-                    ? OrderCatalogService.manas
-                    : OrderCatalogService.purva;
-                widget.firmNotifier?.value = _firm;
-                if (!_billNoManuallyEdited) {
-                  _billNoCtrl.text =
-                      provider.generateNextSalesInvoiceNumber(_firm);
-                }
-              });
-            },
-          ),
-        TallyFKeyAction(
-          keyCode: 'F4',
-          label: 'Bill No',
-          onPressed: () => _focusAndSelect(_billNoFocus, _billNoCtrl),
-        ),
-        if (widget.sourceOrder == null)
-          TallyFKeyAction(
-            keyCode: 'F5',
-            label: 'Party A/c',
-            highlighted: _sideContext == 'party',
-            onPressed: () => _focusAndSelect(_shopSearchFocus, _shopSearchCtrl),
-          ),
-        TallyFKeyAction(
-          keyCode: 'F6',
-          label: 'Add Item',
-          highlighted: _sideContext == 'items',
-          onPressed: () => _focusAndSelect(_itemSearchFocus),
-        ),
-        TallyFKeyAction(
-          keyCode: 'Alt+S',
-          label: 'Stock List',
-          onPressed: _openAltSStockListDialog,
-        ),
-        TallyFKeyAction(
-          keyCode: 'I',
-          label: _rateIncludesGst ? 'Incl. GST' : 'Excl. GST',
-          highlighted: _rateIncludesGst,
-          onPressed: _toggleRateIncludesGst,
-        ),
-        TallyFKeyAction(
-          keyCode: 'Alt+P',
-          label: 'New Party',
-          enabled: widget.sourceOrder == null,
-          onPressed: () => _openCreateOutletDialog(provider),
-        ),
-        TallyFKeyAction(
-          keyCode: 'Alt+I',
-          label: 'New Item',
-          onPressed: _openCreateStockDialog,
-        ),
-        TallyFKeyAction(
-          keyCode: 'Ctrl+P',
-          label: 'Preview',
-          enabled: _includedRows.isNotEmpty,
-          onPressed: _previewCurrentBill,
-        ),
-      ];
+  ) => [
+    TallyFKeyAction(
+      keyCode: 'F2',
+      label: 'Date',
+      highlighted: _sideContext == 'date',
+      onPressed: () => _focusAndSelect(_billDateFocus, _billDateCtrl),
+    ),
+    if (widget.sourceOrder == null)
+      TallyFKeyAction(
+        keyCode: 'F3',
+        label: 'Company',
+        highlighted: _sideContext == 'firm',
+        onPressed: () {
+          setState(() {
+            _firm = _firm == OrderCatalogService.purva
+                ? OrderCatalogService.manas
+                : OrderCatalogService.purva;
+            widget.firmNotifier?.value = _firm;
+            if (!_billNoManuallyEdited) {
+              _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
+            }
+          });
+        },
+      ),
+    TallyFKeyAction(
+      keyCode: 'F4',
+      label: 'Bill No',
+      onPressed: () => _focusAndSelect(_billNoFocus, _billNoCtrl),
+    ),
+    if (widget.sourceOrder == null)
+      TallyFKeyAction(
+        keyCode: 'F5',
+        label: 'Party A/c',
+        highlighted: _sideContext == 'party',
+        onPressed: () => _focusAndSelect(_shopSearchFocus, _shopSearchCtrl),
+      ),
+    TallyFKeyAction(
+      keyCode: 'F6',
+      label: 'Add Item',
+      highlighted: _sideContext == 'items',
+      onPressed: () => _focusAndSelect(_itemSearchFocus),
+    ),
+    TallyFKeyAction(
+      keyCode: 'Alt+S',
+      label: 'Stock List',
+      onPressed: _openAltSStockListDialog,
+    ),
+    TallyFKeyAction(
+      keyCode: 'Alt+G',
+      label: _rateIncludesGst ? 'Incl. GST' : 'Excl. GST',
+      highlighted: _rateIncludesGst,
+      onPressed: _toggleRateIncludesGst,
+    ),
+    TallyFKeyAction(
+      keyCode: 'Alt+P',
+      label: 'New Party',
+      enabled: widget.sourceOrder == null,
+      onPressed: () => _openCreateOutletDialog(provider),
+    ),
+    TallyFKeyAction(
+      keyCode: 'Alt+I',
+      label: 'New Item',
+      onPressed: _openCreateStockDialog,
+    ),
+    TallyFKeyAction(
+      keyCode: 'Ctrl+P',
+      label: 'Preview',
+      enabled: _includedRows.isNotEmpty,
+      onPressed: _previewCurrentBill,
+    ),
+  ];
 
   void _toggleRateIncludesGst() {
     setState(() {
@@ -514,20 +517,30 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final shop = _selectedShop;
     final srcOrder = widget.sourceOrder;
     final existing = widget.existingBill;
-    final validItems = _includedRows
-        .map((r) => r.toLineItem(rateIncludesGst: _rateIncludesGst))
-        .where((i) => i.totalUnits > 0)
-        .toList();
+    final validItems = _toBillItems(_includedRows);
     if (validItems.isEmpty) return null;
-    final subtotal = validItems.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+    final subtotal = validItems.fold<double>(
+      0.0,
+      (s, i) => s + i.taxableAmount,
+    );
     final totalGst = validItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
     final exact = subtotal + totalGst;
     final rounded = exact.roundToDouble();
+    final salesmanName =
+        srcOrder?.salesmanName ??
+        existing?.salesmanName ??
+        auth.currentUser?.plainName ??
+        'Office Staff';
+    final salesmanPhone = (srcOrder?.salesmanPhone.trim().isNotEmpty ?? false)
+        ? srcOrder!.salesmanPhone
+        : (existing?.salesmanPhone.trim().isNotEmpty ?? false)
+        ? existing!.salesmanPhone
+        : _resolveSalesmanPhone(auth, salesmanName);
     return SalesBillModel(
       id: existing?.id ?? 'preview_sb',
       billNumber: _billNoCtrl.text.trim().isEmpty
           ? (existing?.billNumber ??
-              provider.generateNextSalesInvoiceNumber(_firm))
+                provider.generateNextSalesInvoiceNumber(_firm))
           : _billNoCtrl.text.trim(),
       firm: _firm,
       orderId: srcOrder?.id ?? existing?.orderId,
@@ -537,15 +550,18 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           shop?.routeName ?? srcOrder?.routeName ?? existing?.routeName ?? '',
       shopId: shop?.id ?? srcOrder?.shopId ?? existing?.shopId ?? '',
       shopName:
-          shop?.name ?? srcOrder?.shopName ?? existing?.shopName ?? 'Walk-in Party',
-      shopMobile: shop?.mobileNumber ??
+          shop?.name ??
+          srcOrder?.shopName ??
+          existing?.shopName ??
+          'Walk-in Party',
+      shopMobile:
+          shop?.mobileNumber ??
           srcOrder?.shopMobile ??
           existing?.shopMobile ??
           '',
       shopAddress: shop?.address ?? existing?.shopAddress ?? '',
-      salesmanName: srcOrder?.salesmanName ??
-          auth.currentUser?.plainName ??
-          'Office Staff',
+      salesmanName: salesmanName,
+      salesmanPhone: salesmanPhone,
       billDate: _billDate,
       items: validItems,
       subtotal: subtotal,
@@ -558,17 +574,47 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     );
   }
 
+  String _resolveSalesmanPhone(AuthProvider auth, String salesmanName) {
+    final normalizedName = salesmanName.trim().toLowerCase();
+    if (normalizedName.isEmpty) return '';
+    for (final user in auth.users) {
+      if (user.plainName.trim().toLowerCase() == normalizedName ||
+          user.name.trim().toLowerCase() == normalizedName) {
+        return user.phone;
+      }
+    }
+    final currentUser = auth.currentUser;
+    if (currentUser != null &&
+        (currentUser.plainName.trim().toLowerCase() == normalizedName ||
+            currentUser.name.trim().toLowerCase() == normalizedName)) {
+      return currentUser.phone;
+    }
+    return '';
+  }
+
   Future<void> _previewCurrentBill() async {
     final provider = context.read<CollectionProvider>();
     final auth = context.read<AuthProvider>();
     final draft = _buildPreviewDraft(provider, auth);
     if (draft == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least 1 item to preview Tax Invoice.')),
+        const SnackBar(
+          content: Text('Add at least 1 item to preview Tax Invoice.'),
+        ),
       );
       return;
     }
     await SalesInvoicePdfService.showSalesInvoicePreviewDialog(context, draft);
+  }
+
+  List<ErpBillLineItem> _toBillItems(Iterable<_SalesDraftRow> rows) {
+    final items = <ErpBillLineItem>[];
+    for (final row in rows) {
+      if (!row.included || row.totalUnits <= 0) continue;
+      final paidItem = row.toLineItem(rateIncludesGst: _rateIncludesGst);
+      items.addAll(FreeQuantityScheme.expandLineItem(paidItem));
+    }
+    return items;
   }
 
   double _effectiveAvailableStockFor({
@@ -578,22 +624,26 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     String? batchNo,
     required String itemKey,
   }) {
+    // Availability for billing is what is physically on the shelf. Another
+    // open order's soft reservation must not block an invoice for stock that
+    // exists; that reservation is released when its own order is billed.
     final live = OrderCatalogService.getLiveStock(
       productId,
       variantLabel: variantLabel,
       batchId: batchId,
       batchNo: batchNo,
       excludingOrderId: widget.sourceOrder?.id,
+      includeOrderReservations: false,
     );
     final existingQty = widget.existingBill == null
         ? 0
         : widget.existingBill!.items
-            .where((it) => it.itemKey == itemKey)
-            .fold<int>(0, (s, it) => s + it.totalUnits);
+              .where((it) => it.itemKey == itemKey)
+              .fold<int>(0, (s, it) => s + it.totalUnits);
     return live + existingQty;
   }
 
-  List<_SalesDraftRow> _findZeroStockRows(List<_SalesDraftRow> rows) {
+  List<_SalesDraftRow> _findInsufficientStockRows(List<_SalesDraftRow> rows) {
     return rows.where((r) {
       if (!r.included || r.totalUnits <= 0) return false;
       final avail = _effectiveAvailableStockFor(
@@ -603,20 +653,61 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         batchNo: r.batchNo,
         itemKey: r.itemKey,
       );
-      return avail <= 0.0001;
+      if (r.stockUnits > avail + 0.0001) return true;
+      if (!r.isSameItemFree && r.freeUnits > 0 && r.freeProductId != null) {
+        final freeAvail = _effectiveAvailableStockFor(
+          productId: r.freeProductId!,
+          variantLabel: r.freeVariantLabel,
+          itemKey: OrderItem.cartKeyFor(r.freeProductId!, r.freeVariantLabel),
+        );
+        if (r.freeUnits > freeAvail + 0.0001) return true;
+      }
+      return false;
     }).toList();
+  }
+
+  String _stockShortageMessage(List<_SalesDraftRow> rows) {
+    return rows
+        .map((row) {
+          final available = _effectiveAvailableStockFor(
+            productId: row.productId,
+            variantLabel: row.variantLabel,
+            batchId: row.batchId,
+            batchNo: row.batchNo,
+            itemKey: row.itemKey,
+          );
+          if (row.stockUnits > available + 0.0001) {
+            if (available <= 0.0001) {
+              return '${row.displayName} Out of Stock (0 UT)';
+            }
+            final schemeDetail = row.isSameItemFree && row.freeUnits > 0
+                ? ' (${row.totalUnits} billed + ${row.freeUnits} free)'
+                : '';
+            return '${row.displayName}$schemeDetail needs ${row.stockUnits} UT; ${available.floor()} UT available';
+          }
+          final freeAvail = _effectiveAvailableStockFor(
+            productId: row.freeProductId ?? row.productId,
+            variantLabel: row.freeVariantLabel,
+            itemKey: OrderItem.cartKeyFor(
+              row.freeProductId ?? row.productId,
+              row.freeVariantLabel,
+            ),
+          );
+          return 'Free item ${row.freeProductName ?? "Scheme gift"} needs ${row.freeUnits} UT; ${freeAvail.floor()} UT available';
+        })
+        .join('; ');
   }
 
   Future<void> _promptAcceptVoucher() async {
     final activeRows = _includedRows.toList();
     if (_saving || _acceptDialogOpen || activeRows.isEmpty) return;
-    final zeroRows = _findZeroStockRows(activeRows);
-    if (zeroRows.isNotEmpty) {
+    final insufficientRows = _findInsufficientStockRows(activeRows);
+    if (insufficientRows.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.balanceDueColor,
           content: Text(
-            'Cannot bill Out of Stock (0 UT) items: ${zeroRows.map((r) => r.displayName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
+            'Insufficient stock: ${_stockShortageMessage(insufficientRows)}.',
           ),
         ),
       );
@@ -624,9 +715,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     }
     _acceptDialogOpen = true;
     final subtotal = activeRows.fold<double>(
-        0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
+      0.0,
+      (s, r) => s + r.taxableAmountFor(_rateIncludesGst),
+    );
     final totalGst = activeRows.fold<double>(
-        0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
+      0.0,
+      (s, r) => s + r.gstAmountFor(_rateIncludesGst),
+    );
     final roundedGrand = (subtotal + totalGst).roundToDouble();
     final String? action;
     try {
@@ -660,12 +755,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     setState(() {
       final kept = <_SalesDraftRow>[];
       for (final r in _rows) {
-        final stock = OrderCatalogService.getLiveStock(
-          r.productId,
+        final stock = _effectiveAvailableStockFor(
+          productId: r.productId,
           variantLabel: r.variantLabel,
           batchId: r.batchId,
           batchNo: r.batchNo,
-          excludingOrderId: widget.sourceOrder?.id,
+          itemKey: r.itemKey,
         );
         if (stock <= 0.0001) {
           r.dispose();
@@ -688,9 +783,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         chosenVariant ?? (base.hasVariants ? base.variants.first : null);
     final variantResolved = base.resolveVariant(chosen);
     final batch =
-        chosenBatch ?? variantResolved.activeBatchForSale(variantLabel: chosen?.label);
-    final resolved =
-        batch != null ? variantResolved.resolveBatch(batch) : variantResolved;
+        chosenBatch ??
+        variantResolved.activeBatchForSale(variantLabel: chosen?.label);
+    final resolved = batch != null
+        ? variantResolved.resolveBatch(batch)
+        : variantResolved;
     final key = OrderItem.cartKeyFor(base.id, chosen?.label, batch?.batchNo);
     final effectiveStock = _effectiveAvailableStockFor(
       productId: base.id,
@@ -699,7 +796,17 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       batchNo: batch?.batchNo,
       itemKey: key,
     );
-    if (effectiveStock <= 0.0001) {
+    final maxPaidUnits = FreeQuantityScheme.maxPaidUnitsForStock(
+      resolved.scheme,
+      effectiveStock,
+      sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
+        paidProductId: base.id,
+        paidVariantLabel: chosen?.label,
+        freeProductId: resolved.freeProductId,
+        freeVariantLabel: resolved.freeVariantLabel,
+      ),
+    );
+    if (effectiveStock <= 0.0001 || maxPaidUnits <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.balanceDueColor,
@@ -729,14 +836,25 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialGstPercent: existingRow?.gstPercent,
       fixedLedgerGst: fixedGst,
       isEditingRow: existingRow != null,
-      liveStockResolver: ({variantLabel, batchId, batchNo}) =>
+      liveStockResolver: ({variantLabel, batchId, batchNo}) {
+        final vRes = base.resolveVariant(base.variantByLabel(variantLabel));
+        return FreeQuantityScheme.maxPaidUnitsForStock(
+          vRes.scheme,
           _effectiveAvailableStockFor(
-        productId: base.id,
-        variantLabel: variantLabel,
-        batchId: batchId,
-        batchNo: batchNo,
-        itemKey: OrderItem.cartKeyFor(base.id, variantLabel, batchNo),
-      ),
+            productId: base.id,
+            variantLabel: variantLabel,
+            batchId: batchId,
+            batchNo: batchNo,
+            itemKey: OrderItem.cartKeyFor(base.id, variantLabel, batchNo),
+          ),
+          sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
+            paidProductId: base.id,
+            paidVariantLabel: variantLabel,
+            freeProductId: vRes.freeProductId,
+            freeVariantLabel: vRes.freeVariantLabel,
+          ),
+        ).toDouble();
+      },
     );
     if (!mounted) return;
     if (alloc == null) {
@@ -747,10 +865,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final finalVar = alloc.variant;
     final finalVarRes = base.resolveVariant(finalVar);
     final finalBatch = alloc.batch;
-    final finalRes =
-        finalBatch != null ? finalVarRes.resolveBatch(finalBatch) : finalVarRes;
-    final finalKey =
-        OrderItem.cartKeyFor(base.id, finalVar?.label, finalBatch?.batchNo);
+    final finalRes = finalBatch != null
+        ? finalVarRes.resolveBatch(finalBatch)
+        : finalVarRes;
+    final finalKey = OrderItem.cartKeyFor(
+      base.id,
+      finalVar?.label,
+      finalBatch?.batchNo,
+    );
     final replaceIdx = _rows.indexWhere((r) => r.itemKey == finalKey);
 
     setState(() {
@@ -765,6 +887,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         target.gstPercent = alloc.gstPercent;
         target.batchId = finalBatch?.id;
         target.batchNo = finalBatch?.batchNo;
+        target.schemeOffer = finalRes.scheme;
+        target.freeProductId = finalRes.freeProductId;
+        target.freeVariantLabel = finalRes.freeVariantLabel;
+        target.freeProductName = finalRes.freeProductName;
       } else {
         _rows.add(
           _SalesDraftRow(
@@ -776,8 +902,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             subcategory: base.subcategory,
             packing: finalRes.packing,
             unit: finalRes.defaultUnit,
-            unitsPerCase:
-                finalRes.unitsPerCase > 0 ? finalRes.unitsPerCase : 24,
+            unitsPerCase: finalRes.unitsPerCase > 0
+                ? finalRes.unitsPerCase
+                : 24,
             cases: alloc.cases,
             units: alloc.units,
             mrp: finalRes.mrp,
@@ -789,6 +916,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 : (base.code ?? ''),
             batchId: finalBatch?.id,
             batchNo: finalBatch?.batchNo,
+            schemeOffer: finalRes.scheme,
+            freeProductId: finalRes.freeProductId,
+            freeVariantLabel: finalRes.freeVariantLabel,
+            freeProductName: finalRes.freeProductName,
           ),
         );
       }
@@ -815,14 +946,31 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialGstPercent: r.gstPercent,
       fixedLedgerGst: TallyLedgerCatalog.fixedGstForLedger(_salesLedger),
       isEditingRow: true,
-      liveStockResolver: ({variantLabel, batchId, batchNo}) =>
+      liveStockResolver: ({variantLabel, batchId, batchNo}) {
+        final vRes = prod.resolveVariant(prod.variantByLabel(variantLabel));
+        final sameVariant = variantLabel?.trim() == r.variantLabel?.trim();
+        final schemeTxt = sameVariant ? r.schemeOffer : vRes.scheme;
+        final freeId = sameVariant ? r.freeProductId : vRes.freeProductId;
+        final freeVar = sameVariant
+            ? r.freeVariantLabel
+            : vRes.freeVariantLabel;
+        return FreeQuantityScheme.maxPaidUnitsForStock(
+          schemeTxt,
           _effectiveAvailableStockFor(
-        productId: prod.id,
-        variantLabel: variantLabel,
-        batchId: batchId,
-        batchNo: batchNo,
-        itemKey: OrderItem.cartKeyFor(prod.id, variantLabel, batchNo),
-      ),
+            productId: prod.id,
+            variantLabel: variantLabel,
+            batchId: batchId,
+            batchNo: batchNo,
+            itemKey: OrderItem.cartKeyFor(prod.id, variantLabel, batchNo),
+          ),
+          sameItemFree: !FreeQuantityScheme.isCrossProductScheme(
+            paidProductId: prod.id,
+            paidVariantLabel: variantLabel,
+            freeProductId: freeId,
+            freeVariantLabel: freeVar,
+          ),
+        ).toDouble();
+      },
     );
     if (!mounted || alloc == null) {
       if (mounted) _focusAndSelect(_itemSearchFocus);
@@ -846,36 +994,42 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     final shop = _selectedShop;
     if (shop == null && widget.sourceOrder == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select an Outlet / Party to bill.')),
+        const SnackBar(
+          content: Text('Please select an Outlet / Party to bill.'),
+        ),
       );
       _focusAndSelect(_shopSearchFocus);
       return;
     }
-    final validItems = _includedRows
-        .map((r) => r.toLineItem(rateIncludesGst: _rateIncludesGst))
-        .where((i) => i.totalUnits > 0)
-        .toList();
+    final validItems = _toBillItems(_includedRows);
     if (validItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least 1 item with Cases or Units > 0.')),
+        const SnackBar(
+          content: Text('Add at least 1 item with Cases or Units > 0.'),
+        ),
       );
       return;
     }
-    final zeroRows = _findZeroStockRows(_includedRows.toList());
-    if (zeroRows.isNotEmpty) {
+    final insufficientRows = _findInsufficientStockRows(_includedRows.toList());
+    if (insufficientRows.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppTheme.balanceDueColor,
           content: Text(
-            'Cannot save Sales Bill with Out of Stock (0 UT) items: ${zeroRows.map((r) => r.displayName).join(', ')}. Click "Remove Zeros" or record Purchase Inward first.',
+            'Cannot save Sales Bill with insufficient stock: ${_stockShortageMessage(insufficientRows)}.',
           ),
         ),
       );
       return;
     }
 
-    final zeroRateCount = validItems.where((i) => i.rate <= 0.0001).length;
-    final previewSub = validItems.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+    final zeroRateCount = validItems
+        .where((i) => !i.isSchemeFree && i.rate <= 0.0001)
+        .length;
+    final previewSub = validItems.fold<double>(
+      0.0,
+      (s, i) => s + i.taxableAmount,
+    );
     final previewGst = validItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
     final previewRounded = (previewSub + previewGst).roundToDouble();
     if (previewRounded <= 0.001 || zeroRateCount > 0) {
@@ -899,7 +1053,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dlgCtx, true),
-              child: Text(previewRounded <= 0.001 ? 'Save ₹0 Bill' : 'Save Anyway'),
+              child: Text(
+                previewRounded <= 0.001 ? 'Save ₹0 Bill' : 'Save Anyway',
+              ),
             ),
           ],
         ),
@@ -912,7 +1068,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       final provider = context.read<CollectionProvider>();
       final auth = context.read<AuthProvider>();
       final createdBy = auth.currentUser?.plainName ?? 'Office Staff';
-      final subtotal = validItems.fold<double>(0.0, (s, i) => s + i.taxableAmount);
+      final subtotal = validItems.fold<double>(
+        0.0,
+        (s, i) => s + i.taxableAmount,
+      );
       final totalGst = validItems.fold<double>(0.0, (s, i) => s + i.gstAmount);
       final exact = subtotal + totalGst;
       final rounded = exact.roundToDouble();
@@ -937,6 +1096,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           shopMobile: s?.mobileNumber ?? existing.shopMobile,
           shopAddress: s?.address ?? existing.shopAddress,
           salesmanName: existing.salesmanName,
+          salesmanPhone: existing.salesmanPhone.isNotEmpty
+              ? existing.salesmanPhone
+              : _resolveSalesmanPhone(auth, existing.salesmanName),
           billDate: _billDate,
           items: validItems,
           subtotal: subtotal,
@@ -979,6 +1141,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             shopMobile: s.mobileNumber,
             shopAddress: s.address,
             salesmanName: createdBy,
+            salesmanPhone: auth.currentUser?.phone ?? '',
             billDate: _billDate,
             items: validItems,
             subtotal: subtotal,
@@ -986,7 +1149,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             roundOff: roundOff,
             grandTotal: rounded,
             pendingBillId: 'pb_sb_${const Uuid().v4()}',
-            notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
+            notes: _notesCtrl.text.trim().isEmpty
+                ? null
+                : _notesCtrl.text.trim(),
             createdBy: createdBy,
           ),
         );
@@ -995,7 +1160,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       if (!mounted) return;
       setState(() => _saving = false);
       if (printAfterSave == true || _autoPrintPdf) {
-        await SalesInvoicePdfService.printOrDownloadSalesInvoice(context, result);
+        await SalesInvoicePdfService.printOrDownloadSalesInvoice(
+          context,
+          result,
+        );
       }
       if (mounted) {
         if (widget.onBillSaved != null) {
@@ -1048,11 +1216,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       dropdownShops.insert(0, _selectedShop!);
     }
     if (widget.existingBill == null &&
-        (_selectedShop == null || !dropdownShops.any((s) => s.id == _selectedShop!.id)) &&
+        (_selectedShop == null ||
+            !dropdownShops.any((s) => s.id == _selectedShop!.id)) &&
         dropdownShops.isNotEmpty) {
       _selectedShop = dropdownShops.first;
       if (_shopSearchCtrl.text.trim().isEmpty) {
-        _shopSearchCtrl.text = provider.formatBillingDisplay(_selectedShop!.name);
+        _shopSearchCtrl.text = provider.formatBillingDisplay(
+          _selectedShop!.name,
+        );
       }
     }
 
@@ -1067,12 +1238,6 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             _openCreateStockDialog,
         const SingleActivator(LogicalKeyboardKey.keyG, alt: true):
             _toggleRateIncludesGst,
-        const SingleActivator(LogicalKeyboardKey.keyI): () {
-          final primaryWidget = FocusManager.instance.primaryFocus?.context?.widget;
-          if (primaryWidget is! EditableText) {
-            _toggleRateIncludesGst();
-          }
-        },
         const SingleActivator(LogicalKeyboardKey.f2): () {
           _focusAndSelect(_billDateFocus, _billDateCtrl);
         },
@@ -1094,8 +1259,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   : OrderCatalogService.purva;
               widget.firmNotifier?.value = _firm;
               if (!_billNoManuallyEdited) {
-                _billNoCtrl.text =
-                    provider.generateNextSalesInvoiceNumber(_firm);
+                _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(
+                  _firm,
+                );
               }
             });
           },
@@ -1107,8 +1273,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   : OrderCatalogService.purva;
               widget.firmNotifier?.value = _firm;
               if (!_billNoManuallyEdited) {
-                _billNoCtrl.text =
-                    provider.generateNextSalesInvoiceNumber(_firm);
+                _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(
+                  _firm,
+                );
               }
             });
           },
@@ -1152,49 +1319,46 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       child: FocusScope(
         autofocus: true,
         child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 820;
-          final showDockedTallyPanels = constraints.maxWidth >= 1020;
-          final sideSpec = showDockedTallyPanels
-              ? _buildSalesSelectionSpec(provider, routes, dropdownShops)
-              : null;
-          if (isWide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _buildInvoicePane(
-                    context,
-                    provider,
-                    routes,
-                    dropdownShops,
-                    isWide: true,
-                  ),
-                ),
-                if (showDockedTallyPanels) ...[
-                  if (sideSpec != null)
-                    TallySelectionSidePane(
-                      width: 192,
-                      spec: sideSpec,
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 820;
+            final showDockedTallyPanels = constraints.maxWidth >= 1020;
+            final sideSpec = showDockedTallyPanels
+                ? _buildSalesSelectionSpec(provider, routes, dropdownShops)
+                : null;
+            if (isWide) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _buildInvoicePane(
+                      context,
+                      provider,
+                      routes,
+                      dropdownShops,
+                      isWide: true,
                     ),
-                  TallyFKeyRailPane(
-                    width: 96,
-                    sideActions: _buildSalesFKeyActions(provider, isWide),
                   ),
+                  if (showDockedTallyPanels) ...[
+                    if (sideSpec != null)
+                      TallySelectionSidePane(width: 192, spec: sideSpec),
+                    TallyFKeyRailPane(
+                      width: 96,
+                      sideActions: _buildSalesFKeyActions(provider, isWide),
+                    ),
+                  ],
                 ],
-              ],
-            );
-          }
+              );
+            }
 
-        return _buildInvoicePane(
-          context,
-          provider,
-          routes,
-          dropdownShops,
-          isWide: false,
-        );
-        },
-      ),
+            return _buildInvoicePane(
+              context,
+              provider,
+              routes,
+              dropdownShops,
+              isWide: false,
+            );
+          },
+        ),
       ),
     );
   }
@@ -1217,23 +1381,31 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       );
       return stock <= 0.0001;
     }).length;
-    final zeroRateCount = activeRows.where((r) => r.rate <= 0.0001 && r.totalUnits > 0).length;
+    final zeroRateCount = activeRows
+        .where((r) => r.rate <= 0.0001 && r.totalUnits > 0)
+        .length;
 
     final subtotal = activeRows.fold<double>(
-        0.0, (s, r) => s + r.taxableAmountFor(_rateIncludesGst));
+      0.0,
+      (s, r) => s + r.taxableAmountFor(_rateIncludesGst),
+    );
     final totalGst = activeRows.fold<double>(
-        0.0, (s, r) => s + r.gstAmountFor(_rateIncludesGst));
+      0.0,
+      (s, r) => s + r.gstAmountFor(_rateIncludesGst),
+    );
     final exactTotal = subtotal + totalGst;
     final roundedGrand = exactTotal.roundToDouble();
     final activeShopId = _selectedShop?.id ?? widget.sourceOrder?.shopId;
-    final partyBal =
-        activeShopId != null ? provider.getTotalBalanceForShop(activeShopId) : 0.0;
+    final partyBal = activeShopId != null
+        ? provider.getTotalBalanceForShop(activeShopId)
+        : 0.0;
 
-    final billCompanies = _rows
-        .map((r) => r.company.trim().isEmpty ? 'Other' : r.company.trim())
-        .toSet()
-        .toList()
-      ..sort();
+    final billCompanies =
+        _rows
+            .map((r) => r.company.trim().isEmpty ? 'Other' : r.company.trim())
+            .toSet()
+            .toList()
+          ..sort();
     final displayedRows = _onlyShowIncludedInGrid
         ? _rows.where((r) => r.included).toList()
         : _rows;
@@ -1246,1124 +1418,1444 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       ),
       child: LayoutBuilder(
         builder: (context, sheetConstraints) {
-          final isCompactHeight = sheetConstraints.maxHeight.isFinite &&
+          final isCompactHeight =
+              sheetConstraints.maxHeight.isFinite &&
               sheetConstraints.maxHeight < 560;
           Widget gridSlot(Widget child) => isCompactHeight
               ? SizedBox(height: _rows.isEmpty ? 120 : 210, child: child)
               : Expanded(child: child);
 
           final sheetColumn = Column(
-            mainAxisSize:
-                isCompactHeight ? MainAxisSize.min : MainAxisSize.max,
+            mainAxisSize: isCompactHeight ? MainAxisSize.min : MainAxisSize.max,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-          // Accounting F8: SALES Voucher Header Ribbon
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: const BoxDecoration(
-              color: Color(0xFF0F766E),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
-            ),
-            child: LayoutBuilder(
-              builder: (context, ribbonBox) {
-                final tightRibbon = ribbonBox.maxWidth < 720;
-                final dayLabel = TallyDateParser.weekdayName(_billDate);
-                final dateStamp = tightRibbon
-                    ? TallyDateParser.formatDisplay(_billDate)
-                    : '${TallyDateParser.formatDisplay(_billDate)} • $dayLabel';
-                return Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFACC15),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                      child: Text(
-                        widget.existingBill != null
-                            ? 'F8 : SALES EDIT'
-                            : 'F8 : SALES',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        widget.existingBill != null
-                            ? 'Edit Sales Bill #${widget.existingBill!.billNumber}'
-                            : (widget.sourceOrder != null
-                                ? 'Convert Order #${widget.sourceOrder!.orderNumber} to Tax Invoice'
-                                : 'New Direct Sales Bill (Tax Invoice)'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12.5,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const Tooltip(
-                      message:
-                          'Keyboard: Enter/↑↓/←→ navigate cells • F2=Date • F3/F11=Firm • F4=Bill No • F5=Party • F6=Item • Alt+D=Delete Row • Empty Enter/Ctrl+S=Accept',
-                      child: Icon(
-                        Icons.keyboard_outlined,
-                        size: 16,
-                        color: Color(0xFF99F6E4),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      dateStamp,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFCCFBF1),
-                      ),
-                    ),
-                    if (zeroStockCount > 0) ...[
-                      const SizedBox(width: 6),
-                      OutlinedButton.icon(
-                        onPressed: _removeZeroStockRows,
-                        icon: const Icon(
-                          Icons.cleaning_services_outlined,
-                          size: 12,
-                        ),
-                        label: Text(
-                          'Remove Zeros ($zeroStockCount)',
-                          style: const TextStyle(fontSize: 10.5),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Color(0xFF5EEAD4)),
-                          visualDensity: VisualDensity.compact,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          minimumSize: Size.zero,
+              // Accounting F8: SALES Voucher Header Ribbon
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF0F766E),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, ribbonBox) {
+                    final tightRibbon = ribbonBox.maxWidth < 720;
+                    final dayLabel = TallyDateParser.weekdayName(_billDate);
+                    final dateStamp = tightRibbon
+                        ? TallyDateParser.formatDisplay(_billDate)
+                        : '${TallyDateParser.formatDisplay(_billDate)} • $dayLabel';
+                    return Row(
+                      children: [
+                        Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 7,
-                            vertical: 4,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFACC15),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                          child: Text(
+                            widget.existingBill != null
+                                ? 'F8 : SALES EDIT'
+                                : 'F8 : SALES',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                    if (widget.onClose != null) ...[
-                      const SizedBox(width: 4),
-                      IconButton(
-                        icon: const Icon(
-                          Icons.close,
-                          size: 18,
-                          color: Colors.white,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            widget.existingBill != null
+                                ? 'Edit Sales Bill #${widget.existingBill!.billNumber}'
+                                : (widget.sourceOrder != null
+                                      ? 'Convert Order #${widget.sourceOrder!.orderNumber} to Tax Invoice'
+                                      : 'New Direct Sales Bill (Tax Invoice)'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
-                        onPressed: widget.onClose,
-                        constraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 32,
+                        const Tooltip(
+                          message:
+                              'Keyboard: Enter/↑↓/←→ navigate cells • F2=Date • F3/F11=Firm • F4=Bill No • F5=Party • F6=Item • Alt+D=Delete Row • Empty Enter/Ctrl+S=Accept',
+                          child: Icon(
+                            Icons.keyboard_outlined,
+                            size: 16,
+                            color: Color(0xFF99F6E4),
+                          ),
                         ),
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ],
-                );
-              },
-            ),
-          ),
-
-          // Accounting Voucher Metadata & Party A/c Header Block
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF1F5F9),
-              border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 148,
-                      child: TallyKeyboardDropdown<String>(
-                        fieldKey: ValueKey('sales_firm_$_firm'),
-                        focusNode: _firmFocus,
-                        value: _firm,
-                        items: const ['Purva Enterprises', 'Manas Sales'],
-                        labelText: 'Billing Firm',
-                        itemLabel: (v) => v,
-                        enabled: widget.sourceOrder == null,
-                        compactAccountingStyle: true,
-                        onFocusGained: () => _setSideContext('firm'),
-                        onChanged: (v) {
-                          setState(() {
-                            _firm = v;
-                            widget.firmNotifier?.value = v;
-                            if (!_billNoManuallyEdited) {
-                              _billNoCtrl.text = provider
-                                  .generateNextSalesInvoiceNumber(_firm);
-                            }
-                          });
-                        },
-                        onAdvanceFocus: () =>
-                            _focusAndSelect(_billNoFocus, _billNoCtrl),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 122,
-                      child: TallyHeaderTextField(
-                        controller: _billNoCtrl,
-                        focusNode: _billNoFocus,
-                        sharpAccountingStyle: true,
-                        onFocusGained: () => _setSideContext('items'),
-                        onAdvanceFocus: () =>
-                            _focusAndSelect(_billDateFocus, _billDateCtrl),
-                        onPreviousFocus: () => _focusAndSelect(_firmFocus),
-                        onChanged: (_) => _billNoManuallyEdited = true,
-                        decoration: _fieldDecoration('Voucher / Bill No'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 128,
-                      child: TallyKeyboardDateField(
-                        fieldKey: const ValueKey('sales_invoice_date_field'),
-                        controller: _billDateCtrl,
-                        focusNode: _billDateFocus,
-                        labelText: 'Bill Date',
-                        hintText: 'DD-MM-YYYY',
-                        allowEmpty: false,
-                        sharpAccountingStyle: true,
-                        pickerInitialDate: _billDate,
-                        onFocusGained: () => _setSideContext('date'),
-                        onDateChanged: (d) {
-                          if (d != null) setState(() => _billDate = d);
-                        },
-                        onSubmittedFocus: () => _focusAndSelect(_ledgerFocus),
-                        onPreviousFocus: () =>
-                            _focusAndSelect(_billNoFocus, _billNoCtrl),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 158,
-                      child: TallyKeyboardDropdown<String>(
-                        fieldKey: ValueKey('sales_ledger_$_salesLedger'),
-                        focusNode: _ledgerFocus,
-                        value: _salesLedger,
-                        items: TallyLedgerCatalog.salesLedgers,
-                        labelText: 'Sales Ledger',
-                        itemLabel: (v) => v,
-                        compactAccountingStyle: true,
-                        onFocusGained: () => _setSideContext('ledger'),
-                        onChanged: (val) =>
-                            setState(() => _applySalesLedgerGst(val)),
-                        onAdvanceFocus: () => _focusAndSelect(
-                          widget.sourceOrder == null
-                              ? _routeFocus
-                              : _itemSearchFocus,
-                        ),
-                        onPreviousFocus: () =>
-                            _focusAndSelect(_billDateFocus, _billDateCtrl),
-                      ),
-                    ),
-                    Tooltip(
-                      message:
-                          'Excl. GST = Taxable Base Rate (+CGST/SGST added on top)\nIncl. GST = MRP/Customer Rate (Taxable Rate auto back-calculated)',
-                      child: FilterChip(
-                        key: const ValueKey('sales_rate_mode_chip'),
-                        avatar: Icon(
-                          _rateIncludesGst
-                              ? Icons.percent_rounded
-                              : Icons.receipt_long_outlined,
-                          size: 14,
-                          color: _rateIncludesGst
-                              ? Colors.white
-                              : const Color(0xFF0F766E),
-                        ),
-                        label: Text(
-                          _rateIncludesGst ? 'Rate: Incl. GST' : 'Rate: Excl. GST',
-                          style: TextStyle(
+                        const SizedBox(width: 6),
+                        Text(
+                          dateStamp,
+                          style: const TextStyle(
                             fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: _rateIncludesGst
-                                ? Colors.white
-                                : const Color(0xFF0F766E),
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFCCFBF1),
                           ),
                         ),
-                        selected: _rateIncludesGst,
-                        selectedColor: const Color(0xFF0F766E),
-                        backgroundColor: const Color(0xFFF0FDFA),
-                        side: const BorderSide(color: Color(0xFF5EEAD4)),
-                        showCheckmark: false,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (nextIncl) {
-                          setState(() {
-                            for (final r in _rows) {
-                              if (r.gstPercent > 0 && r.rate > 0) {
-                                final factor = 1.0 + (r.gstPercent / 100.0);
-                                final converted = nextIncl
-                                    ? r.rate * factor
-                                    : r.rate / factor;
-                                r.rateCtrl.text = converted.toStringAsFixed(2);
-                              }
-                            }
-                            _rateIncludesGst = nextIncl;
-                          });
-                        },
-                      ),
-                    ),
-                    if (widget.sourceOrder == null) ...[
-                      SizedBox(
-                        width: 132,
-                        child: TallyKeyboardDropdown<String?>(
-                          fieldKey: ValueKey(
-                            'sales_route_${_selectedRouteId ?? "all"}',
-                          ),
-                          focusNode: _routeFocus,
-                          value: _selectedRouteId,
-                          compactAccountingStyle: true,
-                          showPopupOnFocus: true,
-                          popupWidth: 220,
-                          onFocusGained: () => _setSideContext('route'),
-                          items: <String?>[
-                            null,
-                            for (final r in routes) r.id as String,
-                          ],
-                          labelText: 'Route / Beat',
-                          itemLabel: (val) {
-                            if (val == null) return 'All Routes';
-                            for (final r in routes) {
-                              if (r.id == val) {
-                                return provider.formatBillingDisplay(r.name as String);
-                              }
-                            }
-                            return 'All Routes';
-                          },
-                          onChanged: (val) {
-                            setState(() {
-                              _selectedRouteId = val;
-                              final matching = provider.allShops.where(
-                                (s) => val == null || s.routeId == val,
-                              );
-                              if (matching.isNotEmpty) {
-                                _selectedShop = matching.first;
-                                _shopSearchCtrl.text = provider
-                                    .formatOutletDisplay(_selectedShop!.name);
-                              }
-                            });
-                          },
-                          onAdvanceFocus: () => _focusAndSelect(
-                            _shopSearchFocus,
-                            _shopSearchCtrl,
-                          ),
-                          onPreviousFocus: () => _focusAndSelect(_ledgerFocus),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 245,
-                        child: TallyAutoDropdownAutocomplete<ShopModel>(
-                          fieldKey: const ValueKey('sales_party_autocomplete'),
-                          controller: _shopSearchCtrl,
-                          focusNode: _shopSearchFocus,
-                          labelText: 'Party A/c Name (Enter)',
-                          hintText: 'Select store & press Enter...',
-                          dropdownWidth: 320,
-                          sharpAccountingStyle: true,
-                          onFocusGained: () => _setSideContext('party'),
-                          onPreviousFocus: () => _focusAndSelect(_routeFocus),
-                          displayStringForOption: (s) =>
-                              provider.formatBillingDisplay(s.name),
-                          optionsBuilder: (q) {
-                            if (q.isEmpty) return dropdownShops.take(40).toList();
-                            return dropdownShops
-                                .where((s) {
-                                  return MarathiSearchHelper.matches(s.name, q) ||
-                                      provider
-                                          .formatBillingDisplay(s.name)
-                                          .toLowerCase()
-                                          .contains(q.toLowerCase()) ||
-                                      MarathiSearchHelper.matches(
-                                        s.routeName,
-                                        q,
-                                      ) ||
-                                      s.mobileNumber.contains(q);
-                                })
-                                .take(40)
-                                .toList();
-                          },
-                          onSelected: (shop) {
-                            setState(() {
-                              _selectedShop = shop;
-                              _shopSearchCtrl.text =
-                                  provider.formatBillingDisplay(shop.name);
-                            });
-                          },
-                          onCleared: () {
-                            setState(() => _selectedShop = null);
-                          },
-                          onAdvanceFocus: () => _focusAndSelect(_itemSearchFocus),
-                          itemBuilder: (ctx, s, highlighted) {
-                            final bal = provider.getTotalBalanceForShop(s.id);
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 7,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          provider.formatBillingDisplay(s.name),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        Text(
-                                          '${provider.formatBillingDisplay(s.routeName)}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            color: Color(0xFF64748B),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Text(
-                                    '₹${bal.toStringAsFixed(0)} Dr',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: bal > 0
-                                          ? const Color(0xFFB91C1C)
-                                          : const Color(0xFF15803D),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      Tooltip(
-                        message: 'Add Sales Party / Outlet',
-                        child: OutlinedButton.icon(
-                          key: const ValueKey('sales_add_outlet_btn'),
-                          onPressed: () async {
-                            final res = await AddPartyDialog.show(
-                              context,
-                              initialType: PartyCreationType.salesOutlet,
-                              initialFirm: _firm,
-                              allowTypeSwitch: false,
-                              initialRouteId: _selectedRouteId,
-                            );
-                            if (res?.shop != null && mounted) {
-                              setState(() {
-                                _selectedRouteId = res!.shop!.routeId;
-                                _selectedShop = res.shop;
-                                _shopSearchCtrl.text = provider
-                                    .formatOutletDisplay(res.shop!.name);
-                              });
-                              _focusAndSelect(_itemSearchFocus);
-                            }
-                          },
-                          icon: const Icon(Icons.person_add_alt_1_outlined, size: 15),
-                          label: const Text(
-                            '+ Outlet',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF0F766E),
-                            side: const BorderSide(color: Color(0xFF5EEAD4)),
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        ),
-                      ),
-                    ] else
-                      InputDecorator(
-                        decoration: _fieldDecoration('Party A/c Name'),
-                        child: Text(
-                          '${provider.formatBillingDisplay(widget.sourceOrder!.shopName)} (${provider.formatBillingDisplay(widget.sourceOrder!.routeName)})',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                        ),
-                      ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: partyBal > 0
-                            ? const Color(0xFFFEF2F2)
-                            : const Color(0xFFECFDF5),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
-                          color: partyBal > 0
-                              ? const Color(0xFFFCA5A5)
-                              : const Color(0xFF6EE7B7),
-                        ),
-                      ),
-                      child: Text(
-                        'Cur Bal: ${CurrencyFormatter.format(partyBal)} Dr',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: partyBal > 0
-                              ? const Color(0xFFB91C1C)
-                              : const Color(0xFF047857),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TallyStockItemAutocompleteBar(
-                  isSales: true,
-                  preferredFirm: _firm,
-                  focusNode: _itemSearchFocus,
-                  refocusOnSelect: false,
-                  onFocusGained: () => _setSideContext('items'),
-                  onPreviousFocus: () {
-                    if (_rows.isNotEmpty) {
-                      _focusAndSelect(_rows.last.csFocus, _rows.last.csCtrl);
-                    } else if (widget.sourceOrder == null) {
-                      _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
-                    }
-                  },
-                  onItemSelected: _addCatalogItem,
-                  onEmptyEnter: _rows.isEmpty ? null : _promptAcceptVoucher,
-                  addNewItemKey: const ValueKey('sales_add_item_btn'),
-                  onAddNewItem: _openCreateStockDialog,
-                  onOpenStockList: _openAltSStockListDialog,
-                ),
-                if (zeroRateCount > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(color: const Color(0xFFFDE68A)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.info_outline, size: 14, color: Color(0xFFD97706)),
+                        if (zeroStockCount > 0) ...[
                           const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '$zeroRateCount item(s) have ₹0 Sale Rate — type Sale Rate ₹ in the table below (₹0 bills also dispatch normally to Drivers).',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF92400E),
-                                fontWeight: FontWeight.w600,
+                          OutlinedButton.icon(
+                            onPressed: _removeZeroStockRows,
+                            icon: const Icon(
+                              Icons.cleaning_services_outlined,
+                              size: 12,
+                            ),
+                            label: Text(
+                              'Remove Zeros ($zeroStockCount)',
+                              style: const TextStyle(fontSize: 10.5),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Color(0xFF5EEAD4)),
+                              visualDensity: VisualDensity.compact,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 4,
                               ),
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-
-          if (_rows.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: const BoxDecoration(
-                color: Color(0xFFF8FAFC),
-                border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-              ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text(
-                    'Companies in Bill:',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF334155),
-                    ),
-                  ),
-                  FilterChip(
-                    key: const ValueKey('sales_bill_company_tick_all'),
-                    label: Text(
-                      'All (${activeRows.length}/${_rows.length})',
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    selected: activeRows.length == _rows.length,
-                    showCheckmark: true,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (v) => setState(() {
-                      for (final r in _rows) {
-                        r.included = v;
-                      }
-                    }),
-                  ),
-                  for (final comp in billCompanies)
-                    Builder(
-                      builder: (_) {
-                        final compRows = _rows.where(
-                          (r) =>
-                              (r.company.trim().isEmpty
-                                  ? 'Other'
-                                  : r.company.trim()) ==
-                              comp,
-                        );
-                        final incCount = compRows.where((r) => r.included).length;
-                        final allCompIncluded = incCount == compRows.length;
-                        return FilterChip(
-                          key: ValueKey('sales_bill_company_tick_$comp'),
-                          label: Text(
-                            '$comp ($incCount/${compRows.length})',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          selected: allCompIncluded,
-                          showCheckmark: true,
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (checked) => setState(() {
-                            for (final r in compRows) {
-                              r.included = checked;
-                            }
-                          }),
-                        );
-                      },
-                    ),
-                  if (activeRows.length < _rows.length)
-                    ChoiceChip(
-                      label: Text(
-                        _onlyShowIncludedInGrid
-                            ? 'Show Excluded (${_rows.length - activeRows.length})'
-                            : 'Only Ticked Visible',
-                        style: const TextStyle(fontSize: 10.5),
-                      ),
-                      selected: !_onlyShowIncludedInGrid,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(
-                        () => _onlyShowIncludedInGrid = !_onlyShowIncludedInGrid,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-
-          // Invoice Lines Grid
-          gridSlot(
-            displayedRows.isEmpty
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.add_shopping_cart_rounded, size: 32, color: Color(0xFF94A3B8)),
-                          const SizedBox(height: 6),
-                          Text(
-                            _rows.isEmpty
-                                ? 'No items added'
-                                : 'No ticked products selected for this bill',
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _rows.isEmpty
-                                ? 'Search SKU above or click + Add'
-                                : 'Tick a company box above to include its products',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
+                        if (widget.onClose != null) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.close,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                            onPressed: widget.onClose,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
                           ),
                         ],
-                      ),
-                    ),
-                  )
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(6),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowHeight: 28,
-                        dataRowMinHeight: 38,
-                        dataRowMaxHeight: 72,
-                        columnSpacing: 8,
-                        horizontalMargin: 6,
-                        border: TableBorder.all(
-                          color: const Color(0xFFCBD5E1),
-                          width: 0.7,
+                      ],
+                    );
+                  },
+                ),
+              ),
+
+              // Accounting Voucher Metadata & Party A/c Header Block
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF1F5F9),
+                  border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 148,
+                          child: TallyKeyboardDropdown<String>(
+                            fieldKey: ValueKey('sales_firm_$_firm'),
+                            focusNode: _firmFocus,
+                            value: _firm,
+                            items: const ['Purva Enterprises', 'Manas Sales'],
+                            labelText: 'Billing Firm',
+                            itemLabel: (v) => v,
+                            enabled: widget.sourceOrder == null,
+                            compactAccountingStyle: true,
+                            onFocusGained: () => _setSideContext('firm'),
+                            onChanged: (v) {
+                              setState(() {
+                                _firm = v;
+                                widget.firmNotifier?.value = v;
+                                if (!_billNoManuallyEdited) {
+                                  _billNoCtrl.text = provider
+                                      .generateNextSalesInvoiceNumber(_firm);
+                                }
+                              });
+                            },
+                            onAdvanceFocus: () =>
+                                _focusAndSelect(_billNoFocus, _billNoCtrl),
+                          ),
                         ),
-                        headingRowColor: WidgetStateProperty.all(
-                          TallyPalette.listPanelBg,
+                        SizedBox(
+                          width: 122,
+                          child: TallyHeaderTextField(
+                            controller: _billNoCtrl,
+                            focusNode: _billNoFocus,
+                            sharpAccountingStyle: true,
+                            onFocusGained: () => _setSideContext('items'),
+                            onAdvanceFocus: () =>
+                                _focusAndSelect(_billDateFocus, _billDateCtrl),
+                            onPreviousFocus: () => _focusAndSelect(_firmFocus),
+                            onChanged: (_) => _billNoManuallyEdited = true,
+                            decoration: _fieldDecoration('Voucher / Bill No'),
+                          ),
                         ),
-                        columns: const [
-                          DataColumn(label: Text('Use', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('#', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Name of Item / Particulars', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Live Stk', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('CS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('UT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Tot UT', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Rate ₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('per', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Disc%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('GST%', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('Amount ₹', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
-                          DataColumn(label: Text('', style: TextStyle(fontSize: 11))),
-                        ],
-                        rows: List.generate(displayedRows.length, (i) {
-                          final r = displayedRows[i];
-                          final origIdx = _rows.indexOf(r);
-                          final prevRow = i > 0 ? displayedRows[i - 1] : null;
-                          final nextRow = i + 1 < displayedRows.length
-                              ? displayedRows[i + 1]
-                              : null;
-                          void deleteThisRow() {
-                            setState(() {
-                              r.dispose();
-                              _rows.remove(r);
-                            });
-                            if (_rows.isEmpty) {
-                              _focusAndSelect(_itemSearchFocus);
-                            } else {
-                              final nextIdx = i.clamp(0, _rows.length - 1);
-                              _focusAndSelect(
-                                _rows[nextIdx].csFocus,
-                                _rows[nextIdx].csCtrl,
-                              );
-                            }
-                          }
-                          final prod = OrderCatalogService.findProductById(r.productId);
-                          final rowBatches = prod?.batchesForVariant(r.variantLabel) ??
-                              const <ProductBatch>[];
-                          final stk = OrderCatalogService.getLiveStock(
-                            r.productId,
-                            variantLabel: r.variantLabel,
-                            batchId: r.batchId,
-                            batchNo: r.batchNo,
-                            excludingOrderId: widget.sourceOrder?.id,
-                          );
-                          final isOver = r.totalUnits > stk;
-                          return DataRow(
-                            cells: [
-                              DataCell(
-                                Checkbox(
-                                  key: ValueKey('sales_row_include_checkbox_$origIdx'),
-                                  value: r.included,
-                                  visualDensity: VisualDensity.compact,
-                                  onChanged: (v) =>
-                                      setState(() => r.included = v ?? true),
-                                ),
+                        SizedBox(
+                          width: 128,
+                          child: TallyKeyboardDateField(
+                            fieldKey: const ValueKey(
+                              'sales_invoice_date_field',
+                            ),
+                            controller: _billDateCtrl,
+                            focusNode: _billDateFocus,
+                            labelText: 'Bill Date',
+                            hintText: 'DD-MM-YYYY',
+                            allowEmpty: false,
+                            sharpAccountingStyle: true,
+                            pickerInitialDate: _billDate,
+                            onFocusGained: () => _setSideContext('date'),
+                            onDateChanged: (d) {
+                              if (d != null) setState(() => _billDate = d);
+                            },
+                            onSubmittedFocus: () =>
+                                _focusAndSelect(_ledgerFocus),
+                            onPreviousFocus: () =>
+                                _focusAndSelect(_billNoFocus, _billNoCtrl),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 158,
+                          child: TallyKeyboardDropdown<String>(
+                            fieldKey: ValueKey('sales_ledger_$_salesLedger'),
+                            focusNode: _ledgerFocus,
+                            value: _salesLedger,
+                            items: TallyLedgerCatalog.salesLedgers,
+                            labelText: 'Sales Ledger',
+                            itemLabel: (v) => v,
+                            compactAccountingStyle: true,
+                            onFocusGained: () => _setSideContext('ledger'),
+                            onChanged: (val) =>
+                                setState(() => _applySalesLedgerGst(val)),
+                            onAdvanceFocus: () => _focusAndSelect(
+                              widget.sourceOrder == null
+                                  ? _routeFocus
+                                  : _itemSearchFocus,
+                            ),
+                            onPreviousFocus: () =>
+                                _focusAndSelect(_billDateFocus, _billDateCtrl),
+                          ),
+                        ),
+                        Tooltip(
+                          message:
+                              'Excl. GST = Taxable Base Rate (+CGST/SGST added on top)\nIncl. GST = MRP/Customer Rate (Taxable Rate auto back-calculated)',
+                          child: FilterChip(
+                            key: const ValueKey('sales_rate_mode_chip'),
+                            avatar: Icon(
+                              _rateIncludesGst
+                                  ? Icons.percent_rounded
+                                  : Icons.receipt_long_outlined,
+                              size: 14,
+                              color: _rateIncludesGst
+                                  ? Colors.white
+                                  : const Color(0xFF0F766E),
+                            ),
+                            label: Text(
+                              _rateIncludesGst
+                                  ? 'Rate: Incl. GST'
+                                  : 'Rate: Excl. GST',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: _rateIncludesGst
+                                    ? Colors.white
+                                    : const Color(0xFF0F766E),
                               ),
-                              DataCell(Text('${i + 1}', style: const TextStyle(fontSize: 11.5))),
-                              DataCell(
-                                InkWell(
-                                  onTap: () => _editSalesRowViaPopup(r),
-                                  child: SizedBox(
-                                    width: 215,
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          r.displayName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
-                                        ),
-                                        Text(
-                                          '${r.company} • ${r.unitsPerCase} UT/CS (Tap edit)',
-                                          style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
-                                        ),
-                                      if (rowBatches.isNotEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.only(top: 2),
-                                          child: Container(
-                                            height: 22,
-                                            padding: const EdgeInsets.symmetric(horizontal: 5),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFEEF2FF),
-                                              borderRadius: BorderRadius.circular(5),
-                                              border: Border.all(color: const Color(0xFFC7D2FE)),
-                                            ),
-                                            child: DropdownButtonHideUnderline(
-                                              child: DropdownButton<String>(
-                                                key: ValueKey('sales_row_batch_$origIdx'),
-                                                value: rowBatches.any((b) => b.id == r.batchId)
-                                                    ? r.batchId
-                                                    : rowBatches.first.id,
-                                                isExpanded: true,
-                                                isDense: true,
-                                                style: const TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: Color(0xFF3730A3),
-                                                ),
-                                                items: rowBatches
-                                                    .map(
-                                                      (b) => DropdownMenuItem(
-                                                        value: b.id,
-                                                        child: Text(
-                                                          '${b.batchNo} • ₹${b.effectiveRate.toStringAsFixed(2)} (${b.formattedStock} UT)',
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow.ellipsis,
-                                                          style: const TextStyle(fontSize: 10),
-                                                        ),
-                                                      ),
-                                                    )
-                                                    .toList(),
-                                                onChanged: (bid) {
-                                                  if (bid == null) return;
-                                                  final picked = rowBatches
-                                                      .where((b) => b.id == bid)
-                                                      .firstOrNull;
-                                                  if (picked == null) return;
-                                                  setState(() {
-                                                    r.batchId = picked.id;
-                                                    r.batchNo = picked.batchNo;
-                                                    if (picked.mrp > 0) r.mrp = picked.mrp;
-                                                    if (picked.gstPercent > 0) {
-                                                      r.gstPercent = picked.gstPercent;
-                                                    }
-                                                    final baseSale = picked.saleRate > 0
-                                                        ? picked.saleRate
-                                                        : picked.purchaseRate;
-                                                    if (baseSale > 0) {
-                                                      final nextRate =
-                                                          _rateIncludesGst && r.gstPercent > 0
-                                                              ? baseSale *
-                                                                  (1 + r.gstPercent / 100.0)
-                                                              : baseSale;
-                                                      r.rateCtrl.text =
-                                                          nextRate.toStringAsFixed(2);
-                                                    }
-                                                  });
-                                                },
+                            ),
+                            selected: _rateIncludesGst,
+                            selectedColor: const Color(0xFF0F766E),
+                            backgroundColor: const Color(0xFFF0FDFA),
+                            side: const BorderSide(color: Color(0xFF5EEAD4)),
+                            showCheckmark: false,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (nextIncl) {
+                              setState(() {
+                                for (final r in _rows) {
+                                  if (r.gstPercent > 0 && r.rate > 0) {
+                                    final factor = 1.0 + (r.gstPercent / 100.0);
+                                    final converted = nextIncl
+                                        ? r.rate * factor
+                                        : r.rate / factor;
+                                    r.rateCtrl.text = converted.toStringAsFixed(
+                                      2,
+                                    );
+                                  }
+                                }
+                                _rateIncludesGst = nextIncl;
+                              });
+                            },
+                          ),
+                        ),
+                        if (widget.sourceOrder == null) ...[
+                          SizedBox(
+                            width: 132,
+                            child: TallyKeyboardDropdown<String?>(
+                              fieldKey: ValueKey(
+                                'sales_route_${_selectedRouteId ?? "all"}',
+                              ),
+                              focusNode: _routeFocus,
+                              value: _selectedRouteId,
+                              compactAccountingStyle: true,
+                              showPopupOnFocus: true,
+                              popupWidth: 220,
+                              onFocusGained: () => _setSideContext('route'),
+                              items: <String?>[
+                                null,
+                                for (final r in routes) r.id as String,
+                              ],
+                              labelText: 'Route / Beat',
+                              itemLabel: (val) {
+                                if (val == null) return 'All Routes';
+                                for (final r in routes) {
+                                  if (r.id == val) {
+                                    return provider.formatBillingDisplay(
+                                      r.name as String,
+                                    );
+                                  }
+                                }
+                                return 'All Routes';
+                              },
+                              onChanged: (val) {
+                                setState(() {
+                                  _selectedRouteId = val;
+                                  final matching = provider.allShops.where(
+                                    (s) => val == null || s.routeId == val,
+                                  );
+                                  if (matching.isNotEmpty) {
+                                    _selectedShop = matching.first;
+                                    _shopSearchCtrl.text = provider
+                                        .formatOutletDisplay(
+                                          _selectedShop!.name,
+                                        );
+                                  }
+                                });
+                              },
+                              onAdvanceFocus: () => _focusAndSelect(
+                                _shopSearchFocus,
+                                _shopSearchCtrl,
+                              ),
+                              onPreviousFocus: () =>
+                                  _focusAndSelect(_ledgerFocus),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 245,
+                            child: TallyAutoDropdownAutocomplete<ShopModel>(
+                              fieldKey: const ValueKey(
+                                'sales_party_autocomplete',
+                              ),
+                              controller: _shopSearchCtrl,
+                              focusNode: _shopSearchFocus,
+                              labelText: 'Party A/c Name (Enter)',
+                              hintText: 'Select store & press Enter...',
+                              dropdownWidth: 320,
+                              sharpAccountingStyle: true,
+                              onFocusGained: () => _setSideContext('party'),
+                              onPreviousFocus: () =>
+                                  _focusAndSelect(_routeFocus),
+                              displayStringForOption: (s) =>
+                                  provider.formatBillingDisplay(s.name),
+                              optionsBuilder: (q) {
+                                if (q.isEmpty)
+                                  return dropdownShops.take(40).toList();
+                                return dropdownShops
+                                    .where((s) {
+                                      return MarathiSearchHelper.matches(
+                                            s.name,
+                                            q,
+                                          ) ||
+                                          provider
+                                              .formatBillingDisplay(s.name)
+                                              .toLowerCase()
+                                              .contains(q.toLowerCase()) ||
+                                          MarathiSearchHelper.matches(
+                                            s.routeName,
+                                            q,
+                                          ) ||
+                                          s.mobileNumber.contains(q);
+                                    })
+                                    .take(40)
+                                    .toList();
+                              },
+                              onSelected: (shop) {
+                                setState(() {
+                                  _selectedShop = shop;
+                                  _shopSearchCtrl.text = provider
+                                      .formatBillingDisplay(shop.name);
+                                });
+                              },
+                              onCleared: () {
+                                setState(() => _selectedShop = null);
+                              },
+                              onAdvanceFocus: () =>
+                                  _focusAndSelect(_itemSearchFocus),
+                              itemBuilder: (ctx, s, highlighted) {
+                                final bal = provider.getTotalBalanceForShop(
+                                  s.id,
+                                );
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 7,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              provider.formatBillingDisplay(
+                                                s.name,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
                                               ),
                                             ),
-                                          ),
+                                            Text(
+                                              '${provider.formatBillingDisplay(s.routeName)}${s.mobileNumber.isNotEmpty ? " • ${s.mobileNumber}" : ""}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                color: Color(0xFF64748B),
+                                              ),
+                                            ),
+                                          ],
                                         ),
+                                      ),
+                                      Text(
+                                        '₹${bal.toStringAsFixed(0)} Dr',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: bal > 0
+                                              ? const Color(0xFFB91C1C)
+                                              : const Color(0xFF15803D),
+                                        ),
+                                      ),
                                     ],
                                   ),
-                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          Tooltip(
+                            message: 'Add Sales Party / Outlet',
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('sales_add_outlet_btn'),
+                              onPressed: () async {
+                                final res = await AddPartyDialog.show(
+                                  context,
+                                  initialType: PartyCreationType.salesOutlet,
+                                  initialFirm: _firm,
+                                  allowTypeSwitch: false,
+                                  initialRouteId: _selectedRouteId,
+                                );
+                                if (res?.shop != null && mounted) {
+                                  setState(() {
+                                    _selectedRouteId = res!.shop!.routeId;
+                                    _selectedShop = res.shop;
+                                    _shopSearchCtrl.text = provider
+                                        .formatOutletDisplay(res.shop!.name);
+                                  });
+                                  _focusAndSelect(_itemSearchFocus);
+                                }
+                              },
+                              icon: const Icon(
+                                Icons.person_add_alt_1_outlined,
+                                size: 15,
+                              ),
+                              label: const Text(
+                                '+ Outlet',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
-                              DataCell(
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: stk <= 0
-                                        ? const Color(0xFFFEE2E2)
-                                        : isOver
-                                            ? const Color(0xFFFEF3C7)
-                                            : const Color(0xFFDCFCE7),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: Text(
-                                    '${stk.toInt()} UT',
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: stk <= 0
-                                          ? AppTheme.balanceDueColor
-                                          : isOver
-                                              ? const Color(0xFFB45309)
-                                              : const Color(0xFF15803D),
-                                    ),
-                                  ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF0F766E),
+                                side: const BorderSide(
+                                  color: Color(0xFF5EEAD4),
                                 ),
-                              ),
-                              DataCell(
-                                TallyGridNumField(
-                                  controller: r.csCtrl,
-                                  width: 48,
-                                  focusNode: r.csFocus,
-                                  onChanged: () => setState(() {}),
-                                  onFocusGained: () => _setSideContext('items'),
-                                  onAdvance: () =>
-                                      _focusAndSelect(r.utFocus, r.utCtrl),
-                                  onPrevious: () =>
-                                      _focusAndSelect(_itemSearchFocus),
-                                  onMoveUp: prevRow != null
-                                      ? () => _focusAndSelect(
-                                          prevRow.csFocus,
-                                          prevRow.csCtrl,
-                                        )
-                                      : () => _focusAndSelect(_itemSearchFocus),
-                                  onMoveDown: nextRow != null
-                                      ? () => _focusAndSelect(
-                                          nextRow.csFocus,
-                                          nextRow.csCtrl,
-                                        )
-                                      : () => _focusAndSelect(_itemSearchFocus),
-                                  onDeleteRow: deleteThisRow,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 8,
                                 ),
+                                visualDensity: VisualDensity.compact,
                               ),
-                              DataCell(
-                                TallyGridNumField(
-                                  controller: r.utCtrl,
-                                  width: 48,
-                                  focusNode: r.utFocus,
-                                  onChanged: () => setState(() {}),
-                                  onFocusGained: () => _setSideContext('items'),
-                                  onAdvance: () =>
-                                      _focusAndSelect(r.rateFocus, r.rateCtrl),
-                                  onPrevious: () =>
-                                      _focusAndSelect(r.csFocus, r.csCtrl),
-                                  onMoveUp: prevRow != null
-                                      ? () => _focusAndSelect(
-                                          prevRow.utFocus,
-                                          prevRow.utCtrl,
-                                        )
-                                      : null,
-                                  onMoveDown: nextRow != null
-                                      ? () => _focusAndSelect(
-                                          nextRow.utFocus,
-                                          nextRow.utCtrl,
-                                        )
-                                      : () => _focusAndSelect(_itemSearchFocus),
-                                  onDeleteRow: deleteThisRow,
-                                ),
+                            ),
+                          ),
+                        ] else
+                          InputDecorator(
+                            decoration: _fieldDecoration('Party A/c Name'),
+                            child: Text(
+                              '${provider.formatBillingDisplay(widget.sourceOrder!.shopName)} (${provider.formatBillingDisplay(widget.sourceOrder!.routeName)})',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
                               ),
-                              DataCell(
-                                Text(
-                                  '${r.totalUnits}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12,
-                                    color: isOver ? AppTheme.chequeColor : AppTheme.textPrimary,
-                                  ),
-                                ),
+                            ),
+                          ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: partyBal > 0
+                                ? const Color(0xFFFEF2F2)
+                                : const Color(0xFFECFDF5),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: partyBal > 0
+                                  ? const Color(0xFFFCA5A5)
+                                  : const Color(0xFF6EE7B7),
+                            ),
+                          ),
+                          child: Text(
+                            'Cur Bal: ${CurrencyFormatter.format(partyBal)} Dr',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: partyBal > 0
+                                  ? const Color(0xFFB91C1C)
+                                  : const Color(0xFF047857),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TallyStockItemAutocompleteBar(
+                      isSales: true,
+                      preferredFirm: _firm,
+                      focusNode: _itemSearchFocus,
+                      refocusOnSelect: false,
+                      onFocusGained: () => _setSideContext('items'),
+                      onPreviousFocus: () {
+                        if (_rows.isNotEmpty) {
+                          _focusAndSelect(
+                            _rows.last.csFocus,
+                            _rows.last.csCtrl,
+                          );
+                        } else if (widget.sourceOrder == null) {
+                          _focusAndSelect(_shopSearchFocus, _shopSearchCtrl);
+                        }
+                      },
+                      onItemSelected: _addCatalogItem,
+                      onEmptyEnter: _rows.isEmpty ? null : _promptAcceptVoucher,
+                      addNewItemKey: const ValueKey('sales_add_item_btn'),
+                      onAddNewItem: _openCreateStockDialog,
+                      onOpenStockList: _openAltSStockListDialog,
+                    ),
+                    if (zeroRateCount > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(color: const Color(0xFFFDE68A)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.info_outline,
+                                size: 14,
+                                color: Color(0xFFD97706),
                               ),
-                              DataCell(
-                                TallyGridNumField(
-                                  controller: r.rateCtrl,
-                                  width: 64,
-                                  decimal: true,
-                                  warnZero: r.rate <= 0,
-                                  focusNode: r.rateFocus,
-                                  onChanged: () => setState(() {}),
-                                  onFocusGained: () => _setSideContext('items'),
-                                  onAdvance: () =>
-                                      _focusAndSelect(r.discFocus, r.discCtrl),
-                                  onPrevious: () =>
-                                      _focusAndSelect(r.utFocus, r.utCtrl),
-                                  onMoveUp: prevRow != null
-                                      ? () => _focusAndSelect(
-                                          prevRow.rateFocus,
-                                          prevRow.rateCtrl,
-                                        )
-                                      : null,
-                                  onMoveDown: nextRow != null
-                                      ? () => _focusAndSelect(
-                                          nextRow.rateFocus,
-                                          nextRow.rateCtrl,
-                                        )
-                                      : () => _focusAndSelect(_itemSearchFocus),
-                                  onDeleteRow: deleteThisRow,
-                                ),
-                              ),
-                              DataCell(
-                                Text(
-                                  r.unit.toUpperCase(),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '$zeroRateCount item(s) have ₹0 Sale Rate — type Sale Rate ₹ in the table below (₹0 bills also dispatch normally to Drivers).',
                                   style: const TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF475569),
+                                    fontSize: 11,
+                                    color: Color(0xFF92400E),
+                                    fontWeight: FontWeight.w600,
                                   ),
-                                ),
-                              ),
-                              DataCell(
-                                TallyGridNumField(
-                                  controller: r.discCtrl,
-                                  width: 48,
-                                  decimal: true,
-                                  focusNode: r.discFocus,
-                                  nextAction: TextInputAction.done,
-                                  onChanged: () => setState(() {}),
-                                  onFocusGained: () => _setSideContext('items'),
-                                  onAdvance: () =>
-                                      _focusAndSelect(_itemSearchFocus),
-                                  onPrevious: () =>
-                                      _focusAndSelect(r.rateFocus, r.rateCtrl),
-                                  onMoveUp: prevRow != null
-                                      ? () => _focusAndSelect(
-                                          prevRow.discFocus,
-                                          prevRow.discCtrl,
-                                        )
-                                      : null,
-                                  onMoveDown: nextRow != null
-                                      ? () => _focusAndSelect(
-                                          nextRow.discFocus,
-                                          nextRow.discCtrl,
-                                        )
-                                      : () => _focusAndSelect(_itemSearchFocus),
-                                  onDeleteRow: deleteThisRow,
-                                ),
-                              ),
-                              DataCell(
-                                Builder(
-                                  builder: (_) {
-                                    final gstItems = (<double>{
-                                      0.0,
-                                      5.0,
-                                      12.0,
-                                      18.0,
-                                      28.0,
-                                      if (r.gstPercent >= 0) r.gstPercent,
-                                    }.toList()
-                                      ..sort());
-                                    return TallyGridDropdownField<double>(
-                                      focusNode: r.gstFocus,
-                                      value: r.gstPercent,
-                                      items: gstItems,
-                                      itemLabel: (g) => g % 1 == 0
-                                          ? '${g.toInt()}%'
-                                          : '${g.toStringAsFixed(1)}%',
-                                      width: 54,
-                                      onChanged: (g) =>
-                                          setState(() => r.gstPercent = g),
-                                      onPrevious: () => _focusAndSelect(
-                                          r.discFocus, r.discCtrl),
-                                      onAdvance: () =>
-                                          _focusAndSelect(_itemSearchFocus),
-                                    );
-                                  },
-                                ),
-                              ),
-                              DataCell(
-                                Text(
-                                  CurrencyFormatter.format(
-                                      r.lineTotalFor(_rateIncludesGst)),
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                                ),
-                              ),
-                              DataCell(
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline, color: AppTheme.balanceDueColor, size: 17),
-                                  onPressed: deleteThisRow,
                                 ),
                               ),
                             ],
-                          );
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+              if (_rows.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF8FAFC),
+                    border: Border(
+                      bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text(
+                        'Companies in Bill:',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
+                      ),
+                      FilterChip(
+                        key: const ValueKey('sales_bill_company_tick_all'),
+                        label: Text(
+                          'All (${activeRows.length}/${_rows.length})',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        selected: activeRows.length == _rows.length,
+                        showCheckmark: true,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (v) => setState(() {
+                          for (final r in _rows) {
+                            r.included = v;
+                          }
                         }),
                       ),
-                    ),
-                  ),
-          ),
-
-          // Narration Strip (Classic Voucher Bottom Field)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: const BoxDecoration(
-              color: Color(0xFFFAFAFC),
-              border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
-            ),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 70,
-                  child: Text(
-                    'Narration :',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF334155),
-                    ),
+                      for (final comp in billCompanies)
+                        Builder(
+                          builder: (_) {
+                            final compRows = _rows.where(
+                              (r) =>
+                                  (r.company.trim().isEmpty
+                                      ? 'Other'
+                                      : r.company.trim()) ==
+                                  comp,
+                            );
+                            final incCount = compRows
+                                .where((r) => r.included)
+                                .length;
+                            final allCompIncluded = incCount == compRows.length;
+                            return FilterChip(
+                              key: ValueKey('sales_bill_company_tick_$comp'),
+                              label: Text(
+                                '$comp ($incCount/${compRows.length})',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              selected: allCompIncluded,
+                              showCheckmark: true,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (checked) => setState(() {
+                                for (final r in compRows) {
+                                  r.included = checked;
+                                }
+                              }),
+                            );
+                          },
+                        ),
+                      if (activeRows.length < _rows.length)
+                        ChoiceChip(
+                          label: Text(
+                            _onlyShowIncludedInGrid
+                                ? 'Show Excluded (${_rows.length - activeRows.length})'
+                                : 'Only Ticked Visible',
+                            style: const TextStyle(fontSize: 10.5),
+                          ),
+                          selected: !_onlyShowIncludedInGrid,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(
+                            () => _onlyShowIncludedInGrid =
+                                !_onlyShowIncludedInGrid,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-                Expanded(
-                  child: SizedBox(
-                    height: 28,
-                    child: TallyHeaderTextField(
-                      fieldKey: const ValueKey('sales_narration_field'),
-                      controller: _notesCtrl,
-                      focusNode: _notesFocus,
-                      sharpAccountingStyle: true,
-                      onAdvanceFocus: _promptAcceptVoucher,
-                      onPreviousFocus: () => _focusAndSelect(_itemSearchFocus),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: 'Optional voucher remarks / driver note (Enter = Accept)...',
-                        hintStyle: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-                        filled: true,
-                        fillColor: Colors.white,
+
+              // Invoice Lines Grid
+              gridSlot(
+                displayedRows.isEmpty
+                    ? Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.add_shopping_cart_rounded,
+                                size: 32,
+                                color: Color(0xFF94A3B8),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _rows.isEmpty
+                                    ? 'No items added'
+                                    : 'No ticked products selected for this bill',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _rows.isEmpty
+                                    ? 'Search SKU above or click + Add'
+                                    : 'Tick a company box above to include its products',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : SingleChildScrollView(
+                        padding: const EdgeInsets.all(6),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: DataTable(
+                            headingRowHeight: 28,
+                            dataRowMinHeight: 38,
+                            dataRowMaxHeight: 72,
+                            columnSpacing: 8,
+                            horizontalMargin: 6,
+                            border: TableBorder.all(
+                              color: const Color(0xFFCBD5E1),
+                              width: 0.7,
+                            ),
+                            headingRowColor: WidgetStateProperty.all(
+                              TallyPalette.listPanelBg,
+                            ),
+                            columns: const [
+                              DataColumn(
+                                label: Text(
+                                  'Use',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  '#',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'Name of Item / Particulars',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'Live Stk',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'CS',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'UT',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'Tot UT',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'Rate ₹',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'per',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'Disc%',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'GST%',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text(
+                                  'Amount ₹',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              DataColumn(
+                                label: Text('', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
+                            rows: List.generate(displayedRows.length, (i) {
+                              final r = displayedRows[i];
+                              final origIdx = _rows.indexOf(r);
+                              final prevRow = i > 0
+                                  ? displayedRows[i - 1]
+                                  : null;
+                              final nextRow = i + 1 < displayedRows.length
+                                  ? displayedRows[i + 1]
+                                  : null;
+                              void deleteThisRow() {
+                                setState(() {
+                                  r.dispose();
+                                  _rows.remove(r);
+                                });
+                                if (_rows.isEmpty) {
+                                  _focusAndSelect(_itemSearchFocus);
+                                } else {
+                                  final nextIdx = i.clamp(0, _rows.length - 1);
+                                  _focusAndSelect(
+                                    _rows[nextIdx].csFocus,
+                                    _rows[nextIdx].csCtrl,
+                                  );
+                                }
+                              }
+
+                              final prod = OrderCatalogService.findProductById(
+                                r.productId,
+                              );
+                              final rowBatches =
+                                  prod?.batchesForVariant(r.variantLabel) ??
+                                  const <ProductBatch>[];
+                              final stk = _effectiveAvailableStockFor(
+                                productId: r.productId,
+                                variantLabel: r.variantLabel,
+                                batchId: r.batchId,
+                                batchNo: r.batchNo,
+                                itemKey: r.itemKey,
+                              );
+                              final isOver = r.stockUnits > stk;
+                              return DataRow(
+                                cells: [
+                                  DataCell(
+                                    Checkbox(
+                                      key: ValueKey(
+                                        'sales_row_include_checkbox_$origIdx',
+                                      ),
+                                      value: r.included,
+                                      visualDensity: VisualDensity.compact,
+                                      onChanged: (v) => setState(
+                                        () => r.included = v ?? true,
+                                      ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Text(
+                                      '${i + 1}',
+                                      style: const TextStyle(fontSize: 11.5),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    InkWell(
+                                      onTap: () => _editSalesRowViaPopup(r),
+                                      child: SizedBox(
+                                        width: 215,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              r.displayName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${r.company} • ${r.unitsPerCase} UT/CS (Tap edit)',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                color: AppTheme.textSecondary,
+                                              ),
+                                            ),
+                                            if (r.freeUnits > 0)
+                                              Text(
+                                                r.isSameItemFree
+                                                    ? '${r.freeUnits} FREE • Scheme ${r.schemeOffer}'
+                                                    : '${r.freeUnits} FREE (${r.freeProductName ?? "Gift"}) • Scheme ${r.schemeOffer}',
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      AppTheme.balanceDueColor,
+                                                ),
+                                              ),
+                                            if (rowBatches.isNotEmpty)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 2,
+                                                ),
+                                                child: Container(
+                                                  height: 22,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 5,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(
+                                                      0xFFEEF2FF,
+                                                    ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          5,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: const Color(
+                                                        0xFFC7D2FE,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  child: DropdownButtonHideUnderline(
+                                                    child: DropdownButton<String>(
+                                                      key: ValueKey(
+                                                        'sales_row_batch_$origIdx',
+                                                      ),
+                                                      value:
+                                                          rowBatches.any(
+                                                            (b) =>
+                                                                b.id ==
+                                                                r.batchId,
+                                                          )
+                                                          ? r.batchId
+                                                          : rowBatches.first.id,
+                                                      isExpanded: true,
+                                                      isDense: true,
+                                                      style: const TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: Color(
+                                                          0xFF3730A3,
+                                                        ),
+                                                      ),
+                                                      items: rowBatches
+                                                          .map(
+                                                            (
+                                                              b,
+                                                            ) => DropdownMenuItem(
+                                                              value: b.id,
+                                                              child: Text(
+                                                                '${b.batchNo} • ₹${b.effectiveRate.toStringAsFixed(2)} (${b.formattedStock} UT)',
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style:
+                                                                    const TextStyle(
+                                                                      fontSize:
+                                                                          10,
+                                                                    ),
+                                                              ),
+                                                            ),
+                                                          )
+                                                          .toList(),
+                                                      onChanged: (bid) {
+                                                        if (bid == null) return;
+                                                        final picked =
+                                                            rowBatches
+                                                                .where(
+                                                                  (b) =>
+                                                                      b.id ==
+                                                                      bid,
+                                                                )
+                                                                .firstOrNull;
+                                                        if (picked == null)
+                                                          return;
+                                                        setState(() {
+                                                          r.batchId = picked.id;
+                                                          r.batchNo =
+                                                              picked.batchNo;
+                                                          if (picked.mrp > 0)
+                                                            r.mrp = picked.mrp;
+                                                          if (picked
+                                                                  .gstPercent >
+                                                              0) {
+                                                            r.gstPercent =
+                                                                picked
+                                                                    .gstPercent;
+                                                          }
+                                                          final baseSale =
+                                                              picked.saleRate >
+                                                                  0
+                                                              ? picked.saleRate
+                                                              : picked
+                                                                    .purchaseRate;
+                                                          if (baseSale > 0) {
+                                                            final nextRate =
+                                                                _rateIncludesGst &&
+                                                                    r.gstPercent >
+                                                                        0
+                                                                ? baseSale *
+                                                                      (1 +
+                                                                          r.gstPercent /
+                                                                              100.0)
+                                                                : baseSale;
+                                                            r
+                                                                .rateCtrl
+                                                                .text = nextRate
+                                                                .toStringAsFixed(
+                                                                  2,
+                                                                );
+                                                          }
+                                                        });
+                                                      },
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: stk <= 0
+                                            ? const Color(0xFFFEE2E2)
+                                            : isOver
+                                            ? const Color(0xFFFEF3C7)
+                                            : const Color(0xFFDCFCE7),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        '${stk.toInt()} UT',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: stk <= 0
+                                              ? AppTheme.balanceDueColor
+                                              : isOver
+                                              ? const Color(0xFFB45309)
+                                              : const Color(0xFF15803D),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    TallyGridNumField(
+                                      controller: r.csCtrl,
+                                      width: 48,
+                                      focusNode: r.csFocus,
+                                      onChanged: () => setState(() {}),
+                                      onFocusGained: () =>
+                                          _setSideContext('items'),
+                                      onAdvance: () =>
+                                          _focusAndSelect(r.utFocus, r.utCtrl),
+                                      onPrevious: () =>
+                                          _focusAndSelect(_itemSearchFocus),
+                                      onMoveUp: prevRow != null
+                                          ? () => _focusAndSelect(
+                                              prevRow.csFocus,
+                                              prevRow.csCtrl,
+                                            )
+                                          : () => _focusAndSelect(
+                                              _itemSearchFocus,
+                                            ),
+                                      onMoveDown: nextRow != null
+                                          ? () => _focusAndSelect(
+                                              nextRow.csFocus,
+                                              nextRow.csCtrl,
+                                            )
+                                          : () => _focusAndSelect(
+                                              _itemSearchFocus,
+                                            ),
+                                      onDeleteRow: deleteThisRow,
+                                    ),
+                                  ),
+                                  DataCell(
+                                    TallyGridNumField(
+                                      controller: r.utCtrl,
+                                      width: 48,
+                                      focusNode: r.utFocus,
+                                      onChanged: () => setState(() {}),
+                                      onFocusGained: () =>
+                                          _setSideContext('items'),
+                                      onAdvance: () => _focusAndSelect(
+                                        r.rateFocus,
+                                        r.rateCtrl,
+                                      ),
+                                      onPrevious: () =>
+                                          _focusAndSelect(r.csFocus, r.csCtrl),
+                                      onMoveUp: prevRow != null
+                                          ? () => _focusAndSelect(
+                                              prevRow.utFocus,
+                                              prevRow.utCtrl,
+                                            )
+                                          : null,
+                                      onMoveDown: nextRow != null
+                                          ? () => _focusAndSelect(
+                                              nextRow.utFocus,
+                                              nextRow.utCtrl,
+                                            )
+                                          : () => _focusAndSelect(
+                                              _itemSearchFocus,
+                                            ),
+                                      onDeleteRow: deleteThisRow,
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Text(
+                                      '${r.totalUnits}',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12,
+                                        color: isOver
+                                            ? AppTheme.chequeColor
+                                            : AppTheme.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    TallyGridNumField(
+                                      controller: r.rateCtrl,
+                                      width: 64,
+                                      decimal: true,
+                                      warnZero: r.rate <= 0,
+                                      focusNode: r.rateFocus,
+                                      onChanged: () => setState(() {}),
+                                      onFocusGained: () =>
+                                          _setSideContext('items'),
+                                      onAdvance: () => _focusAndSelect(
+                                        r.discFocus,
+                                        r.discCtrl,
+                                      ),
+                                      onPrevious: () =>
+                                          _focusAndSelect(r.utFocus, r.utCtrl),
+                                      onMoveUp: prevRow != null
+                                          ? () => _focusAndSelect(
+                                              prevRow.rateFocus,
+                                              prevRow.rateCtrl,
+                                            )
+                                          : null,
+                                      onMoveDown: nextRow != null
+                                          ? () => _focusAndSelect(
+                                              nextRow.rateFocus,
+                                              nextRow.rateCtrl,
+                                            )
+                                          : () => _focusAndSelect(
+                                              _itemSearchFocus,
+                                            ),
+                                      onDeleteRow: deleteThisRow,
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Text(
+                                      r.unit.toUpperCase(),
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    TallyGridNumField(
+                                      controller: r.discCtrl,
+                                      width: 48,
+                                      decimal: true,
+                                      focusNode: r.discFocus,
+                                      nextAction: TextInputAction.done,
+                                      onChanged: () => setState(() {}),
+                                      onFocusGained: () =>
+                                          _setSideContext('items'),
+                                      onAdvance: () =>
+                                          _focusAndSelect(_itemSearchFocus),
+                                      onPrevious: () => _focusAndSelect(
+                                        r.rateFocus,
+                                        r.rateCtrl,
+                                      ),
+                                      onMoveUp: prevRow != null
+                                          ? () => _focusAndSelect(
+                                              prevRow.discFocus,
+                                              prevRow.discCtrl,
+                                            )
+                                          : null,
+                                      onMoveDown: nextRow != null
+                                          ? () => _focusAndSelect(
+                                              nextRow.discFocus,
+                                              nextRow.discCtrl,
+                                            )
+                                          : () => _focusAndSelect(
+                                              _itemSearchFocus,
+                                            ),
+                                      onDeleteRow: deleteThisRow,
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Builder(
+                                      builder: (_) {
+                                        final gstItems = (<double>{
+                                          0.0,
+                                          5.0,
+                                          12.0,
+                                          18.0,
+                                          28.0,
+                                          if (r.gstPercent >= 0) r.gstPercent,
+                                        }.toList()..sort());
+                                        return TallyGridDropdownField<double>(
+                                          focusNode: r.gstFocus,
+                                          value: r.gstPercent,
+                                          items: gstItems,
+                                          itemLabel: (g) => g % 1 == 0
+                                              ? '${g.toInt()}%'
+                                              : '${g.toStringAsFixed(1)}%',
+                                          width: 54,
+                                          onChanged: (g) =>
+                                              setState(() => r.gstPercent = g),
+                                          onPrevious: () => _focusAndSelect(
+                                            r.discFocus,
+                                            r.discCtrl,
+                                          ),
+                                          onAdvance: () =>
+                                              _focusAndSelect(_itemSearchFocus),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  DataCell(
+                                    Text(
+                                      CurrencyFormatter.format(
+                                        r.lineTotalFor(_rateIncludesGst),
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        color: AppTheme.balanceDueColor,
+                                        size: 17,
+                                      ),
+                                      onPressed: deleteThisRow,
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }),
+                          ),
+                        ),
+                      ),
+              ),
+
+              // Narration Strip (Classic Voucher Bottom Field)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFAFAFC),
+                  border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
+                ),
+                child: Row(
+                  children: [
+                    const SizedBox(
+                      width: 70,
+                      child: Text(
+                        'Narration :',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF334155),
+                        ),
                       ),
                     ),
-                  ),
+                    Expanded(
+                      child: SizedBox(
+                        height: 28,
+                        child: TallyHeaderTextField(
+                          fieldKey: const ValueKey('sales_narration_field'),
+                          controller: _notesCtrl,
+                          focusNode: _notesFocus,
+                          sharpAccountingStyle: true,
+                          onAdvanceFocus: _promptAcceptVoucher,
+                          onPreviousFocus: () =>
+                              _focusAndSelect(_itemSearchFocus),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText:
+                                'Optional voucher remarks / driver note (Enter = Accept)...',
+                            hintStyle: TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFF94A3B8),
+                            ),
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 5,
+                            ),
+                            filled: true,
+                            fillColor: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
 
-          // Invoice Ledger Summary Footer & INR Words
-          TallyLedgerSummaryFooter(
-            isSales: true,
-            subtotal: subtotal,
-            totalGst: totalGst,
-            roundOff: roundedGrand - exactTotal,
-            grandTotal: roundedGrand,
-            totalCases: activeRows.fold<int>(0, (s, r) => s + r.cases),
-            totalLooseUnits: activeRows.fold<int>(0, (s, r) => s + r.units),
-            totalUnits: activeRows.fold<int>(0, (s, r) => s + r.totalUnits),
-            leadingActions: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                OutlinedButton.icon(
-                  key: const ValueKey('sales_builder_preview_btn'),
-                  onPressed: activeRows.isEmpty ? null : _previewCurrentBill,
-                  icon: const Icon(Icons.visibility_outlined, size: 15),
-                  label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              // Invoice Ledger Summary Footer & INR Words
+              TallyLedgerSummaryFooter(
+                isSales: true,
+                subtotal: subtotal,
+                totalGst: totalGst,
+                roundOff: roundedGrand - exactTotal,
+                grandTotal: roundedGrand,
+                totalCases: activeRows.fold<int>(0, (s, r) => s + r.cases),
+                totalLooseUnits: activeRows.fold<int>(0, (s, r) => s + r.units),
+                totalUnits: activeRows.fold<int>(0, (s, r) => s + r.totalUnits),
+                leadingActions: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('sales_builder_preview_btn'),
+                      onPressed: activeRows.isEmpty
+                          ? null
+                          : _previewCurrentBill,
+                      icon: const Icon(Icons.visibility_outlined, size: 15),
+                      label: const Text(
+                        'Preview',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Checkbox(
+                      value: _autoPrintPdf,
+                      onChanged: (v) =>
+                          setState(() => _autoPrintPdf = v ?? false),
+                    ),
+                    const Text(
+                      'Auto Print',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                primaryAction: FilledButton.icon(
+                  key: const ValueKey('save_sales_bill_button'),
+                  onPressed: _saving ? null : _saveBill,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.check_circle_outline, size: 17),
+                  label: Text(widget.existingBill != null ? 'Update' : 'Save'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Checkbox(
-                  value: _autoPrintPdf,
-                  onChanged: (v) => setState(() => _autoPrintPdf = v ?? false),
-                ),
-                const Text(
-                  'Auto Print',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-            primaryAction: FilledButton.icon(
-              key: const ValueKey('save_sales_bill_button'),
-              onPressed: _saving ? null : _saveBill,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Icon(Icons.check_circle_outline, size: 17),
-              label: Text(
-                widget.existingBill != null ? 'Update' : 'Save',
               ),
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              ),
-            ),
-          ),
-        ],
+            ],
           );
 
           return isCompactHeight
@@ -2375,14 +2867,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   }
 
   InputDecoration _fieldDecoration(String label) => InputDecoration(
-        labelText: label,
-        labelStyle: const TextStyle(fontSize: 11),
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(2)),
-      );
+    labelText: label,
+    labelStyle: const TextStyle(fontSize: 11),
+    isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    filled: true,
+    fillColor: Colors.white,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(2)),
+  );
 }
 
 class _SalesDraftRow {
@@ -2400,6 +2892,10 @@ class _SalesDraftRow {
   double gstPercent;
   String? batchId;
   String? batchNo;
+  String schemeOffer;
+  String? freeProductId;
+  String? freeVariantLabel;
+  String? freeProductName;
   bool included = true;
 
   final TextEditingController csCtrl;
@@ -2431,14 +2927,18 @@ class _SalesDraftRow {
     this.hsnCode = '',
     this.batchId,
     this.batchNo,
-  })  : csCtrl = TextEditingController(text: '$cases'),
-        utCtrl = TextEditingController(text: '$units'),
-        rateCtrl = TextEditingController(text: rate > 0 ? rate.toStringAsFixed(2) : '0'),
-        discCtrl = TextEditingController(
-          text: discountPercent > 0
-              ? _formatEditableDisc(discountPercent)
-              : '0',
-        );
+    this.schemeOffer = '',
+    this.freeProductId,
+    this.freeVariantLabel,
+    this.freeProductName,
+  }) : csCtrl = TextEditingController(text: '$cases'),
+       utCtrl = TextEditingController(text: '$units'),
+       rateCtrl = TextEditingController(
+         text: rate > 0 ? rate.toStringAsFixed(2) : '0',
+       ),
+       discCtrl = TextEditingController(
+         text: discountPercent > 0 ? _formatEditableDisc(discountPercent) : '0',
+       );
 
   static String _formatEditableDisc(double pct) {
     final rounded2 = (pct * 100).round() / 100.0;
@@ -2448,42 +2948,79 @@ class _SalesDraftRow {
     return double.parse(rounded2.toStringAsFixed(2)).toString();
   }
 
-  factory _SalesDraftRow.fromLineItem(ErpBillLineItem it) => _SalesDraftRow(
-        productId: it.productId,
-        productName: it.productName,
-        variantLabel: it.variantLabel,
-        company: it.company,
-        category: it.category,
-        subcategory: it.subcategory,
-        packing: it.packing,
-        unit: it.unit,
-        unitsPerCase: it.unitsPerCase,
-        cases: it.cases,
-        units: it.units,
-        mrp: it.mrp,
-        rate: it.rate,
-        gstPercent: it.gstPercent,
-        discountPercent: it.discountPercent,
-        hsnCode: it.hsnCode,
-        batchId: it.batchId,
-        batchNo: it.batchNo,
-      );
+  factory _SalesDraftRow.fromLineItem(
+    ErpBillLineItem it, {
+    bool applyCatalogSchemeWhenMissing = true,
+  }) {
+    final product = OrderCatalogService.findProductById(it.productId);
+    final resolvedCatalog = product?.resolveVariant(
+      product.variantByLabel(it.variantLabel),
+    );
+    final productScheme =
+        !applyCatalogSchemeWhenMissing || resolvedCatalog == null
+        ? ''
+        : resolvedCatalog.scheme;
+    final hasExplicitScheme = it.schemeOffer.isNotEmpty;
+    final useCatalogFree =
+        applyCatalogSchemeWhenMissing &&
+        !hasExplicitScheme &&
+        resolvedCatalog != null;
+    return _SalesDraftRow(
+      productId: it.productId,
+      productName: it.productName,
+      variantLabel: it.variantLabel,
+      company: it.company,
+      category: it.category,
+      subcategory: it.subcategory,
+      packing: it.packing,
+      unit: it.unit,
+      unitsPerCase: it.unitsPerCase,
+      cases: it.cases,
+      units: it.units,
+      mrp: it.mrp,
+      rate: it.rate,
+      gstPercent: it.gstPercent,
+      discountPercent: it.discountPercent,
+      hsnCode: it.hsnCode,
+      batchId: it.batchId,
+      batchNo: it.batchNo,
+      schemeOffer: hasExplicitScheme ? it.schemeOffer : productScheme,
+      freeProductId: hasExplicitScheme
+          ? it.freeProductId
+          : (useCatalogFree ? resolvedCatalog.freeProductId : null),
+      freeVariantLabel: hasExplicitScheme
+          ? it.freeVariantLabel
+          : (useCatalogFree ? resolvedCatalog.freeVariantLabel : null),
+      freeProductName: hasExplicitScheme
+          ? it.freeProductName
+          : (useCatalogFree ? resolvedCatalog.freeProductName : null),
+    );
+  }
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
   String get displayName => ErpBillLineItem.formatTallyStockItemName(
-        productId: productId,
-        productName: productName,
-        variantLabel: variantLabel,
-        packing: packing,
-        mrp: mrp,
-        unitsPerCase: unitsPerCase,
-      );
+    productId: productId,
+    productName: productName,
+    variantLabel: variantLabel,
+    packing: packing,
+    mrp: mrp,
+    unitsPerCase: unitsPerCase,
+  );
 
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * (unitsPerCase > 0 ? unitsPerCase : 1)) + units;
+  int get freeUnits => FreeQuantityScheme.freeUnitsFor(schemeOffer, totalUnits);
+  bool get isSameItemFree => !FreeQuantityScheme.isCrossProductScheme(
+    paidProductId: productId,
+    paidVariantLabel: variantLabel,
+    freeProductId: freeProductId,
+    freeVariantLabel: freeVariantLabel,
+  );
+  int get stockUnits => isSameItemFree ? (totalUnits + freeUnits) : totalUnits;
   double get rate => double.tryParse(rateCtrl.text.trim()) ?? 0.0;
-  double get disc => (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
+  double get disc =>
+      (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
 
   double taxableUnitRate(bool rateIncludesGst) {
     if (rateIncludesGst && gstPercent > 0) {
@@ -2506,25 +3043,29 @@ class _SalesDraftRow {
   double get lineTotal => lineTotalFor(false);
 
   ErpBillLineItem toLineItem({bool rateIncludesGst = false}) => ErpBillLineItem(
-        productId: productId,
-        productName: productName,
-        variantLabel: variantLabel,
-        company: company,
-        category: category,
-        subcategory: subcategory,
-        packing: packing,
-        unit: unit,
-        unitsPerCase: unitsPerCase,
-        cases: cases,
-        units: units,
-        mrp: mrp,
-        rate: taxableUnitRate(rateIncludesGst),
-        discountPercent: disc,
-        gstPercent: gstPercent,
-        hsnCode: hsnCode,
-        batchId: batchId,
-        batchNo: batchNo,
-      );
+    productId: productId,
+    productName: productName,
+    variantLabel: variantLabel,
+    company: company,
+    category: category,
+    subcategory: subcategory,
+    packing: packing,
+    unit: unit,
+    unitsPerCase: unitsPerCase,
+    cases: cases,
+    units: units,
+    mrp: mrp,
+    rate: taxableUnitRate(rateIncludesGst),
+    discountPercent: disc,
+    gstPercent: gstPercent,
+    hsnCode: hsnCode,
+    batchId: batchId,
+    batchNo: batchNo,
+    schemeOffer: schemeOffer,
+    freeProductId: freeProductId,
+    freeVariantLabel: freeVariantLabel,
+    freeProductName: freeProductName,
+  );
 
   void dispose() {
     csCtrl.dispose();

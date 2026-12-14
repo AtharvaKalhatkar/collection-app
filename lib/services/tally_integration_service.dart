@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:intl/intl.dart';
 import 'package:excel/excel.dart' as xl;
+import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart' as xml;
 import 'package:uuid/uuid.dart';
 
@@ -100,6 +101,22 @@ class TallyStockImportResult {
   });
 }
 
+class TallySalesSendResult {
+  final int created;
+  final int altered;
+  final int ignored;
+  final int errors;
+  final List<String> lineErrors;
+
+  const TallySalesSendResult({
+    required this.created,
+    required this.altered,
+    required this.ignored,
+    required this.errors,
+    required this.lineErrors,
+  });
+}
+
 /// Service implementing standard Tally XML (Tally Prime / ERP 9) and Tally Prime Excel
 /// specifications for seamless two-way integration.
 class TallyIntegrationService {
@@ -150,8 +167,12 @@ class TallyIntegrationService {
 
     for (final col in collections) {
       final tallyDate = formatTallyDate(col.collectedAt);
-      final voucherNo = xmlEscape(col.id.length > 16 ? col.id.substring(0, 16) : col.id);
-      final partyName = xmlEscape(MarathiSearchHelper.toEnglishDisplay(col.shopName.trim()));
+      final voucherNo = xmlEscape(
+        col.id.length > 16 ? col.id.substring(0, 16) : col.id,
+      );
+      final partyName = xmlEscape(
+        _englishLedgerName(col.shopName),
+      );
       final billNo = xmlEscape(col.billNumber.trim());
       final amount = col.collectedAmount;
       final amountStr = amount.toStringAsFixed(2);
@@ -163,7 +184,9 @@ class TallyIntegrationService {
       } else if (col.bankName != null && col.bankName!.trim().isNotEmpty) {
         debitLedger = col.bankName!.trim();
       } else {
-        debitLedger = col.businessName == 'Purva Enterprises' ? 'Union Bank' : 'CC Bank';
+        debitLedger = col.businessName == 'Purva Enterprises'
+            ? 'Union Bank'
+            : 'CC Bank';
       }
       final cleanDebitLedger = xmlEscape(debitLedger);
 
@@ -185,13 +208,17 @@ class TallyIntegrationService {
       final narration = xmlEscape(narrationParts.join(' | '));
 
       buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
-      buffer.writeln('        <VOUCHER VCHTYPE="Receipt" ACTION="Create" OBJVIEW="Accounting Voucher View">');
+      buffer.writeln(
+        '        <VOUCHER VCHTYPE="Receipt" ACTION="Create" OBJVIEW="Accounting Voucher View">',
+      );
       buffer.writeln('          <DATE>$tallyDate</DATE>');
       buffer.writeln('          <EFFECTIVEDATE>$tallyDate</EFFECTIVEDATE>');
       buffer.writeln('          <VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>');
       buffer.writeln('          <VOUCHERNUMBER>$voucherNo</VOUCHERNUMBER>');
       buffer.writeln('          <PARTYLEDGERNAME>$partyName</PARTYLEDGERNAME>');
-      buffer.writeln('          <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>');
+      buffer.writeln(
+        '          <PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>',
+      );
       buffer.writeln('          <NARRATION>$narration</NARRATION>');
 
       // 1. Party Ledger Entry (CREDIT - Sundry Debtors)
@@ -237,7 +264,7 @@ class TallyIntegrationService {
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
-    final fileName = 'Tally_Receipts_${cleanCompany}_$timestamp.xml';
+    final fileName = 'Receipts_${cleanCompany}_$timestamp.xml';
 
     await downloadFile(
       bytes: bytes,
@@ -266,20 +293,28 @@ class TallyIntegrationService {
     for (final ord in orders) {
       final tallyDate = formatTallyDate(ord.orderDate);
       final voucherNo = xmlEscape(ord.orderNumber);
-      final partyName = xmlEscape(MarathiSearchHelper.toEnglishDisplay(ord.shopName.trim()));
+      final partyName = xmlEscape(
+        _englishLedgerName(ord.shopName),
+      );
       final totalStr = ord.totalAmount.toStringAsFixed(2);
       final narration = xmlEscape(
-        'Booked by: ${MarathiSearchHelper.toEnglishDisplay(ord.salesmanName)} | Route: ${MarathiSearchHelper.toEnglishDisplay(ord.routeName)}${ord.notes != null && ord.notes!.isNotEmpty ? " | Notes: ${MarathiSearchHelper.toEnglishDisplay(ord.notes!)}" : ""}',
+        'Booked by: ${MarathiSearchHelper.toEnglishDisplay(ord.salesmanName)} | Route: ${MarathiSearchHelper.toProperEnglishName(ord.routeName)}${ord.notes != null && ord.notes!.isNotEmpty ? " | Notes: ${MarathiSearchHelper.toEnglishDisplay(ord.notes!)}" : ""}',
       );
 
       buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
-      buffer.writeln('        <VOUCHER VCHTYPE="Sales Order" ACTION="Create" OBJVIEW="Invoice Voucher View">');
+      buffer.writeln(
+        '        <VOUCHER VCHTYPE="Sales Order" ACTION="Create" OBJVIEW="Invoice Voucher View">',
+      );
       buffer.writeln('          <DATE>$tallyDate</DATE>');
       buffer.writeln('          <EFFECTIVEDATE>$tallyDate</EFFECTIVEDATE>');
-      buffer.writeln('          <VOUCHERTYPENAME>Sales Order</VOUCHERTYPENAME>');
+      buffer.writeln(
+        '          <VOUCHERTYPENAME>Sales Order</VOUCHERTYPENAME>',
+      );
       buffer.writeln('          <VOUCHERNUMBER>$voucherNo</VOUCHERNUMBER>');
       buffer.writeln('          <PARTYLEDGERNAME>$partyName</PARTYLEDGERNAME>');
-      buffer.writeln('          <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>');
+      buffer.writeln(
+        '          <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>',
+      );
       buffer.writeln('          <NARRATION>$narration</NARRATION>');
 
       // Party Debit Entry
@@ -336,7 +371,7 @@ class TallyIntegrationService {
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
-    final fileName = 'Tally_SalesOrders_${cleanCompany}_$timestamp.xml';
+    final fileName = 'SalesOrders_${cleanCompany}_$timestamp.xml';
 
     await downloadFile(
       bytes: bytes,
@@ -349,9 +384,7 @@ class TallyIntegrationService {
   // 3. EXPORT: Outlets / Shops -> Tally XML (Ledger Masters)
   // ===========================================================================
   /// Generates Tally XML for Outlets under 'Sundry Debtors' group with route & contact details.
-  static String generateOutletsLedgerXml({
-    required List<ShopModel> shops,
-  }) {
+  static String generateOutletsLedgerXml({required List<ShopModel> shops}) {
     final buffer = StringBuffer();
     buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
     buffer.writeln('<ENVELOPE>');
@@ -362,11 +395,17 @@ class TallyIntegrationService {
     buffer.writeln('    <DATA>');
 
     for (final s in shops) {
-      final name = xmlEscape(MarathiSearchHelper.toEnglishDisplay(s.name.trim()));
+      final name = xmlEscape(
+        _englishLedgerName(s.name),
+      );
       final phone = xmlEscape(s.mobileNumber.trim());
       final addrEn = MarathiSearchHelper.toEnglishDisplay(s.address.trim());
-      final routeEn = MarathiSearchHelper.toEnglishDisplay(s.routeName.trim());
-      final address = xmlEscape('$addrEn${routeEn.isNotEmpty ? " [Route: $routeEn]" : ""}');
+      final routeEn = MarathiSearchHelper.toProperEnglishName(
+        s.routeName.trim(),
+      );
+      final address = xmlEscape(
+        '$addrEn${routeEn.isNotEmpty ? " [Route: $routeEn]" : ""}',
+      );
 
       buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
       buffer.writeln('        <LEDGER NAME="$name" ACTION="Create">');
@@ -401,7 +440,7 @@ class TallyIntegrationService {
     final xmlContent = generateOutletsLedgerXml(shops: shops);
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
-    final fileName = 'Tally_Ledgers_SundryDebtors_$timestamp.xml';
+    final fileName = 'Ledgers_SundryDebtors_$timestamp.xml';
 
     await downloadFile(
       bytes: bytes,
@@ -410,97 +449,360 @@ class TallyIntegrationService {
     );
   }
 
+
   // ===========================================================================
-  // 4. EXPORT: Collections -> Tally Prime Excel Import Template
+  // 4. EXPORT: Sales / Purchase / Receipt Vouchers -> Tally Excel Template
   // ===========================================================================
-  /// Exports collections in Tally Prime Release 4+ Excel import template.
-  static Future<void> exportCollectionsToTallyExcel({
-    required List<CollectionModel> collections,
-    required String companyName,
-  }) async {
+  // Matches Tally Prime's official "Accounting Voucher" Excel import
+  // template (AccountingVouchers.xlsx): 14 fixed columns on a single
+  // worksheet named "Accounting Voucher". Header texts are replicated
+  // verbatim (including the trailing space in "Change Mode ") so Tally's
+  // importer accepts the file as-is. Ledger/party names are always
+  // exported in English (explicit English override, else transliteration)
+  // because Tally ledger names are stored in English.
+  static const List<String> _accountingVoucherHeaders = [
+    'Voucher Date',
+    'Voucher Type Name',
+    'Voucher Number',
+    'Buyer/Supplier - Address',
+    'Buyer/Supplier - Pincode',
+    'Ledger Name',
+    'Ledger Amount',
+    'Ledger Amount Dr/Cr',
+    'Item Name',
+    'Billed Quantity',
+    'Item Rate',
+    'Item Rate per',
+    'Item Amount',
+    'Change Mode ',
+  ];
+
+  /// Columns marked bold (mandatory) in Tally's sample template.
+  static const Set<int> _accountingVoucherMandatoryCols = {0, 1, 5, 6};
+
+  static bool _hasDevanagari(String text) =>
+      RegExp(r'[\u0900-\u097F]').hasMatch(text);
+
+  /// English-only party/ledger name for Tally exports: official English
+  /// override when known, else phonetic transliteration. Never emits
+  /// Marathi (Devanagari) text.
+  static String _englishLedgerName(String name) {
+    final trimmed = name.trim();
+    final proper = MarathiSearchHelper.toProperEnglishName(trimmed);
+    if (!_hasDevanagari(proper)) return proper;
+    return MarathiSearchHelper.toEnglishDisplay(trimmed);
+  }
+
+  /// Builds a Tally "Accounting Voucher" template workbook (single sheet,
+  /// 14 columns) containing the given Sales bills, Purchase bills and
+  /// field Receipt collections. Row structure mirrors the XML voucher
+  /// generators: party-ledger row first, then one row per inventory line
+  /// (accounting allocation + item details), then CGST/SGST and round-off
+  /// rows. Dates use dd-MMM-yyyy; header fields repeat on every row.
+  static List<int> buildAccountingVoucherExcelBytes({
+    List<SalesBillModel> salesBills = const [],
+    List<PurchaseBillModel> purchaseBills = const [],
+    List<CollectionModel> collections = const [],
+  }) {
     final excel = xl.Excel.createExcel();
-    final sheet = excel['Receipt_Vouchers'];
-    excel.setDefaultSheet('Receipt_Vouchers');
+    final sheet = excel['Accounting Voucher'];
+    excel.setDefaultSheet('Accounting Voucher');
 
-    // Header Styles
-    final headerStyle = xl.CellStyle(
-      bold: true,
-      fontColorHex: xl.ExcelColor.fromHexString('#FFFFFF'),
-      backgroundColorHex: xl.ExcelColor.fromHexString('#0F172A'),
-      horizontalAlign: xl.HorizontalAlign.Center,
-      verticalAlign: xl.VerticalAlign.Center,
-    );
-
-    final headers = [
-      'Date (DD-MM-YYYY)',
-      'Voucher Type',
-      'Voucher Number',
-      'Party / Customer Name',
-      'Bank / Cash Ledger',
-      'Amount (₹)',
-      'Payment Mode',
-      'Bill Number',
-      'Reference / Cheque No',
-      'Collected By',
-      'Firm Name',
-      'Narration',
-    ];
-
-    for (int col = 0; col < headers.length; col++) {
-      final cell = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0));
-      cell.value = xl.TextCellValue(headers[col]);
-      cell.cellStyle = headerStyle;
+    final mandatoryStyle = xl.CellStyle(bold: true);
+    for (var col = 0; col < _accountingVoucherHeaders.length; col++) {
+      final cell = sheet.cell(
+        xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0),
+      );
+      cell.value = xl.TextCellValue(_accountingVoucherHeaders[col]);
+      if (_accountingVoucherMandatoryCols.contains(col)) {
+        cell.cellStyle = mandatoryStyle;
+      }
     }
 
-    for (int row = 0; row < collections.length; row++) {
-      final c = collections[row];
-      final rowIndex = row + 1;
+    double round2(double v) => double.parse(v.toStringAsFixed(2));
 
+    var rowIndex = 1;
+    void writeRow({
+      required DateTime date,
+      required String voucherType,
+      required String voucherNumber,
+      String address = '',
+      String pincode = '',
+      required String ledgerName,
+      required double amount,
+      required String drCr,
+      String itemName = '',
+      String billedQty = '',
+      double? itemRate,
+      String itemRatePer = '',
+      double? itemAmount,
+    }) {
+      final values = <Object?>[
+        formatDisplayDate(date),
+        voucherType,
+        voucherNumber,
+        address,
+        pincode,
+        ledgerName,
+        round2(amount),
+        drCr,
+        itemName,
+        billedQty,
+        itemRate == null ? null : round2(itemRate),
+        itemRatePer,
+        itemAmount == null ? null : round2(itemAmount),
+        'Create',
+      ];
+      for (var col = 0; col < values.length; col++) {
+        final value = values[col];
+        if (value == null) continue;
+        final cell = sheet.cell(
+          xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: rowIndex),
+        );
+        cell.value = value is num
+            ? xl.DoubleCellValue(value.toDouble())
+            : xl.TextCellValue(value.toString());
+      }
+      rowIndex++;
+    }
+
+    void writeGstRows({
+      required DateTime date,
+      required String voucherType,
+      required String voucherNumber,
+      required double totalGst,
+      required bool isSales,
+    }) {
+      final double roundedGst = round2(totalGst);
+      if (roundedGst <= 0) return;
+      final double cgst = round2(roundedGst / 2.0);
+      final double sgst = round2(roundedGst - cgst);
+      final drCr = isSales ? 'Cr' : 'Dr';
+      if (cgst.abs() > 0.005) {
+        writeRow(
+          date: date,
+          voucherType: voucherType,
+          voucherNumber: voucherNumber,
+          ledgerName: 'CGST',
+          amount: cgst.abs(),
+          drCr: drCr,
+        );
+      }
+      if (sgst.abs() > 0.005) {
+        writeRow(
+          date: date,
+          voucherType: voucherType,
+          voucherNumber: voucherNumber,
+          ledgerName: 'SGST',
+          amount: sgst.abs(),
+          drCr: drCr,
+        );
+      }
+    }
+
+    void writeRoundOffRow({
+      required DateTime date,
+      required String voucherType,
+      required String voucherNumber,
+      required double roundOff,
+      required bool isSales,
+    }) {
+      if (roundOff.abs() <= 0.005) return;
+      // Sales: positive round-off is the balancing credit. Purchase: debit.
+      final drCr = isSales
+          ? (roundOff > 0 ? 'Cr' : 'Dr')
+          : (roundOff > 0 ? 'Dr' : 'Cr');
+      writeRow(
+        date: date,
+        voucherType: voucherType,
+        voucherNumber: voucherNumber,
+        ledgerName: 'ROUNDING OFF',
+        amount: roundOff.abs(),
+        drCr: drCr,
+      );
+    }
+
+    void writeItemRows({
+      required DateTime date,
+      required String voucherType,
+      required String voucherNumber,
+      required List<ErpBillLineItem> items,
+      required bool isSales,
+    }) {
+      for (final item in items) {
+        // Single SALES/PURCHASE ledger in Tally; tax via CGST/SGST rows.
+        final ledger = isSales ? 'SALES' : 'PURCHASE';
+        final itemName = item.isSchemeFree
+            ? item.tallyBillDisplayNameWithBatch
+            : item.tallyBillDisplayName;
+        // Keep Qty x Rate == Item Amount even when a line discount exists
+        // (the template has no discount column).
+        final effectiveRate =
+            (item.discountPercent > 0 && item.totalUnits > 0)
+            ? item.taxableAmount / item.totalUnits
+            : item.rate;
+        writeRow(
+          date: date,
+          voucherType: voucherType,
+          voucherNumber: voucherNumber,
+          ledgerName: ledger,
+          amount: item.taxableAmount,
+          drCr: isSales ? 'Cr' : 'Dr',
+          itemName: itemName,
+          billedQty: '${item.totalUnits} ${item.unit}',
+          itemRate: effectiveRate,
+          itemRatePer: item.unit,
+          itemAmount: item.taxableAmount,
+        );
+      }
+    }
+
+    for (final bill in salesBills) {
+      writeRow(
+        date: bill.billDate,
+        voucherType: 'Sales',
+        voucherNumber: bill.billNumber,
+        address: MarathiSearchHelper.toEnglishDisplay(bill.shopAddress.trim()),
+        ledgerName: _englishLedgerName(bill.shopName),
+        amount: bill.grandTotal.abs(),
+        drCr: 'Dr',
+      );
+      writeItemRows(
+        date: bill.billDate,
+        voucherType: 'Sales',
+        voucherNumber: bill.billNumber,
+        items: bill.items,
+        isSales: true,
+      );
+      writeGstRows(
+        date: bill.billDate,
+        voucherType: 'Sales',
+        voucherNumber: bill.billNumber,
+        totalGst: bill.totalGst,
+        isSales: true,
+      );
+      writeRoundOffRow(
+        date: bill.billDate,
+        voucherType: 'Sales',
+        voucherNumber: bill.billNumber,
+        roundOff: bill.roundOff,
+        isSales: true,
+      );
+    }
+
+    for (final bill in purchaseBills) {
+      writeRow(
+        date: bill.purchaseDate,
+        voucherType: 'Purchase',
+        voucherNumber: bill.billNumber,
+        ledgerName: _englishLedgerName(bill.supplierName),
+        amount: bill.grandTotal.abs(),
+        drCr: 'Cr',
+      );
+      writeItemRows(
+        date: bill.purchaseDate,
+        voucherType: 'Purchase',
+        voucherNumber: bill.billNumber,
+        items: bill.items,
+        isSales: false,
+      );
+      writeGstRows(
+        date: bill.purchaseDate,
+        voucherType: 'Purchase',
+        voucherNumber: bill.billNumber,
+        totalGst: bill.totalGst,
+        isSales: false,
+      );
+      writeRoundOffRow(
+        date: bill.purchaseDate,
+        voucherType: 'Purchase',
+        voucherNumber: bill.billNumber,
+        roundOff: bill.roundOff,
+        isSales: false,
+      );
+    }
+
+    for (final c in collections) {
       String debitLedger;
       if (c.paymentMode == PaymentMode.cash) {
         debitLedger = 'Cash';
       } else if (c.bankName != null && c.bankName!.trim().isNotEmpty) {
         debitLedger = c.bankName!.trim();
       } else {
-        debitLedger = c.businessName == 'Purva Enterprises' ? 'Union Bank' : 'CC Bank';
+        debitLedger = c.businessName == 'Purva Enterprises'
+            ? 'Union Bank'
+            : 'CC Bank';
       }
-
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex)).value =
-          xl.TextCellValue(DateFormat('dd-MM-yyyy').format(c.collectedAt));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex)).value =
-          xl.TextCellValue('Receipt');
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.id.length > 12 ? c.id.substring(0, 12) : c.id);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value =
-          xl.TextCellValue(MarathiSearchHelper.toEnglishDisplay(c.shopName));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value =
-          xl.TextCellValue(debitLedger);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(c.collectedAmount);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.paymentMode.displayName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.billNumber);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.referenceNumber ?? c.chequeNumber ?? '');
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.salesmanName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: rowIndex)).value =
-          xl.TextCellValue(c.businessName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex)).value =
-          xl.TextCellValue('Field collection via ${c.paymentMode.displayName} by ${c.salesmanName}');
-    }
-
-    final bytes = excel.save();
-    if (bytes != null) {
-      final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
-      final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
-      await downloadFile(
-        bytes: bytes,
-        fileName: 'Accounting_Receipts_${cleanCompany}_$timestamp.xlsx',
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      final voucherNo = c.id.length > 12 ? c.id.substring(0, 12) : c.id;
+      writeRow(
+        date: c.collectedAt,
+        voucherType: 'Receipt',
+        voucherNumber: voucherNo,
+        ledgerName: debitLedger,
+        amount: c.collectedAmount.abs(),
+        drCr: 'Dr',
+      );
+      writeRow(
+        date: c.collectedAt,
+        voucherType: 'Receipt',
+        voucherNumber: voucherNo,
+        ledgerName: _englishLedgerName(c.shopName),
+        amount: c.collectedAmount.abs(),
+        drCr: 'Cr',
       );
     }
+
+    return excel.save() ?? <int>[];
+  }
+
+  /// Downloads Receipt vouchers in Tally's Accounting Voucher Excel template.
+  static Future<void> exportCollectionsToTallyExcel({
+    required List<CollectionModel> collections,
+    required String companyName,
+  }) async {
+    final bytes = buildAccountingVoucherExcelBytes(collections: collections);
+    final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
+    await downloadFile(
+      bytes: bytes,
+      fileName: 'Accounting_Receipts_${cleanCompany}_$timestamp.xlsx',
+      mimeType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  }
+
+  /// Downloads Sales bills in Tally's Accounting Voucher Excel template,
+  /// ready to import via Gateway -> Import Data in Tally Prime.
+  static Future<void> exportSalesBillsToTallyExcel({
+    required List<SalesBillModel> bills,
+    required String companyName,
+  }) async {
+    final bytes = buildAccountingVoucherExcelBytes(salesBills: bills);
+    final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
+    await downloadFile(
+      bytes: bytes,
+      fileName: 'Accounting_Sales_${cleanCompany}_$timestamp.xlsx',
+      mimeType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  }
+
+  /// Downloads Purchase bills in Tally's Accounting Voucher Excel template,
+  /// ready to import via Gateway -> Import Data in Tally Prime.
+  static Future<void> exportPurchaseBillsToTallyExcel({
+    required List<PurchaseBillModel> bills,
+    required String companyName,
+  }) async {
+    final bytes = buildAccountingVoucherExcelBytes(purchaseBills: bills);
+    final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
+    await downloadFile(
+      bytes: bytes,
+      fileName: 'Accounting_Purchase_${cleanCompany}_$timestamp.xlsx',
+      mimeType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
   }
 
   // ===========================================================================
@@ -508,7 +810,10 @@ class TallyIntegrationService {
   // ===========================================================================
 
   /// Returns canonical Tally GST ledger name matching Purchase-with-2026 slabs.
-  static String ledgerNameForGst({required double gstPercent, required bool isSales}) {
+  static String ledgerNameForGst({
+    required double gstPercent,
+    required bool isSales,
+  }) {
     final g = gstPercent.round();
     if (g <= 0) return isSales ? 'Sales GST Nil' : 'Purchase GST Nill';
     return isSales ? 'Sales GST $g%' : 'Purchases GST $g %';
@@ -541,27 +846,33 @@ class TallyIntegrationService {
     final acctDeemedPos = isSales ? 'No' : 'Yes';
     final partyAmount = (isSales ? -grandTotal : grandTotal).toStringAsFixed(2);
 
-    String signedAcctAmount(double v) =>
-        (isSales ? v : -v).toStringAsFixed(2);
+    String signedAcctAmount(double v) => (isSales ? v : -v).toStringAsFixed(2);
 
     buffer.writeln('      <TALLYMESSAGE xmlns:UDF="TallyUDF">');
     buffer.writeln(
-        '        <VOUCHER VCHTYPE="$vchType" ACTION="Create" OBJVIEW="Invoice Voucher View">');
+      '        <VOUCHER VCHTYPE="$vchType" ACTION="Create" OBJVIEW="Invoice Voucher View">',
+    );
     buffer.writeln('          <DATE>$tallyDate</DATE>');
     buffer.writeln('          <EFFECTIVEDATE>$tallyDate</EFFECTIVEDATE>');
     buffer.writeln('          <VOUCHERTYPENAME>$vchType</VOUCHERTYPENAME>');
     buffer.writeln('          <VOUCHERNUMBER>$escapedVchNo</VOUCHERNUMBER>');
     buffer.writeln('          <REFERENCE>$escapedVchNo</REFERENCE>');
     buffer.writeln('          <PARTYNAME>$escapedParty</PARTYNAME>');
-    buffer.writeln('          <PARTYLEDGERNAME>$escapedParty</PARTYLEDGERNAME>');
-    buffer.writeln('          <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>');
+    buffer.writeln(
+      '          <PARTYLEDGERNAME>$escapedParty</PARTYLEDGERNAME>',
+    );
+    buffer.writeln(
+      '          <PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>',
+    );
     buffer.writeln('          <ISINVOICE>Yes</ISINVOICE>');
     buffer.writeln('          <NARRATION>$escapedNarration</NARRATION>');
 
     // 1. Party Ledger (Sundry Debtors / Creditors) with Bill Allocation
     buffer.writeln('          <LEDGERENTRIES.LIST>');
     buffer.writeln('            <LEDGERNAME>$escapedParty</LEDGERNAME>');
-    buffer.writeln('            <ISDEEMEDPOSITIVE>$partyDeemedPos</ISDEEMEDPOSITIVE>');
+    buffer.writeln(
+      '            <ISDEEMEDPOSITIVE>$partyDeemedPos</ISDEEMEDPOSITIVE>',
+    );
     buffer.writeln('            <ISPARTYLEDGER>Yes</ISPARTYLEDGER>');
     buffer.writeln('            <AMOUNT>$partyAmount</AMOUNT>');
     if (escapedVchNo.isNotEmpty) {
@@ -582,19 +893,27 @@ class TallyIntegrationService {
         ? double.parse((roundedGst - cgstTotal).toStringAsFixed(2))
         : 0.0;
     if (cgstTotal.abs() > 0.005) {
-      final cgstName = isSales ? 'Output CGST' : 'Input CGST';
+      const cgstName = 'CGST';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
       buffer.writeln('            <LEDGERNAME>$cgstName</LEDGERNAME>');
-      buffer.writeln('            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
-      buffer.writeln('            <AMOUNT>${signedAcctAmount(cgstTotal)}</AMOUNT>');
+      buffer.writeln(
+        '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
+      );
+      buffer.writeln(
+        '            <AMOUNT>${signedAcctAmount(cgstTotal)}</AMOUNT>',
+      );
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
     if (sgstTotal.abs() > 0.005) {
-      final sgstName = isSales ? 'Output SGST' : 'Input SGST';
+      const sgstName = 'SGST';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
       buffer.writeln('            <LEDGERNAME>$sgstName</LEDGERNAME>');
-      buffer.writeln('            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
-      buffer.writeln('            <AMOUNT>${signedAcctAmount(sgstTotal)}</AMOUNT>');
+      buffer.writeln(
+        '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
+      );
+      buffer.writeln(
+        '            <AMOUNT>${signedAcctAmount(sgstTotal)}</AMOUNT>',
+      );
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
 
@@ -603,34 +922,51 @@ class TallyIntegrationService {
       final roundAmt = isSales ? roundOff : -roundOff;
       final roundPos = roundAmt < 0 ? 'Yes' : 'No';
       buffer.writeln('          <LEDGERENTRIES.LIST>');
-      buffer.writeln('            <LEDGERNAME>Round Off</LEDGERNAME>');
-      buffer.writeln('            <ISDEEMEDPOSITIVE>$roundPos</ISDEEMEDPOSITIVE>');
-      buffer.writeln('            <AMOUNT>${roundAmt.toStringAsFixed(2)}</AMOUNT>');
+      buffer.writeln('            <LEDGERNAME>ROUNDING OFF</LEDGERNAME>');
+      buffer.writeln(
+        '            <ISDEEMEDPOSITIVE>$roundPos</ISDEEMEDPOSITIVE>',
+      );
+      buffer.writeln(
+        '            <AMOUNT>${roundAmt.toStringAsFixed(2)}</AMOUNT>',
+      );
       buffer.writeln('          </LEDGERENTRIES.LIST>');
     }
 
     // 4. Inventory entries + mapped Sales/Purchase GST accounting allocations
     for (final item in items) {
-      final itemLedger = xmlEscape(
-        ledgerNameForGst(gstPercent: item.gstPercent, isSales: isSales),
+      // Company Tally keeps a single SALES/PURCHASE ledger (exact Tally
+      // names); tax is posted separately to CGST + SGST ledgers (above),
+      // so item amounts must allocate to 'SALES' / 'PURCHASE'.
+      final itemLedger = xmlEscape(isSales ? 'SALES' : 'PURCHASE');
+      final stockName = xmlEscape(
+        item.isSchemeFree
+            ? item.tallyBillDisplayNameWithBatch
+            : item.tallyBillDisplayName,
       );
-      final stockName = xmlEscape(item.tallyBillDisplayName);
       final qtyStr = '${item.totalUnits} ${xmlEscape(item.unit)}';
       final taxableStr = signedAcctAmount(item.taxableAmount);
 
       buffer.writeln('          <ALLINVENTORYENTRIES.LIST>');
       buffer.writeln('            <STOCKITEMNAME>$stockName</STOCKITEMNAME>');
-      buffer.writeln('            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
-      buffer.writeln('            <RATE>${item.rate.toStringAsFixed(2)}/${xmlEscape(item.unit)}</RATE>');
+      buffer.writeln(
+        '            <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
+      );
+      buffer.writeln(
+        '            <RATE>${item.rate.toStringAsFixed(2)}/${xmlEscape(item.unit)}</RATE>',
+      );
       if (item.discountPercent > 0) {
-        buffer.writeln('            <DISCOUNT>${item.discountPercent.toStringAsFixed(2)}</DISCOUNT>');
+        buffer.writeln(
+          '            <DISCOUNT>${item.discountPercent.toStringAsFixed(2)}</DISCOUNT>',
+        );
       }
       buffer.writeln('            <AMOUNT>$taxableStr</AMOUNT>');
       buffer.writeln('            <ACTUALQTY>$qtyStr</ACTUALQTY>');
       buffer.writeln('            <BILLEDQTY>$qtyStr</BILLEDQTY>');
       buffer.writeln('            <ACCOUNTINGALLOCATIONS.LIST>');
       buffer.writeln('              <LEDGERNAME>$itemLedger</LEDGERNAME>');
-      buffer.writeln('              <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>');
+      buffer.writeln(
+        '              <ISDEEMEDPOSITIVE>$acctDeemedPos</ISDEEMEDPOSITIVE>',
+      );
       buffer.writeln('              <AMOUNT>$taxableStr</AMOUNT>');
       buffer.writeln('            </ACCOUNTINGALLOCATIONS.LIST>');
       buffer.writeln('          </ALLINVENTORYENTRIES.LIST>');
@@ -656,7 +992,9 @@ class TallyIntegrationService {
     buffer.writeln('      <REQUESTDESC>');
     buffer.writeln('        <REPORTNAME>Vouchers</REPORTNAME>');
     buffer.writeln('        <STATICVARIABLES>');
-    buffer.writeln('          <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>');
+    buffer.writeln(
+      '          <SVCURRENTCOMPANY>${xmlEscape(companyName.trim().toUpperCase())}</SVCURRENTCOMPANY>',
+    );
     buffer.writeln('        </STATICVARIABLES>');
     buffer.writeln('      </REQUESTDESC>');
     buffer.writeln('      <REQUESTDATA>');
@@ -664,7 +1002,7 @@ class TallyIntegrationService {
     for (final bill in bills) {
       final narrationParts = <String>[
         'Firm: ${bill.firm}',
-        'Route: ${MarathiSearchHelper.toEnglishDisplay(bill.routeName)}',
+        'Route: ${MarathiSearchHelper.toProperEnglishName(bill.routeName)}',
         if (bill.orderNumber != null && bill.orderNumber!.isNotEmpty)
           'Order: ${bill.orderNumber}',
         if (bill.notes != null && bill.notes!.trim().isNotEmpty)
@@ -675,7 +1013,7 @@ class TallyIntegrationService {
         isSales: true,
         billNumber: bill.billNumber,
         billDate: bill.billDate,
-        partyName: MarathiSearchHelper.toEnglishDisplay(bill.shopName),
+        partyName: _englishLedgerName(bill.shopName),
         firmName: bill.firm,
         items: bill.items,
         subtotal: bill.subtotal,
@@ -697,7 +1035,10 @@ class TallyIntegrationService {
     required List<SalesBillModel> bills,
     required String companyName,
   }) async {
-    final xmlContent = generateSalesBillsXml(bills: bills, companyName: companyName);
+    final xmlContent = generateSalesBillsXml(
+      bills: bills,
+      companyName: companyName,
+    );
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
@@ -705,6 +1046,112 @@ class TallyIntegrationService {
       bytes: bytes,
       fileName: 'Accounting_Sales_${cleanCompany}_$timestamp.xml',
       mimeType: 'application/xml',
+    );
+  }
+
+  static Future<TallySalesSendResult> sendSalesBillsToLocalTally({
+    required List<SalesBillModel> bills,
+    required String companyName,
+  }) async {
+    final appUri = Uri.base;
+    if (appUri.scheme != 'http' ||
+        !{'localhost', '127.0.0.1'}.contains(appUri.host) ||
+        appUri.port != 5050) {
+      throw StateError(
+        'Open the app locally at http://localhost:5050 to send vouchers to Tally.',
+      );
+    }
+
+    final response = await http
+        .post(
+          appUri.resolve('/api/tally/import'),
+          headers: const {
+            'Content-Type': 'text/xml; charset=utf-8',
+            'Accept': 'text/xml',
+          },
+          body: generateSalesBillsXml(bills: bills, companyName: companyName),
+        )
+        .timeout(const Duration(seconds: 20));
+
+    if (response.statusCode != 200) {
+      var detail = 'Local Tally bridge returned HTTP ${response.statusCode}.';
+      try {
+        final payload = jsonDecode(response.body);
+        if (payload is Map && payload['error'] is String) {
+          detail = payload['error'] as String;
+        }
+      } on FormatException {
+        // Keep the HTTP status when the local server does not return JSON.
+      }
+      throw StateError(detail);
+    }
+
+    return parseTallyImportResponse(response.body);
+  }
+
+  /// Parses Tally Prime's Import Data response. When Tally rejects the
+  /// request without a CREATED/ALTERED/IGNORED/ERRORS summary (unknown
+  /// party ledger, missing stock item, company mismatch, ...), its
+  /// LINEERROR/ERROR messages are surfaced in the thrown
+  /// [FormatException] so the real reason is visible.
+  static TallySalesSendResult parseTallyImportResponse(String body) {
+    xml.XmlDocument document;
+    try {
+      document = xml.XmlDocument.parse(body);
+    } catch (_) {
+      final trimmed = body.trim();
+      final snippet = trimmed.length > 300
+          ? trimmed.substring(0, 300)
+          : trimmed;
+      throw FormatException('Tally returned a non-XML response: $snippet');
+    }
+
+    int readCount(String name) {
+      final elements = document.findAllElements(name);
+      if (elements.isEmpty) return 0;
+      final count = int.tryParse(elements.first.innerText.trim());
+      if (count == null) {
+        throw FormatException('Tally returned an invalid $name count.');
+      }
+      return count;
+    }
+
+    final lineErrors = document
+        .findAllElements('LINEERROR')
+        .map((element) => element.innerText.trim())
+        .where((message) => message.isNotEmpty)
+        .toList();
+
+    const resultFields = ['CREATED', 'ALTERED', 'IGNORED', 'ERRORS'];
+    final hasSummary = resultFields.any(
+      (field) => document.findAllElements(field).isNotEmpty,
+    );
+    if (!hasSummary) {
+      final details = <String>{
+        ...lineErrors,
+        for (final element in document.findAllElements('ERROR'))
+          element.innerText.trim(),
+      }.where((message) => message.isNotEmpty).toList();
+      if (details.isNotEmpty) {
+        throw FormatException(
+          'Tally rejected the import: ${details.join(' | ')}',
+        );
+      }
+      final trimmed = body.trim();
+      final snippet = trimmed.length > 300
+          ? trimmed.substring(0, 300)
+          : trimmed;
+      throw FormatException(
+        'Tally returned no voucher import summary. Response: $snippet',
+      );
+    }
+
+    return TallySalesSendResult(
+      created: readCount('CREATED'),
+      altered: readCount('ALTERED'),
+      ignored: readCount('IGNORED'),
+      errors: readCount('ERRORS'),
+      lineErrors: lineErrors,
     );
   }
 
@@ -724,7 +1171,9 @@ class TallyIntegrationService {
     buffer.writeln('      <REQUESTDESC>');
     buffer.writeln('        <REPORTNAME>Vouchers</REPORTNAME>');
     buffer.writeln('        <STATICVARIABLES>');
-    buffer.writeln('          <SVCURRENTCOMPANY>${xmlEscape(companyName)}</SVCURRENTCOMPANY>');
+    buffer.writeln(
+      '          <SVCURRENTCOMPANY>${xmlEscape(companyName.trim().toUpperCase())}</SVCURRENTCOMPANY>',
+    );
     buffer.writeln('        </STATICVARIABLES>');
     buffer.writeln('      </REQUESTDESC>');
     buffer.writeln('      <REQUESTDATA>');
@@ -763,7 +1212,10 @@ class TallyIntegrationService {
     required List<PurchaseBillModel> bills,
     required String companyName,
   }) async {
-    final xmlContent = generatePurchaseBillsXml(bills: bills, companyName: companyName);
+    final xmlContent = generatePurchaseBillsXml(
+      bills: bills,
+      companyName: companyName,
+    );
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
@@ -781,7 +1233,9 @@ class TallyIntegrationService {
     String sheetTitle = 'Register',
   }) {
     final excel = xl.Excel.createExcel();
-    final safeSheet = sheetTitle.length > 30 ? sheetTitle.substring(0, 30) : sheetTitle;
+    final safeSheet = sheetTitle.length > 30
+        ? sheetTitle.substring(0, 30)
+        : sheetTitle;
     final sheet = excel[safeSheet];
     excel.setDefaultSheet(safeSheet);
 
@@ -809,7 +1263,9 @@ class TallyIntegrationService {
     ];
 
     for (var col = 0; col < headers.length; col++) {
-      final cell = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0));
+      final cell = sheet.cell(
+        xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0),
+      );
       cell.value = xl.TextCellValue(headers[col]);
       cell.cellStyle = headerStyle;
     }
@@ -822,30 +1278,90 @@ class TallyIntegrationService {
       required String ledgerName,
       required ErpBillLineItem item,
     }) {
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex)).value =
-          xl.TextCellValue(formatDisplayDate(date));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex)).value =
-          xl.TextCellValue(voucherNo);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value =
-          xl.TextCellValue(partyName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value =
-          xl.TextCellValue(ledgerName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value =
-          xl.TextCellValue(item.displayName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex)).value =
-          xl.TextCellValue('${item.totalUnits} ${item.unit}');
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(item.rate.toStringAsFixed(2)));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(item.taxableAmount.toStringAsFixed(2)));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(item.discountPercent.toStringAsFixed(2)));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(item.sgstAmount.toStringAsFixed(2)));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(item.cgstAmount.toStringAsFixed(2)));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(item.lineTotal.toStringAsFixed(2)));
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        formatDisplayDate(date),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        voucherNo,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        partyName,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        ledgerName,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        item.displayName,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        '${item.totalUnits} ${item.unit}',
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(item.rate.toStringAsFixed(2)),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(item.taxableAmount.toStringAsFixed(2)),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(item.discountPercent.toStringAsFixed(2)),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(item.sgstAmount.toStringAsFixed(2)),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(item.cgstAmount.toStringAsFixed(2)),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(item.lineTotal.toStringAsFixed(2)),
+      );
       rowIndex++;
     }
 
@@ -856,18 +1372,48 @@ class TallyIntegrationService {
       required double roundOff,
     }) {
       if (roundOff.abs() <= 0.005) return;
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex)).value =
-          xl.TextCellValue(formatDisplayDate(date));
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex)).value =
-          xl.TextCellValue(voucherNo);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value =
-          xl.TextCellValue(partyName);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value =
-          xl.TextCellValue('Round Off');
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value =
-          xl.TextCellValue('Round Off');
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex)).value =
-          xl.DoubleCellValue(double.parse(roundOff.toStringAsFixed(2)));
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        formatDisplayDate(date),
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        voucherNo,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        partyName,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        'Round Off',
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        'Round Off',
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        double.parse(roundOff.toStringAsFixed(2)),
+      );
       rowIndex++;
     }
 
@@ -876,15 +1422,18 @@ class TallyIntegrationService {
         writeLineRow(
           date: bill.billDate,
           voucherNo: bill.billNumber,
-          partyName: MarathiSearchHelper.toEnglishDisplay(bill.shopName),
-          ledgerName: ledgerNameForGst(gstPercent: item.gstPercent, isSales: true),
+          partyName: MarathiSearchHelper.toProperEnglishName(bill.shopName),
+          ledgerName: ledgerNameForGst(
+            gstPercent: item.gstPercent,
+            isSales: true,
+          ),
           item: item,
         );
       }
       writeRoundOffRow(
         date: bill.billDate,
         voucherNo: bill.billNumber,
-        partyName: MarathiSearchHelper.toEnglishDisplay(bill.shopName),
+        partyName: MarathiSearchHelper.toProperEnglishName(bill.shopName),
         roundOff: bill.roundOff,
       );
     }
@@ -895,7 +1444,10 @@ class TallyIntegrationService {
           date: bill.purchaseDate,
           voucherNo: bill.billNumber,
           partyName: MarathiSearchHelper.toEnglishDisplay(bill.supplierName),
-          ledgerName: ledgerNameForGst(gstPercent: item.gstPercent, isSales: false),
+          ledgerName: ledgerNameForGst(
+            gstPercent: item.gstPercent,
+            isSales: false,
+          ),
           item: item,
         );
       }
@@ -926,7 +1478,8 @@ class TallyIntegrationService {
     await downloadFile(
       bytes: bytes,
       fileName: '${fileNamePrefix}_$timestamp.xlsx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      mimeType:
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
   }
 
@@ -950,7 +1503,9 @@ class TallyIntegrationService {
         ? existingRoutes.first
         : RouteModel(id: 'r_general', name: 'General Route');
     if (fallbackRouteId != null && fallbackRouteId.isNotEmpty) {
-      final found = existingRoutes.where((r) => r.id == fallbackRouteId).firstOrNull;
+      final found = existingRoutes
+          .where((r) => r.id == fallbackRouteId)
+          .firstOrNull;
       if (found != null) defaultRoute = found;
     }
 
@@ -972,11 +1527,13 @@ class TallyIntegrationService {
               invoiceDate = DateTime(y, m, d);
             }
 
-            final billNo = v.findElements('VOUCHERNUMBER').firstOrNull?.innerText ??
+            final billNo =
+                v.findElements('VOUCHERNUMBER').firstOrNull?.innerText ??
                 v.findElements('REFERENCE').firstOrNull?.innerText ??
                 'INV-${DateTime.now().millisecondsSinceEpoch}';
 
-            final partyName = v.findElements('PARTYLEDGERNAME').firstOrNull?.innerText ??
+            final partyName =
+                v.findElements('PARTYLEDGERNAME').firstOrNull?.innerText ??
                 v.findElements('PARTYNAME').firstOrNull?.innerText ??
                 '';
 
@@ -986,10 +1543,17 @@ class TallyIntegrationService {
             double totalAmount = 0.0;
             final ledgerEntries = v.findAllElements('ALLLEDGERENTRIES.LIST');
             for (final le in ledgerEntries) {
-              final leParty = le.findElements('LEDGERNAME').firstOrNull?.innerText ?? '';
-              if (leParty.toLowerCase().trim() == partyName.toLowerCase().trim()) {
-                final amtStr = le.findElements('AMOUNT').firstOrNull?.innerText ?? '0';
-                final amt = double.tryParse(amtStr.replaceAll(',', '').replaceAll('-', '')) ?? 0.0;
+              final leParty =
+                  le.findElements('LEDGERNAME').firstOrNull?.innerText ?? '';
+              if (leParty.toLowerCase().trim() ==
+                  partyName.toLowerCase().trim()) {
+                final amtStr =
+                    le.findElements('AMOUNT').firstOrNull?.innerText ?? '0';
+                final amt =
+                    double.tryParse(
+                      amtStr.replaceAll(',', '').replaceAll('-', ''),
+                    ) ??
+                    0.0;
                 if (amt > totalAmount) totalAmount = amt;
               }
             }
@@ -997,8 +1561,13 @@ class TallyIntegrationService {
             if (totalAmount <= 0) {
               // Try inventory entries or voucher amount
               for (final inv in v.findAllElements('ALLINVENTORYENTRIES.LIST')) {
-                final amtStr = inv.findElements('AMOUNT').firstOrNull?.innerText ?? '0';
-                final amt = double.tryParse(amtStr.replaceAll(',', '').replaceAll('-', '')) ?? 0.0;
+                final amtStr =
+                    inv.findElements('AMOUNT').firstOrNull?.innerText ?? '0';
+                final amt =
+                    double.tryParse(
+                      amtStr.replaceAll(',', '').replaceAll('-', ''),
+                    ) ??
+                    0.0;
                 totalAmount += amt;
               }
             }
@@ -1008,11 +1577,19 @@ class TallyIntegrationService {
             // Find or create shop
             final cleanShopName = partyName.trim();
             ShopModel? shop = existingShops
-                .where((s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase())
+                .where(
+                  (s) =>
+                      s.name.toLowerCase().trim() ==
+                      cleanShopName.toLowerCase(),
+                )
                 .firstOrNull;
 
             shop ??= newShops
-                .where((s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase())
+                .where(
+                  (s) =>
+                      s.name.toLowerCase().trim() ==
+                      cleanShopName.toLowerCase(),
+                )
                 .firstOrNull;
 
             if (shop == null) {
@@ -1056,22 +1633,31 @@ class TallyIntegrationService {
 
         for (final b in billElements) {
           try {
-            final billNo = b.findElements('BILLNAME').firstOrNull?.innerText ??
+            final billNo =
+                b.findElements('BILLNAME').firstOrNull?.innerText ??
                 b.findElements('NAME').firstOrNull?.innerText ??
                 b.findElements('BILLNO').firstOrNull?.innerText ??
                 '';
-            final partyName = b.findElements('PARTYNAME').firstOrNull?.innerText ??
+            final partyName =
+                b.findElements('PARTYNAME').firstOrNull?.innerText ??
                 b.findElements('LEDGERNAME').firstOrNull?.innerText ??
                 '';
-            final amtStr = b.findElements('CLOSINGBALANCE').firstOrNull?.innerText ??
+            final amtStr =
+                b.findElements('CLOSINGBALANCE').firstOrNull?.innerText ??
                 b.findElements('AMOUNT').firstOrNull?.innerText ??
                 b.findElements('OPENINGBALANCE').firstOrNull?.innerText ??
                 '0';
-            final totalAmount = double.tryParse(amtStr.replaceAll(',', '').replaceAll('-', '')) ?? 0.0;
+            final totalAmount =
+                double.tryParse(
+                  amtStr.replaceAll(',', '').replaceAll('-', ''),
+                ) ??
+                0.0;
 
-            if (billNo.isEmpty || partyName.isEmpty || totalAmount <= 0) continue;
+            if (billNo.isEmpty || partyName.isEmpty || totalAmount <= 0)
+              continue;
 
-            final dateStr = b.findElements('BILLDATE').firstOrNull?.innerText ??
+            final dateStr =
+                b.findElements('BILLDATE').firstOrNull?.innerText ??
                 b.findElements('DATE').firstOrNull?.innerText ??
                 '';
             DateTime invoiceDate = DateTime.now();
@@ -1084,11 +1670,19 @@ class TallyIntegrationService {
 
             final cleanShopName = partyName.trim();
             ShopModel? shop = existingShops
-                .where((s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase())
+                .where(
+                  (s) =>
+                      s.name.toLowerCase().trim() ==
+                      cleanShopName.toLowerCase(),
+                )
                 .firstOrNull;
 
             shop ??= newShops
-                .where((s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase())
+                .where(
+                  (s) =>
+                      s.name.toLowerCase().trim() ==
+                      cleanShopName.toLowerCase(),
+                )
                 .firstOrNull;
 
             if (shop == null) {
@@ -1133,8 +1727,8 @@ class TallyIntegrationService {
         warnings: warnings,
         success: importedBills.isNotEmpty,
         message: importedBills.isNotEmpty
-            ? 'Successfully parsed ${importedBills.length} pending bills from Tally XML (₹${totalSum.toStringAsFixed(2)}).'
-            : 'No valid bills found in the XML file. Ensure this is a Tally Sales or Outstandings XML.',
+            ? 'Successfully parsed ${importedBills.length} pending bills from XML (₹${totalSum.toStringAsFixed(2)}).'
+            : 'No valid bills found in the XML file. Ensure this is a Sales Register or Outstandings XML.',
       );
     } catch (e) {
       return TallyImportResult(
@@ -1143,7 +1737,7 @@ class TallyIntegrationService {
         totalAmount: 0.0,
         warnings: [e.toString()],
         success: false,
-        message: 'Failed to parse Tally XML: $e',
+        message: 'Failed to parse XML: $e',
       );
     }
   }
@@ -1167,7 +1761,9 @@ class TallyIntegrationService {
         ? existingRoutes.first
         : RouteModel(id: 'r_general', name: 'General Route');
     if (fallbackRouteId != null && fallbackRouteId.isNotEmpty) {
-      final found = existingRoutes.where((r) => r.id == fallbackRouteId).firstOrNull;
+      final found = existingRoutes
+          .where((r) => r.id == fallbackRouteId)
+          .firstOrNull;
       if (found != null) defaultRoute = found;
     }
 
@@ -1199,14 +1795,36 @@ class TallyIntegrationService {
         for (int c = 0; c < row.length; c++) {
           final val = row[c]?.value?.toString().toLowerCase().trim() ?? '';
           if (val.contains('date') && colDate == -1) colDate = c;
-          if ((val.contains('bill') || val.contains('ref') || val.contains('inv')) && colBillNo == -1) colBillNo = c;
-          if ((val.contains('party') || val.contains('particulars') || val.contains('customer') || val.contains('shop') || val.contains('ledger')) && colParty == -1) colParty = c;
-          if ((val.contains('amount') || val.contains('balance') || val.contains('pending') || val.contains('debit') || val.contains('total')) && colAmount == -1) colAmount = c;
-          if ((val.contains('route') || val.contains('area') || val.contains('beat')) && colRoute == -1) colRoute = c;
+          if ((val.contains('bill') ||
+                  val.contains('ref') ||
+                  val.contains('inv')) &&
+              colBillNo == -1)
+            colBillNo = c;
+          if ((val.contains('party') ||
+                  val.contains('particulars') ||
+                  val.contains('customer') ||
+                  val.contains('shop') ||
+                  val.contains('ledger')) &&
+              colParty == -1)
+            colParty = c;
+          if ((val.contains('amount') ||
+                  val.contains('balance') ||
+                  val.contains('pending') ||
+                  val.contains('debit') ||
+                  val.contains('total')) &&
+              colAmount == -1)
+            colAmount = c;
+          if ((val.contains('route') ||
+                  val.contains('area') ||
+                  val.contains('beat')) &&
+              colRoute == -1)
+            colRoute = c;
         }
 
         // If we found at least party, amount and (billNo or date), this is our header
-        if (colParty != -1 && colAmount != -1 && (colBillNo != -1 || colDate != -1)) {
+        if (colParty != -1 &&
+            colAmount != -1 &&
+            (colBillNo != -1 || colDate != -1)) {
           headerRowIdx = r;
           break;
         }
@@ -1225,15 +1843,22 @@ class TallyIntegrationService {
         final row = table.rows[r];
         if (row.isEmpty) continue;
 
-        final rawParty = colParty < row.length ? row[colParty]?.value?.toString().trim() ?? '' : '';
-        if (rawParty.isEmpty || rawParty.toLowerCase().contains('total')) continue;
+        final rawParty = colParty < row.length
+            ? row[colParty]?.value?.toString().trim() ?? ''
+            : '';
+        if (rawParty.isEmpty || rawParty.toLowerCase().contains('total'))
+          continue;
 
         // Extract amount
-        final totalAmount = colAmount < row.length ? _cellDouble(row[colAmount]) : 0.0;
+        final totalAmount = colAmount < row.length
+            ? _cellDouble(row[colAmount])
+            : 0.0;
         if (totalAmount <= 0) continue;
 
         // Extract bill number
-        var billNo = colBillNo < row.length ? row[colBillNo]?.value?.toString().trim() ?? '' : '';
+        var billNo = colBillNo < row.length
+            ? row[colBillNo]?.value?.toString().trim() ?? ''
+            : '';
         if (billNo.isEmpty) {
           billNo = 'BILL-${DateTime.now().millisecondsSinceEpoch % 100000 + r}';
         }
@@ -1246,10 +1871,15 @@ class TallyIntegrationService {
         // Determine Route
         RouteModel chosenRoute = defaultRoute;
         if (colRoute != -1 && colRoute < row.length) {
-          final routeNameFromRow = row[colRoute]?.value?.toString().trim() ?? '';
+          final routeNameFromRow =
+              row[colRoute]?.value?.toString().trim() ?? '';
           if (routeNameFromRow.isNotEmpty) {
             final matched = existingRoutes
-                .where((rt) => rt.name.toLowerCase().trim() == routeNameFromRow.toLowerCase())
+                .where(
+                  (rt) =>
+                      rt.name.toLowerCase().trim() ==
+                      routeNameFromRow.toLowerCase(),
+                )
                 .firstOrNull;
             if (matched != null) chosenRoute = matched;
           }
@@ -1258,11 +1888,15 @@ class TallyIntegrationService {
         // Find or create shop
         final cleanShopName = rawParty.trim();
         ShopModel? shop = existingShops
-            .where((s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase())
+            .where(
+              (s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase(),
+            )
             .firstOrNull;
 
         shop ??= newShops
-            .where((s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase())
+            .where(
+              (s) => s.name.toLowerCase().trim() == cleanShopName.toLowerCase(),
+            )
             .firstOrNull;
 
         if (shop == null) {
@@ -1313,7 +1947,7 @@ class TallyIntegrationService {
         totalAmount: 0.0,
         warnings: [e.toString()],
         success: false,
-        message: 'Failed to read Tally Excel file: $e',
+        message: 'Failed to read Excel file: $e',
       );
     }
   }
@@ -1345,35 +1979,102 @@ class TallyIntegrationService {
     ];
 
     for (int col = 0; col < headers.length; col++) {
-      final cell = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0));
+      final cell = sheet.cell(
+        xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0),
+      );
       cell.value = xl.TextCellValue(headers[col]);
       cell.cellStyle = headerStyle;
     }
 
     final sampleRows = [
-      ['22-11-2026', 'INV-1001', 'G R Mart', 4500.0, 'Kharabwadi Mahalunge', 'Purva Enterprises'],
-      ['22-11-2026', 'INV-1002', 'B G Mart', 3200.0, 'Kharabwadi Mahalunge', 'Purva Enterprises'],
-      ['21-11-2026', 'INV-1003', 'Sai Krupa Super Market', 5800.0, 'Chakan Industrial', 'Purva Enterprises'],
-      ['20-11-2026', 'INV-1004', 'Mahesh Traders', 2750.0, 'Talegaon Dabhade', 'Manas Sales'],
+      [
+        '22-11-2026',
+        'INV-1001',
+        'G R Mart',
+        4500.0,
+        'Kharabwadi Mahalunge',
+        'Purva Enterprises',
+      ],
+      [
+        '22-11-2026',
+        'INV-1002',
+        'B G Mart',
+        3200.0,
+        'Kharabwadi Mahalunge',
+        'Purva Enterprises',
+      ],
+      [
+        '21-11-2026',
+        'INV-1003',
+        'Sai Krupa Super Market',
+        5800.0,
+        'Chakan Industrial',
+        'Purva Enterprises',
+      ],
+      [
+        '20-11-2026',
+        'INV-1004',
+        'Mahesh Traders',
+        2750.0,
+        'Talegaon Dabhade',
+        'Manas Sales',
+      ],
     ];
 
     for (int r = 0; r < sampleRows.length; r++) {
       final row = sampleRows[r];
       final rowIndex = r + 1;
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex)).value = xl.TextCellValue(row[0] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex)).value = xl.TextCellValue(row[1] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex)).value = xl.TextCellValue(row[2] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex)).value = xl.DoubleCellValue(row[3] as double);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex)).value = xl.TextCellValue(row[4] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex)).value = xl.TextCellValue(row[5] as String);
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        row[0] as String,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        row[1] as String,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        row[2] as String,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: rowIndex),
+          )
+          .value = xl.DoubleCellValue(
+        row[3] as double,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        row[4] as String,
+      );
+      sheet
+          .cell(
+            xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: rowIndex),
+          )
+          .value = xl.TextCellValue(
+        row[5] as String,
+      );
     }
 
     final bytes = excel.save();
     if (bytes != null) {
       await downloadFile(
         bytes: bytes,
-        fileName: 'Tally_Pending_Bills_Sample_Template.xlsx',
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        fileName: 'Pending_Bills_Sample_Template.xlsx',
+        mimeType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
     }
   }
@@ -1430,7 +2131,7 @@ class TallyIntegrationService {
     final bytes = utf8.encode(sampleXml);
     await downloadFile(
       bytes: bytes,
-      fileName: 'Tally_Sample_Sales_Bills.xml',
+      fileName: 'Sample_Sales_Bills.xml',
       mimeType: 'application/xml',
     );
   }
@@ -1439,16 +2140,23 @@ class TallyIntegrationService {
   // 8. IMPORT: Product Stock Summary from Tally XML & Excel
   // ===========================================================================
 
-  static ({double qty, String unit}) _parseTallyQtyAndUnit(String raw, {String fallbackUnit = 'Pcs'}) {
+  static ({double qty, String unit}) _parseTallyQtyAndUnit(
+    String raw, {
+    String fallbackUnit = 'Pcs',
+  }) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return (qty: 0.0, unit: fallbackUnit);
 
     // Tally often formats closing qty as "120.00 Pcs", "(-)12 Box", or "45"
-    final match = RegExp(r'(-?\d+(?:[.,]\d+)?)\s*([A-Za-z]+)?').firstMatch(trimmed.replaceAll(',', ''));
+    final match = RegExp(
+      r'(-?\d+(?:[.,]\d+)?)\s*([A-Za-z]+)?',
+    ).firstMatch(trimmed.replaceAll(',', ''));
     if (match == null) return (qty: 0.0, unit: fallbackUnit);
     final qty = double.tryParse(match.group(1) ?? '0') ?? 0.0;
     final parsedUnit = (match.group(2) ?? '').trim();
-    final unit = _normalizeUnitName(parsedUnit.isNotEmpty ? parsedUnit : fallbackUnit);
+    final unit = _normalizeUnitName(
+      parsedUnit.isNotEmpty ? parsedUnit : fallbackUnit,
+    );
     return (qty: qty < 0 ? 0.0 : qty, unit: unit);
   }
 
@@ -1480,21 +2188,29 @@ class TallyIntegrationService {
           name = item.findElements('NAME').firstOrNull?.innerText.trim() ?? '';
         }
         if (name.isEmpty) {
-          name = item.findAllElements('NAME').firstOrNull?.innerText.trim() ?? '';
+          name =
+              item.findAllElements('NAME').firstOrNull?.innerText.trim() ?? '';
         }
         if (name.isEmpty) continue;
 
-        final baseUnitRaw = item.findElements('BASEUNITS').firstOrNull?.innerText.trim() ?? '';
-        final closingRaw = item.findElements('CLOSINGBALANCE').firstOrNull?.innerText ??
+        final baseUnitRaw =
+            item.findElements('BASEUNITS').firstOrNull?.innerText.trim() ?? '';
+        final closingRaw =
+            item.findElements('CLOSINGBALANCE').firstOrNull?.innerText ??
             item.findElements('CLOSINGSTOCK').firstOrNull?.innerText ??
             item.findElements('OPENINGBALANCE').firstOrNull?.innerText ??
             '0';
-        final parsed = _parseTallyQtyAndUnit(closingRaw, fallbackUnit: baseUnitRaw.isNotEmpty ? baseUnitRaw : 'Pcs');
+        final parsed = _parseTallyQtyAndUnit(
+          closingRaw,
+          fallbackUnit: baseUnitRaw.isNotEmpty ? baseUnitRaw : 'Pcs',
+        );
 
-        final category = item.findElements('CATEGORY').firstOrNull?.innerText.trim() ??
+        final category =
+            item.findElements('CATEGORY').firstOrNull?.innerText.trim() ??
             item.findElements('PARENT').firstOrNull?.innerText.trim() ??
             '';
-        final parent = item.findElements('PARENT').firstOrNull?.innerText.trim() ?? '';
+        final parent =
+            item.findElements('PARENT').firstOrNull?.innerText.trim() ?? '';
 
         final norm = name.toLowerCase();
         if (seenNames.add(norm)) {
@@ -1503,8 +2219,13 @@ class TallyIntegrationService {
               name: name,
               closingQty: parsed.qty,
               unit: parsed.unit,
-              company: parent.isNotEmpty && parent.toLowerCase() != 'primary' ? parent : '',
-              category: category.isNotEmpty && category.toLowerCase() != 'primary' ? category : '',
+              company: parent.isNotEmpty && parent.toLowerCase() != 'primary'
+                  ? parent
+                  : '',
+              category:
+                  category.isNotEmpty && category.toLowerCase() != 'primary'
+                  ? category
+                  : '',
               firm: defaultFirm,
             ),
           );
@@ -1515,8 +2236,15 @@ class TallyIntegrationService {
       if (rows.isEmpty) {
         final accNames = document.findAllElements('DSPACCNAME').toList();
         for (final acc in accNames) {
-          final name = acc.findAllElements('DSPDISPNAME').firstOrNull?.innerText.trim() ?? '';
-          if (name.isEmpty || name.toLowerCase().contains('grand total')) continue;
+          final name =
+              acc
+                  .findAllElements('DSPDISPNAME')
+                  .firstOrNull
+                  ?.innerText
+                  .trim() ??
+              '';
+          if (name.isEmpty || name.toLowerCase().contains('grand total'))
+            continue;
 
           xml.XmlElement? stkInfo;
           var sibling = acc.nextElementSibling;
@@ -1531,7 +2259,8 @@ class TallyIntegrationService {
           stkInfo ??= acc.parent?.findElements('DSPSTKINFO').firstOrNull;
           if (stkInfo == null) continue;
 
-          final qtyText = stkInfo.findAllElements('DSPCLQTY').firstOrNull?.innerText ?? '0';
+          final qtyText =
+              stkInfo.findAllElements('DSPCLQTY').firstOrNull?.innerText ?? '0';
           final parsed = _parseTallyQtyAndUnit(qtyText);
 
           final norm = name.toLowerCase();
@@ -1553,15 +2282,15 @@ class TallyIntegrationService {
         warnings: warnings,
         success: rows.isNotEmpty,
         message: rows.isNotEmpty
-            ? 'Parsed ${rows.length} stock items from Tally XML.'
-            : 'No Stock Items found in the XML file. Export Stock Summary or Stock Items Master XML from Tally.',
+            ? 'Parsed ${rows.length} stock items from XML.'
+            : 'No Stock Items found in the XML file. Export Stock Summary or Stock Items Master XML from your accounting software.',
       );
     } catch (e) {
       return TallyStockImportResult(
         items: const [],
         warnings: [e.toString()],
         success: false,
-        message: 'Failed to parse Tally Stock XML: $e',
+        message: 'Failed to parse Stock XML: $e',
       );
     }
   }
@@ -1617,23 +2346,46 @@ class TallyIntegrationService {
         for (int c = 0; c < row.length; c++) {
           final val = row[c]?.value?.toString().toLowerCase().trim() ?? '';
           if (val.isEmpty) continue;
-          if ((val.contains('particular') || val.contains('item') || val.contains('product') || val.contains('sku') || val == 'name') && colItem == -1) {
+          if ((val.contains('particular') ||
+                  val.contains('item') ||
+                  val.contains('product') ||
+                  val.contains('sku') ||
+                  val == 'name') &&
+              colItem == -1) {
             colItem = c;
-          } else if ((val.contains('closing') || val.contains('stock') || val.contains('qty') || val.contains('quantity') || val.contains('balance')) && !val.contains('value') && !val.contains('amount') && colQty == -1) {
+          } else if ((val.contains('closing') ||
+                  val.contains('stock') ||
+                  val.contains('qty') ||
+                  val.contains('quantity') ||
+                  val.contains('balance')) &&
+              !val.contains('value') &&
+              !val.contains('amount') &&
+              colQty == -1) {
             colQty = c;
-          } else if ((val == 'unit' || val.contains('uom') || val.contains('packaging')) && colUnit == -1) {
+          } else if ((val == 'unit' ||
+                  val.contains('uom') ||
+                  val.contains('packaging')) &&
+              colUnit == -1) {
             colUnit = c;
-          } else if ((val.contains('company') || val.contains('brand')) && colCompany == -1) {
+          } else if ((val.contains('company') || val.contains('brand')) &&
+              colCompany == -1) {
             colCompany = c;
-          } else if (val.contains('sub') && val.contains('cat') && colSubcategory == -1) {
+          } else if (val.contains('sub') &&
+              val.contains('cat') &&
+              colSubcategory == -1) {
             colSubcategory = c;
-          } else if ((val.contains('category') || val == 'group') && colCategory == -1) {
+          } else if ((val.contains('category') || val == 'group') &&
+              colCategory == -1) {
             colCategory = c;
-          } else if ((val.contains('scheme') || val.contains('offer') || val.contains('promo')) && colScheme == -1) {
+          } else if ((val.contains('scheme') ||
+                  val.contains('offer') ||
+                  val.contains('promo')) &&
+              colScheme == -1) {
             colScheme = c;
           } else if (val.contains('firm') && colFirm == -1) {
             colFirm = c;
-          } else if ((val.contains('case') || val.contains('upc')) && colUpc == -1) {
+          } else if ((val.contains('case') || val.contains('upc')) &&
+              colUpc == -1) {
             colUpc = c;
           }
         }
@@ -1652,24 +2404,47 @@ class TallyIntegrationService {
       for (int r = headerRowIdx + 1; r < targetSheet.rows.length; r++) {
         final row = targetSheet.rows[r];
         if (row.isEmpty) continue;
-        final itemName = colItem < row.length ? row[colItem]?.value?.toString().trim() ?? '' : '';
+        final itemName = colItem < row.length
+            ? row[colItem]?.value?.toString().trim() ?? ''
+            : '';
         if (itemName.isEmpty ||
             itemName.toLowerCase().contains('grand total') ||
             itemName.toLowerCase() == 'total') {
           continue;
         }
 
-        final rawQty = colQty < row.length ? row[colQty]?.value?.toString().trim() ?? '0' : '0';
-        final rawUnit = colUnit != -1 && colUnit < row.length ? row[colUnit]?.value?.toString().trim() ?? 'Pcs' : 'Pcs';
-        final parsed = _parseTallyQtyAndUnit(rawQty, fallbackUnit: rawUnit.isNotEmpty ? rawUnit : 'Pcs');
+        final rawQty = colQty < row.length
+            ? row[colQty]?.value?.toString().trim() ?? '0'
+            : '0';
+        final rawUnit = colUnit != -1 && colUnit < row.length
+            ? row[colUnit]?.value?.toString().trim() ?? 'Pcs'
+            : 'Pcs';
+        final parsed = _parseTallyQtyAndUnit(
+          rawQty,
+          fallbackUnit: rawUnit.isNotEmpty ? rawUnit : 'Pcs',
+        );
 
-        final company = colCompany != -1 && colCompany < row.length ? row[colCompany]?.value?.toString().trim() ?? '' : '';
-        final category = colCategory != -1 && colCategory < row.length ? row[colCategory]?.value?.toString().trim() ?? '' : '';
-        final subcategory = colSubcategory != -1 && colSubcategory < row.length ? row[colSubcategory]?.value?.toString().trim() ?? '' : '';
-        final scheme = colScheme != -1 && colScheme < row.length ? row[colScheme]?.value?.toString().trim() ?? '' : '';
-        final rowFirm = colFirm != -1 && colFirm < row.length ? row[colFirm]?.value?.toString().trim() ?? '' : '';
-        final rawUpc = colUpc != -1 && colUpc < row.length ? row[colUpc]?.value?.toString().trim() ?? '' : '';
-        final upc = (int.tryParse(rawUpc) ?? 24) > 0 ? (int.tryParse(rawUpc) ?? 24) : 24;
+        final company = colCompany != -1 && colCompany < row.length
+            ? row[colCompany]?.value?.toString().trim() ?? ''
+            : '';
+        final category = colCategory != -1 && colCategory < row.length
+            ? row[colCategory]?.value?.toString().trim() ?? ''
+            : '';
+        final subcategory = colSubcategory != -1 && colSubcategory < row.length
+            ? row[colSubcategory]?.value?.toString().trim() ?? ''
+            : '';
+        final scheme = colScheme != -1 && colScheme < row.length
+            ? row[colScheme]?.value?.toString().trim() ?? ''
+            : '';
+        final rowFirm = colFirm != -1 && colFirm < row.length
+            ? row[colFirm]?.value?.toString().trim() ?? ''
+            : '';
+        final rawUpc = colUpc != -1 && colUpc < row.length
+            ? row[colUpc]?.value?.toString().trim() ?? ''
+            : '';
+        final upc = (int.tryParse(rawUpc) ?? 24) > 0
+            ? (int.tryParse(rawUpc) ?? 24)
+            : 24;
 
         final norm = itemName.toLowerCase();
         if (seenNames.add(norm)) {
@@ -1694,7 +2469,7 @@ class TallyIntegrationService {
         warnings: warnings,
         success: rows.isNotEmpty,
         message: rows.isNotEmpty
-            ? 'Parsed ${rows.length} stock items from Tally Excel.'
+            ? 'Parsed ${rows.length} stock items from Excel.'
             : 'No stock items found in Excel. Ensure "Particulars / Item Name" and "Closing Qty / Stock" columns are present.',
       );
     } catch (e) {
@@ -1702,7 +2477,7 @@ class TallyIntegrationService {
         items: const [],
         warnings: [e.toString()],
         success: false,
-        message: 'Failed to read Tally Stock Excel: $e',
+        message: 'Failed to read Stock Excel: $e',
       );
     }
   }
@@ -1733,37 +2508,106 @@ class TallyIntegrationService {
     ];
 
     for (int col = 0; col < headers.length; col++) {
-      final cell = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0));
+      final cell = sheet.cell(
+        xl.CellIndex.indexByColumnRow(columnIndex: col, rowIndex: 0),
+      );
       cell.value = xl.TextCellValue(headers[col]);
       cell.cellStyle = headerStyle;
     }
 
     final samples = [
-      ['Santoor Soap 100g', 100, 'Pcs', 'Wipro', 'Personal Care', 'Soaps', 24, '10+1 Free', 'Purva Enterprises'],
-      ['Fena Detergent 1kg', 100, 'Pcs', 'Fena', 'Home Care', 'Detergents & Wash', 20, '2% Cash Disc', 'Purva Enterprises'],
-      ['Dettol Original 75g', 120, 'Pcs', 'Reckitt', 'Personal Hygiene', 'Bathing Soaps', 36, '1 CS + 2 Pcs Free', 'Manas Sales'],
+      [
+        'Santoor Soap 100g',
+        100,
+        'Pcs',
+        'Wipro',
+        'Personal Care',
+        'Soaps',
+        24,
+        '10+1 Free',
+        'Purva Enterprises',
+      ],
+      [
+        'Fena Detergent 1kg',
+        100,
+        'Pcs',
+        'Fena',
+        'Home Care',
+        'Detergents & Wash',
+        20,
+        '2% Cash Disc',
+        'Purva Enterprises',
+      ],
+      [
+        'Dettol Original 75g',
+        120,
+        'Pcs',
+        'Reckitt',
+        'Personal Hygiene',
+        'Bathing Soaps',
+        36,
+        '1 CS + 2 Pcs Free',
+        'Manas Sales',
+      ],
     ];
 
     for (int r = 0; r < samples.length; r++) {
       final row = samples[r];
       final idx = r + 1;
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: idx)).value = xl.TextCellValue(row[0] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: idx)).value = xl.IntCellValue(row[1] as int);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: idx)).value = xl.TextCellValue(row[2] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: idx)).value = xl.TextCellValue(row[3] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: idx)).value = xl.TextCellValue(row[4] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: idx)).value = xl.TextCellValue(row[5] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: idx)).value = xl.IntCellValue(row[6] as int);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: idx)).value = xl.TextCellValue(row[7] as String);
-      sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: idx)).value = xl.TextCellValue(row[8] as String);
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[0] as String,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: idx))
+          .value = xl.IntCellValue(
+        row[1] as int,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[2] as String,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[3] as String,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[4] as String,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[5] as String,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: idx))
+          .value = xl.IntCellValue(
+        row[6] as int,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[7] as String,
+      );
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: idx))
+          .value = xl.TextCellValue(
+        row[8] as String,
+      );
     }
 
     final bytes = excel.save();
     if (bytes != null) {
       await downloadFile(
         bytes: bytes,
-        fileName: 'Tally_Stock_Summary_Template.xlsx',
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        fileName: 'Stock_Summary_Template.xlsx',
+        mimeType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       );
     }
   }
@@ -1849,7 +2693,9 @@ class TallyIntegrationService {
       return _snapGstSlab((taxRs / taxable) * 100.0);
     }
     final lower = ledgerText.toLowerCase();
-    if (lower.contains('nill') || lower.contains('nil') || lower.contains('exempt')) {
+    if (lower.contains('nill') ||
+        lower.contains('nil') ||
+        lower.contains('exempt')) {
       return 0.0;
     }
     final pctMatch = RegExp(r'(\d+(?:\.\d+)?)\s*%').firstMatch(lower);
@@ -1860,17 +2706,22 @@ class TallyIntegrationService {
   }
 
   static String _slugifySku(String raw) {
-    final norm = raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    final norm = raw.trim().toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]+'),
+      '_',
+    );
     return norm.replaceAll(RegExp(r'^_+|_+$'), '');
   }
 
   static ({String company, String category, String subcategory, String packing})
-      _inferProductMetadata(String itemName, String supplierName) {
+  _inferProductMetadata(String itemName, String supplierName) {
     final lowerItem = itemName.toLowerCase();
     final lowerSup = supplierName.toLowerCase();
 
     String company = 'General';
-    if (lowerItem.contains('suhana') || lowerSup.contains('suhana') || lowerSup.contains('pravin')) {
+    if (lowerItem.contains('suhana') ||
+        lowerSup.contains('suhana') ||
+        lowerSup.contains('pravin')) {
       company = 'Suhana';
     } else if (lowerItem.contains('dabur') || lowerSup.contains('dabur')) {
       company = 'Dabur';
@@ -1886,27 +2737,38 @@ class TallyIntegrationService {
 
     String category = 'FMCG';
     String subcategory = 'General';
-    if (company == 'Suhana' || company == 'Ambari' || lowerItem.contains('masala') || lowerItem.contains('powder')) {
+    if (company == 'Suhana' ||
+        company == 'Ambari' ||
+        lowerItem.contains('masala') ||
+        lowerItem.contains('powder')) {
       category = 'Spices & Masala';
       if (lowerItem.contains('hing')) {
         subcategory = 'Hing';
-      } else if (lowerItem.contains('mirchi') || lowerItem.contains('chilli') || lowerItem.contains('haldi') || lowerItem.contains('turmeric') || lowerItem.contains('coriander') || lowerItem.contains('dhana')) {
+      } else if (lowerItem.contains('mirchi') ||
+          lowerItem.contains('chilli') ||
+          lowerItem.contains('haldi') ||
+          lowerItem.contains('turmeric') ||
+          lowerItem.contains('coriander') ||
+          lowerItem.contains('dhana')) {
         subcategory = 'Spice Powders';
       } else if (lowerItem.contains('papad')) {
         subcategory = 'Papad & Snacks';
       } else {
         subcategory = 'Blended Spices';
       }
-    } else if (lowerItem.contains('oil') || lowerItem.contains('shampoo') || lowerItem.contains('paste') || lowerItem.contains('soap')) {
+    } else if (lowerItem.contains('oil') ||
+        lowerItem.contains('shampoo') ||
+        lowerItem.contains('paste') ||
+        lowerItem.contains('soap')) {
       category = 'Personal Care';
       if (lowerItem.contains('oil')) subcategory = 'Hair Oils';
       if (lowerItem.contains('soap')) subcategory = 'Soaps';
     }
 
-    final packMatch = RegExp(r'(\d+(?:\.\d+)?\s*(?:kg|gm|g|ml|l|pcs|pc|pkts|pkt|rs)\b)', caseSensitive: false)
-        .allMatches(itemName)
-        .map((m) => m.group(1)!.trim())
-        .join(' ');
+    final packMatch = RegExp(
+      r'(\d+(?:\.\d+)?\s*(?:kg|gm|g|ml|l|pcs|pc|pkts|pkt|rs)\b)',
+      caseSensitive: false,
+    ).allMatches(itemName).map((m) => m.group(1)!.trim()).join(' ');
 
     return (
       company: company,
@@ -1953,22 +2815,55 @@ class TallyIntegrationService {
         final table = entry.value;
         for (int r = 0; r < table.rows.length && r < 15; r++) {
           final row = table.rows[r];
-          int d = -1, v = -1, p = -1, l = -1, it = -1, q = -1, rt = -1, am = -1, dc = -1, sg = -1, cg = -1, tot = -1;
+          int d = -1,
+              v = -1,
+              p = -1,
+              l = -1,
+              it = -1,
+              q = -1,
+              rt = -1,
+              am = -1,
+              dc = -1,
+              sg = -1,
+              cg = -1,
+              tot = -1;
           for (int c = 0; c < row.length; c++) {
             final h = _cellText(row[c]).toLowerCase();
             if (h.isEmpty) continue;
             if ((h.contains('invoice date') || h == 'date') && d == -1) d = c;
-            if ((h.contains('voucher') || h.contains('bill no') || h.contains('inv no')) && v == -1) v = c;
-            if ((h.contains('party') || h.contains('supplier') || h.contains('vendor')) && p == -1) p = c;
-            if ((h.contains('ledger') || h.contains('gst slab')) && l == -1) l = c;
-            if ((h.contains('name of item') || h.contains('item name') || h.contains('product') || h.contains('particulars')) && it == -1) it = c;
+            if ((h.contains('voucher') ||
+                    h.contains('bill no') ||
+                    h.contains('inv no')) &&
+                v == -1)
+              v = c;
+            if ((h.contains('party') ||
+                    h.contains('supplier') ||
+                    h.contains('vendor')) &&
+                p == -1)
+              p = c;
+            if ((h.contains('ledger') || h.contains('gst slab')) && l == -1)
+              l = c;
+            if ((h.contains('name of item') ||
+                    h.contains('item name') ||
+                    h.contains('product') ||
+                    h.contains('particulars')) &&
+                it == -1)
+              it = c;
             if ((h.contains('qty') || h.contains('quantity')) && q == -1) q = c;
-            if ((h == 'rate' || h.contains('p.rate') || h.contains('purchase rate')) && rt == -1) rt = c;
+            if ((h == 'rate' ||
+                    h.contains('p.rate') ||
+                    h.contains('purchase rate')) &&
+                rt == -1)
+              rt = c;
             if ((h == 'amount' || h.contains('taxable')) && am == -1) am = c;
             if (h.contains('disc') && dc == -1) dc = c;
             if (h.contains('sgst') && sg == -1) sg = c;
             if (h.contains('cgst') && cg == -1) cg = c;
-            if ((h.contains('total amt') || h == 'total' || h.contains('grand total')) && tot == -1) tot = c;
+            if ((h.contains('total amt') ||
+                    h == 'total' ||
+                    h.contains('grand total')) &&
+                tot == -1)
+              tot = c;
           }
           if (it != -1 && q != -1 && (v != -1 || p != -1)) {
             targetSheet = table;
@@ -2003,9 +2898,13 @@ class TallyIntegrationService {
 
       // Fast lookup map of existing catalog products by normalized name
       final existingCatalog = OrderCatalogService.getProducts();
-      final Map<String, ({CatalogProduct product, String? variantLabel})> catalogLookup = {};
+      final Map<String, ({CatalogProduct product, String? variantLabel})>
+      catalogLookup = {};
       for (final prod in existingCatalog) {
-        catalogLookup[_slugifySku(prod.name)] = (product: prod, variantLabel: null);
+        catalogLookup[_slugifySku(prod.name)] = (
+          product: prod,
+          variantLabel: null,
+        );
         for (final v in prod.variants) {
           catalogLookup[_slugifySku('${prod.name} ${v.label}')] = (
             product: prod,
@@ -2048,11 +2947,15 @@ class TallyIntegrationService {
         final voucherNoRaw = colVoucher != -1 && colVoucher < row.length
             ? _cellText(row[colVoucher])
             : '';
-        final voucherNo = voucherNoRaw.isNotEmpty ? voucherNoRaw : 'IMP-SHEET-1';
+        final voucherNo = voucherNoRaw.isNotEmpty
+            ? voucherNoRaw
+            : 'IMP-SHEET-1';
         final partyRaw = colParty != -1 && colParty < row.length
             ? _cellText(row[colParty])
             : '';
-        final supplierName = partyRaw.isNotEmpty ? partyRaw : 'Purchase Supplier';
+        final supplierName = partyRaw.isNotEmpty
+            ? partyRaw
+            : 'Purchase Supplier';
         final ledger = colLedger != -1 && colLedger < row.length
             ? _cellText(row[colLedger])
             : '';
@@ -2062,12 +2965,24 @@ class TallyIntegrationService {
             ? _cellDate(row[colDate], DateTime.now())
             : DateTime.now();
 
-        final rate = colRate != -1 && colRate < row.length ? _cellDouble(row[colRate]) : 0.0;
-        final discPct = colDisc != -1 && colDisc < row.length ? _cellDouble(row[colDisc]) : 0.0;
-        final sgst = colSgst != -1 && colSgst < row.length ? _cellDouble(row[colSgst]) : 0.0;
-        final cgst = colCgst != -1 && colCgst < row.length ? _cellDouble(row[colCgst]) : 0.0;
-        final amountCell = colAmount != -1 && colAmount < row.length ? _cellDouble(row[colAmount]) : 0.0;
-        final totalCell = colTotal != -1 && colTotal < row.length ? _cellDouble(row[colTotal]) : 0.0;
+        final rate = colRate != -1 && colRate < row.length
+            ? _cellDouble(row[colRate])
+            : 0.0;
+        final discPct = colDisc != -1 && colDisc < row.length
+            ? _cellDouble(row[colDisc])
+            : 0.0;
+        final sgst = colSgst != -1 && colSgst < row.length
+            ? _cellDouble(row[colSgst])
+            : 0.0;
+        final cgst = colCgst != -1 && colCgst < row.length
+            ? _cellDouble(row[colCgst])
+            : 0.0;
+        final amountCell = colAmount != -1 && colAmount < row.length
+            ? _cellDouble(row[colAmount])
+            : 0.0;
+        final totalCell = colTotal != -1 && colTotal < row.length
+            ? _cellDouble(row[colTotal])
+            : 0.0;
 
         final bool rateProvided = rate > 0;
         final effectiveRate = rateProvided
@@ -2076,7 +2991,9 @@ class TallyIntegrationService {
         final appliedDiscPct = rateProvided ? discPct : 0.0;
         final taxable = amountCell > 0
             ? amountCell
-            : (qty * effectiveRate * (1 - appliedDiscPct.clamp(0.0, 100.0) / 100.0));
+            : (qty *
+                  effectiveRate *
+                  (1 - appliedDiscPct.clamp(0.0, 100.0) / 100.0));
         final rowGstRs = sgst + cgst;
         final gstPct = _inferPurchaseGstPercent(
           taxable: taxable,
@@ -2173,7 +3090,8 @@ class TallyIntegrationService {
 
         voucherSubtotals[vKey] = (voucherSubtotals[vKey] ?? 0.0) + taxable;
         voucherGstTotals[vKey] = (voucherGstTotals[vKey] ?? 0.0) + rowGstRs;
-        voucherGrandTotals[vKey] = (voucherGrandTotals[vKey] ?? 0.0) + rowTotalAmt;
+        voucherGrandTotals[vKey] =
+            (voucherGrandTotals[vKey] ?? 0.0) + rowTotalAmt;
         totalRowsParsed++;
         totalUnitsParsed += qty;
         totalValueParsed += rowTotalAmt;
@@ -2185,7 +3103,8 @@ class TallyIntegrationService {
           newProducts: const [],
           warnings: warnings,
           success: false,
-          message: 'No valid purchase rows with Quantity > 0 found in this Excel sheet.',
+          message:
+              'No valid purchase rows with Quantity > 0 found in this Excel sheet.',
         );
       }
 
@@ -2193,9 +3112,15 @@ class TallyIntegrationService {
       for (final entry in voucherItems.entries) {
         final vKey = entry.key;
         final items = entry.value;
-        final sub = double.parse((voucherSubtotals[vKey] ?? 0.0).toStringAsFixed(2));
-        final gst = double.parse((voucherGstTotals[vKey] ?? 0.0).toStringAsFixed(2));
-        final grand = double.parse((voucherGrandTotals[vKey] ?? 0.0).toStringAsFixed(2));
+        final sub = double.parse(
+          (voucherSubtotals[vKey] ?? 0.0).toStringAsFixed(2),
+        );
+        final gst = double.parse(
+          (voucherGstTotals[vKey] ?? 0.0).toStringAsFixed(2),
+        );
+        final grand = double.parse(
+          (voucherGrandTotals[vKey] ?? 0.0).toStringAsFixed(2),
+        );
         final roundOff = double.parse((grand - (sub + gst)).toStringAsFixed(2));
         final voucherNo = vKey.split('__').last.toUpperCase();
         final firmSlug = _slugifySku(defaultFirm);
@@ -2211,7 +3136,8 @@ class TallyIntegrationService {
             totalGst: gst,
             roundOff: roundOff,
             grandTotal: grand,
-            notes: 'Imported from Tally Purchase Excel (${voucherLedgers.isNotEmpty ? voucherLedgers.join(', ') : 'Excel'})',
+            notes:
+                'Imported from Purchase Excel (${voucherLedgers.isNotEmpty ? voucherLedgers.join(', ') : 'Excel'})',
             createdBy: createdBy,
             stockPosted: true,
           ),

@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 
 import '../providers/collection_provider.dart';
 import '../models/collection_model.dart';
+import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../models/route_model.dart';
 import '../services/tally_integration_service.dart';
@@ -83,6 +84,39 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
     }).toList();
   }
 
+  List<SalesBillModel> _getFilteredSalesBills(CollectionProvider provider) {
+    final now = DateTime.now();
+    return provider.salesBills.where((b) {
+      if (_selectedFirm != 'All' && b.firm != _selectedFirm) return false;
+      if (b.status.trim().toLowerCase() == 'cancelled') return false;
+      if (_dateRange == 'today') {
+        return b.billDate.year == now.year &&
+            b.billDate.month == now.month &&
+            b.billDate.day == now.day;
+      } else if (_dateRange == 'week') {
+        return now.difference(b.billDate).inDays <= 7;
+      }
+      return true;
+    }).toList();
+  }
+
+  List<PurchaseBillModel> _getFilteredPurchaseBills(
+    CollectionProvider provider,
+  ) {
+    final now = DateTime.now();
+    return provider.purchaseBills.where((b) {
+      if (_selectedFirm != 'All' && b.firm != _selectedFirm) return false;
+      if (_dateRange == 'today') {
+        return b.purchaseDate.year == now.year &&
+            b.purchaseDate.month == now.month &&
+            b.purchaseDate.day == now.day;
+      } else if (_dateRange == 'week') {
+        return now.difference(b.purchaseDate).inDays <= 7;
+      }
+      return true;
+    }).toList();
+  }
+
   List<SalesOrderModel> _getFilteredOrders(CollectionProvider provider) {
     final now = DateTime.now();
     return provider.salesOrders.where((o) {
@@ -134,6 +168,50 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
       );
       if (mounted) {
         QuickAlert.success(context, 'Exported ${list.length} Receipts to Accounting Excel!');
+      }
+    } catch (e) {
+      if (mounted) QuickAlert.error(context, 'Export failed: $e');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _exportSalesBillsExcel(CollectionProvider provider) async {
+    final list = _getFilteredSalesBills(provider);
+    if (list.isEmpty) {
+      QuickAlert.info(context, 'No sales bills found for selected filters to export.');
+      return;
+    }
+    setState(() => _isProcessing = true);
+    try {
+      await TallyIntegrationService.exportSalesBillsToTallyExcel(
+        bills: list,
+        companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
+      );
+      if (mounted) {
+        QuickAlert.success(context, 'Exported ${list.length} Sales Bills to Accounting Excel!');
+      }
+    } catch (e) {
+      if (mounted) QuickAlert.error(context, 'Export failed: $e');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
+  Future<void> _exportPurchaseBillsExcel(CollectionProvider provider) async {
+    final list = _getFilteredPurchaseBills(provider);
+    if (list.isEmpty) {
+      QuickAlert.info(context, 'No purchase bills found for selected filters to export.');
+      return;
+    }
+    setState(() => _isProcessing = true);
+    try {
+      await TallyIntegrationService.exportPurchaseBillsToTallyExcel(
+        bills: list,
+        companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
+      );
+      if (mounted) {
+        QuickAlert.success(context, 'Exported ${list.length} Purchase Bills to Accounting Excel!');
       }
     } catch (e) {
       if (mounted) QuickAlert.error(context, 'Export failed: $e');
@@ -370,12 +448,12 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
                       return ListTile(
                         dense: true,
                         title: Text(
-                          MarathiSearchHelper.toEnglishDisplay(b.shopName),
+                          MarathiSearchHelper.toProperEnglishName(b.shopName),
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '#${b.billNumber} • ${DateFormat('dd-MMM-yyyy').format(b.invoiceDate)} • Route: ${MarathiSearchHelper.toEnglishDisplay(b.routeName)}',
+                          '#${b.billNumber} • ${DateFormat('dd-MMM-yyyy').format(b.invoiceDate)} • Route: ${MarathiSearchHelper.toProperEnglishName(b.routeName)}',
                           style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                         ),
                         trailing: Text(
@@ -667,6 +745,26 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
           title: 'Receipts Excel (${filteredCollections.length})',
           buttonText: 'Export Excel',
           onTap: () => _exportReceiptsExcel(provider),
+        ),
+        const SizedBox(height: 10),
+
+        // Card 3: Sales Bills Excel (Tally Accounting Voucher template)
+        _buildActionTile(
+          icon: Icons.table_view_rounded,
+          iconColor: const Color(0xFF0F766E),
+          title: 'Sales Bills Excel (${_getFilteredSalesBills(provider).length})',
+          buttonText: 'Export Excel',
+          onTap: () => _exportSalesBillsExcel(provider),
+        ),
+        const SizedBox(height: 10),
+
+        // Card 4: Purchase Bills Excel (Tally Accounting Voucher template)
+        _buildActionTile(
+          icon: Icons.table_rows_rounded,
+          iconColor: const Color(0xFF9333EA),
+          title: 'Purchase Bills Excel (${_getFilteredPurchaseBills(provider).length})',
+          buttonText: 'Export Excel',
+          onTap: () => _exportPurchaseBillsExcel(provider),
         ),
         const SizedBox(height: 10),
 

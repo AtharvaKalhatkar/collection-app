@@ -73,7 +73,8 @@ using (bucket_id = 'product-images');
   static bool? forceTestOffline;
 
   @visibleForTesting
-  Future<String?> Function(String productId, Uint8List bytes)? testPhotoUploader;
+  Future<String?> Function(String productId, Uint8List bytes)?
+  testPhotoUploader;
 
   @visibleForTesting
   bool? testBucketReady;
@@ -95,9 +96,9 @@ using (bucket_id = 'product-images');
     if (allowNetworkInTests) return false;
     if (const bool.fromEnvironment('FLUTTER_TEST')) return true;
     try {
-      return WidgetsBinding.instance.runtimeType
-          .toString()
-          .contains('TestWidgetsFlutterBinding');
+      return WidgetsBinding.instance.runtimeType.toString().contains(
+        'TestWidgetsFlutterBinding',
+      );
     } catch (_) {
       return false;
     }
@@ -147,8 +148,9 @@ using (bucket_id = 'product-images');
     String orderColumn = 'createdAt',
     bool ascending = true,
     PostgrestFilterBuilder<PostgrestList> Function(
-            PostgrestFilterBuilder<PostgrestList> q)?
-        filter,
+      PostgrestFilterBuilder<PostgrestList> q,
+    )?
+    filter,
     int pageSize = 1000,
   }) async {
     final allRows = <Map<String, dynamic>>[];
@@ -222,7 +224,11 @@ using (bucket_id = 'product-images');
     }
 
     try {
-      final data = await _fetchPaginated('routes', orderColumn: 'priority', ascending: true);
+      final data = await _fetchPaginated(
+        'routes',
+        orderColumn: 'priority',
+        ascending: true,
+      );
       final items = data.map((row) => RouteModel.fromJson(row)).toList();
       return CloudFetchResult(success: true, items: items);
     } catch (e) {
@@ -249,10 +255,10 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> saveRoutesBulk(List<RouteModel> routes) => _upsertChunked(
-        'routes',
-        routes.map((r) => r.toJson()).toList(),
-        errorLabel: 'routes',
-      );
+    'routes',
+    routes.map((r) => r.toJson()).toList(),
+    errorLabel: 'routes',
+  );
 
   Future<bool> deleteRoute(String id) async {
     if (!await _ensureReady()) return false;
@@ -267,11 +273,8 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> deleteRoutesBulk(List<String> ids) => _deleteChunked(
-        'routes',
-        ids,
-        errorLabel: 'routes',
-      );
+  Future<bool> deleteRoutesBulk(List<String> ids) =>
+      _deleteChunked('routes', ids, errorLabel: 'routes');
 
   Stream<List<RouteModel>>? streamRoutes() {
     if (!_isInitialized) return null;
@@ -281,9 +284,11 @@ using (bucket_id = 'product-images');
           .from('routes')
           .stream(primaryKey: ['id'])
           .order('priority', ascending: true)
-          .map((rows) => rows
-              .map((r) => RouteModel.fromJson(Map<String, dynamic>.from(r)))
-              .toList());
+          .map(
+            (rows) => rows
+                .map((r) => RouteModel.fromJson(Map<String, dynamic>.from(r)))
+                .toList(),
+          );
     } catch (e) {
       debugPrint('Error streaming routes from Supabase: $e');
       return null;
@@ -330,10 +335,10 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> saveShopsBulk(List<ShopModel> shops) => _upsertChunked(
-        'shops',
-        shops.map((s) => s.toJson()).toList(),
-        errorLabel: 'shops',
-      );
+    'shops',
+    shops.map((s) => s.toJson()).toList(),
+    errorLabel: 'shops',
+  );
 
   Future<bool> deleteShop(String id) async {
     if (!await _ensureReady()) return false;
@@ -348,11 +353,8 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> deleteShopsBulk(List<String> ids) => _deleteChunked(
-        'shops',
-        ids,
-        errorLabel: 'shops',
-      );
+  Future<bool> deleteShopsBulk(List<String> ids) =>
+      _deleteChunked('shops', ids, errorLabel: 'shops');
 
   Stream<List<ShopModel>>? streamShops() {
     if (!isInitialized) return null;
@@ -362,9 +364,11 @@ using (bucket_id = 'product-images');
           .from('shops')
           .stream(primaryKey: ['id'])
           .order('name', ascending: true)
-          .map((rows) => rows
-              .map((r) => ShopModel.fromJson(Map<String, dynamic>.from(r)))
-              .toList());
+          .map(
+            (rows) => rows
+                .map((r) => ShopModel.fromJson(Map<String, dynamic>.from(r)))
+                .toList(),
+          );
     } catch (e) {
       debugPrint('Error streaming shops from Supabase: $e');
       return null;
@@ -373,7 +377,7 @@ using (bucket_id = 'product-images');
 
   // --- Pending Bills ---
   Future<CloudFetchResult<PendingBillModel>>
-      fetchPendingBillsWithStatus() async {
+  fetchPendingBillsWithStatus() async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
     }
@@ -424,11 +428,8 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> deletePendingBillsBulk(List<String> ids) => _deleteChunked(
-        'pending_bills',
-        ids,
-        errorLabel: 'pending bills',
-      );
+  Future<bool> deletePendingBillsBulk(List<String> ids) =>
+      _deleteChunked('pending_bills', ids, errorLabel: 'pending bills');
 
   Stream<List<PendingBillModel>>? streamPendingBills() {
     if (!isInitialized) return null;
@@ -438,9 +439,14 @@ using (bucket_id = 'product-images');
           .from('pending_bills')
           .stream(primaryKey: ['id'])
           .order('createdAt', ascending: false)
-          .map((rows) => rows
-              .map((r) => PendingBillModel.fromJson(Map<String, dynamic>.from(r)))
-              .toList());
+          .map(
+            (rows) => rows
+                .map(
+                  (r) =>
+                      PendingBillModel.fromJson(Map<String, dynamic>.from(r)),
+                )
+                .toList(),
+          );
     } catch (e) {
       debugPrint('Error streaming pending bills from Supabase: $e');
       return null;
@@ -482,10 +488,13 @@ using (bucket_id = 'product-images');
         }
       }
 
-      final Map<String, ({String? single, List<String>? list})> fetchedPhotos = {};
+      final Map<String, ({String? single, List<String>? list})> fetchedPhotos =
+          {};
       if (needPhotoIds.isNotEmpty) {
         for (int i = 0; i < needPhotoIds.length; i += 50) {
-          final end = (i + 50 < needPhotoIds.length) ? i + 50 : needPhotoIds.length;
+          final end = (i + 50 < needPhotoIds.length)
+              ? i + 50
+              : needPhotoIds.length;
           final List<dynamic> pRows = await client
               .from('pending_bills')
               .select('id,photoBase64,photosBase64')
@@ -495,8 +504,14 @@ using (bucket_id = 'product-images');
             final id = m['id'] as String?;
             if (id == null) continue;
             final rawList = m['photosBase64'] as List<dynamic>?;
-            final list = rawList?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
-            fetchedPhotos[id] = (single: m['photoBase64'] as String?, list: list);
+            final list = rawList
+                ?.map((e) => e.toString())
+                .where((s) => s.isNotEmpty)
+                .toList();
+            fetchedPhotos[id] = (
+              single: m['photoBase64'] as String?,
+              list: list,
+            );
           }
         }
       }
@@ -508,8 +523,13 @@ using (bucket_id = 'product-images');
           return bill.copyWith(photosBase64: cached.allPhotos);
         }
         final downloaded = fetchedPhotos[bill.id];
-        if (downloaded != null && ((downloaded.list?.isNotEmpty ?? false) || (downloaded.single?.isNotEmpty ?? false))) {
-          return bill.copyWith(photoBase64: downloaded.single, photosBase64: downloaded.list);
+        if (downloaded != null &&
+            ((downloaded.list?.isNotEmpty ?? false) ||
+                (downloaded.single?.isNotEmpty ?? false))) {
+          return bill.copyWith(
+            photoBase64: downloaded.single,
+            photosBase64: downloaded.list,
+          );
         }
         return bill;
       }).toList();
@@ -517,7 +537,9 @@ using (bucket_id = 'product-images');
       return CloudFetchResult(success: true, items: items);
     } catch (e) {
       _lastError = e.toString();
-      debugPrint('Error incrementally fetching pending bills, falling back: $e');
+      debugPrint(
+        'Error incrementally fetching pending bills, falling back: $e',
+      );
       return fetchPendingBillsWithStatus();
     }
   }
@@ -577,10 +599,13 @@ using (bucket_id = 'product-images');
         }
       }
 
-      final Map<String, ({String? single, List<String>? list})> fetchedPhotos = {};
+      final Map<String, ({String? single, List<String>? list})> fetchedPhotos =
+          {};
       if (needPhotoIds.isNotEmpty) {
         for (int i = 0; i < needPhotoIds.length; i += 50) {
-          final end = (i + 50 < needPhotoIds.length) ? i + 50 : needPhotoIds.length;
+          final end = (i + 50 < needPhotoIds.length)
+              ? i + 50
+              : needPhotoIds.length;
           final List<dynamic> pRows = await client
               .from('collections')
               .select('id,photoBase64,photosBase64')
@@ -590,8 +615,14 @@ using (bucket_id = 'product-images');
             final id = m['id'] as String?;
             if (id == null) continue;
             final rawList = m['photosBase64'] as List<dynamic>?;
-            final list = rawList?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
-            fetchedPhotos[id] = (single: m['photoBase64'] as String?, list: list);
+            final list = rawList
+                ?.map((e) => e.toString())
+                .where((s) => s.isNotEmpty)
+                .toList();
+            fetchedPhotos[id] = (
+              single: m['photoBase64'] as String?,
+              list: list,
+            );
           }
         }
       }
@@ -606,8 +637,13 @@ using (bucket_id = 'product-images');
           return col.copyWith(photosBase64: cached.allPhotos);
         }
         final downloaded = fetchedPhotos[col.id];
-        if (downloaded != null && ((downloaded.list?.isNotEmpty ?? false) || (downloaded.single?.isNotEmpty ?? false))) {
-          return col.copyWith(photoBase64: downloaded.single, photosBase64: downloaded.list);
+        if (downloaded != null &&
+            ((downloaded.list?.isNotEmpty ?? false) ||
+                (downloaded.single?.isNotEmpty ?? false))) {
+          return col.copyWith(
+            photoBase64: downloaded.single,
+            photosBase64: downloaded.list,
+          );
         }
         return col;
       }).toList();
@@ -640,7 +676,9 @@ using (bucket_id = 'product-images');
     final safe = collectionId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     final path = 'receipts/$safe.jpg';
     try {
-      await client.storage.from(productImagesBucket).uploadBinary(
+      await client.storage
+          .from(productImagesBucket)
+          .uploadBinary(
             path,
             compressed,
             fileOptions: const FileOptions(
@@ -658,7 +696,7 @@ using (bucket_id = 'product-images');
   }
 
   Map<String, dynamic> _collectionCloudJson(CollectionModel collection) {
-    final json = collection.toJson();
+    final json = collection.toSupabaseJson();
     if (collection.photoUrl != null && collection.photoUrl!.trim().isNotEmpty) {
       json['photoBase64'] = null;
       json['photosBase64'] = const <String>[];
@@ -681,7 +719,9 @@ using (bucket_id = 'product-images');
   }) {
     if (table != 'app_users') return table;
     final id = (newRecord['id'] ?? oldRecord['id'] ?? '').toString().trim();
-    final role = (newRecord['role'] ?? oldRecord['role'] ?? '').toString().trim();
+    final role = (newRecord['role'] ?? oldRecord['role'] ?? '')
+        .toString()
+        .trim();
 
     if (id.startsWith('tl_') || id.startsWith('att_')) {
       return null;
@@ -789,16 +829,21 @@ using (bucket_id = 'product-images');
           .from('collections')
           .stream(primaryKey: ['id'])
           .order('collectedAt', ascending: false)
-          .map((rows) => rows
-              .map((r) => CollectionModel.fromJson(Map<String, dynamic>.from(r)))
-              .toList());
+          .map(
+            (rows) => rows
+                .map(
+                  (r) => CollectionModel.fromJson(Map<String, dynamic>.from(r)),
+                )
+                .toList(),
+          );
     } catch (e) {
       debugPrint('Error streaming collections from Supabase: $e');
       return null;
     }
   }
 
-  Future<bool> savePendingBillsBulk(List<PendingBillModel> bills) => _upsertChunked(
+  Future<bool> savePendingBillsBulk(List<PendingBillModel> bills) =>
+      _upsertChunked(
         'pending_bills',
         bills.map((b) => b.toJson()).toList(),
         errorLabel: 'pending bills',
@@ -819,7 +864,11 @@ using (bucket_id = 'product-images');
 
     try {
       final cleanId = id.trim();
-      final res = await client.from('collections').delete().eq('id', cleanId).select();
+      final res = await client
+          .from('collections')
+          .delete()
+          .eq('id', cleanId)
+          .select();
       debugPrint('Supabase deleteCollection successfully removed: $res');
       return true;
     } catch (e) {
@@ -830,18 +879,26 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> deleteCollectionsBulk(List<String> ids) => _deleteChunked(
-        'collections',
-        ids.map((id) => id.trim()).toList(),
-        errorLabel: 'collections',
-      );
+    'collections',
+    ids.map((id) => id.trim()).toList(),
+    errorLabel: 'collections',
+  );
 
   Future<bool> clearAllBillsAndCollections() async {
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('collections').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-      await client.from('pending_bills').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-      debugPrint('Successfully wiped all collections and pending bills from Supabase');
+      await client
+          .from('collections')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000');
+      await client
+          .from('pending_bills')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000');
+      debugPrint(
+        'Successfully wiped all collections and pending bills from Supabase',
+      );
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -1015,12 +1072,12 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> saveLocationTimelineEntriesBulk(
-          List<LocationTimelineEntry> entries) =>
-      _upsertChunked(
-        'app_users',
-        entries.map((e) => e.toSupabaseUserRow()).toList(),
-        errorLabel: 'location timeline',
-      );
+    List<LocationTimelineEntry> entries,
+  ) => _upsertChunked(
+    'app_users',
+    entries.map((e) => e.toSupabaseUserRow()).toList(),
+    errorLabel: 'location timeline',
+  );
 
   Future<bool> pruneOldLocationTimelineEntries([DateTime? now]) async {
     if (!await _ensureReady()) return false;
@@ -1050,7 +1107,9 @@ using (bucket_id = 'product-images');
     // Timeline only retains Today's activity; do not load yesterday/historical rows.
     final now = DateTime.now();
     if (date != null &&
-        (date.year != now.year || date.month != now.month || date.day != now.day)) {
+        (date.year != now.year ||
+            date.month != now.month ||
+            date.day != now.day)) {
       return [];
     }
 
@@ -1077,7 +1136,8 @@ using (bucket_id = 'product-images');
             staffName.toLowerCase() != 'all' &&
             staffName.toLowerCase() != 'all staff') {
           final s = staffName.toLowerCase();
-          final matchesStaff = e.staffName.toLowerCase() == s ||
+          final matchesStaff =
+              e.staffName.toLowerCase() == s ||
               e.userId.toLowerCase() == s ||
               e.staffName.toLowerCase().contains(s) ||
               s.contains(e.staffName.toLowerCase());
@@ -1112,13 +1172,15 @@ using (bucket_id = 'product-images');
             final json = jsonDecode(pass) as Map<String, dynamic>;
             list.add(AttendanceEmployee.fromJson(json));
           } else {
-            list.add(AttendanceEmployee(
-              id: (row['id'] as String).replaceFirst('att_emp_', ''),
-              name: row['name'] as String? ?? '',
-              role: row['role'] as String? ?? 'Sales & Collection',
-              phone: row['phone'] as String? ?? '',
-              isActive: row['isActive'] as bool? ?? true,
-            ));
+            list.add(
+              AttendanceEmployee(
+                id: (row['id'] as String).replaceFirst('att_emp_', ''),
+                name: row['name'] as String? ?? '',
+                role: row['role'] as String? ?? 'Sales & Collection',
+                phone: row['phone'] as String? ?? '',
+                isActive: row['isActive'] as bool? ?? true,
+              ),
+            );
           }
         } catch (e) {
           debugPrint('Error parsing attendance employee row: $e');
@@ -1144,7 +1206,8 @@ using (bucket_id = 'product-images');
         'phone': emp.phone,
         'password': jsonEncode(emp.toJson()),
         'isActive': emp.isActive,
-        'createdAt': emp.joinedAt?.toIso8601String() ?? DateTime.now().toIso8601String(),
+        'createdAt':
+            emp.joinedAt?.toIso8601String() ?? DateTime.now().toIso8601String(),
       });
       return true;
     } catch (e) {
@@ -1169,7 +1232,10 @@ using (bucket_id = 'product-images');
   }
 
   // --- Attendance Records Cloud Sync ---
-  Future<List<AttendanceRecord>> fetchAttendanceRecords(int year, int month) async {
+  Future<List<AttendanceRecord>> fetchAttendanceRecords(
+    int year,
+    int month,
+  ) async {
     if (!_isInitialized) await init();
     if (!_isInitialized) return [];
 
@@ -1219,7 +1285,10 @@ using (bucket_id = 'product-images');
   }
 
   // --- Attendance Monthly Adjustments / Advances Cloud Sync ---
-  Future<List<SalaryMonthlyAdjustment>> fetchAttendanceAdjustments(int year, int month) async {
+  Future<List<SalaryMonthlyAdjustment>> fetchAttendanceAdjustments(
+    int year,
+    int month,
+  ) async {
     if (!_isInitialized) await init();
     if (!_isInitialized) return [];
 
@@ -1258,7 +1327,9 @@ using (bucket_id = 'product-images');
         'phone': '${adj.year}-${adj.month}',
         'password': jsonEncode(adj.toJson()),
         'isActive': true,
-        'createdAt': adj.disbursedAt?.toIso8601String() ?? DateTime.now().toIso8601String(),
+        'createdAt':
+            adj.disbursedAt?.toIso8601String() ??
+            DateTime.now().toIso8601String(),
       });
       return true;
     } catch (e) {
@@ -1295,7 +1366,7 @@ using (bucket_id = 'product-images');
   }
 
   Future<CloudFetchResult<MapEntry<String, List<String>>>>
-      fetchAllRouteOutletOrdersWithStatus() async {
+  fetchAllRouteOutletOrdersWithStatus() async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
     }
@@ -1319,13 +1390,17 @@ using (bucket_id = 'product-images');
           if (routeId.isEmpty || pass.isEmpty) continue;
           final decoded = jsonDecode(pass);
           if (decoded is List) {
-            list.add(MapEntry(routeId, decoded.map((e) => e.toString()).toList()));
+            list.add(
+              MapEntry(routeId, decoded.map((e) => e.toString()).toList()),
+            );
           } else if (decoded is Map<String, dynamic> &&
               decoded['shopIds'] is List) {
-            list.add(MapEntry(
-              routeId,
-              (decoded['shopIds'] as List).map((e) => e.toString()).toList(),
-            ));
+            list.add(
+              MapEntry(
+                routeId,
+                (decoded['shopIds'] as List).map((e) => e.toString()).toList(),
+              ),
+            );
           }
         } catch (e) {
           debugPrint('Error parsing route outlet order row: $e');
@@ -1338,7 +1413,10 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> saveRouteOutletOrder(String routeId, List<String> shopIds) async {
+  Future<bool> saveRouteOutletOrder(
+    String routeId,
+    List<String> shopIds,
+  ) async {
     if (!await _ensureReady()) return false;
 
     try {
@@ -1428,7 +1506,8 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> saveSalesOrdersBulk(List<SalesOrderModel> orders) => _upsertChunked(
+  Future<bool> saveSalesOrdersBulk(List<SalesOrderModel> orders) =>
+      _upsertChunked(
         'app_users',
         orders.map(_salesOrderRow).toList(),
         errorLabel: 'sales orders',
@@ -1458,11 +1537,7 @@ using (bucket_id = 'product-images');
       for (final raw in orderIds)
         if (raw.trim().isNotEmpty) ...['so_${raw.trim()}', raw.trim()],
     }.toList();
-    return _deleteChunked(
-      'app_users',
-      targetIds,
-      errorLabel: 'sales orders',
-    );
+    return _deleteChunked('app_users', targetIds, errorLabel: 'sales orders');
   }
 
   /// Cross-device tombstone list so deleted sales orders cannot be resurrected by
@@ -1488,7 +1563,9 @@ using (bucket_id = 'product-images');
   }
 
   /// Checks whether the public `product-images` Supabase Storage bucket is ready.
-  Future<bool> checkProductImagesBucketReady({bool forceRefresh = false}) async {
+  Future<bool> checkProductImagesBucketReady({
+    bool forceRefresh = false,
+  }) async {
     if (testBucketReady != null) return testBucketReady!;
     if (!forceRefresh && _cachedBucketReady == true) return true;
     if (!await _ensureReady()) return false;
@@ -1519,7 +1596,9 @@ using (bucket_id = 'product-images');
     required Uint8List imageBytes,
   }) async {
     if (imageBytes.isEmpty) return null;
-    final compressed = ImageCompressHelper.compressProductPhotoBytes(imageBytes);
+    final compressed = ImageCompressHelper.compressProductPhotoBytes(
+      imageBytes,
+    );
     final isPng = ImageCompressHelper.isPngBytes(compressed);
 
     if (testPhotoUploader != null) {
@@ -1529,7 +1608,9 @@ using (bucket_id = 'product-images');
 
     final path = _productStoragePath(productId, isPng: isPng);
     try {
-      await client.storage.from(productImagesBucket).uploadBinary(
+      await client.storage
+          .from(productImagesBucket)
+          .uploadBinary(
             path,
             compressed,
             fileOptions: FileOptions(
@@ -1539,7 +1620,9 @@ using (bucket_id = 'product-images');
             ),
           );
       _cachedBucketReady = true;
-      return client.storage.from(productImagesBucket).getPublicUrl(
+      return client.storage
+          .from(productImagesBucket)
+          .getPublicUrl(
             path,
             cacheNonce: '${DateTime.now().millisecondsSinceEpoch}',
           );
@@ -1585,7 +1668,8 @@ using (bucket_id = 'product-images');
     return product;
   }
 
-  Future<CloudFetchResult<CatalogProduct>> fetchCustomProductsWithStatus() async {
+  Future<CloudFetchResult<CatalogProduct>>
+  fetchCustomProductsWithStatus() async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
     }
@@ -1683,7 +1767,8 @@ using (bucket_id = 'product-images');
   }
 
   // --- Cash Handovers Cloud Sync (Stored in app_users with prefix ch_) ---
-  Future<CloudFetchResult<CashHandoverModel>> fetchCashHandoversWithStatus() async {
+  Future<CloudFetchResult<CashHandoverModel>>
+  fetchCashHandoversWithStatus() async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
     }
@@ -1701,7 +1786,11 @@ using (bucket_id = 'product-images');
         try {
           final pass = row['password'] as String? ?? '';
           if (pass.startsWith('{') && pass.endsWith('}')) {
-            list.add(CashHandoverModel.fromJson(jsonDecode(pass) as Map<String, dynamic>));
+            list.add(
+              CashHandoverModel.fromJson(
+                jsonDecode(pass) as Map<String, dynamic>,
+              ),
+            );
           }
         } catch (e) {
           debugPrint('Error parsing cash handover row: $e');
@@ -1715,14 +1804,14 @@ using (bucket_id = 'product-images');
   }
 
   Map<String, dynamic> _cashHandoverRow(CashHandoverModel h) => {
-        'id': 'ch_${h.id}',
-        'name': '${h.businessName} | ${h.date.toIso8601String().substring(0, 10)}',
-        'role': 'cash_handover',
-        'phone': 'ch_${h.id}',
-        'password': jsonEncode(h.toJson()),
-        'isActive': true,
-        'createdAt': h.createdAt.toIso8601String(),
-      };
+    'id': 'ch_${h.id}',
+    'name': '${h.businessName} | ${h.date.toIso8601String().substring(0, 10)}',
+    'role': 'cash_handover',
+    'phone': 'ch_${h.id}',
+    'password': jsonEncode(h.toJson()),
+    'isActive': true,
+    'createdAt': h.createdAt.toIso8601String(),
+  };
 
   Future<bool> saveCashHandover(CashHandoverModel h) async {
     if (!await _ensureReady()) return false;
@@ -1736,7 +1825,8 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> saveCashHandoversBulk(List<CashHandoverModel> list) => _upsertChunked(
+  Future<bool> saveCashHandoversBulk(List<CashHandoverModel> list) =>
+      _upsertChunked(
         'app_users',
         list.map(_cashHandoverRow).toList(),
         errorLabel: 'cash handovers',
@@ -1755,14 +1845,14 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> deleteCashHandoversBulk(List<String> ids) => _deleteChunked(
-        'app_users',
-        ids.map((id) => 'ch_$id').toList(),
-        errorLabel: 'cash handovers',
-      );
+    'app_users',
+    ids.map((id) => 'ch_$id').toList(),
+    errorLabel: 'cash handovers',
+  );
 
   // --- Vehicle Collections Cloud Sync (Stored in app_users with prefix vc_) ---
   Future<CloudFetchResult<VehicleCollectionModel>>
-      fetchVehicleCollectionsWithStatus() async {
+  fetchVehicleCollectionsWithStatus() async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
     }
@@ -1781,7 +1871,10 @@ using (bucket_id = 'product-images');
           final pass = row['password'] as String? ?? '';
           if (pass.startsWith('{') && pass.endsWith('}')) {
             list.add(
-                VehicleCollectionModel.fromJson(jsonDecode(pass) as Map<String, dynamic>));
+              VehicleCollectionModel.fromJson(
+                jsonDecode(pass) as Map<String, dynamic>,
+              ),
+            );
           }
         } catch (e) {
           debugPrint('Error parsing vehicle collection row: $e');
@@ -1795,14 +1888,14 @@ using (bucket_id = 'product-images');
   }
 
   Map<String, dynamic> _vehicleCollectionRow(VehicleCollectionModel vc) => {
-        'id': 'vc_${vc.id}',
-        'name': '${vc.vehicleNo} | ${vc.employeeName}',
-        'role': 'vehicle_collection',
-        'phone': 'vc_${vc.id}',
-        'password': jsonEncode(vc.toJson()),
-        'isActive': true,
-        'createdAt': vc.createdAt.toIso8601String(),
-      };
+    'id': 'vc_${vc.id}',
+    'name': '${vc.vehicleNo} | ${vc.employeeName}',
+    'role': 'vehicle_collection',
+    'phone': 'vc_${vc.id}',
+    'password': jsonEncode(vc.toJson()),
+    'isActive': true,
+    'createdAt': vc.createdAt.toIso8601String(),
+  };
 
   Future<bool> saveVehicleCollection(VehicleCollectionModel vc) async {
     if (!await _ensureReady()) return false;
@@ -1836,14 +1929,15 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> deleteVehicleCollectionsBulk(List<String> ids) => _deleteChunked(
-        'app_users',
-        ids.map((id) => 'vc_$id').toList(),
-        errorLabel: 'vehicle collections',
-      );
+    'app_users',
+    ids.map((id) => 'vc_$id').toList(),
+    errorLabel: 'vehicle collections',
+  );
 
   // --- Shared App Fleet Config (Vehicles & Employees) Sync ---
   Future<CloudFetchResult<String>> fetchStringListConfigWithStatus(
-      String configId) async {
+    String configId,
+  ) async {
     if (!await _ensureReady()) {
       return const CloudFetchResult(success: false, items: []);
     }
@@ -1878,7 +1972,10 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> saveStringListConfig(
-      String configId, String displayName, List<String> items) async {
+    String configId,
+    String displayName,
+    List<String> items,
+  ) async {
     if (!await _ensureReady()) return false;
     try {
       await client.from('app_users').upsert({
@@ -1922,7 +2019,8 @@ using (bucket_id = 'product-images');
         productIds,
       );
 
-  Future<CloudFetchResult<PurchasePartyModel>> fetchPurchasePartiesWithStatus() async {
+  Future<CloudFetchResult<PurchasePartyModel>>
+  fetchPurchasePartiesWithStatus() async {
     final res = await fetchStringListConfigWithStatus('cfg_purchase_parties');
     if (!res.success) {
       return const CloudFetchResult(success: false, items: []);
@@ -1946,7 +2044,8 @@ using (bucket_id = 'product-images');
         parties.map((p) => jsonEncode(p.toJson())).toList(),
       );
 
-  Future<CloudFetchResult<TallyLedgerModel>> fetchTallyLedgersWithStatus() async {
+  Future<CloudFetchResult<TallyLedgerModel>>
+  fetchTallyLedgersWithStatus() async {
     final res = await fetchStringListConfigWithStatus('cfg_tally_ledgers');
     if (!res.success) {
       return const CloudFetchResult(success: false, items: []);
@@ -1966,7 +2065,7 @@ using (bucket_id = 'product-images');
   Future<bool> saveTallyLedgers(List<TallyLedgerModel> ledgers) =>
       saveStringListConfig(
         'cfg_tally_ledgers',
-        'Tally Accounting Ledgers',
+        'Accounting Ledgers',
         ledgers.map((l) => jsonEncode(l.toJson())).toList(),
       );
 
@@ -2055,12 +2154,12 @@ using (bucket_id = 'product-images');
     );
   }
 
-  Future<CloudFetchResult<DeliveryDispatchModel>> fetchDeliveryDispatchesWithStatus() =>
-      _fetchAppUsersJsonEntities(
-        prefix: 'disp_',
-        fromJson: DeliveryDispatchModel.fromJson,
-        errorLabel: 'delivery dispatches',
-      );
+  Future<CloudFetchResult<DeliveryDispatchModel>>
+  fetchDeliveryDispatchesWithStatus() => _fetchAppUsersJsonEntities(
+    prefix: 'disp_',
+    fromJson: DeliveryDispatchModel.fromJson,
+    errorLabel: 'delivery dispatches',
+  );
 
   Future<bool> saveDeliveryDispatchesBulk(List<DeliveryDispatchModel> list) {
     if (_isTestEnvironment) return Future.value(false);
