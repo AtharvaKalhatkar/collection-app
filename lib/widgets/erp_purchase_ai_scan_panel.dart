@@ -15,6 +15,7 @@ import '../services/purchase_bill_ai_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/rate_precision.dart';
 import '../utils/theme.dart';
 import 'add_product_dialog.dart';
 import 'tally_voucher_widgets.dart';
@@ -67,7 +68,7 @@ class _AiReviewRow {
         csCtrl = TextEditingController(text: '$cases'),
         utCtrl = TextEditingController(text: '$units'),
         pRateCtrl = TextEditingController(
-          text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : '',
+          text: purchaseRate > 0 ? RatePrecision.format(purchaseRate) : '',
         ),
         discCtrl = TextEditingController(
           text: discountPercent > 0
@@ -80,7 +81,7 @@ class _AiReviewRow {
           text: mrp > 0 ? mrp.toStringAsFixed(2) : '',
         ),
         saleRateCtrl = TextEditingController(
-          text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '',
+          text: saleRate > 0 ? RatePrecision.format(saleRate) : '',
         );
 
   bool _disposed = false;
@@ -149,7 +150,7 @@ class _AiReviewRow {
     }
     if ((double.tryParse(saleRateCtrl.text.trim()) ?? 0) <= 0 &&
         effective.rate > 0) {
-      saleRateCtrl.text = effective.rate.toStringAsFixed(2);
+      saleRateCtrl.text = RatePrecision.format(effective.rate);
     }
     if (gstPercent <= 0 && effective.gstPercent > 0) {
       gstPercent = effective.gstPercent;

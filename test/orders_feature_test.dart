@@ -15,18 +15,18 @@ void main() {
 
   group('Order Catalog Structure Verification', () {
     test(
-      'product search ranks Dairy Milk for full-name and CDM price queries',
+      'product search ranks the 12.1g Dairy Milk SKU for name and price queries',
       () {
         OrderCatalogService.setCustomProducts(const []);
         addTearDown(() => OrderCatalogService.setCustomProducts(const []));
 
-        const targetId = 'manas_cadbury_cadbury_dairy_milk_chocolate';
-        const targetVariantPart = '12.1G 15U';
+        const targetId =
+            'manas_cadbury_cadbury_dairy_milk_12_1g_15u_rs_10_cl600_new';
         final options = TallyStockItemOption.buildOptions(
           preferredFirm: OrderCatalogService.manas,
         );
 
-        for (final query in ['dairy milk rs 10', 'cdm rs 10']) {
+        for (final query in ['dairy milk rs 10', 'dairy milk 12.1g 15u']) {
           final catalogResults = OrderCatalogService.getProducts(
             firm: OrderCatalogService.manas,
             company: 'Cadbury',
@@ -45,9 +45,9 @@ void main() {
             reason: 'query: $query',
           );
           expect(
-            stockResults.first.variant?.label,
-            contains(targetVariantPart),
-            reason: 'query: $query',
+            stockResults.first.variant,
+            isNull,
+            reason: 'flat Tally SKU, no pack variant for: $query',
           );
         }
       },
@@ -387,15 +387,15 @@ void main() {
 
   group('Manas & Dabur Official Excel Catalog Verification', () {
     test(
-      'Manas built-in catalog has all 195 families, 1574 variants, HSN/GST, 100 stock, and valid assets',
+      'Manas built-in catalog mirrors the Dec-26 StkSum: 469 flat SKUs, sale rate, GST/HSN, stock',
       () {
-        expect(manasBuiltInCatalog.length, equals(195));
+        expect(manasBuiltInCatalog.length, equals(469));
         expect(daburBuiltInCatalog.length, equals(73));
         final totalVariants = manasBuiltInCatalog.fold<int>(
           0,
           (sum, p) => sum + p.variants.length,
         );
-        expect(totalVariants, equals(1574));
+        expect(totalVariants, equals(0));
 
         final daburVariants = daburBuiltInCatalog.fold<int>(
           0,
@@ -403,6 +403,8 @@ void main() {
         );
         expect(daburVariants, equals(533));
 
+        final ids = <String>{};
+        var hsnCount = 0;
         for (final p in manasBuiltInCatalog) {
           expect(p.firm, equals(OrderCatalogService.manas));
           expect(const {
@@ -412,80 +414,55 @@ void main() {
             'Reckitt',
             'Maha Tea',
           }, contains(p.company));
-          expect(p.photoUrl, isNotNull);
-          expect(
-            p.photoUrl!.startsWith('asset:assets/images/dabur/') ||
-                p.photoUrl!.startsWith('asset:assets/images/manas/'),
-            isTrue,
-          );
-          final assetPath = p.photoUrl!.substring('asset:'.length);
-          expect(
-            File(assetPath).existsSync(),
-            isTrue,
-            reason: 'Missing asset: $assetPath',
-          );
-          expect(p.hsnCode, isNotEmpty, reason: 'Missing HSN for ${p.name}');
-          for (final v in p.variants) {
-            expect(v.stock, equals(100.0), reason: '${p.name} / ${v.label}');
-            expect(
-              v.hsnCode,
-              isNotEmpty,
-              reason: 'Missing HSN on ${p.name}/${v.label}',
-            );
-          }
+          expect(p.photoUrl, isNull);
+          expect(ids.add(p.id), isTrue, reason: 'Duplicate id ${p.id}');
+          expect(p.rate, greaterThanOrEqualTo(0));
+          expect(p.stock, greaterThanOrEqualTo(0));
+          expect(<double>{5.0, 18.0}, contains(p.gstPercent));
+          if (p.hsnCode.isNotEmpty) hsnCount++;
         }
+        // HSN/GST carried over from the earlier Manas tax master where the
+        // Tally stock name matched it exactly; the rest default to 18%.
+        expect(hsnCount, equals(428));
       },
     );
 
     test(
-      'Dabur hierarchy under Manas Sales resolves clean Categories -> Subcategories -> Products & alias',
+      'Dabur hierarchy under Manas Sales resolves Categories -> Subcategories -> flat Tally SKUs',
       () {
         OrderCatalogService.setCustomProducts(const []);
         final cats = OrderCatalogService.getCategories(
           OrderCatalogService.manas,
           'Dabur',
         );
-        expect(
-          cats,
-          containsAll([
-            'Hair Care',
-            'Oral Care',
-            'Juices & Beverages',
-            'Home Care',
-          ]),
-        );
+        expect(cats, contains('Health & Personal Care'));
         expect(cats, isNot(contains('HC')));
         expect(cats, isNot(contains('PC')));
 
-        final hcSubs = OrderCatalogService.getSubcategories(
+        final subs = OrderCatalogService.getSubcategories(
           OrderCatalogService.manas,
           'Dabur',
-          'Hair Care',
+          'Health & Personal Care',
         );
-        expect(hcSubs, containsAll(['Hair Oils', 'Shampoos']));
+        expect(subs, contains('General'));
 
-        final hairOils = OrderCatalogService.getProducts(
+        final products = OrderCatalogService.getProducts(
           firm: OrderCatalogService.manas,
           company: 'Dabur',
-          category: 'Hair Care',
-          subcategory: 'Hair Oils',
+          category: 'Health & Personal Care',
+          subcategory: 'General',
         );
-        final amla = hairOils.firstWhere(
-          (p) => p.name == 'Dabur Amla Hair Oil',
+        final amla = products.firstWhere(
+          (p) => p.name == 'AMLA HAIR OIL 30ML CP Rs.10 CL432',
         );
-        expect(amla.hasVariants, isTrue);
-        expect(amla.variants.length, greaterThanOrEqualTo(20));
-
-        final pack30 = amla.resolveVariant(
-          amla.variantByLabel('₹10 • 30ML (432/CS)'),
-        );
-        expect(pack30.unitsPerCase, equals(432));
-        expect(pack30.hsnCode, equals('33059011'));
-        expect(pack30.gstPercent, equals(5.0));
+        expect(amla.hasVariants, isFalse);
+        expect(amla.unitsPerCase, equals(432));
+        expect(amla.hsnCode, equals('33059011'));
+        expect(amla.gstPercent, equals(5.0));
 
         final aliasSearch = OrderCatalogService.getProducts(
           firm: OrderCatalogService.manas,
-          query: 'dabar amla',
+          query: 'amla hair oil 30ml',
         );
         expect(aliasSearch.any((p) => p.id == amla.id), isTrue);
       },

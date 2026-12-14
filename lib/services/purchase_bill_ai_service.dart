@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 import '../data/tally_stock_names_data.dart';
 import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
+import '../utils/rate_precision.dart';
 import '../widgets/tally_voucher_widgets.dart';
 import 'bill_ocr_service.dart';
 import 'order_catalog_service.dart';
@@ -913,17 +914,14 @@ Include every product line from the bill table (skip column headers, subtotals, 
         unitRate = unitRate / (1.0 + (gst / 100.0));
       }
 
-      unitRate = double.parse(unitRate.toStringAsFixed(2));
+      unitRate = RatePrecision.round(unitRate);
     }
 
     final double grossUnitRate =
         (discountPercent > 0 && discountPercent < 100 && unitRate > 0)
-            ? double.parse(
-                (unitRate / (1.0 - (discountPercent / 100.0)))
-                    .toStringAsFixed(2),
-              )
-            : double.parse(unitRate.toStringAsFixed(2));
-    unitRate = double.parse(unitRate.toStringAsFixed(2));
+            ? RatePrecision.round(unitRate / (1.0 - (discountPercent / 100.0)))
+            : RatePrecision.round(unitRate);
+    unitRate = RatePrecision.round(unitRate);
 
     final billParts = <String>[];
     if (effCases > 0 || cleanUnitType == 'cs') {
@@ -938,7 +936,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
       final basisTag = detectedRateBasis == 'per_case'
           ? '/CS'
           : (detectedRateBasis == 'per_dozen' ? '/Doz' : '/UT');
-      billParts.add('@ ₹${rawRate.toStringAsFixed(2)}$basisTag');
+      billParts.add('@ ₹${RatePrecision.format(rawRate)}$basisTag');
     }
     if (discountPercent > 0) {
       billParts.add(
@@ -947,7 +945,7 @@ Include every product line from the bill table (skip column headers, subtotals, 
     }
     if (rateIncludesGst) billParts.add('Incl.GST');
     final conversionNote =
-        'Bill: ${billParts.join(' ')} → ERP: $effCases CS + $effLoose UT @ ₹${unitRate.toStringAsFixed(2)}/UT (GST ${gst.toInt()}%)';
+        'Bill: ${billParts.join(' ')} → ERP: $effCases CS + $effLoose UT @ ₹${RatePrecision.format(unitRate)}/UT (GST ${gst.toInt()}%)';
 
     return AiExtractedPurchaseItem(
       id: 'ocr_item_${index}_${rawName.hashCode.abs()}',

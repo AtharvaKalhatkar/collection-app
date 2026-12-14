@@ -13,6 +13,7 @@ import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/rate_precision.dart';
 import '../utils/theme.dart';
 import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
@@ -256,7 +257,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           final nextIncl = fixedGst > 0
               ? taxable * (1.0 + fixedGst / 100.0)
               : taxable;
-          r.rateCtrl.text = nextIncl.toStringAsFixed(2);
+          r.rateCtrl.text = RatePrecision.format(nextIncl);
         }
         r.gstPercent = fixedGst;
       }
@@ -472,7 +473,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         if (r.gstPercent > 0 && r.rate > 0) {
           final factor = 1.0 + (r.gstPercent / 100.0);
           final converted = nextIncl ? r.rate * factor : r.rate / factor;
-          r.rateCtrl.text = converted.toStringAsFixed(2);
+          r.rateCtrl.text = RatePrecision.format(converted);
         }
       }
       _rateIncludesGst = nextIncl;
@@ -880,7 +881,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         final target = _rows[replaceIdx];
         target.csCtrl.text = '${alloc.cases}';
         target.utCtrl.text = '${alloc.units}';
-        target.rateCtrl.text = alloc.rate.toStringAsFixed(2);
+        target.rateCtrl.text = RatePrecision.format(alloc.rate);
         target.discCtrl.text = alloc.discountPercent == 0
             ? '0'
             : alloc.discountPercent.toStringAsFixed(2);
@@ -979,7 +980,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     setState(() {
       r.csCtrl.text = '${alloc.cases}';
       r.utCtrl.text = '${alloc.units}';
-      r.rateCtrl.text = alloc.rate.toStringAsFixed(2);
+      r.rateCtrl.text = RatePrecision.format(alloc.rate);
       r.discCtrl.text = alloc.discountPercent == 0
           ? '0'
           : alloc.discountPercent.toStringAsFixed(2);
@@ -2934,7 +2935,7 @@ class _SalesDraftRow {
   }) : csCtrl = TextEditingController(text: '$cases'),
        utCtrl = TextEditingController(text: '$units'),
        rateCtrl = TextEditingController(
-         text: rate > 0 ? rate.toStringAsFixed(2) : '0',
+         text: rate > 0 ? RatePrecision.format(rate) : '0',
        ),
        discCtrl = TextEditingController(
          text: discountPercent > 0 ? _formatEditableDisc(discountPercent) : '0',
@@ -3024,7 +3025,7 @@ class _SalesDraftRow {
 
   double taxableUnitRate(bool rateIncludesGst) {
     if (rateIncludesGst && gstPercent > 0) {
-      return rate / (1.0 + (gstPercent / 100.0));
+      return RatePrecision.round(rate / (1.0 + (gstPercent / 100.0)));
     }
     return rate;
   }

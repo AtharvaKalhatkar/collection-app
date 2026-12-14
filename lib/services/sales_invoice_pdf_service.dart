@@ -8,6 +8,7 @@ import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../models/erp_billing_models.dart';
+import '../models/erp_settings_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/shop_model.dart';
 import '../providers/auth_provider.dart';
@@ -16,8 +17,13 @@ import '../utils/file_download/file_download.dart';
 import '../utils/firm_details.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/pdf_devanagari_renderer.dart';
+import '../utils/rate_precision.dart';
 
 class SalesInvoicePdfService {
+  /// Bill wording and block visibility from ERP > Settings. The provider sets
+  /// this whenever the configuration is loaded or saved.
+  static ErpPrintSettings printSettings = const ErpPrintSettings();
+
   static String _toEnglish(String raw) {
     return MarathiSearchHelper.toEnglishDisplay(raw).trim();
   }
@@ -569,24 +575,40 @@ class SalesInvoicePdfService {
                                   ? null
                                   : 'Mob: $salesmanPhone',
                             ),
-                            pw.Padding(
-                              padding: const pw.EdgeInsets.fromLTRB(4, 2, 4, 3),
-                              child: pw.Column(
-                                crossAxisAlignment: pw.CrossAxisAlignment.start,
-                                children: [
-                                  pw.Text(
-                                    'Terms of Delivery',
-                                    style: smallStyle,
-                                  ),
-                                  if (bill.notes != null &&
-                                      bill.notes!.trim().isNotEmpty)
+                            if (printSettings.showTerms)
+                              pw.Padding(
+                                padding: const pw.EdgeInsets.fromLTRB(
+                                  4,
+                                  2,
+                                  4,
+                                  3,
+                                ),
+                                child: pw.Column(
+                                  crossAxisAlignment:
+                                      pw.CrossAxisAlignment.start,
+                                  children: [
                                     pw.Text(
-                                      _toEnglish(bill.notes!.trim()),
-                                      style: baseStyle,
+                                      'Terms of Delivery',
+                                      style: smallStyle,
                                     ),
-                                ],
+                                    if (bill.notes != null &&
+                                        bill.notes!.trim().isNotEmpty)
+                                      pw.Text(
+                                        _toEnglish(bill.notes!.trim()),
+                                        style: baseStyle,
+                                      )
+                                    else if (printSettings.defaultTerms
+                                        .trim()
+                                        .isNotEmpty)
+                                      pw.Text(
+                                        _toEnglish(
+                                          printSettings.defaultTerms.trim(),
+                                        ),
+                                        style: baseStyle,
+                                      ),
+                                  ],
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ],
@@ -704,16 +726,20 @@ class SalesInvoicePdfService {
                             crossAxisAlignment: pw.CrossAxisAlignment.start,
                             mainAxisSize: pw.MainAxisSize.min,
                             children: [
-                              pw.Text(
-                                'Declaration',
-                                style: smallStyle.copyWith(
-                                  decoration: pw.TextDecoration.underline,
+                              if (printSettings.showDeclaration) ...[
+                                pw.Text(
+                                  'Declaration',
+                                  style: smallStyle.copyWith(
+                                    decoration: pw.TextDecoration.underline,
+                                  ),
                                 ),
-                              ),
-                              pw.Text(
-                                'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
-                                style: smallStyle,
-                              ),
+                                pw.Text(
+                                  printSettings.declarationText.trim().isEmpty
+                                      ? const ErpPrintSettings().declarationText
+                                      : printSettings.declarationText.trim(),
+                                  style: smallStyle,
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -739,11 +765,15 @@ class SalesInvoicePdfService {
                                 'for ${firmInfo.displayInvoiceTitle}',
                                 style: smallBold,
                               ),
-                              pw.SizedBox(height: 14),
-                              pw.Text(
-                                'Authorised Signatory',
-                                style: smallStyle,
-                              ),
+                              if (printSettings.showSignature) ...[
+                                pw.SizedBox(height: 14),
+                                pw.Text(
+                                  printSettings.signatureLabel.trim().isEmpty
+                                      ? const ErpPrintSettings().signatureLabel
+                                      : printSettings.signatureLabel.trim(),
+                                  style: smallStyle,
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -756,12 +786,15 @@ class SalesInvoicePdfService {
           ),
         ),
         pw.SizedBox(height: 2),
-        pw.Center(
-          child: pw.Text(
-            'This is a Computer Generated Invoice',
-            style: smallStyle,
+        if (printSettings.showFooter)
+          pw.Center(
+            child: pw.Text(
+              printSettings.footerText.trim().isEmpty
+                  ? const ErpPrintSettings().footerText
+                  : printSettings.footerText.trim(),
+              style: smallStyle,
+            ),
           ),
-        ),
       ],
     );
   }
@@ -874,7 +907,7 @@ class SalesInvoicePdfService {
               : '($caseCount cv)',
         );
       }
-      record(5, item.rate.toStringAsFixed(2));
+      record(5, RatePrecision.format(item.rate));
       record(
         6,
         item.discountPercent > 0
@@ -1168,7 +1201,7 @@ class SalesInvoicePdfService {
           smallStyle: smallStyle,
         ),
         _gridCell(
-          item.rate.toStringAsFixed(2),
+          RatePrecision.format(item.rate),
           flex: columnFlex[5],
           style: smallStyle,
           align: pw.TextAlign.right,
@@ -1680,7 +1713,7 @@ class SalesInvoicePdfService {
                   Expanded(
                     flex: 4,
                     child: Text(
-                      '${it.totalUnits} ${it.unit.toUpperCase()} × ${it.rate.toStringAsFixed(2)} | Tax: ${it.taxableAmount.toStringAsFixed(2)} | CGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | SGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | Total: ${CurrencyFormatter.format(it.lineTotal)}',
+                      '${it.totalUnits} ${it.unit.toUpperCase()} × ${RatePrecision.format(it.rate)} | Tax: ${it.taxableAmount.toStringAsFixed(2)} | CGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | SGST: ${(it.gstAmount / 2).toStringAsFixed(2)} | Total: ${CurrencyFormatter.format(it.lineTotal)}',
                       textAlign: TextAlign.right,
                     ),
                   ),
@@ -1802,7 +1835,7 @@ class SalesInvoicePdfService {
                       ? '${bill.items[i].gstPercent.toInt()}%'
                       : '${bill.items[i].gstPercent.toStringAsFixed(1)}%',
                   '${bill.items[i].totalUnits} ${bill.items[i].unit.toUpperCase()}',
-                  bill.items[i].rate.toStringAsFixed(2),
+                  RatePrecision.format(bill.items[i].rate),
                   bill.items[i].discountPercent > 0
                       ? _formatDiscPercent(bill.items[i].discountPercent)
                       : '',
@@ -2034,7 +2067,7 @@ class SalesInvoicePdfService {
                         ? '${bill.items[i].gstPercent.toInt()}%'
                         : '${bill.items[i].gstPercent.toStringAsFixed(1)}%',
                     '${bill.items[i].totalUnits} ${bill.items[i].unit.toUpperCase()}',
-                    bill.items[i].rate.toStringAsFixed(2),
+                    RatePrecision.format(bill.items[i].rate),
                     bill.items[i].discountPercent > 0
                         ? _formatDiscPercent(bill.items[i].discountPercent)
                         : '',
@@ -2230,7 +2263,7 @@ class SalesInvoicePdfService {
                                       vertical: 2,
                                     ),
                                     child: Text(
-                                      '${it.tallyBillDisplayNameWithBatch} • ${it.totalUnits} ${it.unit} × ₹${it.rate.toStringAsFixed(2)} = ${CurrencyFormatter.format(it.lineTotal)}',
+                                      '${it.tallyBillDisplayNameWithBatch} • ${it.totalUnits} ${it.unit} × ₹${RatePrecision.format(it.rate)} = ${CurrencyFormatter.format(it.lineTotal)}',
                                     ),
                                   ),
                               ],

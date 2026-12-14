@@ -13,6 +13,7 @@ import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/rate_precision.dart';
 import '../utils/theme.dart';
 import 'add_party_dialog.dart';
 import 'add_product_dialog.dart';
@@ -482,12 +483,12 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
           final curUt = int.tryParse(existing.utCtrl.text) ?? 0;
           existing.csCtrl.text = '${curCs + alloc.cases}';
           existing.utCtrl.text = '${curUt + alloc.units}';
-          existing.pRateCtrl.text = alloc.rate.toStringAsFixed(2);
+          existing.pRateCtrl.text = RatePrecision.format(alloc.rate);
           existing.discCtrl.text = alloc.discountPercent == 0
               ? '0'
               : alloc.discountPercent.toStringAsFixed(2);
           existing.mrpCtrl.text = alloc.mrp.toStringAsFixed(2);
-          existing.saleRateCtrl.text = alloc.saleRate.toStringAsFixed(2);
+          existing.saleRateCtrl.text = RatePrecision.format(alloc.saleRate);
           existing.gstPercent = alloc.gstPercent;
         } else {
           _lines.add(
@@ -2972,7 +2973,7 @@ class _PurchaseDraftRow {
   })  : csCtrl = TextEditingController(text: '$cases'),
         utCtrl = TextEditingController(text: '$units'),
         pRateCtrl = TextEditingController(
-            text: purchaseRate > 0 ? purchaseRate.toStringAsFixed(2) : '0'),
+            text: purchaseRate > 0 ? RatePrecision.format(purchaseRate) : '0'),
         discCtrl = TextEditingController(
           text: discountPercent > 0
               ? (discountPercent == discountPercent.roundToDouble()
@@ -2982,7 +2983,7 @@ class _PurchaseDraftRow {
         ),
         mrpCtrl = TextEditingController(text: mrp > 0 ? mrp.toStringAsFixed(2) : '0'),
         saleRateCtrl = TextEditingController(
-            text: saleRate > 0 ? saleRate.toStringAsFixed(2) : '0');
+            text: saleRate > 0 ? RatePrecision.format(saleRate) : '0');
 
   String get itemKey => OrderItem.cartKeyFor(productId, variantLabel, batchNo);
   String get displayName => ErpBillLineItem.formatTallyStockItemName(
@@ -3001,8 +3002,8 @@ class _PurchaseDraftRow {
   double get discountPercent =>
       (double.tryParse(discCtrl.text.trim()) ?? 0.0).clamp(0.0, 100.0);
   double get effectiveNetPurchaseRate => discountPercent > 0
-      ? double.parse(
-          (purchaseRate * (1.0 - (discountPercent / 100.0))).toStringAsFixed(2),
+      ? RatePrecision.round(
+          purchaseRate * (1.0 - (discountPercent / 100.0)),
         )
       : purchaseRate;
   double get mrp => double.tryParse(mrpCtrl.text.trim()) ?? 0.0;

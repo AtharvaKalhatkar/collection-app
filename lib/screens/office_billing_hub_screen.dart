@@ -34,6 +34,7 @@ import '../widgets/tally_cancel_sales_bill_dialog.dart';
 import '../widgets/tally_day_book_panel.dart';
 import '../widgets/tally_ledger_browser_panel.dart';
 import '../widgets/tally_sync_dialog.dart';
+import 'erp_settings_screen.dart';
 import '../widgets/tally_voucher_widgets.dart';
 
 enum _SalesSubMode { menu, orderToBill, manualBill, register, itemWise }
@@ -475,6 +476,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             pickMode: false,
           );
         },
+        const SingleActivator(LogicalKeyboardKey.keyK, alt: true): () =>
+            ErpSettingsScreen.open(context),
       },
       child: FocusScope(
         autofocus: true,
@@ -1097,6 +1100,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     'Ledger',
                     active: activeIdx == 7,
                     onTap: () => _tabController.animateTo(7),
+                  ),
+                  key(
+                    'Alt+K',
+                    'Settings',
+                    buttonKey: const ValueKey('erp_settings_btn'),
+                    onTap: () => ErpSettingsScreen.open(context),
                   ),
                 ],
               ),

@@ -7,6 +7,7 @@ import '../models/collection_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/order_model.dart';
 import '../models/erp_billing_models.dart';
+import '../models/erp_settings_model.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../models/debit_credit_note.dart';
@@ -49,6 +50,30 @@ class StorageService {
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
   static const String _keyEnglishNameAliases =
       'app_english_name_aliases_v1';
+  static const String _keyErpSettings = 'erp_settings_v1';
+
+  Future<ErpSettings> loadErpSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_keyErpSettings);
+      if (raw == null || raw.trim().isEmpty) return ErpSettings.defaults;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return ErpSettings.defaults;
+      return ErpSettings.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (e) {
+      debugPrint('LocalStorage ERP settings load notice: $e');
+      return ErpSettings.defaults;
+    }
+  }
+
+  Future<void> saveErpSettings(ErpSettings settings) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyErpSettings, jsonEncode(settings.toJson()));
+    } catch (e) {
+      debugPrint('LocalStorage ERP settings save notice: $e');
+    }
+  }
 
   Future<Map<String, String>> loadEnglishNameAliases() async {
     final prefs = await SharedPreferences.getInstance();

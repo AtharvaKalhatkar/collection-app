@@ -7,6 +7,7 @@ import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/rate_precision.dart';
 
 /// Shared Tally GST Ledger options for Sales (F8) and Purchase (F9) vouchers.
 class TallyLedgerCatalog {
@@ -4985,9 +4986,9 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
               ? r.rate * (1 + _gstPercent / 100.0)
               : r.rate)
         : r.purchaseRate;
-    _rateCtrl.text = nextRate.toStringAsFixed(2);
+    _rateCtrl.text = RatePrecision.format(nextRate);
     _mrpCtrl.text = r.mrp.toStringAsFixed(2);
-    _saleRateCtrl.text = r.rate.toStringAsFixed(2);
+    _saleRateCtrl.text = RatePrecision.format(r.rate);
     _errorText = null;
   }
 

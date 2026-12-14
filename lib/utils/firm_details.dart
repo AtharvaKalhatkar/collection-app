@@ -132,7 +132,48 @@ class FirmDetailsHelper {
     return const [purva];
   }
 
+  /// Stable ids for the three bill letterheads the ERP can print.
+  static const List<String> profileIds = ['purva', 'manas_cc', 'manas_current'];
+
+  static FirmBankInfo? baseFor(String id) {
+    switch (id) {
+      case 'purva':
+        return purva;
+      case 'manas_cc':
+        return manasCc;
+      case 'manas_current':
+        return manasCurrent;
+    }
+    return null;
+  }
+
+  /// Maps a bill's firm (plus its bank account hint) to the letterhead id.
+  static String profileIdFor(String firmName, {String? bankHint}) {
+    if (firmName.toLowerCase().contains('manas')) {
+      final hint = (bankHint ?? '').toLowerCase();
+      if (hint.contains('current') ||
+          hint.contains('central') ||
+          hint.contains('3881437263')) {
+        return 'manas_current';
+      }
+      return 'manas_cc';
+    }
+    return 'purva';
+  }
+
+  /// Letterhead overrides saved from ERP > Settings, keyed by profile id.
+  static final Map<String, FirmBankInfo> _profileOverrides = {};
+
+  static void setProfileOverrides(Map<String, FirmBankInfo> overrides) {
+    _profileOverrides
+      ..clear()
+      ..addAll(overrides);
+  }
+
   static FirmBankInfo getInfo(String firmName, {String? bankHint}) {
+    final id = profileIdFor(firmName, bankHint: bankHint);
+    final overridden = _profileOverrides[id];
+    if (overridden != null) return overridden;
     if (firmName.toLowerCase().contains('manas')) {
       final hint = (bankHint ?? '').toLowerCase();
       if (hint.contains('current') || hint.contains('central') || hint.contains('3881437263')) {

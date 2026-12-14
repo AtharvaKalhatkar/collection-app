@@ -50,3 +50,9 @@ app.*.map.json
 
 # AI Teamwork & Subagents
 .agents/
+
+# Desktop package: generated web bundle, bundled runtime and the built zip
+TallyLocalKit/build/
+TallyLocalKit/runtime/
+/dist/
+/PurvaERP-Desktop-Windows.zip

@@ -54,6 +54,81 @@ import 'package:daily_collection_app/widgets/payment_qr_dialog.dart';
 import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
 import 'package:image/image.dart' as img;
 
+/// Test fixture: the old Manas Dabur Amla product with its pack variants.
+/// The shipped Manas catalog is now one flat SKU per Tally stock item, so
+/// variant-flow tests seed this product as a custom Manas item instead.
+CatalogProduct _legacyAmlaProduct() => CatalogProduct(
+  id: 'manas_dabur_dabur_amla_hair_oil',
+  name: 'Dabur Amla Hair Oil QA',
+  category: 'Hair Care',
+  subcategory: 'Hair Oils',
+  company: 'Dabur',
+  firm: OrderCatalogService.manas,
+  packing: '₹10 • 30ML (432/CS)',
+  mrp: 10.0,
+  rate: 5.61,
+  purchaseRate: 5.61,
+  gstPercent: 5.0,
+  hsnCode: '33059011',
+  unitsPerCase: 432,
+  stock: 100.0,
+  variants: const [
+    ProductPackVariant(
+      label: '₹10 • 30ML (432/CS)',
+      unitsPerCase: 432,
+      rate: 5.61,
+      purchaseRate: 5.61,
+      mrp: 10.0,
+      gstPercent: 5.0,
+      hsnCode: '33059011',
+      stock: 100.0,
+    ),
+    ProductPackVariant(
+      label: '₹20 • 45ML (216/CS)',
+      unitsPerCase: 216,
+      rate: 12.03,
+      purchaseRate: 12.03,
+      mrp: 20.0,
+      gstPercent: 18.0,
+      hsnCode: '33059011',
+      stock: 100.0,
+    ),
+    ProductPackVariant(
+      label: '₹35 • 100ML (96/CS)',
+      unitsPerCase: 96,
+      rate: 26.85,
+      purchaseRate: 26.85,
+      mrp: 35.0,
+      gstPercent: 18.0,
+      hsnCode: '33059011',
+      stock: 100.0,
+    ),
+    ProductPackVariant(
+      label: '₹65 • 200ML (48/CS)',
+      unitsPerCase: 48,
+      rate: 51.15,
+      purchaseRate: 51.15,
+      mrp: 65.0,
+      gstPercent: 18.0,
+      hsnCode: '33059011',
+      stock: 100.0,
+    ),
+    ProductPackVariant(
+      label: '₹92 • 180ML New (48/CS)',
+      unitsPerCase: 48,
+      rate: 71.42,
+      purchaseRate: 71.42,
+      mrp: 92.0,
+      gstPercent: 18.0,
+      hsnCode: '33059011',
+      stock: 100.0,
+    ),
+  ],
+);
+
+Future<void> _seedLegacyAmla(CollectionProvider provider) =>
+    provider.addCustomProduct(_legacyAmlaProduct());
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -160,6 +235,7 @@ void main() {
         });
         final provider = CollectionProvider();
         await provider.initialize();
+        await _seedLegacyAmla(provider);
         addTearDown(provider.dispose);
 
         // Start variant stock at 0 to verify Purchase Inward addition accurately
@@ -281,6 +357,7 @@ void main() {
         });
         final provider = CollectionProvider();
         await provider.initialize();
+        await _seedLegacyAmla(provider);
         addTearDown(provider.dispose);
 
         // Stock: 180ML has 1000 units @ Rs.50 GST 12%; 30ML has 0 stock
@@ -1208,6 +1285,7 @@ void main() {
         final auth = AuthProvider();
         final provider = CollectionProvider();
         await auth.initialize();
+        await _seedLegacyAmla(provider);
         await provider.initialize();
         addTearDown(provider.dispose);
         provider.setCurrentUser(office);
@@ -1436,6 +1514,7 @@ void main() {
         final provider = CollectionProvider();
         await auth.initialize();
         await provider.initialize();
+        await _seedLegacyAmla(provider);
         addTearDown(provider.dispose);
         provider.setCurrentUser(office);
 
@@ -1787,6 +1866,7 @@ void main() {
         final provider = CollectionProvider();
         await auth.initialize();
         await provider.initialize();
+        await _seedLegacyAmla(provider);
         addTearDown(provider.dispose);
         provider.setCurrentUser(office);
 
@@ -1901,12 +1981,10 @@ void main() {
         // Type stock item into Tally inline autocomplete and select from overlay
         await tester.enterText(
           find.byKey(const ValueKey('tally_sales_item_search')),
-          'Dabur Amla Hair Oil 30ML',
+          'Dabur Amla Hair Oil QA 30ML',
         );
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.textContaining('AMLA HAIR OIL 30ML CP Rs.10 CL432').last,
-        );
+        await tester.tap(find.textContaining('QA').last);
         await tester.pumpAndSettle();
 
         // Confirm Allocation Popup cleanly via entering CS (> 0) + confirm button
@@ -3888,6 +3966,9 @@ void main() {
         await auth.initialize();
         await provider.initialize();
         addTearDown(provider.dispose);
+        // The one-time Manas reset clears stored custom Manas items; re-add
+        // this fixture afterwards so the purchase/stock assertions below hold.
+        await provider.addCustomProduct(cadburyInit);
 
         // Purchases update one product rate and add to the same stock balance.
         await provider.savePurchaseBill(
@@ -7146,7 +7227,7 @@ void main() {
     );
 
     test(
-      'Product search supports shorthand, spacing, rs/MRP tokens, and ranks exact 500ML ₹129 Lizol DFC Citrus #1 across firms',
+      'Product search supports shorthand, spacing, rs/MRP tokens, and ranks exact 500ML ₹129 DFC Citrus #1 across firms',
       () async {
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
@@ -7159,10 +7240,7 @@ void main() {
           preferredFirm: OrderCatalogService.purva,
         );
 
-        for (final query in [
-          'Lizol DFC Citrus 500ml rs 129',
-          'DFC citrus 129',
-        ]) {
+        for (final query in ['DFC Citrus 500ml rs 129', 'DFC citrus 129']) {
           final results = TallyStockItemOption.filterAndSort(
             options: allOptions,
             rawQuery: query,
@@ -7172,14 +7250,14 @@ void main() {
           final top = results.first;
           expect(
             top.product.name,
-            'Lizol Disinfectant Surface Cleaner Citrus',
-            reason: 'Expected Lizol Citrus #1 for "$query"',
+            'LYS DFC CITRUS 500ML Rs.129 CL24',
+            reason: 'Expected DFC Citrus 500ML #1 for "$query"',
           );
           expect(top.mrp, 129.0, reason: 'Expected MRP 129 #1 for "$query"');
           expect(
-            top.variant?.label ?? '',
-            contains('500ML'),
-            reason: 'Expected 500ML variant #1 for "$query"',
+            top.variant,
+            isNull,
+            reason: 'Flat Tally SKU, no pack variant for "$query"',
           );
           expect(
             (top.variant?.label ?? '').toUpperCase(),
@@ -7197,7 +7275,7 @@ void main() {
           expect(catalogMatches, isNotEmpty);
           expect(
             catalogMatches.first.id,
-            'manas_reckitt_lizol_disinfectant_surface_cleaner_citrus',
+            'manas_reckitt_lys_dfc_citrus_500ml_rs_129_cl24',
             reason: 'OrderCatalogService.getProducts failed for "$query"',
           );
         }
@@ -7212,7 +7290,7 @@ void main() {
           mrp129Results.any(
             (o) =>
                 o.product.id ==
-                    'manas_reckitt_lizol_disinfectant_surface_cleaner_citrus' &&
+                    'manas_reckitt_lys_dfc_citrus_500ml_rs_129_cl24' &&
                 o.mrp == 129.0,
           ),
           isTrue,
@@ -10000,6 +10078,9 @@ Grand Total: 3613.63
         final provider = CollectionProvider();
         await provider.initialize();
         addTearDown(provider.dispose);
+        // The one-time Manas reset runs during initialize; re-add the custom
+        // test item afterwards so the migration itself is what gets tested.
+        await provider.addCustomProduct(unrelatedManas);
 
         final purvaAfter = OrderCatalogService.getProducts(
           firm: OrderCatalogService.purva,

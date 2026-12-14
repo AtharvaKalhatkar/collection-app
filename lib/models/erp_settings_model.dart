@@ -1,0 +1,436 @@
+import '../utils/firm_details.dart';
+
+/// Which part of the date appears in the invoice number: 2512 / 25 / 25-26.
+enum InvoicePeriodToken { yearMonth, year, financialYear, none }
+
+/// Prefix, period and running number of a bill series, the way Tally lets a
+/// company configure its voucher numbering.
+class InvoiceSeriesConfig {
+  final String prefix;
+  final String separator;
+  final InvoicePeriodToken periodToken;
+  final int nextNumber;
+  final int numberPadding;
+
+  /// Restart numbering when a new period starts (Tally's default for a
+  /// monthly series). Off means one continuous run across periods.
+  final bool restartEachPeriod;
+
+  const InvoiceSeriesConfig({
+    this.prefix = 'PE',
+    this.separator = '-',
+    this.periodToken = InvoicePeriodToken.yearMonth,
+    this.nextNumber = 1,
+    this.numberPadding = 3,
+    this.restartEachPeriod = true,
+  });
+
+  factory InvoiceSeriesConfig.defaultsFor(String firmKey) => InvoiceSeriesConfig(
+    prefix: firmKey.toLowerCase().contains('manas') ? 'MS' : 'PE',
+  );
+
+  String periodLabel(DateTime date) {
+    final yy = (date.year % 100).toString().padLeft(2, '0');
+    switch (periodToken) {
+      case InvoicePeriodToken.yearMonth:
+        return '$yy${date.month.toString().padLeft(2, '0')}';
+      case InvoicePeriodToken.year:
+        return yy;
+      case InvoicePeriodToken.financialYear:
+        final startYear = date.month >= 4 ? date.year : date.year - 1;
+        final from = (startYear % 100).toString().padLeft(2, '0');
+        final to = ((startYear + 1) % 100).toString().padLeft(2, '0');
+        return '$from-$to';
+      case InvoicePeriodToken.none:
+        return '';
+    }
+  }
+
+  String format(DateTime date, int number) {
+    final padded = number.toString().padLeft(numberPadding, '0');
+    final parts = <String>[
+      prefix.trim(),
+      periodLabel(date),
+      padded,
+    ].where((p) => p.isNotEmpty);
+    return parts.join(separator);
+  }
+
+  String preview([DateTime? date]) => format(date ?? DateTime.now(), nextNumber);
+
+  InvoiceSeriesConfig copyWith({
+    String? prefix,
+    String? separator,
+    InvoicePeriodToken? periodToken,
+    int? nextNumber,
+    int? numberPadding,
+    bool? restartEachPeriod,
+  }) {
+    return InvoiceSeriesConfig(
+      prefix: prefix ?? this.prefix,
+      separator: separator ?? this.separator,
+      periodToken: periodToken ?? this.periodToken,
+      nextNumber: nextNumber ?? this.nextNumber,
+      numberPadding: numberPadding ?? this.numberPadding,
+      restartEachPeriod: restartEachPeriod ?? this.restartEachPeriod,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'prefix': prefix,
+    'separator': separator,
+    'periodToken': periodToken.name,
+    'nextNumber': nextNumber,
+    'numberPadding': numberPadding,
+    'restartEachPeriod': restartEachPeriod,
+  };
+
+  factory InvoiceSeriesConfig.fromJson(Map<String, dynamic> json) {
+    final tokenName = json['periodToken']?.toString() ?? '';
+    return InvoiceSeriesConfig(
+      prefix: json['prefix']?.toString() ?? 'PE',
+      separator: json['separator']?.toString() ?? '-',
+      periodToken: InvoicePeriodToken.values.firstWhere(
+        (t) => t.name == tokenName,
+        orElse: () => InvoicePeriodToken.yearMonth,
+      ),
+      nextNumber: (json['nextNumber'] as num?)?.toInt() ?? 1,
+      numberPadding: (json['numberPadding'] as num?)?.toInt() ?? 3,
+      restartEachPeriod: json['restartEachPeriod'] as bool? ?? true,
+    );
+  }
+}
+
+/// Everything printed in the letterhead of one firm's bill. Empty fields fall
+/// back to the built-in firm details.
+class FirmBillProfile {
+  final String id;
+  final String invoiceTitle;
+  final String address;
+  final String gstin;
+  final List<String> fssaiNumbers;
+  final String email;
+  final String mobile;
+  final String stateName;
+  final String stateCode;
+  final String bankName;
+  final String branch;
+  final String accountNumber;
+  final String accountType;
+  final String ifscCode;
+  final String upiId;
+
+  const FirmBillProfile({
+    required this.id,
+    required this.invoiceTitle,
+    required this.address,
+    required this.gstin,
+    required this.fssaiNumbers,
+    required this.email,
+    required this.mobile,
+    required this.stateName,
+    required this.stateCode,
+    required this.bankName,
+    required this.branch,
+    required this.accountNumber,
+    required this.accountType,
+    required this.ifscCode,
+    required this.upiId,
+  });
+
+  factory FirmBillProfile.fromBase(String id, FirmBankInfo base) => FirmBillProfile(
+    id: id,
+    invoiceTitle: base.displayInvoiceTitle,
+    address: base.address,
+    gstin: base.gstin,
+    fssaiNumbers: List<String>.from(base.fssaiNumbers),
+    email: base.email,
+    mobile: base.mobileNumber,
+    stateName: base.stateName,
+    stateCode: base.stateCode,
+    bankName: base.bankName,
+    branch: base.branch,
+    accountNumber: base.accountNumber,
+    accountType: base.accountType,
+    ifscCode: base.ifscCode,
+    upiId: base.upiId,
+  );
+
+  bool get isDefaultForBase {
+    final base = FirmDetailsHelper.baseFor(id);
+    if (base == null) return false;
+    final original = FirmBillProfile.fromBase(id, base);
+    return toJson().toString() == original.toJson().toString();
+  }
+
+  FirmBankInfo applyTo(FirmBankInfo base) {
+    String pick(String value, String fallback) =>
+        value.trim().isEmpty ? fallback : value.trim();
+    return FirmBankInfo(
+      firmName: base.firmName,
+      shortName: base.shortName,
+      bankName: pick(bankName, base.bankName),
+      branch: pick(branch, base.branch),
+      accountNumber: pick(accountNumber, base.accountNumber),
+      accountType: pick(accountType, base.accountType),
+      ifscCode: pick(ifscCode, base.ifscCode),
+      upiId: pick(upiId, base.upiId),
+      mobileNumber: pick(mobile, base.mobileNumber),
+      companies: base.companies,
+      primaryColor: base.primaryColor,
+      lightColor: base.lightColor,
+      invoiceTitleName: pick(invoiceTitle, base.displayInvoiceTitle),
+      address: pick(address, base.address),
+      fssaiNumbers: fssaiNumbers.isEmpty ? base.fssaiNumbers : fssaiNumbers,
+      gstin: pick(gstin, base.gstin),
+      email: pick(email, base.email),
+      stateName: pick(stateName, base.stateName),
+      stateCode: pick(stateCode, base.stateCode),
+    );
+  }
+
+  FirmBillProfile copyWith({
+    String? invoiceTitle,
+    String? address,
+    String? gstin,
+    List<String>? fssaiNumbers,
+    String? email,
+    String? mobile,
+    String? stateName,
+    String? stateCode,
+    String? bankName,
+    String? branch,
+    String? accountNumber,
+    String? accountType,
+    String? ifscCode,
+    String? upiId,
+  }) {
+    return FirmBillProfile(
+      id: id,
+      invoiceTitle: invoiceTitle ?? this.invoiceTitle,
+      address: address ?? this.address,
+      gstin: gstin ?? this.gstin,
+      fssaiNumbers: fssaiNumbers ?? this.fssaiNumbers,
+      email: email ?? this.email,
+      mobile: mobile ?? this.mobile,
+      stateName: stateName ?? this.stateName,
+      stateCode: stateCode ?? this.stateCode,
+      bankName: bankName ?? this.bankName,
+      branch: branch ?? this.branch,
+      accountNumber: accountNumber ?? this.accountNumber,
+      accountType: accountType ?? this.accountType,
+      ifscCode: ifscCode ?? this.ifscCode,
+      upiId: upiId ?? this.upiId,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'invoiceTitle': invoiceTitle,
+    'address': address,
+    'gstin': gstin,
+    'fssaiNumbers': fssaiNumbers,
+    'email': email,
+    'mobile': mobile,
+    'stateName': stateName,
+    'stateCode': stateCode,
+    'bankName': bankName,
+    'branch': branch,
+    'accountNumber': accountNumber,
+    'accountType': accountType,
+    'ifscCode': ifscCode,
+    'upiId': upiId,
+  };
+
+  factory FirmBillProfile.fromJson(Map<String, dynamic> json) {
+    final id = json['id']?.toString() ?? 'purva';
+    final base = FirmDetailsHelper.baseFor(id);
+    final fallback = base == null ? null : FirmBillProfile.fromBase(id, base);
+    String read(String key) =>
+        json[key]?.toString() ?? fallback?.toJson()[key]?.toString() ?? '';
+    final fssaiRaw = json['fssaiNumbers'];
+    return FirmBillProfile(
+      id: id,
+      invoiceTitle: read('invoiceTitle'),
+      address: read('address'),
+      gstin: read('gstin'),
+      fssaiNumbers: fssaiRaw is List
+          ? fssaiRaw.map((e) => e.toString()).toList()
+          : (fallback?.fssaiNumbers ?? const <String>[]),
+      email: read('email'),
+      mobile: read('mobile'),
+      stateName: read('stateName'),
+      stateCode: read('stateCode'),
+      bankName: read('bankName'),
+      branch: read('branch'),
+      accountNumber: read('accountNumber'),
+      accountType: read('accountType'),
+      ifscCode: read('ifscCode'),
+      upiId: read('upiId'),
+    );
+  }
+}
+
+/// What the printed bill carries besides the firm letterhead.
+class ErpPrintSettings {
+  final String invoiceHeading;
+  final bool showTerms;
+  final String defaultTerms;
+  final bool showDeclaration;
+  final String declarationText;
+  final bool showSignature;
+  final String signatureLabel;
+  final bool showFooter;
+  final String footerText;
+
+  const ErpPrintSettings({
+    this.invoiceHeading = 'TAX INVOICE',
+    this.showTerms = true,
+    this.defaultTerms = '',
+    this.showDeclaration = true,
+    this.declarationText =
+        'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
+    this.showSignature = true,
+    this.signatureLabel = 'Authorised Signatory',
+    this.showFooter = true,
+    this.footerText = 'This is a Computer Generated Invoice',
+  });
+
+  ErpPrintSettings copyWith({
+    String? invoiceHeading,
+    bool? showTerms,
+    String? defaultTerms,
+    bool? showDeclaration,
+    String? declarationText,
+    bool? showSignature,
+    String? signatureLabel,
+    bool? showFooter,
+    String? footerText,
+  }) {
+    return ErpPrintSettings(
+      invoiceHeading: invoiceHeading ?? this.invoiceHeading,
+      showTerms: showTerms ?? this.showTerms,
+      defaultTerms: defaultTerms ?? this.defaultTerms,
+      showDeclaration: showDeclaration ?? this.showDeclaration,
+      declarationText: declarationText ?? this.declarationText,
+      showSignature: showSignature ?? this.showSignature,
+      signatureLabel: signatureLabel ?? this.signatureLabel,
+      showFooter: showFooter ?? this.showFooter,
+      footerText: footerText ?? this.footerText,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'invoiceHeading': invoiceHeading,
+    'showTerms': showTerms,
+    'defaultTerms': defaultTerms,
+    'showDeclaration': showDeclaration,
+    'declarationText': declarationText,
+    'showSignature': showSignature,
+    'signatureLabel': signatureLabel,
+    'showFooter': showFooter,
+    'footerText': footerText,
+  };
+
+  factory ErpPrintSettings.fromJson(Map<String, dynamic> json) {
+    const d = ErpPrintSettings();
+    return ErpPrintSettings(
+      invoiceHeading: json['invoiceHeading']?.toString() ?? d.invoiceHeading,
+      showTerms: json['showTerms'] as bool? ?? d.showTerms,
+      defaultTerms: json['defaultTerms']?.toString() ?? d.defaultTerms,
+      showDeclaration: json['showDeclaration'] as bool? ?? d.showDeclaration,
+      declarationText: json['declarationText']?.toString() ?? d.declarationText,
+      showSignature: json['showSignature'] as bool? ?? d.showSignature,
+      signatureLabel: json['signatureLabel']?.toString() ?? d.signatureLabel,
+      showFooter: json['showFooter'] as bool? ?? d.showFooter,
+      footerText: json['footerText']?.toString() ?? d.footerText,
+    );
+  }
+}
+
+/// The whole company configuration reachable from ERP > Settings.
+class ErpSettings {
+  final Map<String, FirmBillProfile> firmProfiles;
+  final Map<String, InvoiceSeriesConfig> salesSeries;
+  final ErpPrintSettings print;
+
+  const ErpSettings({
+    required this.firmProfiles,
+    required this.salesSeries,
+    required this.print,
+  });
+
+  static ErpSettings get defaults => ErpSettings(
+    firmProfiles: {
+      for (final id in FirmDetailsHelper.profileIds)
+        if (FirmDetailsHelper.baseFor(id) != null)
+          id: FirmBillProfile.fromBase(id, FirmDetailsHelper.baseFor(id)!),
+    },
+    salesSeries: {
+      'purva': InvoiceSeriesConfig.defaultsFor('purva'),
+      'manas': InvoiceSeriesConfig.defaultsFor('manas'),
+    },
+    print: const ErpPrintSettings(),
+  );
+
+  FirmBillProfile profileFor(String id) =>
+      firmProfiles[id] ??
+      FirmBillProfile.fromBase(
+        id,
+        FirmDetailsHelper.baseFor(id) ?? FirmDetailsHelper.purva,
+      );
+
+  String seriesKeyForFirm(String firmName) =>
+      firmName.toLowerCase().contains('manas') ? 'manas' : 'purva';
+
+  InvoiceSeriesConfig seriesFor(String firmName) =>
+      salesSeries[seriesKeyForFirm(firmName)] ??
+      InvoiceSeriesConfig.defaultsFor(seriesKeyForFirm(firmName));
+
+  ErpSettings copyWith({
+    Map<String, FirmBillProfile>? firmProfiles,
+    Map<String, InvoiceSeriesConfig>? salesSeries,
+    ErpPrintSettings? print,
+  }) {
+    return ErpSettings(
+      firmProfiles: firmProfiles ?? this.firmProfiles,
+      salesSeries: salesSeries ?? this.salesSeries,
+      print: print ?? this.print,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'version': 1,
+    'firmProfiles': firmProfiles.map((k, v) => MapEntry(k, v.toJson())),
+    'salesSeries': salesSeries.map((k, v) => MapEntry(k, v.toJson())),
+    'print': print.toJson(),
+  };
+
+  factory ErpSettings.fromJson(Map<String, dynamic> json) {
+    final base = ErpSettings.defaults;
+    final profilesJson = json['firmProfiles'];
+    final seriesJson = json['salesSeries'];
+    final printJson = json['print'];
+    return ErpSettings(
+      firmProfiles: {
+        ...base.firmProfiles,
+        if (profilesJson is Map)
+          for (final entry in profilesJson.entries)
+            entry.key.toString(): FirmBillProfile.fromJson(
+              Map<String, dynamic>.from(entry.value as Map),
+            ),
+      },
+      salesSeries: {
+        ...base.salesSeries,
+        if (seriesJson is Map)
+          for (final entry in seriesJson.entries)
+            entry.key.toString(): InvoiceSeriesConfig.fromJson(
+              Map<String, dynamic>.from(entry.value as Map),
+            ),
+      },
+      print: printJson is Map
+          ? ErpPrintSettings.fromJson(Map<String, dynamic>.from(printJson))
+          : base.print,
+    );
+  }
+}

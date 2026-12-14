@@ -1643,7 +1643,7 @@ void main() {
     );
 
     testWidgets(
-      'OutletOrderBookingScreen shows one Dabur parent card with pack dropdown and books distinct variants into cart',
+      'OutletOrderBookingScreen books distinct flat Dabur Amla Tally packs into the cart with correct CS math',
       (tester) async {
         final route = RouteModel(id: 'r_chakan', name: 'Chakan');
         final shop = ShopModel(
@@ -1696,7 +1696,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Switch firm to Manas -> Company Dabur -> Hair Care -> Hair Oils
+        // Switch firm to Manas -> Company Dabur -> Health & Personal Care
         await tester.tap(find.text('Manas'));
         await tester.pumpAndSettle();
 
@@ -1707,60 +1707,46 @@ void main() {
 
         await tester.tap(find.text('All Category'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Hair Care').last);
+        await tester.tap(find.text('Health & Personal Care').last);
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('All Subcategory'));
+        // Narrow the list to the Amla packs with the in-screen search.
+        await tester.tap(find.byIcon(Icons.search).first);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Hair Oils').last);
+        await tester.enterText(find.byType(TextField).first, 'AMLA HAIR OIL');
         await tester.pumpAndSettle();
 
-        // Verify single parent product card for Dabur Amla Hair Oil with default Tally SKU name & no Margin shown
+        // Each pack is its own flat Tally SKU card: no pack dropdown, no Margin.
         expect(find.text('AMLA HAIR OIL 30ML CP Rs.10 CL432'), findsWidgets);
-        expect(find.text('CS (432 UT)'), findsOneWidget);
+        expect(find.text('AMLA HAIR OIL 45ML Rs.20 CL240 NEW'), findsWidgets);
+        expect(find.text('AMLA HAIR OIL 180ML Rs.105 CL48'), findsWidgets);
         expect(find.textContaining('Margin:'), findsNothing);
 
-        // Switch pack dropdown to ₹20 • 45ML (216/CS) -> updates to AMLA HAIR OIL 45ML Rs.20 CL216 & CS (216 UT)
-        await tester.tap(find.text('AMLA HAIR OIL 30ML CP Rs.10 CL432').last);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('AMLA HAIR OIL 45ML Rs.20 CL216').last);
-        await tester.pumpAndSettle();
-
-        expect(find.text('AMLA HAIR OIL 45ML Rs.20 CL216'), findsWidgets);
-        expect(find.text('CS (216 UT)'), findsOneWidget);
-
-        // Book 1 case of ₹20 • 45ML (216/CS)
-        final csField = find.byKey(
-          const ValueKey(
-            'order_cs_input_manas_dabur_dabur_amla_hair_oil__₹20 • 45ML (216/CS)',
-          ),
-        );
-        await tester.enterText(csField, '1');
-        await tester.pumpAndSettle();
-
-        // Switch pack dropdown on the same parent card to ₹92 • 180ML New (48/CS) and book 2 cases
-        await tester.tap(find.text('AMLA HAIR OIL 45ML Rs.20 CL216').last);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('AMLA HAIR OIL 180ML Rs.92 CL48 NEW').last);
-        await tester.pumpAndSettle();
-
-        expect(find.text('AMLA HAIR OIL 180ML Rs.92 CL48 NEW'), findsWidgets);
-        expect(find.text('CS (48 UT)'), findsWidgets);
+        // Book 1 case of the ₹20 45ML pack and 2 cases of the ₹105 180ML pack.
         await tester.enterText(
           find.byKey(
             const ValueKey(
-              'order_cs_input_manas_dabur_dabur_amla_hair_oil__₹92 • 180ML New (48/CS)',
+              'order_cs_input_manas_dabur_amla_hair_oil_45ml_rs_20_cl240_new',
+            ),
+          ),
+          '1',
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(
+            const ValueKey(
+              'order_cs_input_manas_dabur_amla_hair_oil_180ml_rs_105_cl48',
             ),
           ),
           '2',
         );
         await tester.pumpAndSettle();
 
-        // Review Submit tab: both pack variants exist as separate cart lines with combined 3 CS, 0 UT
+        // Review Submit tab: both packs exist as separate cart lines, 3 CS total.
         await tester.tap(find.byTooltip('Review & Submit Order'));
         await tester.pumpAndSettle();
-        expect(find.text('AMLA HAIR OIL 45ML Rs.20 CL216'), findsOneWidget);
-        expect(find.text('AMLA HAIR OIL 180ML Rs.92 CL48 NEW'), findsOneWidget);
+        expect(find.text('AMLA HAIR OIL 45ML Rs.20 CL240 NEW'), findsOneWidget);
+        expect(find.text('AMLA HAIR OIL 180ML Rs.105 CL48'), findsOneWidget);
         expect(find.text('Sale Rate'), findsNWidgets(2));
         expect(find.text('Case/Bags'), findsOneWidget);
         expect(find.text('3'), findsOneWidget);

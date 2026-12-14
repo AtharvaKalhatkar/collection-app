@@ -13,6 +13,7 @@ import '../models/pending_bill_model.dart';
 import '../models/bill_summary.dart';
 import '../models/order_model.dart';
 import '../models/erp_billing_models.dart';
+import '../models/erp_settings_model.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../models/debit_credit_note.dart';
@@ -27,7 +28,9 @@ import '../services/tally_integration_service.dart';
 import '../services/backup_service.dart';
 import '../services/auth_service.dart';
 import '../services/location_tracking_service.dart';
+import '../services/sales_invoice_pdf_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/firm_details.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/marathi_search_helper.dart';
 
@@ -107,6 +110,7 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyCatalogCleanPurvaManasV2 =
       'catalog_clean_purva_manas_v2';
   static const String _keyCatalogPurvaRateSyncV5 = 'catalog_purva_rate_sync_v5';
+  static const String _keyManasStkSumResetV1 = 'manas_stksum_reset_dec26_v1';
 
   /// Flag name the Purva StkSum rate sync used before the v5 rename; devices
   /// that already ran it under this key must not have edited rates reverted.
@@ -398,6 +402,11 @@ class CollectionProvider extends ChangeNotifier {
   List<String> _employees = [];
   List<PurchasePartyModel> _purchaseParties = [];
   List<TallyLedgerModel> _tallyLedgers = [];
+  ErpSettings _erpSettings = ErpSettings.defaults;
+
+  /// Company configuration edited in ERP > Settings: bill letterhead, invoice
+  /// numbering series and what the printed bill carries.
+  ErpSettings get erpSettings => _erpSettings;
   Set<String> _locallyDeletedBillIds = {};
   Set<String> _locallyDeletedCollectionIds = {};
   Set<String> _locallyDeletedShopIds = {};
@@ -1136,6 +1145,7 @@ class CollectionProvider extends ChangeNotifier {
       _salesmanName = await _storage.loadSalesmanName();
       _salesmanPhone = await _storage.loadSalesmanPhone();
       _salesmanRole = await _storage.loadSalesmanRole();
+      await _loadErpSettings();
       _salesOrders = await _storage.loadSalesOrders();
       _purchaseBills = await _storage.loadPurchaseBills();
       _salesBills = await _storage.loadSalesBills();
@@ -1257,6 +1267,30 @@ class CollectionProvider extends ChangeNotifier {
         await _saveTaxonomySets();
       }
       await _storage.saveBoolFlag(_keyPurvaRealCatalogResetV1, true);
+    }
+
+    // One-time Manas reset: the firm now stocks only the Dec-26 StkSum list,
+    // so every stored Manas override (old built-ins, edited rates, stock
+    // overrides) is dropped and the new built-in catalog is what the office sees.
+    final manasResetDone = await _storage.loadBoolFlag(_keyManasStkSumResetV1);
+    if (!manasResetDone) {
+      final removedManasIds = <String>{};
+      _customProducts.removeWhere((p) {
+        final isManas = p.firm == OrderCatalogService.manas;
+        if (isManas) removedManasIds.add(p.id);
+        return isManas;
+      });
+      if (removedManasIds.isNotEmpty) {
+        _locallyDeletedProductIds.addAll(removedManasIds);
+        _dirtyProductIds.removeAll(removedManasIds);
+        await _storage.saveCustomProducts(_customProducts);
+        await _storage.saveIdSet(
+          _keyDeletedProducts,
+          _locallyDeletedProductIds,
+        );
+        await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+      }
+      await _storage.saveBoolFlag(_keyManasStkSumResetV1, true);
     }
 
     // One-time V2 catalog & firm-isolation cleanup:
@@ -7182,20 +7216,90 @@ _Daily Collection Pro Cash Verification_
   }
 
   String generateNextSalesInvoiceNumber(String firm, {int offset = 0}) {
-    final prefix = firm == 'Purva Enterprises' ? 'PE' : 'MS';
+    final series = _erpSettings.seriesFor(firm);
+    final now = DateTime.now();
+    final periodLabel = series.periodLabel(now);
+    final prefix = series.prefix.trim();
+    final periodPrefix =
+        [prefix, periodLabel].where((p) => p.isNotEmpty).join(series.separator);
+
+    int trailingNumber(String raw) {
+      final match = RegExp(r'(\d+)\s*$').firstMatch(raw.trim());
+      if (match == null) return 0;
+      return int.tryParse(match.group(1)!) ?? 0;
+    }
+
     final existing = <String>{
       ..._salesBills.map((b) => b.billNumber.trim().toUpperCase()),
       ..._pendingBills.map((b) => b.billNumber.trim().toUpperCase()),
     };
-    int seq = _salesBills.where((b) => b.firm == firm).length + 1 + offset;
-    String candidate =
-        '$prefix-${DateFormat('yyMM').format(DateTime.now())}-${seq.toString().padLeft(3, '0')}';
+
+    // Skip past every number already issued in this series so a deleted or
+    // edited bill can never hand out a duplicate.
+    var highestUsed = 0;
+    for (final raw in existing) {
+      if (raw.isEmpty) continue;
+      if (series.restartEachPeriod &&
+          periodPrefix.isNotEmpty &&
+          !raw.startsWith(periodPrefix.toUpperCase())) {
+        continue;
+      }
+      final used = trailingNumber(raw);
+      if (used > highestUsed) highestUsed = used;
+    }
+
+    final start = series.nextNumber <= 0 ? 1 : series.nextNumber;
+    var seq = (highestUsed + 1 > start ? highestUsed + 1 : start) + offset;
+    var candidate = series.format(now, seq);
     while (existing.contains(candidate.toUpperCase())) {
       seq++;
-      candidate =
-          '$prefix-${DateFormat('yyMM').format(DateTime.now())}-${seq.toString().padLeft(3, '0')}';
+      candidate = series.format(now, seq);
     }
     return candidate;
+  }
+
+  Future<void> _loadErpSettings() async {
+    _erpSettings = await _storage.loadErpSettings();
+    _applyErpLetterheads();
+  }
+
+  void _applyErpLetterheads() {
+    final overrides = <String, FirmBankInfo>{};
+    _erpSettings.firmProfiles.forEach((id, profile) {
+      final base = FirmDetailsHelper.baseFor(id);
+      if (base != null) overrides[id] = profile.applyTo(base);
+    });
+    FirmDetailsHelper.setProfileOverrides(overrides);
+    SalesInvoicePdfService.printSettings = _erpSettings.print;
+  }
+
+  /// Saves company configuration from ERP > Settings and applies it to every
+  /// bill letterhead straight away.
+  Future<void> updateErpSettings(ErpSettings settings) async {
+    _erpSettings = settings;
+    _applyErpLetterheads();
+    await _storage.saveErpSettings(settings);
+    notifyListeners();
+  }
+
+  /// Keeps the series' next number ahead of the bill just saved.
+  Future<void> advanceSalesInvoiceSeries(String firm, String billNumber) async {
+    final series = _erpSettings.seriesFor(firm);
+    final match = RegExp(r'(\d+)\s*$').firstMatch(billNumber.trim());
+    if (match == null) return;
+    final saved = int.tryParse(match.group(1)!) ?? 0;
+    if (saved <= 0) return;
+    final current = series.nextNumber <= 0 ? 1 : series.nextNumber;
+    if (saved + 1 <= current) return;
+    final key = _erpSettings.seriesKeyForFirm(firm);
+    await updateErpSettings(
+      _erpSettings.copyWith(
+        salesSeries: {
+          ..._erpSettings.salesSeries,
+          key: series.copyWith(nextNumber: saved + 1),
+        },
+      ),
+    );
   }
 
   /// Creates a Sales Bill, deducts live inventory, and generates a linked PendingBill
@@ -7266,6 +7370,10 @@ _Daily Collection Pro Cash Verification_
       _locallyDeletedSalesBillIds,
     );
     await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+    await advanceSalesInvoiceSeries(
+      persistedBill.firm,
+      persistedBill.billNumber,
+    );
 
     PendingBillModel? previousPending;
     for (final b in _pendingBills) {
