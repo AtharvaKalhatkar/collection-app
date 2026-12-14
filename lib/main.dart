@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +8,7 @@ import 'providers/collection_provider.dart';
 import 'providers/auth_provider.dart';
 import 'screens/main_navigation_shell.dart';
 import 'screens/login_screen.dart';
+import 'screens/office_billing_hub_screen.dart';
 import 'utils/theme.dart';
 
 void main() async {
@@ -120,6 +122,9 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
               );
             }
             if (auth.isAuthenticated) {
+              if (_isDesktopErpHost && (auth.currentUser?.isOffice ?? false)) {
+                return const OfficeBillingHubScreen(isEmbedded: true);
+              }
               return const MainNavigationShell();
             }
             return const LoginScreen();
@@ -129,3 +134,11 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
     );
   }
 }
+
+/// Windows, Linux and macOS open straight into the office ERP: desk billing
+/// runs on Tally-style F-keys and never needs the phone navigation shell.
+bool get _isDesktopErpHost =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.macOS);

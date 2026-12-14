@@ -650,6 +650,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 icon: const Icon(Icons.cloud_sync_outlined, size: 19),
                 onPressed: () => provider.syncAllWithCloud(notify: true),
               ),
+              if (widget.isEmbedded)
+                IconButton(
+                  key: const ValueKey('erp_sign_out_btn'),
+                  tooltip: 'Sign Out',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.logout_rounded, size: 19),
+                  onPressed: () => auth.logout(),
+                ),
               const SizedBox(width: 2),
             ],
             bottom: PreferredSize(
