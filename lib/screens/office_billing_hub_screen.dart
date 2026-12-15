@@ -29,7 +29,6 @@ import '../widgets/erp_purchase_bill_panel.dart';
 import '../widgets/erp_receipt_collection_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
-import '../widgets/erp_stock_allocation_panel.dart';
 import '../widgets/firm_info_dialog.dart';
 import '../widgets/tally_creation_chrome.dart';
 import '../widgets/tally_cancel_sales_bill_dialog.dart';
@@ -1423,6 +1422,70 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     }
   }
 
+  Future<void> _openSfaOrderWorkflow(
+    List<SalesOrderModel> targetOrders, {
+    required int initialStep,
+    String? titleOverride,
+    bool stockAllocationMode = false,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final res = await ErpOrderBillingSheetDialog.show(
+      context,
+      firmName: _activeFirm,
+      orders: targetOrders,
+      initialStep: initialStep,
+      titleOverride: titleOverride,
+      stockAllocationMode: stockAllocationMode,
+    );
+    if (res == null || !mounted) return;
+    if (res.generatedBills.isNotEmpty) {
+      setState(() => _selectedOrderIds.clear());
+      final genBills = res.generatedBills;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Converted ${genBills.length} order(s) to Sales Bills & updated stock!',
+          ),
+          backgroundColor: const Color(0xFF15803D),
+          action: SnackBarAction(
+            label: 'Load Sheet PDF',
+            textColor: Colors.white,
+            onPressed: () {
+              if (mounted) {
+                _openLoadSheetForSelectedBills(genBills);
+              }
+            },
+          ),
+        ),
+      );
+    } else if (res.updatedOrders.isNotEmpty) {
+      setState(() {});
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Load Sheet saved changes on ${res.updatedOrders.length} order(s).',
+          ),
+          backgroundColor: const Color(0xFF1E3A5F),
+        ),
+      );
+      if (res.printLoadSheetNow) {
+        final routes = res.updatedOrders
+            .map((o) => MarathiSearchHelper.toEnglishDisplay(o.routeName).trim())
+            .where((r) => r.isNotEmpty)
+            .toSet()
+            .join(', ');
+        await LoadSheetPdfService.previewOrPrintLoadSheet(
+          context,
+          firmName: _activeFirm,
+          orders: res.updatedOrders,
+          includeItemSheet: res.includeItemSheet,
+          includeBillingSheet: res.includeBillingSheet,
+          routeLabel: routes.isEmpty ? null : routes,
+        );
+      }
+    }
+  }
+
   Widget _buildOrdersToBillingTab(CollectionProvider provider) {
     final orders = provider.salesOrders.where((o) {
       if (o.firm != _activeFirm) return false;
@@ -1646,67 +1709,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               : orders
                                     .where((o) => o.status == 'Booked')
                                     .toList();
-                          final messenger = ScaffoldMessenger.of(context);
-                          final res = await ErpOrderBillingSheetDialog.show(
-                            context,
-                            firmName: _activeFirm,
-                            orders: targetOrders,
+                          await _openSfaOrderWorkflow(
+                            targetOrders,
+                            initialStep: 0,
                           );
-                          if (res != null && mounted) {
-                            if (res.generatedBills.isNotEmpty) {
-                              setState(() => _selectedOrderIds.clear());
-                              final genBills = res.generatedBills;
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Converted ${genBills.length} order(s) to Sales Bills & updated stock!',
-                                  ),
-                                  backgroundColor: const Color(0xFF15803D),
-                                  action: SnackBarAction(
-                                    label: 'Load Sheet PDF',
-                                    textColor: Colors.white,
-                                    onPressed: () {
-                                      if (mounted) {
-                                        _openLoadSheetForSelectedBills(
-                                          genBills,
-                                        );
-                                      }
-                                    },
-                                  ),
-                                ),
-                              );
-                            } else if (res.updatedOrders.isNotEmpty) {
-                              setState(() {});
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Load Sheet saved changes on ${res.updatedOrders.length} order(s).',
-                                  ),
-                                  backgroundColor: const Color(0xFF1E3A5F),
-                                ),
-                              );
-                              if (res.printLoadSheetNow) {
-                                final routes = res.updatedOrders
-                                    .map(
-                                      (o) =>
-                                          MarathiSearchHelper.toEnglishDisplay(
-                                            o.routeName,
-                                          ).trim(),
-                                    )
-                                    .where((r) => r.isNotEmpty)
-                                    .toSet()
-                                    .join(', ');
-                                await LoadSheetPdfService.previewOrPrintLoadSheet(
-                                  context,
-                                  firmName: _activeFirm,
-                                  orders: res.updatedOrders,
-                                  includeItemSheet: res.includeItemSheet,
-                                  includeBillingSheet: res.includeBillingSheet,
-                                  routeLabel: routes.isEmpty ? null : routes,
-                                );
-                              }
-                            }
-                          }
                         },
                   icon: const Icon(Icons.assignment_outlined, size: 16),
                   label: Text(
@@ -1737,22 +1743,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   onPressed: selectedOrders.isEmpty
                       ? null
                       : () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          final bills = await ErpStockAllocationDialog.show(
-                            context,
-                            orders: selectedOrders,
+                          await _openSfaOrderWorkflow(
+                            selectedOrders,
+                            initialStep: 1,
+                            stockAllocationMode: true,
+                            titleOverride:
+                                'SFA Stock Allocation & Batch Billing (${selectedOrders.length} Orders)  •  ${_activeFirm.toUpperCase()}',
                           );
-                          if (bills != null && bills.isNotEmpty && mounted) {
-                            setState(() => _selectedOrderIds.clear());
-                            messenger.showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Allocated stock for ${bills.length} order(s) & updated Sales Bills!',
-                                ),
-                                backgroundColor: const Color(0xFF15803D),
-                              ),
-                            );
-                          }
                         },
                   icon: const Icon(Icons.tune_rounded, size: 16),
                   label: Text(
@@ -1802,21 +1799,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               );
                             }
                           } else {
-                            final bills = await ErpStockAllocationDialog.show(
-                              context,
-                              orders: selectedOrders,
+                            await _openSfaOrderWorkflow(
+                              selectedOrders,
+                              initialStep: 1,
+                              stockAllocationMode: true,
+                              titleOverride:
+                                  'SFA Stock Allocation & Batch Billing (${selectedOrders.length} Orders)  •  ${_activeFirm.toUpperCase()}',
                             );
-                            if (bills != null && bills.isNotEmpty && mounted) {
-                              setState(() => _selectedOrderIds.clear());
-                              messenger.showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Converted ${bills.length} order(s) to Sales Bills & updated stock!',
-                                  ),
-                                  backgroundColor: const Color(0xFF15803D),
-                                ),
-                              );
-                            }
                           }
                         },
                   icon: const Icon(Icons.receipt_long_rounded, size: 16),

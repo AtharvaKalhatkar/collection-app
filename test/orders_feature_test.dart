@@ -1766,9 +1766,29 @@ void main() {
         expect(savedA.totalQuantity, equals(14));
         expect(savedB.totalQuantity, equals(10));
 
-        // Open Load Sheet / Bill-to-Order again -> now convert to bills -> uses exact 14 & 10!
-        await tester.tap(find.byKey(const ValueKey('order_to_bill_load_sheet_btn')));
+        // Open Stock Allocation (2) -> opens same 2-view table UI on Step 2 with proper columns & Company filter!
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_checkbox_ord_ls_a')),
+        );
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_checkbox_ord_ls_b')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_stock_allocation_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('SFA Stock Allocation & Batch Billing'),
+          findsOneWidget,
+        );
+        expect(find.text('OrderQty (+ / -)'), findsNothing);
+        expect(find.text('LiveStk'), findsOneWidget);
+        expect(find.text('Rate'), findsWidgets);
+        expect(find.text('Convert All (2) to Bills'), findsOneWidget);
+
         await tester.tap(
           find.byKey(const ValueKey('sfa_continue_to_billing_btn')),
         );

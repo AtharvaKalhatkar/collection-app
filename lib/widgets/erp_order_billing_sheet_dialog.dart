@@ -14,10 +14,12 @@ import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 
 /// Return value when [ErpOrderBillingSheetDialog] completes:
-/// - [generatedBills] is non-empty if the user clicked "Continue to Billing"
-///   and converted the adjusted orders into Tax Invoices.
-/// - [updatedOrders] holds the Booked orders saved with any Load Sheet qty /
-///   damage / returns / zero-stock edits ("kami jaste") before or alongside billing.
+/// - [generatedBills] is non-empty if the user converted adjusted orders into
+///   official Tax Invoices ("Continue to Billing" / "Convert All to Bills").
+/// - [updatedOrders] holds Booked orders persisted with any qty (`kami jaste`),
+///   damage, returns, rate, discount, or removed zero-stock edits.
+/// - [printLoadSheetNow] triggers `LoadSheetPdfService.previewOrPrintLoadSheet`
+///   immediately after the modal closes cleanly.
 class ErpLoadSheetDialogResult {
   final List<SalesOrderModel> updatedOrders;
   final List<SalesBillModel> generatedBills;
@@ -34,25 +36,29 @@ class ErpLoadSheetDialogResult {
   });
 }
 
-/// Two-step SFA Auto Order Billing & Load Sheet desktop workspace:
+/// Two-step SFA Auto Order Billing, Stock Allocation & Load Sheet workspace:
 /// - **Step 1 (Outlets -> Order Details):** Toggle selected outlets, review
-///   computed Gross/Discount/Return amounts, and edit `TobeBilledQty`, `Mrp`,
+///   computed Gross/Discount/Return amounts, and edit `TobeBilledQty`, `MRP`,
 ///   `Rate`, `Damage`, `Returns`, and `Disc%` per outlet line.
-/// - **Step 2 (SKU Summary -> Outlet Breakdown):** See total ordered vs live
-///   godown stock per SKU, adjust stock or distribute `kami jaste` across outlets,
-///   drop zero-stock items, generate `Loading Item Sheet` & `Loading Billing
-///   Sheet` PDFs (saving reduced quantities onto Booked Orders), or convert directly
-///   to official Sales Bills.
+/// - **Step 2 (SKU Summary -> Outlet Breakdown):** View live stock vs demand,
+///   filter by Company, update godown stock inline, auto-split pro-rata or edit
+///   `OrderQty (+ / -)` per outlet, remove zero-stock lines, generate Tally
+///   `Loading Item Sheet` & `Loading Billing Sheet` PDFs, or convert directly
+///   to Sales Bills.
 class ErpOrderBillingSheetDialog extends StatefulWidget {
   final String firmName;
   final List<SalesOrderModel> orders;
   final int initialStep;
+  final String? titleOverride;
+  final bool stockAllocationMode;
 
   const ErpOrderBillingSheetDialog({
     super.key,
     required this.firmName,
     required this.orders,
     this.initialStep = 0,
+    this.titleOverride,
+    this.stockAllocationMode = false,
   });
 
   static Future<ErpLoadSheetDialogResult?> show(
@@ -60,6 +66,8 @@ class ErpOrderBillingSheetDialog extends StatefulWidget {
     required String firmName,
     required List<SalesOrderModel> orders,
     int initialStep = 0,
+    String? titleOverride,
+    bool stockAllocationMode = false,
   }) {
     return showDialog<ErpLoadSheetDialogResult>(
       context: context,
@@ -68,6 +76,8 @@ class ErpOrderBillingSheetDialog extends StatefulWidget {
         firmName: firmName,
         orders: orders,
         initialStep: initialStep,
+        titleOverride: titleOverride,
+        stockAllocationMode: stockAllocationMode,
       ),
     );
   }
@@ -75,6 +85,20 @@ class ErpOrderBillingSheetDialog extends StatefulWidget {
   @override
   State<ErpOrderBillingSheetDialog> createState() =>
       _ErpOrderBillingSheetDialogState();
+}
+
+class _GridCol {
+  final String label;
+  final double minWidth;
+  final TextAlign align;
+  final bool expand;
+
+  const _GridCol(
+    this.label,
+    this.minWidth, {
+    this.align = TextAlign.left,
+    this.expand = false,
+  });
 }
 
 class _MutableLineState {
@@ -113,12 +137,12 @@ class _MutableLineState {
     required this.gstPercent,
     required this.unitsPerCase,
     required this.unit,
-  })  : qtyCtrl = TextEditingController(text: '$toBeBilledQty'),
-        mrpCtrl = TextEditingController(text: _fmtNum(mrp)),
-        rateCtrl = TextEditingController(text: _fmtNum(rate)),
-        dmgCtrl = TextEditingController(text: '$damage'),
-        retCtrl = TextEditingController(text: '$returns'),
-        discCtrl = TextEditingController(text: _fmtNum(discPercent));
+  }) : qtyCtrl = TextEditingController(text: '$toBeBilledQty'),
+       mrpCtrl = TextEditingController(text: _fmtNum(mrp)),
+       rateCtrl = TextEditingController(text: _fmtNum(rate)),
+       dmgCtrl = TextEditingController(text: '$damage'),
+       retCtrl = TextEditingController(text: '$returns'),
+       discCtrl = TextEditingController(text: _fmtNum(discPercent));
 
   static String _fmtNum(double v) {
     if (v <= 0) return '0';
@@ -137,12 +161,12 @@ class _MutableLineState {
   }
 
   String get displayName => ErpBillLineItem.formatTallyStockItemName(
-        productId: sourceItem.productId,
-        productName: sourceItem.productName,
-        variantLabel: sourceItem.variantLabel,
-        packing: sourceItem.packing,
-        unitsPerCase: unitsPerCase,
-      );
+    productId: sourceItem.productId,
+    productName: sourceItem.productName,
+    variantLabel: sourceItem.variantLabel,
+    packing: sourceItem.packing,
+    unitsPerCase: unitsPerCase,
+  );
 
   double get grossBeforeDisc => rate * toBeBilledQty;
   double get discRupees =>
@@ -164,6 +188,7 @@ class _SkuGroup {
   final String unit;
   final int unitsPerCase;
   final double mrp;
+  final double rate;
   double liveStock;
   final List<_MutableLineState> lines = [];
 
@@ -177,6 +202,7 @@ class _SkuGroup {
     required this.unit,
     required this.unitsPerCase,
     required this.mrp,
+    required this.rate,
     required this.liveStock,
   });
 
@@ -194,11 +220,10 @@ class _ErpOrderBillingSheetDialogState
   late int _step; // 0 = Outlets, 1 = Products (SKU-wise)
   late List<SalesOrderModel> _orders;
   final Map<String, bool> _createBillByOrderId = {};
-  // orderId -> itemKey -> _MutableLineState
   final Map<String, Map<String, _MutableLineState>> _linesByOrder = {};
-  // itemKey -> TextEditingController for godown stock edits in Step 2
   final Map<String, TextEditingController> _skuStockCtrls = {};
   final Set<String> _removedLineKeys = {}; // "$orderId::$itemKey"
+  final Set<String> _excludedCompanies = {};
 
   String? _selectedOrderId;
   String? _selectedSkuKey;
@@ -301,21 +326,65 @@ class _ErpOrderBillingSheetDialogState
       .where((o) => _createBillByOrderId[o.id] == true)
       .toList(growable: false);
 
-  List<_SkuGroup> _buildSkuGroups() {
+  List<String> get _availableCompanies {
+    final set = <String>{};
+    for (final map in _linesByOrder.values) {
+      for (final l in map.values) {
+        final comp = l.sourceItem.company.trim();
+        if (comp.isNotEmpty) set.add(comp);
+      }
+    }
+    return set.toList()..sort();
+  }
+
+  static String _resolveSkuCode(OrderItem item, CatalogProduct? prod) {
+    final explicit = prod?.code?.trim() ?? '';
+    if (explicit.isNotEmpty) {
+      return explicit.length > 10 ? explicit.substring(0, 10) : explicit;
+    }
+    final hsn = prod?.hsnCode.trim() ?? '';
+    if (hsn.isNotEmpty) {
+      return hsn.length > 8 ? hsn.substring(0, 8) : hsn;
+    }
+    final compClean =
+        item.company.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    final prefix = compClean.length >= 3
+        ? compClean.substring(0, 3)
+        : compClean.padRight(3, 'X');
+    final numTag = (item.productId.codeUnits.fold<int>(
+              0,
+              (h, c) => (h * 31 + c) & 0x7fffffff,
+            ) %
+            900) +
+        100;
+    return '$prefix-$numTag';
+  }
+
+  static String _shortOutletCode(String shopId) {
+    final cleaned = shopId.replaceFirst(RegExp(r'^shop_?'), '').trim();
+    if (cleaned.isEmpty) return shopId.toUpperCase();
+    return (cleaned.length > 10
+            ? cleaned.substring(cleaned.length - 10)
+            : cleaned)
+        .toUpperCase();
+  }
+
+  List<_SkuGroup> _buildSkuGroups({bool applyCompanyFilter = true}) {
     final map = <String, _SkuGroup>{};
     for (final ord in _selectedOrders) {
       final lineMap = _linesByOrder[ord.id];
       if (lineMap == null) continue;
       for (final l in lineMap.values) {
+        if (applyCompanyFilter &&
+            _excludedCompanies.contains(l.sourceItem.company.trim())) {
+          continue;
+        }
         final stk = OrderCatalogService.getLiveStock(
           l.sourceItem.productId,
           variantLabel: l.sourceItem.variantLabel,
           includeOrderReservations: false,
         );
         final prod = OrderCatalogService.findProductById(l.sourceItem.productId);
-        final rawCode = (prod?.code?.trim().isNotEmpty == true)
-            ? prod!.code!.trim()
-            : l.sourceItem.productId.split('_').last.toUpperCase();
         map
             .putIfAbsent(
               l.itemKey,
@@ -324,11 +393,12 @@ class _ErpOrderBillingSheetDialogState
                 productId: l.sourceItem.productId,
                 variantLabel: l.sourceItem.variantLabel,
                 displayName: l.displayName,
-                skuCode: rawCode.length > 10 ? rawCode.substring(0, 10) : rawCode,
+                skuCode: _resolveSkuCode(l.sourceItem, prod),
                 company: l.sourceItem.company,
                 unit: l.unit,
                 unitsPerCase: l.unitsPerCase,
                 mrp: l.mrp,
+                rate: l.rate,
                 liveStock: stk,
               ),
             )
@@ -440,8 +510,6 @@ class _ErpOrderBillingSheetDialogState
     }
   }
 
-  /// Persists current edited quantities, discounts, rates, and removed lines
-  /// onto the Booked orders in [CollectionProvider] so later Billing uses them.
   Future<List<SalesOrderModel>> _persistEditsToOrders(
     CollectionProvider provider,
   ) async {
@@ -509,7 +577,7 @@ class _ErpOrderBillingSheetDialogState
       );
       return;
     }
-    final skus = _buildSkuGroups();
+    final skus = _buildSkuGroups(applyCompanyFilter: false);
     final over = skus
         .where((s) => s.totalToBeBilled > s.liveStock + 0.0001)
         .toList();
@@ -569,242 +637,318 @@ class _ErpOrderBillingSheetDialogState
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final skuGroups = _buildSkuGroups();
-    final shortageCount = skuGroups
+    final allSkus = _buildSkuGroups(applyCompanyFilter: false);
+    final visibleSkus = _buildSkuGroups(applyCompanyFilter: true);
+    final companies = _availableCompanies;
+    final shortageCount = allSkus
         .where((s) => s.totalToBeBilled > s.liveStock + 0.0001)
         .length;
-    final zeroCount = skuGroups
+    final zeroCount = allSkus
         .where((s) => s.liveStock <= 0.0001 || s.totalToBeBilled <= 0)
         .length;
+    final headerTitle = widget.titleOverride ??
+        'SFA AUTO ORDER BILLING & LOAD SHEET  •  ${widget.firmName.toUpperCase()}';
 
-    return Dialog(
-      insetPadding: const EdgeInsets.all(14),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1180, maxHeight: 790),
-        child: Container(
-          color: const Color(0xFFEAF0F6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Title Bar (matching SFA Auto Order Billing header)
-              Container(
-                color: const Color(0xFF1E3A5F),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 9,
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.local_shipping_rounded,
-                      color: Color(0xFFFDE68A),
-                      size: 19,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (!_busy && mounted) Navigator.pop(context);
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Dialog(
+          insetPadding: const EdgeInsets.all(14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1220, maxHeight: 810),
+            child: Container(
+              color: const Color(0xFFEAF0F6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Header Bar
+                  Container(
+                    color: const Color(0xFF1E3A5F),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 9,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'SFA AUTO ORDER BILLING & LOAD SHEET  •  ${widget.firmName.toUpperCase()}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                    ),
-                    _stepBadge(
-                      index: 0,
-                      label: '1. Outlets (${_selectedOrders.length}/${_orders.length})',
-                    ),
-                    const SizedBox(width: 6),
-                    _stepBadge(
-                      index: 1,
-                      label: '2. Products (${skuGroups.length} SKUs)',
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.close, color: Colors.white),
-                      onPressed: _busy ? null : () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Summary & Sheet Type Toggles Strip
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(bottom: BorderSide(color: Color(0xFFCBD5E1))),
-                ),
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    child: Row(
                       children: [
-                        Checkbox(
-                          value: _includeItemSheet,
-                          visualDensity: VisualDensity.compact,
-                          onChanged: (v) =>
-                              setState(() => _includeItemSheet = v == true),
+                        Icon(
+                          widget.stockAllocationMode
+                              ? Icons.tune_rounded
+                              : Icons.local_shipping_rounded,
+                          color: const Color(0xFFFDE68A),
+                          size: 19,
                         ),
-                        const Text(
-                          'Loading Item Sheet',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            headerTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 0.4,
+                            ),
                           ),
+                        ),
+                        _stepBadge(
+                          index: 0,
+                          label:
+                              '1. Outlets (${_selectedOrders.length}/${_orders.length})',
+                        ),
+                        const SizedBox(width: 6),
+                        _stepBadge(
+                          index: 1,
+                          label: '2. Products (${allSkus.length} SKUs)',
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close, color: Colors.white),
+                          onPressed: _busy ? null : () => Navigator.pop(context),
                         ),
                       ],
                     ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                  ),
+
+                  // Controls, Sheet Toggles, Company Filters & Shortage Banner
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(
+                        bottom: BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                    ),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Checkbox(
-                          value: _includeBillingSheet,
-                          visualDensity: VisualDensity.compact,
-                          onChanged: (v) =>
-                              setState(() => _includeBillingSheet = v == true),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Checkbox(
+                              value: _includeItemSheet,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              onChanged: (v) =>
+                                  setState(() => _includeItemSheet = v == true),
+                            ),
+                            const Text(
+                              'Loading Item Sheet',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
                         ),
-                        const Text(
-                          'Loading Billing Sheet',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Checkbox(
+                              value: _includeBillingSheet,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              onChanged: (v) => setState(
+                                () => _includeBillingSheet = v == true,
+                              ),
+                            ),
+                            const Text(
+                              'Loading Billing Sheet',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (companies.isNotEmpty) ...[
+                          const Text(
+                            '|  Companies:',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF475569),
+                            ),
                           ),
+                          for (final comp in companies)
+                            FilterChip(
+                              key: ValueKey('alloc_company_tick_$comp'),
+                              label: Text(
+                                comp,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              selected: !_excludedCompanies.contains(comp),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              onSelected: (checked) {
+                                setState(() {
+                                  if (checked) {
+                                    _excludedCompanies.remove(comp);
+                                  } else {
+                                    _excludedCompanies.add(comp);
+                                  }
+                                  final nextSkus = _buildSkuGroups();
+                                  if (nextSkus.isNotEmpty &&
+                                      !nextSkus.any(
+                                        (s) => s.itemKey == _selectedSkuKey,
+                                      )) {
+                                    _selectedSkuKey = nextSkus.first.itemKey;
+                                  }
+                                });
+                              },
+                            ),
+                        ],
+                        if (shortageCount > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B),
+                              ),
+                            ),
+                            child: Text(
+                              '$shortageCount Shortage SKU(s) — Adjust Qty or Split below',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                        if (zeroCount > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: const Color(0xFFEF4444),
+                              ),
+                            ),
+                            child: Text(
+                              '$zeroCount Zero-Stock / 0-Qty SKU(s)',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF991B1B),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+
+                  // Two-Pane Body
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: _step == 0
+                          ? _buildOutletsView()
+                          : _buildProductsView(provider, visibleSkus),
+                    ),
+                  ),
+
+                  // Bottom Action Strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
+                    ),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (_step == 1)
+                          _sfaActionButton(
+                            key: const ValueKey('sfa_back_btn'),
+                            label: 'Back to Outlets',
+                            color: const Color(0xFF64748B),
+                            icon: Icons.arrow_back_rounded,
+                            onPressed:
+                                _busy ? null : () => setState(() => _step = 0),
+                          ),
+                        if (_step == 0)
+                          _sfaActionButton(
+                            key: const ValueKey('sfa_continue_products_btn'),
+                            label: 'Continue to Product(s)',
+                            color: const Color(0xFFD97706),
+                            icon: Icons.arrow_forward_rounded,
+                            onPressed:
+                                _busy ? null : () => setState(() => _step = 1),
+                          ),
+                        if (_step == 1)
+                          _sfaActionButton(
+                            key: const ValueKey('sfa_remove_zero_stock_btn'),
+                            label: 'Remove Zero Stock',
+                            color: const Color(0xFFDC2626),
+                            icon: Icons.cleaning_services_rounded,
+                            onPressed: _busy ? null : _removeZeroStockOrQty,
+                          ),
+                        _sfaActionButton(
+                          key: const ValueKey('sfa_generate_load_sheet_btn'),
+                          label: 'Save & Generate Load Sheet (PDF)',
+                          color: const Color(0xFF1E3A5F),
+                          icon: Icons.print_rounded,
+                          onPressed: _busy
+                              ? null
+                              : () => _saveAndGenerateLoadSheet(provider),
+                        ),
+                        _sfaActionButton(
+                          key: const ValueKey('sfa_continue_to_billing_btn'),
+                          label: _busy
+                              ? 'Converting...'
+                              : (widget.stockAllocationMode
+                                    ? 'Convert All (${_selectedOrders.length}) to Bills'
+                                    : 'Continue to Billing (${_selectedOrders.length})'),
+                          color: const Color(0xFF15803D),
+                          icon: Icons.receipt_long_rounded,
+                          onPressed: _busy
+                              ? null
+                              : () => _continueToBilling(provider),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('sfa_exit_btn'),
+                          onPressed:
+                              _busy ? null : () => Navigator.pop(context),
+                          child: const Text('Exit'),
                         ),
                       ],
                     ),
-                    if (shortageCount > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEF3C7),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: const Color(0xFFF59E0B)),
-                        ),
-                        child: Text(
-                          '$shortageCount Shortage SKU(s) — Adjust Qty below',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF92400E),
-                          ),
-                        ),
-                      ),
-                    if (zeroCount > 0)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFEE2E2),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: const Color(0xFFEF4444)),
-                        ),
-                        child: Text(
-                          '$zeroCount Zero-Stock / 0-Qty SKU(s)',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF991B1B),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-
-              // Main Two-Pane Body
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: _step == 0
-                      ? _buildOutletsView()
-                      : _buildProductsView(provider, skuGroups),
-                ),
-              ),
-
-              // Bottom Action Strip (matching Photos 4, 5, 6 buttons)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
-                ),
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (_step == 1)
-                      _sfaActionButton(
-                        key: const ValueKey('sfa_back_btn'),
-                        label: 'Back',
-                        color: const Color(0xFF64748B),
-                        icon: Icons.arrow_back_rounded,
-                        onPressed: _busy ? null : () => setState(() => _step = 0),
-                      ),
-                    if (_step == 0)
-                      _sfaActionButton(
-                        key: const ValueKey('sfa_continue_products_btn'),
-                        label: 'Continue to Product(s)',
-                        color: const Color(0xFFD97706),
-                        icon: Icons.arrow_forward_rounded,
-                        onPressed: _busy ? null : () => setState(() => _step = 1),
-                      ),
-                    if (_step == 1)
-                      _sfaActionButton(
-                        key: const ValueKey('sfa_remove_zero_stock_btn'),
-                        label: 'Remove Zero Stock',
-                        color: const Color(0xFFDC2626),
-                        icon: Icons.cleaning_services_rounded,
-                        onPressed: _busy ? null : _removeZeroStockOrQty,
-                      ),
-                    const SizedBox(width: 8),
-                    _sfaActionButton(
-                      key: const ValueKey('sfa_generate_load_sheet_btn'),
-                      label: 'Save & Generate Load Sheet (PDF)',
-                      color: const Color(0xFF1E3A5F),
-                      icon: Icons.print_rounded,
-                      onPressed: _busy
-                          ? null
-                          : () => _saveAndGenerateLoadSheet(provider),
-                    ),
-                    _sfaActionButton(
-                      key: const ValueKey('sfa_continue_to_billing_btn'),
-                      label: _busy
-                          ? 'Converting...'
-                          : 'Continue to Billing (${_selectedOrders.length})',
-                      color: const Color(0xFF15803D),
-                      icon: Icons.receipt_long_rounded,
-                      onPressed:
-                          _busy ? null : () => _continueToBilling(provider),
-                    ),
-                    OutlinedButton(
-                      key: const ValueKey('sfa_exit_btn'),
-                      onPressed: _busy ? null : () => Navigator.pop(context),
-                      child: const Text('Exit'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -855,10 +999,11 @@ class _ErpOrderBillingSheetDialogState
         label: Text(label),
       );
 
-  Widget _scrollableGridBox({
-    required double minWidth,
-    required Widget header,
-    required Widget body,
+  /// Renders a responsive, full-width, horizontally scrollable Excel/Tally
+  /// table where headers and body cells share exact column widths and vertical borders.
+  Widget _responsiveGrid({
+    required List<_GridCol> cols,
+    required Widget Function(List<double> colWidths) bodyBuilder,
   }) =>
       Container(
         decoration: BoxDecoration(
@@ -867,7 +1012,16 @@ class _ErpOrderBillingSheetDialogState
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final tableWidth = math.max(constraints.maxWidth, minWidth);
+            final sumMin = cols.fold<double>(0.0, (s, c) => s + c.minWidth);
+            final tableWidth = math.max(constraints.maxWidth, sumMin);
+            final extra = tableWidth - sumMin;
+            final flexCount = cols.where((c) => c.expand).length;
+            final extraPerFlex = flexCount > 0 ? extra / flexCount : 0.0;
+            final colWidths = <double>[
+              for (final c in cols)
+                c.expand ? (c.minWidth + extraPerFlex) : c.minWidth,
+            ];
+
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SizedBox(
@@ -876,8 +1030,8 @@ class _ErpOrderBillingSheetDialogState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    header,
-                    Expanded(child: body),
+                    _gridHeaderRow(cols: cols, widths: colWidths),
+                    Expanded(child: bodyBuilder(colWidths)),
                   ],
                 ),
               ),
@@ -895,30 +1049,45 @@ class _ErpOrderBillingSheetDialogState
       orElse: () => _orders.first,
     );
     final activeLines =
-        _linesByOrder[activeOrder.id]?.values.toList() ?? const [];
+        (_linesByOrder[activeOrder.id]?.values ?? const Iterable.empty())
+            .where((l) => !_excludedCompanies.contains(l.sourceItem.company.trim()))
+            .toList();
+
+    const outletCols = <_GridCol>[
+      _GridCol('OutletCode', 96),
+      _GridCol('Outlet Name', 230, expand: true),
+      _GridCol('Route', 135),
+      _GridCol('BillType', 68, align: TextAlign.center),
+      _GridCol('SKUs', 52, align: TextAlign.right),
+      _GridCol('GrossAmt', 94, align: TextAlign.right),
+      _GridCol('RODSAmt', 82, align: TextAlign.right),
+      _GridCol('RTNAmt', 82, align: TextAlign.right),
+      _GridCol('Create Bill', 88, align: TextAlign.center),
+      _GridCol('Order #', 132),
+    ];
+
+    const outletLineCols = <_GridCol>[
+      _GridCol('Sl', 40, align: TextAlign.center),
+      _GridCol('SkuName', 250, expand: true),
+      _GridCol('OrgQty', 68, align: TextAlign.right),
+      _GridCol('Unit', 56, align: TextAlign.center),
+      _GridCol('TobeBilledQty', 94, align: TextAlign.right),
+      _GridCol('MRP', 74, align: TextAlign.right),
+      _GridCol('Rate', 78, align: TextAlign.right),
+      _GridCol('Damage', 72, align: TextAlign.center),
+      _GridCol('Returns', 72, align: TextAlign.center),
+      _GridCol('Disc%', 66, align: TextAlign.center),
+      _GridCol('NetAmt', 90, align: TextAlign.right),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           flex: 5,
-          child: _scrollableGridBox(
-            minWidth: 970,
-            header: _gridHeaderRow(
-              color: const Color(0xFFE9D5FF),
-              cells: const [
-                ('OutletCode', 90),
-                ('Outlet Name', 240),
-                ('Route', 130),
-                ('BillType', 66),
-                ('GrossAmt', 92),
-                ('RODSAmt', 78),
-                ('RTNAmt', 78),
-                ('Create Bill', 86),
-                ('Order #', 100),
-              ],
-            ),
-            body: ListView.builder(
+          child: _responsiveGrid(
+            cols: outletCols,
+            bodyBuilder: (widths) => ListView.builder(
               itemCount: _orders.length,
               itemBuilder: (_, i) {
                 final ord = _orders[i];
@@ -937,58 +1106,80 @@ class _ErpOrderBillingSheetDialogState
                   0.0,
                   (s, l) => s + l.returnDeductionRupees,
                 );
-                final shortCode = ord.shopId.length > 6
-                    ? ord.shopId.substring(ord.shopId.length - 6)
-                    : ord.shopId;
 
                 return InkWell(
                   key: ValueKey('sfa_outlet_row_${ord.id}'),
                   onTap: () => setState(() => _selectedOrderId = ord.id),
                   child: Container(
-                    color: isSelected
-                        ? const Color(0xFFFEF3C7)
-                        : (createBill
-                              ? const Color(0xFFF0FDF4)
-                              : const Color(0xFFF8FAFC)),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? const Color(0xFFFEF3C7)
+                          : (createBill
+                                ? (i.isEven
+                                      ? Colors.white
+                                      : const Color(0xFFF8FAFC))
+                                : const Color(0xFFF1F5F9)),
+                      border: const Border(
+                        bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
                     ),
                     child: Row(
                       children: [
-                        _fixedCell(shortCode, 90, bold: true),
-                        _fixedCell(
+                        _gridTextCell(
+                          _shortOutletCode(ord.shopId),
+                          widths[0],
+                          height: 32,
+                          bold: true,
+                        ),
+                        _gridTextCell(
                           MarathiSearchHelper.toProperEnglishName(
                             ord.shopName,
                           ).toUpperCase(),
-                          240,
+                          widths[1],
+                          height: 32,
                           bold: isSelected,
                         ),
-                        _fixedCell(
-                          MarathiSearchHelper.toProperEnglishName(
-                            ord.routeName,
-                          ),
-                          130,
+                        _gridTextCell(
+                          MarathiSearchHelper.toProperEnglishName(ord.routeName),
+                          widths[2],
+                          height: 32,
                         ),
-                        _fixedCell('CREDIT', 66),
-                        _fixedCell(
+                        _gridTextCell(
+                          'CREDIT',
+                          widths[3],
+                          height: 32,
+                          align: TextAlign.center,
+                        ),
+                        _gridTextCell(
+                          '${lines.length}',
+                          widths[4],
+                          height: 32,
+                          align: TextAlign.right,
+                        ),
+                        _gridTextCell(
                           _amtFmt.format(grossAmt),
-                          92,
+                          widths[5],
+                          height: 32,
                           align: TextAlign.right,
                           bold: true,
                         ),
-                        _fixedCell(
+                        _gridTextCell(
                           _amtFmt.format(discAmt),
-                          78,
+                          widths[6],
+                          height: 32,
                           align: TextAlign.right,
                         ),
-                        _fixedCell(
+                        _gridTextCell(
                           _amtFmt.format(rtnAmt),
-                          78,
+                          widths[7],
+                          height: 32,
                           align: TextAlign.right,
                         ),
-                        SizedBox(
-                          width: 86,
+                        _gridWidgetCell(
+                          widths[8],
+                          height: 32,
+                          align: Alignment.center,
                           child: InkWell(
                             onTap: () => setState(() {
                               _createBillByOrderId[ord.id] = !createBill;
@@ -996,15 +1187,20 @@ class _ErpOrderBillingSheetDialogState
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Checkbox(
-                                  value: createBill,
-                                  visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  onChanged: (v) => setState(() {
-                                    _createBillByOrderId[ord.id] = v == true;
-                                  }),
+                                SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: Checkbox(
+                                    value: createBill,
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    onChanged: (v) => setState(() {
+                                      _createBillByOrderId[ord.id] = v == true;
+                                    }),
+                                  ),
                                 ),
+                                const SizedBox(width: 4),
                                 Text(
                                   createBill ? 'YES' : 'NO',
                                   style: TextStyle(
@@ -1019,7 +1215,12 @@ class _ErpOrderBillingSheetDialogState
                             ),
                           ),
                         ),
-                        _fixedCell(ord.orderNumber, 100),
+                        _gridTextCell(
+                          ord.orderNumber,
+                          widths[9],
+                          height: 32,
+                          isLast: true,
+                        ),
                       ],
                     ),
                   ),
@@ -1040,61 +1241,61 @@ class _ErpOrderBillingSheetDialogState
         const SizedBox(height: 4),
         Expanded(
           flex: 5,
-          child: _scrollableGridBox(
-            minWidth: 860,
-            header: _gridHeaderRow(
-              color: const Color(0xFFE9D5FF),
-              cells: const [
-                ('SkuName', 270),
-                ('OrgQty', 64),
-                ('Unit', 46),
-                ('TobeBilledQty', 110),
-                ('MRP', 72),
-                ('Rate', 74),
-                ('Damage', 72),
-                ('Returns', 72),
-                ('Disc%', 66),
-              ],
-            ),
-            body: activeLines.isEmpty
+          child: _responsiveGrid(
+            cols: outletLineCols,
+            bodyBuilder: (widths) => activeLines.isEmpty
                 ? const Center(
                     child: Text(
                       'No items remaining in this outlet order.',
                       style: TextStyle(color: Color(0xFF64748B)),
                     ),
                   )
-                : ListView.separated(
+                : ListView.builder(
                     itemCount: activeLines.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, color: Color(0xFFE2E8F0)),
                     itemBuilder: (_, idx) {
                       final line = activeLines[idx];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
+                      return Container(
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: idx.isEven
+                              ? Colors.white
+                              : const Color(0xFFF8FAFC),
+                          border: const Border(
+                            bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
                         ),
                         child: Row(
                           children: [
-                            _fixedCell(line.displayName, 270, bold: true),
-                            _fixedCell(
+                            _gridTextCell(
+                              '${idx + 1}',
+                              widths[0],
+                              height: 36,
+                              align: TextAlign.center,
+                            ),
+                            _gridTextCell(
+                              line.displayName,
+                              widths[1],
+                              height: 36,
+                              bold: true,
+                            ),
+                            _gridTextCell(
                               '${line.orgQty}',
-                              64,
+                              widths[2],
+                              height: 36,
                               align: TextAlign.right,
                             ),
-                            _fixedCell(line.unit, 46),
-                            SizedBox(
-                              width: 110,
-                              child: _qtyStepperField(
+                            _gridTextCell(
+                              line.unit,
+                              widths[3],
+                              height: 36,
+                              align: TextAlign.center,
+                            ),
+                            _gridWidgetCell(
+                              widths[4],
+                              height: 36,
+                              child: _compactInput(
                                 ctrl: line.qtyCtrl,
-                                onStep: (delta) {
-                                  setState(() {
-                                    _syncQtyText(
-                                      line,
-                                      line.toBeBilledQty + delta,
-                                    );
-                                  });
-                                },
+                                bold: true,
                                 onChanged: (v) {
                                   setState(() {
                                     line.toBeBilledQty =
@@ -1104,50 +1305,76 @@ class _ErpOrderBillingSheetDialogState
                                 },
                               ),
                             ),
-                            _editableNumCell(
-                              ctrl: line.mrpCtrl,
-                              width: 72,
-                              onChanged: (v) => setState(() {
-                                line.mrp =
-                                    double.tryParse(v.trim()) ?? line.mrp;
-                              }),
+                            _gridWidgetCell(
+                              widths[5],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.mrpCtrl,
+                                decimal: true,
+                                onChanged: (v) => setState(() {
+                                  line.mrp =
+                                      double.tryParse(v.trim()) ?? line.mrp;
+                                }),
+                              ),
                             ),
-                            _editableNumCell(
-                              ctrl: line.rateCtrl,
-                              width: 74,
-                              onChanged: (v) => setState(() {
-                                line.rate =
-                                    double.tryParse(v.trim()) ?? line.rate;
-                              }),
+                            _gridWidgetCell(
+                              widths[6],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.rateCtrl,
+                                decimal: true,
+                                onChanged: (v) => setState(() {
+                                  line.rate =
+                                      double.tryParse(v.trim()) ?? line.rate;
+                                }),
+                              ),
                             ),
-                            _editableIntCell(
-                              ctrl: line.dmgCtrl,
-                              width: 72,
-                              onChanged: (v) => setState(() {
-                                _syncDamageOrReturns(
-                                  line,
-                                  dmg: int.tryParse(v.trim()) ?? 0,
-                                );
-                              }),
+                            _gridWidgetCell(
+                              widths[7],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.dmgCtrl,
+                                onChanged: (v) => setState(() {
+                                  _syncDamageOrReturns(
+                                    line,
+                                    dmg: int.tryParse(v.trim()) ?? 0,
+                                  );
+                                }),
+                              ),
                             ),
-                            _editableIntCell(
-                              ctrl: line.retCtrl,
-                              width: 72,
-                              onChanged: (v) => setState(() {
-                                _syncDamageOrReturns(
-                                  line,
-                                  ret: int.tryParse(v.trim()) ?? 0,
-                                );
-                              }),
+                            _gridWidgetCell(
+                              widths[8],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.retCtrl,
+                                onChanged: (v) => setState(() {
+                                  _syncDamageOrReturns(
+                                    line,
+                                    ret: int.tryParse(v.trim()) ?? 0,
+                                  );
+                                }),
+                              ),
                             ),
-                            _editableNumCell(
-                              ctrl: line.discCtrl,
-                              width: 66,
-                              onChanged: (v) => setState(() {
-                                line.discPercent =
-                                    (double.tryParse(v.trim()) ?? 0.0)
-                                        .clamp(0.0, 100.0);
-                              }),
+                            _gridWidgetCell(
+                              widths[9],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.discCtrl,
+                                decimal: true,
+                                onChanged: (v) => setState(() {
+                                  line.discPercent =
+                                      (double.tryParse(v.trim()) ?? 0.0)
+                                          .clamp(0.0, 100.0);
+                                }),
+                              ),
+                            ),
+                            _gridTextCell(
+                              _amtFmt.format(line.netAmount),
+                              widths[10],
+                              height: 36,
+                              align: TextAlign.right,
+                              bold: true,
+                              isLast: true,
                             ),
                           ],
                         ),
@@ -1162,7 +1389,6 @@ class _ErpOrderBillingSheetDialogState
 
   // ===========================================================================
   // VIEW 2: SKU Summary (Top) + Outlet Breakdown for Selected SKU (Bottom)
-  // Matches Photos 5 & 6 ("cdm rs 5 has 72 ordered and we have 24 so kami jaste here")
   // ===========================================================================
   Widget _buildProductsView(
     CollectionProvider provider,
@@ -1175,28 +1401,42 @@ class _ErpOrderBillingSheetDialogState
             orElse: () => skuGroups.first,
           );
 
+    const skuCols = <_GridCol>[
+      _GridCol('SkuCode', 90),
+      _GridCol('SkuName', 270, expand: true),
+      _GridCol('MRP', 72, align: TextAlign.right),
+      _GridCol('Rate', 76, align: TextAlign.right),
+      _GridCol('OrderQty', 82, align: TextAlign.right),
+      _GridCol('LiveStk', 74, align: TextAlign.right),
+      _GridCol('Set Stock', 136, align: TextAlign.center),
+      _GridCol('CS / UT', 102, align: TextAlign.right),
+    ];
+
+    const skuOutletCols = <_GridCol>[
+      _GridCol('Sl', 40, align: TextAlign.center),
+      _GridCol('OutletCode', 90),
+      _GridCol('Outlet', 220, expand: true),
+      _GridCol('Order #', 132),
+      _GridCol('MRP', 70, align: TextAlign.right),
+      _GridCol('Rate', 74, align: TextAlign.right),
+      _GridCol('OrderQty', 86, align: TextAlign.right),
+      _GridCol('Damage', 72, align: TextAlign.center),
+      _GridCol('Returns', 72, align: TextAlign.center),
+      _GridCol('OrgQty', 68, align: TextAlign.right),
+      _GridCol('Unit', 56, align: TextAlign.center),
+    ];
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           flex: 5,
-          child: _scrollableGridBox(
-            minWidth: 856,
-            header: _gridHeaderRow(
-              color: const Color(0xFFE9D5FF),
-              cells: const [
-                ('SkuCode', 92),
-                ('SkuName', 340),
-                ('MRP', 68),
-                ('OrderQty', 92),
-                ('Stock (Edit)', 140),
-                ('CS / UT', 110),
-              ],
-            ),
-            body: skuGroups.isEmpty
+          child: _responsiveGrid(
+            cols: skuCols,
+            bodyBuilder: (widths) => skuGroups.isEmpty
                 ? const Center(
                     child: Text(
-                      'No SKUs left in selected orders.',
+                      'No SKUs left in selected filter/orders.',
                       style: TextStyle(color: Color(0xFF64748B)),
                     ),
                   )
@@ -1216,43 +1456,73 @@ class _ErpOrderBillingSheetDialogState
                         onTap: () =>
                             setState(() => _selectedSkuKey = sku.itemKey),
                         child: Container(
-                          color: isSelected
-                              ? const Color(0xFFFEF3C7)
-                              : (isZero
-                                    ? const Color(0xFFFEF2F2)
-                                    : (isShort
-                                          ? const Color(0xFFFFFBEB)
-                                          : const Color(0xFFF0FDF4))),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFFFEF3C7)
+                                : (isZero
+                                      ? const Color(0xFFFEF2F2)
+                                      : (isShort
+                                            ? const Color(0xFFFFFBEB)
+                                            : (idx.isEven
+                                                  ? Colors.white
+                                                  : const Color(0xFFF8FAFC)))),
+                            border: const Border(
+                              bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                            ),
                           ),
                           child: Row(
                             children: [
-                              _fixedCell(sku.skuCode, 92),
-                              _fixedCell(
+                              _gridTextCell(
+                                sku.skuCode,
+                                widths[0],
+                                height: 36,
+                                color: const Color(0xFF475569),
+                              ),
+                              _gridTextCell(
                                 sku.displayName,
-                                340,
+                                widths[1],
+                                height: 36,
                                 bold: isSelected,
                               ),
-                              _fixedCell(
+                              _gridTextCell(
                                 _amtFmt.format(sku.mrp),
-                                68,
+                                widths[2],
+                                height: 36,
                                 align: TextAlign.right,
                               ),
-                              _fixedCell(
+                              _gridTextCell(
+                                _amtFmt.format(sku.rate),
+                                widths[3],
+                                height: 36,
+                                align: TextAlign.right,
+                              ),
+                              _gridTextCell(
                                 '${sku.totalToBeBilled}',
-                                92,
+                                widths[4],
+                                height: 36,
                                 align: TextAlign.right,
                                 bold: true,
                                 color: isShort
                                     ? const Color(0xFFB91C1C)
                                     : const Color(0xFF0F172A),
                               ),
-                              SizedBox(
-                                width: 140,
+                              _gridTextCell(
+                                '${sku.liveStock.toInt()}',
+                                widths[5],
+                                height: 36,
+                                align: TextAlign.right,
+                                bold: true,
+                                color: isZero
+                                    ? const Color(0xFFB91C1C)
+                                    : const Color(0xFF15803D),
+                              ),
+                              _gridWidgetCell(
+                                widths[6],
+                                height: 36,
+                                align: Alignment.center,
                                 child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     SizedBox(
                                       width: 68,
@@ -1277,7 +1547,7 @@ class _ErpOrderBillingSheetDialogState
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 4),
+                                    const SizedBox(width: 5),
                                     InkWell(
                                       onTap: () async {
                                         final parsed =
@@ -1295,7 +1565,7 @@ class _ErpOrderBillingSheetDialogState
                                       },
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 6,
+                                          horizontal: 7,
                                           vertical: 4,
                                         ),
                                         decoration: BoxDecoration(
@@ -1316,12 +1586,14 @@ class _ErpOrderBillingSheetDialogState
                                   ],
                                 ),
                               ),
-                              _fixedCell(
+                              _gridTextCell(
                                 sku.cartons > 0
                                     ? '${sku.cartons} CS, ${sku.loose} UT'
                                     : '${sku.loose} UT',
-                                110,
+                                widths[7],
+                                height: 36,
                                 align: TextAlign.right,
+                                isLast: true,
                               ),
                             ],
                           ),
@@ -1338,7 +1610,9 @@ class _ErpOrderBillingSheetDialogState
               child: Text(
                 activeSku == null
                     ? 'Order Details'
-                    : 'Order Details  •  ${activeSku.displayName}  (Ordered: ${activeSku.totalToBeBilled} / Org: ${activeSku.totalOrgQty} / Stock: ${activeSku.liveStock.toInt()})',
+                    : 'Order Details  •  ${activeSku.displayName}  (Ordered: ${activeSku.totalToBeBilled} / Org: ${activeSku.totalOrgQty} / Live Stock: ${activeSku.liveStock.toInt()})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w900,
@@ -1348,7 +1622,8 @@ class _ErpOrderBillingSheetDialogState
             ),
             if (activeSku != null &&
                 activeSku.totalToBeBilled > activeSku.liveStock &&
-                activeSku.liveStock > 0)
+                activeSku.liveStock > 0) ...[
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.purvaPrimary,
@@ -1362,74 +1637,90 @@ class _ErpOrderBillingSheetDialogState
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                 ),
               ),
+            ],
           ],
         ),
         const SizedBox(height: 4),
         Expanded(
           flex: 5,
-          child: _scrollableGridBox(
-            minWidth: 845,
-            header: _gridHeaderRow(
-              color: const Color(0xFFE9D5FF),
-              cells: const [
-                ('Sl', 36),
-                ('Outlet', 230),
-                ('Order #', 120),
-                ('Mrp', 68),
-                ('OrderQty (+ / -)', 124),
-                ('Damage', 72),
-                ('Returns', 72),
-                ('OrgQty', 64),
-                ('Unit', 46),
-              ],
-            ),
-            body: activeSku == null
+          child: _responsiveGrid(
+            cols: skuOutletCols,
+            bodyBuilder: (widths) => activeSku == null
                 ? const Center(child: Text('Select a SKU above.'))
-                : ListView.separated(
+                : ListView.builder(
                     itemCount: activeSku.lines.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, color: Color(0xFFE2E8F0)),
                     itemBuilder: (_, idx) {
                       final line = activeSku.lines[idx];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 3,
+                      return Container(
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: idx.isEven
+                              ? Colors.white
+                              : const Color(0xFFF8FAFC),
+                          border: const Border(
+                            bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
                         ),
                         child: Row(
                           children: [
-                            _fixedCell('${idx + 1}', 36),
-                            _fixedCell(
+                            _gridTextCell(
+                              '${idx + 1}',
+                              widths[0],
+                              height: 36,
+                              align: TextAlign.center,
+                            ),
+                            _gridTextCell(
+                              _shortOutletCode(line.order.shopId),
+                              widths[1],
+                              height: 36,
+                              color: const Color(0xFF475569),
+                            ),
+                            _gridTextCell(
                               MarathiSearchHelper.toProperEnglishName(
                                 line.order.shopName,
                               ).toUpperCase(),
-                              230,
+                              widths[2],
+                              height: 36,
                               bold: true,
                             ),
-                            _fixedCell(line.order.orderNumber, 120),
-                            _editableNumCell(
-                              ctrl: line.mrpCtrl,
-                              width: 68,
-                              onChanged: (v) => setState(() {
-                                line.mrp =
-                                    double.tryParse(v.trim()) ?? line.mrp;
-                              }),
+                            _gridTextCell(
+                              line.order.orderNumber,
+                              widths[3],
+                              height: 36,
                             ),
-                            SizedBox(
-                              width: 124,
-                              child: _qtyStepperField(
+                            _gridWidgetCell(
+                              widths[4],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.mrpCtrl,
+                                decimal: true,
+                                onChanged: (v) => setState(() {
+                                  line.mrp =
+                                      double.tryParse(v.trim()) ?? line.mrp;
+                                }),
+                              ),
+                            ),
+                            _gridWidgetCell(
+                              widths[5],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.rateCtrl,
+                                decimal: true,
+                                onChanged: (v) => setState(() {
+                                  line.rate =
+                                      double.tryParse(v.trim()) ?? line.rate;
+                                }),
+                              ),
+                            ),
+                            _gridWidgetCell(
+                              widths[6],
+                              height: 36,
+                              child: _compactInput(
                                 fieldKey: ValueKey(
                                   'sfa_sku_qty_input_${line.order.id}__${activeSku.itemKey}',
                                 ),
                                 ctrl: line.qtyCtrl,
-                                onStep: (delta) {
-                                  setState(() {
-                                    _syncQtyText(
-                                      line,
-                                      line.toBeBilledQty + delta,
-                                    );
-                                  });
-                                },
+                                bold: true,
                                 onChanged: (v) {
                                   setState(() {
                                     line.toBeBilledQty =
@@ -1439,32 +1730,46 @@ class _ErpOrderBillingSheetDialogState
                                 },
                               ),
                             ),
-                            _editableIntCell(
-                              ctrl: line.dmgCtrl,
-                              width: 72,
-                              onChanged: (v) => setState(() {
-                                _syncDamageOrReturns(
-                                  line,
-                                  dmg: int.tryParse(v.trim()) ?? 0,
-                                );
-                              }),
+                            _gridWidgetCell(
+                              widths[7],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.dmgCtrl,
+                                onChanged: (v) => setState(() {
+                                  _syncDamageOrReturns(
+                                    line,
+                                    dmg: int.tryParse(v.trim()) ?? 0,
+                                  );
+                                }),
+                              ),
                             ),
-                            _editableIntCell(
-                              ctrl: line.retCtrl,
-                              width: 72,
-                              onChanged: (v) => setState(() {
-                                _syncDamageOrReturns(
-                                  line,
-                                  ret: int.tryParse(v.trim()) ?? 0,
-                                );
-                              }),
+                            _gridWidgetCell(
+                              widths[8],
+                              height: 36,
+                              child: _compactInput(
+                                ctrl: line.retCtrl,
+                                onChanged: (v) => setState(() {
+                                  _syncDamageOrReturns(
+                                    line,
+                                    ret: int.tryParse(v.trim()) ?? 0,
+                                  );
+                                }),
+                              ),
                             ),
-                            _fixedCell(
+                            _gridTextCell(
                               '${line.orgQty}',
-                              64,
+                              widths[9],
+                              height: 36,
                               align: TextAlign.right,
+                              bold: true,
                             ),
-                            _fixedCell(line.unit, 46),
+                            _gridTextCell(
+                              line.unit,
+                              widths[10],
+                              height: 36,
+                              align: TextAlign.center,
+                              isLast: true,
+                            ),
                           ],
                         ),
                       );
@@ -1477,21 +1782,39 @@ class _ErpOrderBillingSheetDialogState
   }
 
   Widget _gridHeaderRow({
-    required Color color,
-    required List<(String, double)> cells,
+    required List<_GridCol> cols,
+    required List<double> widths,
   }) =>
       Container(
-        color: color,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        height: 30,
+        decoration: const BoxDecoration(
+          color: Color(0xFFE9D5FF),
+          border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
+        ),
         child: Row(
           children: [
-            for (final (label, w) in cells)
-              SizedBox(
-                width: w,
+            for (int i = 0; i < cols.length; i++)
+              Container(
+                width: widths[i],
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                alignment: cols[i].align == TextAlign.right
+                    ? Alignment.centerRight
+                    : (cols[i].align == TextAlign.center
+                          ? Alignment.center
+                          : Alignment.centerLeft),
+                decoration: i == cols.length - 1
+                    ? null
+                    : const BoxDecoration(
+                        border: Border(
+                          right: BorderSide(color: Color(0xFFC4B5FD)),
+                        ),
+                      ),
                 child: Text(
-                  label,
+                  cols[i].label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  textAlign: cols[i].align,
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
@@ -1503,15 +1826,29 @@ class _ErpOrderBillingSheetDialogState
         ),
       );
 
-  Widget _fixedCell(
+  Widget _gridTextCell(
     String text,
     double width, {
+    required double height,
     bool bold = false,
     TextAlign align = TextAlign.left,
     Color color = const Color(0xFF0F172A),
+    bool isLast = false,
   }) =>
-      SizedBox(
+      Container(
         width: width,
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        alignment: align == TextAlign.right
+            ? Alignment.centerRight
+            : (align == TextAlign.center
+                  ? Alignment.center
+                  : Alignment.centerLeft),
+        decoration: isLast
+            ? null
+            : const BoxDecoration(
+                border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
         child: Text(
           text,
           maxLines: 1,
@@ -1525,104 +1862,57 @@ class _ErpOrderBillingSheetDialogState
         ),
       );
 
-  Widget _qtyStepperField({
+  Widget _gridWidgetCell(
+    double width, {
+    required double height,
+    required Widget child,
+    Alignment align = Alignment.centerRight,
+    bool isLast = false,
+  }) =>
+      Container(
+        width: width,
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        alignment: align,
+        decoration: isLast
+            ? null
+            : const BoxDecoration(
+                border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+        child: child,
+      );
+
+  Widget _compactInput({
     Key? fieldKey,
     required TextEditingController ctrl,
-    required void Function(int delta) onStep,
-    required ValueChanged<String> onChanged,
-  }) =>
-      Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          InkWell(
-            onTap: () => onStep(-1),
-            child: const Padding(
-              padding: EdgeInsets.all(3),
-              child: Icon(Icons.remove_circle_outline, size: 16),
-            ),
-          ),
-          SizedBox(
-            width: 56,
-            height: 26,
-            child: TextField(
-              key: fieldKey,
-              controller: ctrl,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-              ),
-              decoration: const InputDecoration(
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 4,
-                  vertical: 4,
-                ),
-                border: OutlineInputBorder(),
-              ),
-              onChanged: onChanged,
-            ),
-          ),
-          InkWell(
-            onTap: () => onStep(1),
-            child: const Padding(
-              padding: EdgeInsets.all(3),
-              child: Icon(Icons.add_circle_outline, size: 16),
-            ),
-          ),
-        ],
-      );
-
-  Widget _editableIntCell({
-    required TextEditingController ctrl,
-    required double width,
+    bool decimal = false,
+    bool bold = false,
     required ValueChanged<String> onChanged,
   }) =>
       SizedBox(
-        width: width,
         height: 26,
-        child: Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: TextField(
-            controller: ctrl,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-            decoration: const InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-              border: OutlineInputBorder(),
-            ),
-            onChanged: onChanged,
+        child: TextField(
+          key: fieldKey,
+          controller: ctrl,
+          keyboardType: decimal
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.number,
+          inputFormatters: decimal
+              ? null
+              : [FilteringTextInputFormatter.digitsOnly],
+          textAlign: TextAlign.right,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
           ),
-        ),
-      );
-
-  Widget _editableNumCell({
-    required TextEditingController ctrl,
-    required double width,
-    required ValueChanged<String> onChanged,
-  }) =>
-      SizedBox(
-        width: width,
-        height: 26,
-        child: Padding(
-          padding: const EdgeInsets.only(right: 4),
-          child: TextField(
-            controller: ctrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-            decoration: const InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-              border: OutlineInputBorder(),
-            ),
-            onChanged: onChanged,
+          decoration: const InputDecoration(
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(),
           ),
+          onChanged: onChanged,
         ),
       );
 }
