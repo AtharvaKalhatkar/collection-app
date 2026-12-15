@@ -7,6 +7,7 @@ import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
+import '../services/load_sheet_pdf_service.dart';
 import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
@@ -20,6 +21,7 @@ import '../widgets/clean_ui.dart';
 import '../widgets/divide_sales_bill_dialog.dart';
 import '../widgets/erp_catalog_hierarchy_panel.dart';
 import '../widgets/erp_debit_credit_note_panel.dart';
+import '../widgets/erp_order_billing_sheet_dialog.dart';
 import '../widgets/erp_purchase_order_panel.dart';
 import '../widgets/erp_delivery_dispatch_panel.dart';
 import '../widgets/erp_delivery_process_panel.dart';
@@ -1333,6 +1335,94 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     );
   }
 
+  Future<void> _openLoadSheetForSelectedBills(
+    List<SalesBillModel> bills,
+  ) async {
+    final activeBills = bills
+        .where((b) => b.status.trim().toLowerCase() != 'cancelled')
+        .toList();
+    if (activeBills.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Select at least 1 active bill for the Load Sheet.'),
+        ),
+      );
+      return;
+    }
+    final routes = activeBills
+        .map((b) => MarathiSearchHelper.toEnglishDisplay(b.routeName).trim())
+        .where((r) => r.isNotEmpty)
+        .toSet()
+        .join(', ');
+    bool includeItem = true;
+    bool includeBilling = true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (_, setDlgState) => AlertDialog(
+          title: Text(
+            'Generate Load Sheet (${activeBills.length} Bill${activeBills.length == 1 ? '' : 's'})',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Firm: $_activeFirm',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: includeItem,
+                title: const Text('Loading Item Sheet (Cartons + Loose PCS)'),
+                onChanged: (v) => setDlgState(() => includeItem = v == true),
+              ),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: includeBilling,
+                title: const Text(
+                  'Loading Billing Sheet (Invoice No, Party, Amount)',
+                ),
+                onChanged: (v) => setDlgState(() => includeBilling = v == true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dlgCtx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: TallyPalette.navyHeader,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: (!includeItem && !includeBilling)
+                  ? null
+                  : () => Navigator.pop(dlgCtx, true),
+              icon: const Icon(Icons.print_rounded, size: 16),
+              label: const Text('Print Load Sheet'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await LoadSheetPdfService.previewOrPrintLoadSheet(
+        context,
+        firmName: _activeFirm,
+        bills: activeBills,
+        includeItemSheet: includeItem,
+        includeBillingSheet: includeBilling,
+        routeLabel: routes.isEmpty ? null : routes,
+      );
+    }
+  }
+
   Widget _buildOrdersToBillingTab(CollectionProvider provider) {
     final orders = provider.salesOrders.where((o) {
       if (o.firm != _activeFirm) return false;
@@ -1527,6 +1617,104 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     icon: const Icon(Icons.cleaning_services_rounded, size: 15),
                     label: Text('Remove Zeros ($zeroLineCount)'),
                   ),
+                OutlinedButton.icon(
+                  key: const ValueKey('order_to_bill_load_sheet_btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF92400E),
+                    backgroundColor: const Color(0xFFFEF3C7),
+                    side: BorderSide(
+                      color: (selectedOrders.isEmpty &&
+                              orders.where((o) => o.status == 'Booked').isEmpty)
+                          ? const Color(0xFFCBD5E1)
+                          : const Color(0xFFD97706),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  onPressed: (selectedOrders.isEmpty &&
+                          orders.where((o) => o.status == 'Booked').isEmpty)
+                      ? null
+                      : () async {
+                          final targetOrders = selectedOrders.isNotEmpty
+                              ? selectedOrders
+                              : orders
+                                    .where((o) => o.status == 'Booked')
+                                    .toList();
+                          final messenger = ScaffoldMessenger.of(context);
+                          final res = await ErpOrderBillingSheetDialog.show(
+                            context,
+                            firmName: _activeFirm,
+                            orders: targetOrders,
+                          );
+                          if (res != null && mounted) {
+                            if (res.generatedBills.isNotEmpty) {
+                              setState(() => _selectedOrderIds.clear());
+                              final genBills = res.generatedBills;
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Converted ${genBills.length} order(s) to Sales Bills & updated stock!',
+                                  ),
+                                  backgroundColor: const Color(0xFF15803D),
+                                  action: SnackBarAction(
+                                    label: 'Load Sheet PDF',
+                                    textColor: Colors.white,
+                                    onPressed: () {
+                                      if (mounted) {
+                                        _openLoadSheetForSelectedBills(
+                                          genBills,
+                                        );
+                                      }
+                                    },
+                                  ),
+                                ),
+                              );
+                            } else if (res.updatedOrders.isNotEmpty) {
+                              setState(() {});
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Load Sheet saved changes on ${res.updatedOrders.length} order(s).',
+                                  ),
+                                  backgroundColor: const Color(0xFF1E3A5F),
+                                ),
+                              );
+                              if (res.printLoadSheetNow) {
+                                final routes = res.updatedOrders
+                                    .map(
+                                      (o) =>
+                                          MarathiSearchHelper.toEnglishDisplay(
+                                            o.routeName,
+                                          ).trim(),
+                                    )
+                                    .where((r) => r.isNotEmpty)
+                                    .toSet()
+                                    .join(', ');
+                                await LoadSheetPdfService.previewOrPrintLoadSheet(
+                                  context,
+                                  firmName: _activeFirm,
+                                  orders: res.updatedOrders,
+                                  includeItemSheet: res.includeItemSheet,
+                                  includeBillingSheet: res.includeBillingSheet,
+                                  routeLabel: routes.isEmpty ? null : routes,
+                                );
+                              }
+                            }
+                          }
+                        },
+                  icon: const Icon(Icons.assignment_outlined, size: 16),
+                  label: Text(
+                    selectedOrders.isEmpty
+                        ? 'Generate Load Sheet'
+                        : 'Load Sheet (${selectedOrders.length})',
+                  ),
+                ),
                 OutlinedButton.icon(
                   key: const ValueKey('order_to_bill_stock_allocation_btn'),
                   style: OutlinedButton.styleFrom(
@@ -2946,6 +3134,30 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                 style: OutlinedButton.styleFrom(
                                   visualDensity: VisualDensity.compact,
                                   foregroundColor: const Color(0xFF0F766E),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                key: const ValueKey('sales_reg_load_sheet_btn'),
+                                onPressed: () =>
+                                    _openLoadSheetForSelectedBills(
+                                      selectedBills,
+                                    ),
+                                icon: const Icon(
+                                  Icons.assignment_outlined,
+                                  size: 13,
+                                ),
+                                label: Text(
+                                  'Load Sheet (${selectedBills.length})',
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: const Color(0xFF92400E),
+                                  backgroundColor: const Color(0xFFFEF3C7),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 7,
                                     vertical: 2,

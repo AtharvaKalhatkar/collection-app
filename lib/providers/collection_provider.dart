@@ -3409,7 +3409,7 @@ class CollectionProvider extends ChangeNotifier {
   double calculateTotalBilled(Iterable<CollectionModel> records) {
     final Map<String, double> uniqueBillTotals = {};
     for (final c in records) {
-      final key = '${c.shopId}_${c.billNumber.trim().toLowerCase()}';
+      final key = _billKey(c.shopId, c.businessName, c.billNumber);
       if (!uniqueBillTotals.containsKey(key) ||
           c.billAmount > uniqueBillTotals[key]!) {
         uniqueBillTotals[key] = c.billAmount;
@@ -3423,9 +3423,13 @@ class CollectionProvider extends ChangeNotifier {
   double calculateTotalBalanceDue(Iterable<CollectionModel> records) {
     final Map<String, double> uniqueBillBalances = {};
     for (final c in records) {
-      final key = '${c.shopId}_${c.billNumber.trim().toLowerCase()}';
+      final key = _billKey(c.shopId, c.businessName, c.billNumber);
       if (!uniqueBillBalances.containsKey(key)) {
-        final bSum = getBillSummary(c.shopId, c.billNumber);
+        final bSum = getBillSummary(
+          c.shopId,
+          c.billNumber,
+          businessName: c.businessName,
+        );
         uniqueBillBalances[key] = bSum != null
             ? bSum.balanceDue
             : (c.balanceRemaining ?? 0.0);
@@ -3438,7 +3442,7 @@ class CollectionProvider extends ChangeNotifier {
   int countUniqueBills(Iterable<CollectionModel> records) {
     final Set<String> uniqueKeys = {};
     for (final c in records) {
-      uniqueKeys.add('${c.shopId}_${c.billNumber.trim().toLowerCase()}');
+      uniqueKeys.add(_billKey(c.shopId, c.businessName, c.billNumber));
     }
     return uniqueKeys.length;
   }
@@ -3491,13 +3495,19 @@ class CollectionProvider extends ChangeNotifier {
     final filtered = getFilteredCollections();
     final uniquePartialBills = <String>{};
     for (final c in filtered) {
-      final bill = getBillSummary(c.shopId, c.billNumber);
+      final bill = getBillSummary(
+        c.shopId,
+        c.billNumber,
+        businessName: c.businessName,
+      );
+      // A bill nobody has paid against yet is not "partial" — it is simply
+      // unpaid (often still awaiting delivery). Count only part-paid bills.
       final isPending = bill != null
-          ? bill.isPending
+          ? (bill.collections.isNotEmpty && !bill.isPaid)
           : ((c.balanceRemaining ?? 0.0) > 0.50);
       if (isPending) {
         uniquePartialBills.add(
-          '${c.shopId}_${c.billNumber.trim().toLowerCase()}',
+          _billKey(c.shopId, c.businessName, c.billNumber),
         );
       }
     }
@@ -3523,7 +3533,7 @@ class CollectionProvider extends ChangeNotifier {
     ).where((c) => c.businessName == business);
     final uniqueBills = <String>{};
     for (final c in matching) {
-      uniqueBills.add('${c.shopId}_${c.billNumber.trim().toLowerCase()}');
+      uniqueBills.add(_billKey(c.shopId, c.businessName, c.billNumber));
     }
     return uniqueBills.length;
   }
@@ -4932,12 +4942,13 @@ class CollectionProvider extends ChangeNotifier {
     String? remarks,
   }) async {
     // Never book more cash than the invoice still owes; the screens' own
-    // validation is not a guarantee.
-    final remainingDue = pendingBill.totalAmount > 0
-        ? pendingBill.totalAmount - pendingBill.collectedAmount
-        : double.infinity;
-    final amount =
-        (collectedAmount > remainingDue ? (remainingDue > 0 ? remainingDue : 0.0) : collectedAmount);
+    // validation is not a guarantee. A zero-value bill owes nothing, so a
+    // payment against it must not mark it fully paid.
+    final remainingDue = pendingBill.totalAmount - pendingBill.collectedAmount;
+    if (remainingDue <= 0.001) return;
+    final amount = collectedAmount > remainingDue
+        ? remainingDue
+        : collectedAmount;
     if (amount <= 0.001) return;
 
     final remainingAfter = pendingBill.balanceDue - amount;
@@ -7373,6 +7384,118 @@ _Daily Collection Pro Cash Verification_
       totalRemoved += await removeZeroStockItemsFromOrder(id);
     }
     return totalRemoved;
+  }
+
+  /// Applies Load Sheet / SFA Auto-Order edits ("kami jaste", damage, returns,
+  /// discount% changes, or zeroing out out-of-stock SKUs) directly onto Booked
+  /// orders before invoices are issued so later Bill Conversion uses those exact
+  /// adjusted quantities automatically.
+  Future<List<SalesOrderModel>> applyLoadSheetAdjustmentsToOrders({
+    required List<SalesOrderModel> orders,
+    required Map<String, Map<String, int>> finalUnitsByOrderAndItemKey,
+    Map<String, Map<String, double>> discountPercentByOrderAndItemKey = const {},
+    Map<String, Map<String, double>> rateByOrderAndItemKey = const {},
+    bool removeZeroQtyLines = true,
+  }) async {
+    final List<SalesOrderModel> updatedOrders = [];
+    final List<SalesOrderModel> dirtyToSync = [];
+    final now = DateTime.now();
+
+    for (final srcOrder in orders) {
+      final idx = _salesOrders.indexWhere((o) => o.id == srcOrder.id);
+      if (idx == -1) continue;
+      final current = _salesOrders[idx];
+      final statusLow = current.status.trim().toLowerCase();
+      if (statusLow == 'billed' ||
+          statusLow == 'delivered' ||
+          statusLow == 'cancelled' ||
+          statusLow == 'canceled') {
+        updatedOrders.add(current);
+        continue;
+      }
+
+      final unitEdits = finalUnitsByOrderAndItemKey[current.id];
+      final discEdits = discountPercentByOrderAndItemKey[current.id];
+      final rateEdits = rateByOrderAndItemKey[current.id];
+      final nextItems = <OrderItem>[];
+      bool changed = false;
+
+      for (final it in current.items) {
+        final key = it.cartKey;
+        final targetUnits = unitEdits != null && unitEdits.containsKey(key)
+            ? unitEdits[key]!
+            : it.totalUnits;
+        final nextDisc = (discEdits != null && discEdits.containsKey(key)
+                ? discEdits[key]!
+                : it.discountPercent)
+            .clamp(0.0, 100.0)
+            .toDouble();
+        final nextRate = rateEdits != null && rateEdits.containsKey(key)
+            ? rateEdits[key]!
+            : it.rate;
+
+        if (targetUnits <= 0 && removeZeroQtyLines) {
+          changed = true;
+          continue;
+        }
+        final safeUnits = targetUnits < 0 ? 0 : targetUnits;
+        final upc = it.unitsPerCase > 0 ? it.unitsPerCase : 1;
+        final norm = OrderItem.normalizeCaseAndUnits(
+          cases: safeUnits ~/ upc,
+          units: safeUnits % upc,
+          unitsPerCase: upc,
+        );
+        if (norm.totalUnits != it.totalUnits ||
+            (nextDisc - it.discountPercent).abs() > 0.001 ||
+            (nextRate - it.rate).abs() > 0.0001) {
+          changed = true;
+        }
+        nextItems.add(
+          it.copyWith(
+            cases: norm.cases,
+            units: norm.units,
+            quantity: norm.totalUnits,
+            discountPercent: nextDisc,
+            rate: nextRate,
+          ),
+        );
+      }
+
+      if (!changed) {
+        updatedOrders.add(current);
+        continue;
+      }
+
+      final nextAmt = nextItems.fold<double>(0.0, (s, i) => s + i.subtotal);
+      final nextQty = nextItems.fold<int>(0, (s, i) => s + i.totalUnits);
+      final updated = current.copyWith(
+        items: nextItems,
+        totalAmount: nextAmt,
+        totalQuantity: nextQty,
+        status: nextItems.isEmpty ? 'Cancelled' : current.status,
+        updatedAt: now,
+      );
+      _salesOrders[idx] = updated;
+      _dirtyOrderIds.add(updated.id);
+      dirtyToSync.add(updated);
+      if (updated.items.isNotEmpty) {
+        updatedOrders.add(updated);
+      }
+    }
+
+    if (dirtyToSync.isNotEmpty) {
+      _syncOpenOrderStockReservations();
+      await _storage.saveSalesOrders(_salesOrders);
+      await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+      notifyListeners();
+      if (await _supabase.saveSalesOrdersBulk(dirtyToSync)) {
+        for (final ord in dirtyToSync) {
+          _dirtyOrderIds.remove(ord.id);
+        }
+        await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+      }
+    }
+    return updatedOrders;
   }
 
   String generateNextSalesInvoiceNumber(String firm, {int offset = 0}) {

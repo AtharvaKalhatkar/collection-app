@@ -17,6 +17,7 @@ import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/services/godown_billing_pdf_service.dart';
+import 'package:daily_collection_app/services/load_sheet_pdf_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
@@ -1146,20 +1147,19 @@ void main() {
           resolveCatalogFirm: (it) =>
               OrderCatalogService.findProductById(it.productId)?.firm,
         );
+        // Since 2026-12-15 the shared WhatsApp message is one combined
+        // numbered list (per user request), not per-firm blocks.
         expect(
           shared,
           equals(
             'Outlet: श्रुती जनरल स्टोअर्स\n'
             'Route: खाराबवाडी महाळुंगे\n'
             'Date: 15 Dec 2026\n'
-            '\n'
-            'Purva Enterprises Order:\n'
+            'Order:\n'
             '1. FENA SOAP 210GM (12.60KG) RS.10 CL60 - 1 CS\n'
-            '2. T SOAP ORG 44GX4 RS.40 CL90 GST New - 12 UT\n'
-            '\n'
-            'Manas Sales Order:\n'
-            '1. VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW - 12 UT\n'
-            '2. HRP PWR ORG 200ML Rs.46 CL48 - 6 UT',
+            '2. VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW - 12 UT\n'
+            '3. T SOAP ORG 44GX4 RS.40 CL90 GST New - 12 UT\n'
+            '4. HRP PWR ORG 200ML Rs.46 CL48 - 6 UT',
           ),
         );
       },
@@ -1345,8 +1345,10 @@ void main() {
           resolveCatalogFirm: (it) =>
               OrderCatalogService.findProductById(it.productId)?.firm,
         );
-        expect(combinedMsg, contains('Purva Enterprises Order:\n1. '));
-        expect(combinedMsg, contains('Manas Sales Order:\n1. '));
+        // One combined WhatsApp message (per user request, 2026-12-15).
+        expect(combinedMsg, contains('Order:\n1. '));
+        expect(combinedMsg, isNot(contains('Purva Enterprises Order:')));
+        expect(combinedMsg, isNot(contains('Manas Sales Order:')));
       },
     );
 
@@ -1481,6 +1483,320 @@ void main() {
         expect(find.textContaining('ORD-261215-7875'), findsOneWidget);
         expect(find.textContaining('1 SKUs • 0C 6U'), findsOneWidget);
         expect(find.textContaining('ORD-261215-7875-P'), findsNothing);
+      },
+    );
+
+    test(
+      'LoadSheetPdfService generates Loading Item Sheet and Loading Billing Sheet PDFs with accurate Carton/Loose totals',
+      () async {
+        final fenaProd = OrderCatalogService.findProductById(
+          'purva_fena_detergents_wash_fena_detergent_powder',
+        )!;
+        final hrpProd = OrderCatalogService.findProductById(
+          'manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
+        )!;
+        final ord1 = SalesOrderModel(
+          id: 'ls_ord_1',
+          orderNumber: 'ORD-LS-1',
+          firm: OrderCatalogService.purva,
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          shopId: 's_a',
+          shopName: 'B G MART',
+          shopMobile: '9822001100',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 14),
+          items: [
+            OrderItem(
+              productId: fenaProd.id,
+              productName: 'FENA SOAP 240GM RS.10 CL60',
+              company: 'Fena',
+              category: fenaProd.category,
+              subcategory: fenaProd.subcategory,
+              packing: fenaProd.packing,
+              rate: 10.0,
+              quantity: 1320,
+              cases: 22,
+              units: 0,
+              unitsPerCase: 60,
+            ),
+            OrderItem(
+              productId: hrpProd.id,
+              productName: hrpProd.name,
+              company: hrpProd.company,
+              category: hrpProd.category,
+              subcategory: hrpProd.subcategory,
+              packing: hrpProd.packing,
+              rate: 38.0,
+              quantity: 72,
+              cases: 1,
+              units: 24,
+              unitsPerCase: 48,
+            ),
+          ],
+          totalAmount: 15936.0,
+          totalQuantity: 1392,
+        );
+
+        final itemRows = LoadSheetPdfService.aggregateItemRows(orders: [ord1]);
+        expect(itemRows.length, equals(2));
+        final fenaRow = itemRows.firstWhere(
+          (r) => r.itemName.toUpperCase().contains('FENA'),
+        );
+        expect(fenaRow.totalCartoon, equals(22));
+        expect(fenaRow.totalLoose, equals(0));
+        expect(fenaRow.totalQuantity, equals(1320));
+        final hrpRow = itemRows.firstWhere(
+          (r) => r.itemName.toUpperCase().contains('HRP'),
+        );
+        expect(hrpRow.totalCartoon, equals(1));
+        expect(hrpRow.totalLoose, equals(24));
+        expect(hrpRow.totalQuantity, equals(72));
+
+        // Generate multi-page PDF (>32 items) + Billing Sheet
+        final manyItems = List<OrderItem>.generate(
+          36,
+          (i) => OrderItem(
+            productId: 'purva_bulk_$i',
+            productName: 'BULK TEST ITEM ${i + 1}',
+            company: 'Fena',
+            category: 'Home Care',
+            subcategory: 'Detergents & Wash',
+            packing: 'Rs.10',
+            rate: 10.0,
+            quantity: 15,
+            cases: 0,
+            units: 15,
+            unitsPerCase: 10,
+          ),
+        );
+        final multiOrd = ord1.copyWith(items: manyItems);
+        final bytes = await LoadSheetPdfService.generateLoadSheetPdfBytes(
+          firmName: OrderCatalogService.purva,
+          orders: [multiOrd],
+          includeItemSheet: true,
+          includeBillingSheet: true,
+          routeLabel: 'Chakan',
+        );
+        expect(String.fromCharCodes(bytes.take(4)), equals('%PDF'));
+        expect(bytes.length, greaterThan(1500));
+      },
+    );
+
+    testWidgets(
+      'Order->Bill Generate Load Sheet saves reduced kami-jaste quantities onto orders and Carry-Forwards to Sales Bills & Sales Register',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        tester.view.physicalSize = const Size(1440, 920);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final cdm5 = OrderCatalogService.findProductById(
+          'manas_cadbury_cadbury_dairy_milk_6_6g_rs_5_cl1728_new',
+        )!;
+        final route = RouteModel(id: 'r_ch', name: 'Chakan');
+        final shopA = ShopModel(
+          id: 's_shidhivinayak',
+          name: 'SHIDHIVINAYAK TRADERS',
+          address: 'Main Road',
+          mobileNumber: '9822001001',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final shopB = ShopModel(
+          id: 's_varsha',
+          name: 'VARSHA MEDICAL',
+          address: 'Station Road',
+          mobileNumber: '9822001002',
+          routeId: route.id,
+          routeName: route.name,
+        );
+
+        final ordA = SalesOrderModel(
+          id: 'ord_ls_a',
+          orderNumber: 'ORD-LS-A',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shopA.id,
+          shopName: shopA.name,
+          shopMobile: shopA.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 15),
+          items: [
+            OrderItem(
+              productId: cdm5.id,
+              productName: cdm5.name,
+              company: cdm5.company,
+              category: cdm5.category,
+              subcategory: cdm5.subcategory,
+              packing: cdm5.packing,
+              rate: cdm5.rate,
+              gstPercent: cdm5.gstPercent,
+              quantity: 40,
+              cases: 0,
+              units: 40,
+              unitsPerCase: cdm5.unitsPerCase,
+            ),
+          ],
+          totalAmount: 40 * cdm5.rate,
+          totalQuantity: 40,
+        );
+        final ordB = SalesOrderModel(
+          id: 'ord_ls_b',
+          orderNumber: 'ORD-LS-B',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shopB.id,
+          shopName: shopB.name,
+          shopMobile: shopB.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 15),
+          items: [
+            OrderItem(
+              productId: cdm5.id,
+              productName: cdm5.name,
+              company: cdm5.company,
+              category: cdm5.category,
+              subcategory: cdm5.subcategory,
+              packing: cdm5.packing,
+              rate: cdm5.rate,
+              gstPercent: cdm5.gstPercent,
+              quantity: 32,
+              cases: 0,
+              units: 32,
+              unitsPerCase: cdm5.unitsPerCase,
+            ),
+          ],
+          totalAmount: 32 * cdm5.rate,
+          totalQuantity: 32,
+        );
+
+        final adminUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'current_logged_in_user_id_v1': adminUser.id,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[
+            jsonEncode(shopA.toJson()),
+            jsonEncode(shopB.toJson()),
+          ],
+          'app_sales_orders_v1': <String>[
+            jsonEncode(ordA.toJson()),
+            jsonEncode(ordB.toJson()),
+          ],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        // Total ordered = 72 pcs (40 + 32), available physical stock = 24 pcs!
+        await provider.adjustProductVariantStock(
+          productId: cdm5.id,
+          newStockUnits: 24.0,
+        );
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: OfficeBillingHubScreen(initialTab: 0),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Switch ERP to Manas Sales -> Order->Bill shows 2 Booked orders
+        await tester.tap(
+          find.byKey(const ValueKey('erp_active_firm_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manas Sales').last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('order_to_bill_load_sheet_btn')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('SFA AUTO ORDER BILLING & LOAD SHEET'),
+          findsOneWidget,
+        );
+        expect(find.text('SHIDHIVINAYAK TRADERS'), findsOneWidget);
+
+        // Move to View 2: Continue to Product(s)
+        await tester.tap(find.byKey(const ValueKey('sfa_continue_products_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('72'), findsOneWidget); // combined 40 + 32 ordered
+
+        // Reduce ("kami jaste") Shop A 40 -> 14 and Shop B 32 -> 10 (total 24 = available stock!)
+        final itemKey = ordA.items.single.cartKey;
+        await tester.enterText(
+          find.byKey(ValueKey('sfa_sku_qty_input_ord_ls_a__$itemKey')),
+          '14',
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(ValueKey('sfa_sku_qty_input_ord_ls_b__$itemKey')),
+          '10',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('24'), findsWidgets);
+
+        // Click Save & Generate Load Sheet -> persists reduced qty onto Booked orders BEFORE billing!
+        await tester.tap(
+          find.byKey(const ValueKey('sfa_generate_load_sheet_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        final savedA = provider.salesOrders.firstWhere((o) => o.id == 'ord_ls_a');
+        final savedB = provider.salesOrders.firstWhere((o) => o.id == 'ord_ls_b');
+        expect(savedA.status, equals('Booked'));
+        expect(savedA.totalQuantity, equals(14));
+        expect(savedB.totalQuantity, equals(10));
+
+        // Open Load Sheet / Bill-to-Order again -> now convert to bills -> uses exact 14 & 10!
+        await tester.tap(find.byKey(const ValueKey('order_to_bill_load_sheet_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('sfa_continue_to_billing_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(provider.salesBills.length, equals(2));
+        final billA = provider.salesBills.firstWhere(
+          (b) => b.orderId == 'ord_ls_a',
+        );
+        final billB = provider.salesBills.firstWhere(
+          (b) => b.orderId == 'ord_ls_b',
+        );
+        expect(billA.items.single.totalUnits, equals(14));
+        expect(billB.items.single.totalUnits, equals(10));
+
+        // Open Sales Register -> Select All -> Load Sheet (2) -> Print Load Sheet
+        await tester.tap(find.text('Register (2)'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('sales_reg_select_all_checkbox')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Load Sheet (2)'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('sales_reg_load_sheet_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Generate Load Sheet (2 Bills)'), findsOneWidget);
+        await tester.tap(find.text('Print Load Sheet'));
+        await tester.pumpAndSettle();
       },
     );
   });
