@@ -94,7 +94,7 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
         ),
       ],
       child: MaterialApp(
-        title: 'Purva Enterprises',
+        title: isWindowsErpHost ? 'Purva & Manas ERP' : 'Purva Enterprises',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
         builder: (context, child) {
@@ -122,7 +122,15 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
               );
             }
             if (auth.isAuthenticated) {
-              if (_isDesktopErpHost && (auth.currentUser?.isOffice ?? false)) {
+              final canUseErp =
+                  auth.currentUser?.canAccessBillingErp ?? false;
+              if (isWindowsErpHost) {
+                if (canUseErp) {
+                  return const OfficeBillingHubScreen(isEmbedded: true);
+                }
+                return _WindowsErpAccessOnlyScreen(auth: auth);
+              }
+              if (_isDesktopErpHost && canUseErp) {
                 return const OfficeBillingHubScreen(isEmbedded: true);
               }
               return const MainNavigationShell();
@@ -135,6 +143,10 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
   }
 }
 
+/// Windows builds act as a dedicated Tally-style Accounting & Billing ERP app.
+bool get isWindowsErpHost =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
 /// Windows, Linux and macOS open straight into the office ERP: desk billing
 /// runs on Tally-style F-keys and never needs the phone navigation shell.
 bool get _isDesktopErpHost =>
@@ -142,3 +154,71 @@ bool get _isDesktopErpHost =>
     (defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.linux ||
         defaultTargetPlatform == TargetPlatform.macOS);
+
+class _WindowsErpAccessOnlyScreen extends StatelessWidget {
+  final AuthProvider auth;
+
+  const _WindowsErpAccessOnlyScreen({required this.auth});
+
+  @override
+  Widget build(BuildContext context) {
+    final user = auth.currentUser;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF1F5F9),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Card(
+            elevation: 2,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.desktop_windows_rounded,
+                    size: 48,
+                    color: Color(0xFF1E3A5F),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Windows Desktop ERP Only',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${user?.plainName ?? 'This user'} (${user?.roleDisplayName ?? 'Field Staff'}) does not have Accounting & Billing ERP permission.\n\nPlease sign in with Office Staff or Super Admin credentials, or use the mobile app for field work.',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF475569),
+                      height: 1.4,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      key: const ValueKey('erp_non_billing_sign_out_btn'),
+                      onPressed: () => auth.logout(),
+                      icon: const Icon(Icons.logout_rounded),
+                      label: const Text('Sign Out & Switch Account'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

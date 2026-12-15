@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/user_model.dart';
@@ -77,8 +78,12 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
+  bool get _isWindowsErpDesktop =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
   @override
   Widget build(BuildContext context) {
+    final isWinErp = _isWindowsErpDesktop;
     return Scaffold(
       backgroundColor: AppTheme.background,
       body: SafeArea(
@@ -136,10 +141,12 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'Sales, Collection & Delivery Portal',
+                  Text(
+                    isWinErp
+                        ? 'Accounting & Billing ERP (Windows Desktop)'
+                        : 'Sales, Collection & Delivery Portal',
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: const TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -165,18 +172,20 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'Staff Sign In',
-                          style: TextStyle(
+                        Text(
+                          isWinErp ? 'ERP Sign In' : 'Staff Sign In',
+                          style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
                             color: AppTheme.primary,
                           ),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Sign in with your mobile number and password',
-                          style: TextStyle(
+                        Text(
+                          isWinErp
+                              ? 'Sign in with Office Staff or Super Admin credentials'
+                              : 'Sign in with your mobile number and password',
+                          style: const TextStyle(
                             fontSize: 12,
                             color: AppTheme.textSecondary,
                           ),
@@ -324,9 +333,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Text(
-                                  'Log In to Dashboard',
-                                  style: TextStyle(
+                              : Text(
+                                  isWinErp
+                                      ? 'Open Billing ERP'
+                                      : 'Log In to Dashboard',
+                                  style: const TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -377,9 +388,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       );
 
-                      if (!staffList.any(
-                        (u) => u.phone == 'order1' || u.role == UserRole.order,
-                      )) {
+                      if (!isWinErp &&
+                          !staffList.any(
+                            (u) =>
+                                u.phone == 'order1' ||
+                                u.role == UserRole.order,
+                          )) {
                         staffList.add(
                           UserModel(
                             id: 'user_order_1',
@@ -389,6 +403,9 @@ class _LoginScreenState extends State<LoginScreen> {
                             password: 'pass123',
                           ),
                         );
+                      }
+                      if (isWinErp) {
+                        staffList.retainWhere((u) => u.canAccessBillingErp);
                       }
 
                       return Container(

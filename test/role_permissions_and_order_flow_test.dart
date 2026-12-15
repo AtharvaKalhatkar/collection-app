@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:excel/excel.dart' as xl;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -20,6 +20,8 @@ import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/screens/admin_products_screen.dart';
 import 'package:daily_collection_app/screens/all_orders_screen.dart';
 import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
+import 'package:daily_collection_app/screens/main_navigation_shell.dart';
+import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
 import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
@@ -2675,6 +2677,91 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('TUSHAR PROVISION STORES'), findsOneWidget);
         expect(find.text('Last Visited: Not visited'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Windows desktop app restricts LoginScreen to ERP accounts and opens Tally ERP directly for Office & Super Admin',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        try {
+          tester.view.physicalSize = const Size(1440, 900);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          // 1. Login screen on Windows filters Quick Sign-In to ERP-only accounts
+          SharedPreferences.setMockInitialValues({});
+          await tester.pumpWidget(const DailyCollectionApp());
+          await tester.pumpAndSettle();
+
+          expect(
+            find.text('Accounting & Billing ERP (Windows Desktop)'),
+            findsOneWidget,
+          );
+          expect(find.text('Open Billing ERP'), findsOneWidget);
+          expect(find.textContaining('Office • Laptop ERP'), findsWidgets);
+          expect(find.text('Super Admin'), findsWidgets);
+          expect(find.text('Delivery Driver'), findsNothing);
+          expect(find.text('Collection'), findsNothing);
+          expect(find.text('Order 1'), findsNothing);
+
+          // 2. Office Staff login opens straight into OfficeBillingHubScreen (Tally ERP)
+          final officeUser = UserModel.getInitialUsers().firstWhere(
+            (u) => u.isOffice,
+          );
+          SharedPreferences.setMockInitialValues({
+            'current_logged_in_user_id_v1': officeUser.id,
+          });
+          await tester.pumpWidget(
+            const DailyCollectionApp(key: ValueKey('win_office')),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(OfficeBillingHubScreen), findsOneWidget);
+          expect(find.text('Accounting & Billing ERP'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('erp_sign_out_btn')),
+            findsOneWidget,
+          );
+          expect(find.byType(NavigationDestination), findsNothing);
+
+          // 3. Super Admin login opens straight into OfficeBillingHubScreen (Tally ERP), not mobile shell
+          final adminUser = UserModel.getInitialUsers().firstWhere(
+            (u) => u.isSuperAdmin,
+          );
+          SharedPreferences.setMockInitialValues({
+            'current_logged_in_user_id_v1': adminUser.id,
+          });
+          await tester.pumpWidget(
+            const DailyCollectionApp(key: ValueKey('win_admin')),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(OfficeBillingHubScreen), findsOneWidget);
+          expect(find.byType(NavigationDestination), findsNothing);
+
+          // 4. Field-only user sees ERP-only notice instead of mobile shell
+          final fieldUser = UserModel.getInitialUsers().firstWhere(
+            (u) => u.isSalesman,
+          );
+          SharedPreferences.setMockInitialValues({
+            'current_logged_in_user_id_v1': fieldUser.id,
+          });
+          await tester.pumpWidget(
+            const DailyCollectionApp(key: ValueKey('win_field')),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('Windows Desktop ERP Only'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('erp_non_billing_sign_out_btn')),
+            findsOneWidget,
+          );
+          expect(find.byType(MainNavigationShell), findsNothing);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       },
     );
   });

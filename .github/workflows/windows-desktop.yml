@@ -12,6 +12,9 @@ on:
       - 'pubspec.lock'
       - '.github/workflows/windows-desktop.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     name: Build Windows release
@@ -33,10 +36,31 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
-      - name: Upload Windows app
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          if (Test-Path PurvaERP-Windows.zip) { Remove-Item PurvaERP-Windows.zip -Force }
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PurvaERP-Windows.zip" -Force
+
+      - name: Upload Windows app artifact
         uses: actions/upload-artifact@v4
         with:
           name: purva-erp-windows
           path: build/windows/x64/runner/Release
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish Windows ERP Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "windows-erp-latest"
+          $notes = "Latest Windows Desktop ERP build (unzip and run daily_collection_app.exe). Commit: ${{ github.sha }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag PurvaERP-Windows.zip --title "Purva & Manas ERP (Windows Desktop)" --notes $notes --target "${{ github.ref_name }}"
+          } else {
+            gh release upload $tag PurvaERP-Windows.zip --clobber
+            gh release edit $tag --notes $notes
+          }
