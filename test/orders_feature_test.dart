@@ -1,11 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daily_collection_app/data/dabur_catalog_data.dart';
 import 'package:daily_collection_app/data/manas_catalog_data.dart';
 import 'package:daily_collection_app/data/purva_catalog_data.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/order_model.dart';
+import 'package:daily_collection_app/models/route_model.dart';
+import 'package:daily_collection_app/models/shop_model.dart';
+import 'package:daily_collection_app/models/user_model.dart';
+import 'package:daily_collection_app/providers/auth_provider.dart';
+import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
+import 'package:daily_collection_app/services/godown_billing_pdf_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
@@ -633,6 +643,586 @@ void main() {
           equals('asset:assets/images/dabur/dabur_amla_hair_oil.jpg'),
         );
         expect(itemMap['variantLabel'], equals('₹10 • 30ML (432/CS)'));
+      },
+    );
+
+    test(
+      'every built-in Manas SKU has a valid bundled photo asset and Manas override fallback preserves photos',
+      () {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        expect(manasBuiltInCatalog, isNotEmpty);
+        final missingPhotos = <String>[];
+        final missingFiles = <String>[];
+        final uncoveredFolders = <String>[];
+
+        for (final sku in manasBuiltInCatalog) {
+          final url = sku.photoUrl?.trim() ?? '';
+          if (!url.startsWith('asset:')) {
+            missingPhotos.add('${sku.id}: $url');
+            continue;
+          }
+          final relPath = url.substring('asset:'.length);
+          if (!relPath.startsWith('assets/images/manas/') &&
+              !relPath.startsWith('assets/images/dabur/')) {
+            uncoveredFolders.add('${sku.id}: $relPath');
+          }
+          if (!File(relPath).existsSync()) {
+            missingFiles.add('${sku.id}: $relPath');
+          }
+        }
+
+        expect(missingPhotos, isEmpty, reason: 'SKUs without asset photoUrl');
+        expect(missingFiles, isEmpty, reason: 'Missing photo files on disk');
+        expect(
+          uncoveredFolders,
+          isEmpty,
+          reason: 'Asset paths outside pubspec manas/dabur folders',
+        );
+
+        final sampleManas = manasBuiltInCatalog.first;
+        final overrideWithoutPhoto = sampleManas.copyWith(
+          clearPhotoUrl: true,
+          clearPhotoBase64: true,
+          rate: sampleManas.rate + 1,
+        );
+        OrderCatalogService.setCustomProducts([overrideWithoutPhoto]);
+        final resolved = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.manas,
+        ).firstWhere((p) => p.id == sampleManas.id);
+        expect(resolved.photoUrl, equals(sampleManas.photoUrl));
+        expect(resolved.rate, equals(sampleManas.rate + 1));
+
+        final samplePurva = purvaBuiltInCatalog.first;
+        final purvaWithoutPhoto = samplePurva.copyWith(
+          clearPhotoUrl: true,
+          clearPhotoBase64: true,
+        );
+        OrderCatalogService.setCustomProducts([purvaWithoutPhoto]);
+        final resolvedPurva = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.purva,
+        ).firstWhere((p) => p.id == samplePurva.id);
+        expect(resolvedPurva.photoUrl, isNull);
+      },
+    );
+  });
+
+  group('Order Dispatch Sheet PDF & Manas Pack Dropdown Grouping', () {
+    test(
+      'GodownBillingPdfService generates plain monochrome PDF without Item Summary, Order ID, Packing, or INR',
+      () async {
+        final order = SalesOrderModel(
+          id: 'ord_pdf_1',
+          orderNumber: 'ORD-261211-6524',
+          firm: OrderCatalogService.purva,
+          routeId: 'r_pabal',
+          routeName: 'पाबळ रोड',
+          shopId: 's_aniket',
+          shopName: 'अनिकेत मेडिको',
+          shopMobile: '9822001122',
+          salesmanName: 'order2',
+          orderDate: DateTime(2026, 12, 11, 14, 39),
+          items: [
+            OrderItem(
+              productId: 'purva_emami_zandu_roll_on',
+              productName: 'ZENDU ROLL ON 9ML Rs.40 CL96',
+              company: 'Emami',
+              category: 'Health & Wellness',
+              subcategory: 'Balms',
+              packing: '₹40 • 9 ml',
+              rate: 26.0,
+              gstPercent: 5.0,
+              quantity: 2,
+              cases: 0,
+              units: 2,
+              unitsPerCase: 96,
+              unit: 'Pcs',
+              variantLabel: '₹40 • 9 ml',
+            ),
+            OrderItem(
+              productId: 'purva_fena_powermax',
+              productName: 'FENA POWERMAX 80G (5.76KG) RS.10 CL72',
+              company: 'Fena',
+              category: 'Home Care',
+              subcategory: 'Detergent',
+              packing: '₹10 • 80 g (5.76 kg)',
+              rate: 7.0,
+              gstPercent: 18.0,
+              quantity: 72,
+              cases: 1,
+              units: 0,
+              unitsPerCase: 72,
+              unit: 'Pcs',
+              variantLabel: '₹10 • 80 g (5.76 kg)',
+            ),
+          ],
+          totalAmount: 985.0,
+          totalQuantity: 74,
+        );
+
+        final pdfBytes = await GodownBillingPdfService.generateGodownBillingPdf(
+          orders: [order],
+          salesmanName: 'order2',
+          reportDate: DateTime(2026, 12, 11, 14, 59),
+        );
+        expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
+
+        final pageStreams = StringBuffer();
+        final streamMatches = RegExp(
+          r'stream\r?\n([\s\S]*?)\r?\n?endstream',
+        ).allMatches(latin1.decode(pdfBytes));
+        for (final m in streamMatches) {
+          final raw = latin1.encode(m.group(1)!);
+          try {
+            final bytes = zlib.decode(raw);
+            // Skip embedded TrueType font binary streams.
+            if (bytes.length >= 4 &&
+                bytes[0] == 0x00 &&
+                bytes[1] == 0x01 &&
+                bytes[2] == 0x00 &&
+                bytes[3] == 0x00) {
+              continue;
+            }
+            pageStreams.writeln(latin1.decode(bytes));
+          } catch (_) {
+            final rawText = m.group(1)!;
+            if (!rawText.startsWith('\x00')) {
+              pageStreams.writeln(rawText);
+            }
+          }
+        }
+        final pageStream = pageStreams.toString();
+        final tjArrays = RegExp(r'\[(.*?)\]TJ', dotAll: true)
+            .allMatches(pageStream)
+            .map(
+              (arrMatch) => RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)')
+                  .allMatches(arrMatch.group(1)!)
+                  .map(
+                    (s) => s.group(1)!.replaceAll(r'\(', '(').replaceAll(r'\)', ')'),
+                  )
+                  .join(' '),
+            )
+            .join(' ');
+        final compactText = tjArrays.replaceAll(RegExp(r'\s+'), '');
+
+        expect(compactText, contains('SrNo'));
+        expect(compactText, contains('ItemDescription'));
+        expect(compactText, contains('Qty'));
+        expect(compactText, contains('Unit'));
+        expect(compactText, contains('Rate'));
+        expect(compactText, contains('Disc%'));
+        expect(compactText, contains('Total'));
+        expect(compactText, contains('ShopTotal:985'));
+
+        expect(compactText, isNot(contains('ITEMSUMMARY')));
+        expect(compactText, isNot(contains('ShopsCount')));
+        expect(compactText, isNot(contains('Packing')));
+        expect(compactText, isNot(contains('ORD-261211-6524')));
+        expect(tjArrays, isNot(contains('INR')));
+        // Plain monochrome check: no indigo / colored fill operators.
+        expect(
+          RegExp(r'\b0\.[12]\d+\s+0\.[123]\d+\s+0\.[456]\d+\s+rg').hasMatch(
+            pageStream,
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'OrderCatalogService.groupProductsForOrderBooking collapses similar Manas SKUs MRP-wise and leaves Purva unchanged',
+      () {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        final manasProducts = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.manas,
+        );
+        final manasGroups = OrderCatalogService.groupProductsForOrderBooking(
+          manasProducts,
+        );
+        expect(manasGroups.length, lessThan(manasProducts.length));
+
+        final dairyMilkGroup = manasGroups.firstWhere(
+          (g) => g.skus.any(
+            (s) => s.id == 'manas_cadbury_cadbury_dairy_milk_6_6g_rs_5_cl1728_new',
+          ),
+        );
+        expect(dairyMilkGroup.hasGroupedSkus, isTrue);
+        expect(dairyMilkGroup.skus.length, equals(6));
+        expect(
+          dairyMilkGroup.skus.map((s) => s.mrp).toList(),
+          equals([5.0, 10.0, 10.0, 20.0, 45.0, 100.0]),
+        );
+
+        final bournvilleGroup = manasGroups.firstWhere(
+          (g) => g.skus.any(
+            (s) => s.id == 'manas_cadbury_bournville_70_rich_cocoa_rs_150_cl60',
+          ),
+        );
+        expect(bournvilleGroup.hasGroupedSkus, isTrue);
+        expect(bournvilleGroup.skus.length, equals(3));
+
+        final purvaProducts = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.purva,
+        );
+        final purvaGroups = OrderCatalogService.groupProductsForOrderBooking(
+          purvaProducts,
+        );
+        expect(purvaGroups.length, equals(purvaProducts.length));
+        expect(purvaGroups.every((g) => !g.hasGroupedSkus), isTrue);
+      },
+    );
+
+    testWidgets(
+      'OutletOrderBookingScreen groups Cadbury Dairy Milk packs into a dropdown like Purva and books multiple MRP packs',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        final route = RouteModel(id: 'r_chakan', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_nilesh',
+          name: 'NILESH SUPER MARKET',
+          address: 'Chakan',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final user = UserModel(
+          id: 'u_order1',
+          phone: '9921977636',
+          name: 'Order User',
+          role: UserRole.salesman,
+          password: 'p',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([user.toJson()]),
+          'current_logged_in_user_id_v1': user.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final collection = CollectionProvider();
+        await auth.initialize();
+        await collection.initialize();
+
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: collection),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 15),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Manas'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('All Companies'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cadbury').last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byIcon(Icons.search_rounded).first);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField).first,
+          'CADBURY DAIRY MILK',
+        );
+        await tester.pumpAndSettle();
+
+        // Starts on the lowest MRP (Rs.5) inside one grouped Dairy Milk card.
+        expect(
+          find.byKey(
+            const ValueKey(
+              'order_cs_input_manas_cadbury_cadbury_dairy_milk_6_6g_rs_5_cl1728_new',
+            ),
+          ),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(
+            const ValueKey(
+              'order_cs_input_manas_cadbury_cadbury_dairy_milk_6_6g_rs_5_cl1728_new',
+            ),
+          ),
+          '1',
+        );
+        await tester.pumpAndSettle();
+
+        // Switch the card dropdown to Rs.10 (12.1G) and book 2 CS.
+        await tester.tap(
+          find.text('CADBURY DAIRY MILK 6.6G Rs.5 CL1728 NEW').last,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.text('CADBURY DAIRY MILK 12.1G 15U Rs.10 CL600 New').last,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(
+            const ValueKey(
+              'order_cs_input_manas_cadbury_cadbury_dairy_milk_12_1g_15u_rs_10_cl600_new',
+            ),
+          ),
+          '2',
+        );
+        await tester.pumpAndSettle();
+
+        // Submit tab shows both distinct Tally packs booked from the single grouped card.
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('CADBURY DAIRY MILK 6.6G Rs.5 CL1728 NEW'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('CADBURY DAIRY MILK 12.1G 15U Rs.10 CL600 New'),
+          findsOneWidget,
+        );
+
+        // Save the order and verify the plain-text WhatsApp Share Order button appears.
+        await tester.tap(
+          find.widgetWithText(ElevatedButton, 'Submit Order'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Order Booked!'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('share_saved_order_whatsapp_btn')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    test(
+      'SalesOrderModel.toPlainShareText formats Outlet, Route, Date, and items in clean plain text',
+      () {
+        final order = SalesOrderModel(
+          id: 'ord_plain_1',
+          orderNumber: 'ORD-261215-1001',
+          firm: OrderCatalogService.manas,
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          shopId: 's_nilesh',
+          shopName: 'NILESH SUPER MARKET',
+          shopMobile: '9822001122',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 15, 11, 40),
+          items: [
+            OrderItem(
+              productId: 'manas_cadbury_cadbury_dairy_milk_6_6g_rs_5_cl1728_new',
+              productName: 'CADBURY DAIRY MILK 6.6G Rs.5 CL1728 NEW',
+              company: 'Cadbury',
+              category: 'Chocolate & Confectionery',
+              packing: '₹5',
+              rate: 4.17,
+              quantity: 1728,
+              cases: 1,
+              units: 0,
+              unitsPerCase: 1728,
+            ),
+            OrderItem(
+              productId: 'manas_dabur_amla_hair_oil_45ml_rs_20_cl240_new',
+              productName: 'AMLA HAIR OIL 45ML Rs.20 CL240 NEW',
+              company: 'Dabur',
+              category: 'Health & Personal Care',
+              packing: '₹20',
+              rate: 16.5,
+              quantity: 485,
+              cases: 2,
+              units: 5,
+              unitsPerCase: 240,
+            ),
+          ],
+          totalAmount: 15208.26,
+          totalQuantity: 2213,
+        );
+
+        final text = order.toPlainShareText();
+        expect(
+          text,
+          equals(
+            'Outlet: NILESH SUPER MARKET\n'
+            'Route: Chakan\n'
+            'Date: 15 Dec 2026\n'
+            'Order:\n'
+            '1. CADBURY DAIRY MILK 6.6G Rs.5 CL1728 NEW - 1 CS\n'
+            '2. AMLA HAIR OIL 45ML Rs.20 CL240 NEW - 2 CS 5 UT',
+          ),
+        );
+        expect(text, isNot(contains('*')));
+        expect(text, isNot(contains('ORD-261215-1001')));
+      },
+    );
+
+    test(
+      'SalesOrderModel.toPlainShareText separates Purva Enterprises and Manas Sales orders into distinct blocks when combined',
+      () {
+        final mixedOrder = SalesOrderModel(
+          id: 'ord_mixed_1',
+          orderNumber: 'ORD-261215-2002',
+          firm: OrderCatalogService.manas,
+          routeId: 'r_k',
+          routeName: 'खाराबवाडी महाळुंगे',
+          shopId: 's_shruti',
+          shopName: 'श्रुती जनरल स्टोअर्स',
+          shopMobile: '9822001122',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 15, 12, 20),
+          items: [
+            OrderItem(
+              productId: 'purva_fena_soap',
+              productName: 'FENA SOAP 210GM (12.60kg) RS.10 CL60',
+              company: 'Fena',
+              category: 'Home Care',
+              packing: '₹10',
+              rate: 7.49,
+              quantity: 60,
+              cases: 1,
+              units: 0,
+              unitsPerCase: 60,
+            ),
+            OrderItem(
+              productId: 'manas_dabur_vatika_health_sham_4ml_green_rs_16_cl60_new',
+              productName: 'VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW',
+              company: 'Dabur',
+              category: 'Health & Personal Care',
+              packing: '₹16',
+              rate: 12.0,
+              quantity: 12,
+              cases: 0,
+              units: 12,
+              unitsPerCase: 60,
+            ),
+            OrderItem(
+              productId: 'purva_wipro_santoor_soap',
+              productName: 'T SOAP ORG 44gx4 Rs.40 CL90 NEW GST',
+              company: 'Wipro',
+              category: 'Personal Care',
+              packing: '₹40',
+              rate: 30.0,
+              quantity: 12,
+              cases: 0,
+              units: 12,
+              unitsPerCase: 90,
+            ),
+            OrderItem(
+              productId: 'manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
+              productName: 'HRP PWR ORG 200ML Rs.46 CL48',
+              company: 'Reckitt',
+              category: 'Home & Hygiene',
+              packing: '₹46',
+              rate: 38.0,
+              quantity: 6,
+              cases: 0,
+              units: 6,
+              unitsPerCase: 48,
+            ),
+          ],
+          totalAmount: 1000.0,
+          totalQuantity: 90,
+        );
+
+        final shared = mixedOrder.toPlainShareText(
+          resolveCatalogFirm: (it) =>
+              OrderCatalogService.findProductById(it.productId)?.firm,
+        );
+        expect(
+          shared,
+          equals(
+            'Outlet: श्रुती जनरल स्टोअर्स\n'
+            'Route: खाराबवाडी महाळुंगे\n'
+            'Date: 15 Dec 2026\n'
+            '\n'
+            'Purva Enterprises Order:\n'
+            '1. FENA SOAP 210GM (12.60KG) RS.10 CL60 - 1 CS\n'
+            '2. T SOAP ORG 44GX4 RS.40 CL90 GST New - 12 UT\n'
+            '\n'
+            'Manas Sales Order:\n'
+            '1. VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW - 12 UT\n'
+            '2. HRP PWR ORG 200ML Rs.46 CL48 - 6 UT',
+          ),
+        );
+      },
+    );
+
+    test(
+      'Manas product search finds abbreviated Tally StkSum SKUs for natural salesman queries',
+      () {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        List<String> idsFor(String query) => OrderCatalogService.getProducts(
+          firm: OrderCatalogService.manas,
+          query: query,
+        ).map((p) => p.id).toList();
+
+        expect(
+          idsFor('harpic original'),
+          contains('manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48'),
+        );
+        expect(
+          idsFor('airwick'),
+          contains('manas_reckitt_arw_fmr_ros_250ml_rs_330_cl12'),
+        );
+        expect(
+          idsFor('colin'),
+          contains('manas_reckitt_col_trg_reg_500ml_rs_120_cl25'),
+        );
+        expect(
+          idsFor('lizol'),
+          contains('manas_reckitt_lys_dfc_citrus_500ml_rs_129_cl24'),
+        );
+        expect(
+          idsFor('brasso'),
+          contains('manas_reckitt_brass_liq_100ml_rs_120_cl96'),
+        );
+        expect(
+          idsFor('dairy milk silk'),
+          contains('manas_cadbury_cdm_silk_bubbly_50g_rs_100_cl120_new'),
+        );
+        expect(
+          idsFor('dettol handwash'),
+          contains('manas_reckitt_dettol_lhw_org_200ml_rs_79_cl48'),
+        );
+        expect(
+          idsFor('veet wax'),
+          contains('manas_reckitt_veet_cws_normal_8s_nw_pro_rs_129_cl48'),
+        );
+        expect(
+          idsFor('maha tea'),
+          contains('manas_maha_tea_mts_maha_gold_tea_1kg_rs_570_cl30'),
+        );
+        expect(
+          idsFor('moov spray'),
+          contains('manas_reckitt_moov_spary_50g_rs_233_cl60'),
+        );
+        expect(
+          idsFor('vatika shampoo'),
+          contains('manas_dabur_vatika_health_sham_4ml_green_rs_16_cl60_new'),
+        );
+        expect(
+          idsFor('chyawanprash'),
+          contains('manas_dabur_chawanprash_awle_450g_rs_250_cl24'),
+        );
       },
     );
   });

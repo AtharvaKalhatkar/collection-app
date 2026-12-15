@@ -65,6 +65,24 @@ class OrderCatalogService {
     ...manasBuiltInCatalog,
   ];
 
+  static final Map<String, String> _builtInPhotoById = {
+    for (final p in catalog)
+      if (p.photoUrl != null && p.photoUrl!.trim().isNotEmpty)
+        p.id: p.photoUrl!,
+  };
+
+  /// Restores the bundled Manas catalog photo when a saved Manas override
+  /// lacks both `photoUrl` and `photoBase64`; leaves Purva untouched.
+  static CatalogProduct _applyManasBuiltInPhotoFallback(CatalogProduct p) {
+    if (p.firm != manas) return p;
+    final hasUrl = p.photoUrl != null && p.photoUrl!.trim().isNotEmpty;
+    final hasB64 = p.photoBase64 != null && p.photoBase64!.trim().isNotEmpty;
+    if (hasUrl || hasB64) return p;
+    final fallback = _builtInPhotoById[p.id];
+    if (fallback == null || fallback.isEmpty) return p;
+    return p.copyWith(photoUrl: fallback);
+  }
+
   static bool isBuiltInProduct(String productId) =>
       catalog.any((p) => p.id == productId);
 
@@ -203,7 +221,7 @@ class OrderCatalogService {
       final tracked = _batchTrackingDisabledFor(incoming)
           ? incoming.withoutBatchTracking()
           : incoming;
-      final p = applyPurvaTaxDefaults(tracked);
+      final p = _applyManasBuiltInPhotoFallback(applyPurvaTaxDefaults(tracked));
       final key = skuKey(p);
       final exIdIdx = idxById[p.id];
       if (exIdIdx != null) {
@@ -512,15 +530,77 @@ class OrderCatalogService {
     'sntr': ['sntr', 'santoor'],
     'fna': ['fna', 'fena'],
     'hrp': ['hrp', 'harpic'],
+    'harpic': ['harpic', 'hrp'],
     'dtl': ['dtl', 'dettol'],
-    'lzl': ['lzl', 'lizol'],
+    'dettol': ['dettol', 'dtl'],
+    'lzl': ['lzl', 'lizol', 'lysol', 'lys'],
+    'lizol': ['lizol', 'lysol', 'lys', 'lzl'],
+    'lysol': ['lysol', 'lizol', 'lys', 'lzl'],
+    'lys': ['lys', 'lysol', 'lizol', 'lzl'],
+    'arw': ['arw', 'airwick', 'awick'],
+    'awick': ['awick', 'airwick', 'arw'],
+    'airwick': ['airwick', 'arw', 'awick'],
+    'col': ['col', 'colin'],
+    'colin': ['colin', 'col'],
+    'brass': ['brass', 'brasso'],
+    'brasso': ['brasso', 'brass'],
     'cdm': ['cdm', 'cadbury', 'dairy milk'],
-    'dm': ['dm', 'dairy milk', 'cadbury'],
+    'dm': ['dm', 'dairy milk', 'cadbury', 'cdm'],
+    'gow': ['gow', 'gowardhan'],
+    'gowardhan': ['gowardhan', 'gow'],
+    'mts': ['mts', 'maha tea'],
+    'sham': ['sham', 'shampoo', 'shp', 'shmp'],
+    'shampoo': ['shampoo', 'sham', 'shp', 'shmp'],
+    'lhw': ['lhw', 'handwash', 'liquid handwash', 'hw'],
+    'hwash': ['hwash', 'handwash', 'hand wash', 'hw'],
+    'handwash': ['handwash', 'hand wash', 'hw', 'lhw', 'hwash', 'lsr'],
+    'lsr': ['lsr', 'liquid soap refill', 'handwash'],
+    'cws': ['cws', 'wax', 'cold wax'],
+    'wax': ['wax', 'cws'],
+    'choco': ['choco', 'chocolate'],
+    'chocolate': ['chocolate', 'choco'],
+    'roast': ['roast', 'roasted'],
+    'roasted': ['roasted', 'roast'],
     'blk': ['blk', 'black'],
-    'org': ['org', 'orange'],
+    'org': ['org', 'orange', 'original', 'orignal'],
+    'original': ['original', 'org', 'orignal'],
+    'reg': ['reg', 'regular', 'reguler'],
+    'regular': ['regular', 'reg', 'reguler'],
+    'sen': ['sen', 'sensitive', 'sensetive'],
+    'sensitive': ['sensitive', 'sen', 'sensetive'],
     'grn': ['grn', 'green'],
     'lmn': ['lmn', 'lemon'],
     'lem': ['lem', 'lemon'],
+    'lav': ['lav', 'lavender', 'mlav'],
+    'mlav': ['mlav', 'lavender', 'lav'],
+    'cit': ['cit', 'citrus', 'ncit', 'lemon'],
+    'ncit': ['ncit', 'citrus', 'lemon'],
+    'ros': ['ros', 'rose', 'kros'],
+    'kros': ['kros', 'rose', 'ros'],
+    'mar': ['mar', 'marine'],
+    'marine': ['marine', 'mar'],
+    'pwd': ['pwd', 'powder', 'pwdr', 'pdr'],
+    'powder': ['powder', 'pwd', 'pwdr', 'pdr'],
+    'pwr': ['pwr', 'power'],
+    'power': ['power', 'pwr'],
+    'ble': ['ble', 'bleach', 'bcl'],
+    'bcl': ['bcl', 'bleach', 'ble', 'dfc'],
+    'bleach': ['bleach', 'ble', 'bcl'],
+    'vpr': ['vpr', 'vaporiser', 'vaporizer', 'liquid', 'refill'],
+    'inst': ['inst', 'instant'],
+    'plstr': ['plstr', 'plaster'],
+    'plaster': ['plaster', 'plstr'],
+    'scht': ['scht', 'sachet'],
+    'sachet': ['sachet', 'scht'],
+    'envl': ['envl', 'envelope', 'pouch'],
+    'trg': ['trg', 'trigger', 'spray'],
+    'pmp': ['pmp', 'pump', 'spray'],
+    'ref': ['ref', 'refill'],
+    'fmr': ['fmr', 'refill', 'freshmatic'],
+    'fmc': ['fmc', 'machine', 'freshmatic'],
+    'aer': ['aer', 'aerosol', 'spray'],
+    'spray': ['spray', 'spary'],
+    'spary': ['spary', 'spray'],
   };
 
   static String _normalizeBrandTypos(String input) {
@@ -534,7 +614,25 @@ class OrderCatalogService {
         .replaceAll(RegExp(r'\bly[sz]ol[e]?\b'), 'lizol')
         .replaceAll(RegExp(r'\blizole\b'), 'lizol')
         .replaceAll(RegExp(r'\bharpick\b'), 'harpic')
-        .replaceAll(RegExp(r'\bsantur\b'), 'santoor');
+        .replaceAll(RegExp(r'\bsantur\b'), 'santoor')
+        .replaceAll(RegExp(r'\bcadbur+y\b'), 'cadbury')
+        .replaceAll(RegExp(r'\bb[ou]+rn\s*vit+a\b'), 'bournvita')
+        .replaceAll(RegExp(r'\bb[ou]+rn\s*vil+[ae]\b'), 'bournville')
+        .replaceAll(RegExp(r'\bdet+ol+\b'), 'dettol')
+        .replaceAll(RegExp(r'\bgovardhan\b'), 'gowardhan')
+        .replaceAll(RegExp(r'\bav[a]+tar\b'), 'avvatar')
+        .replaceAll(RegExp(r'\bmort[ei]+n\b'), 'mortein')
+        .replaceAll(RegExp(r'\bsaniti[sz]er\b'), 'sanitiser')
+        .replaceAll(RegExp(r'\bch[ay]*[vw]+anp[a]?rash\b'), 'chyawanprash')
+        .replaceAll(RegExp(r'\bspary\b'), 'spray')
+        .replaceAll(RegExp(r'\bcleasner\b'), 'cleanser')
+        .replaceAll(RegExp(r'\bsqure\b'), 'square')
+        .replaceAll(RegExp(r'\breguler\b'), 'regular')
+        .replaceAll(RegExp(r'\bsensetive\b'), 'sensitive')
+        .replaceAll(RegExp(r'\bven+il+a\b'), 'vanilla')
+        .replaceAll(RegExp(r'\bvanila\b'), 'vanilla')
+        .replaceAll(RegExp(r'\balovera\b'), 'aloevera')
+        .replaceAll(RegExp(r'\braq[ou]?et\b'), 'racket');
   }
 
   /// Normalizes a typed billing/stock search string into crisp tokens:
@@ -648,10 +746,23 @@ class OrderCatalogService {
     }
 
     var coreRaw = coreParts.join(' ').toLowerCase();
-    // Normalize space-separated units inside variant/product labels (`500 ml` -> `500ml`, `50 g` -> `50g`)
+    // Separate stuck units/labels in Tally names (`cool250ml`, `200mlrs.49`, `cl180new`)
     coreRaw = coreRaw
         .replaceAllMapped(
-          RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|gr|g)\b'),
+          RegExp(r'(cool|lime|org|normal)(?=\d)'),
+          (m) => '${m[1]} ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(rs|mrp)(?=\d)'),
+          (m) => '${m[1]} ',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\d(?:ml|g|gm|ltr|l|kg)?)(?=(?:rs|cl|new)\b)'),
+          (m) => '${m[1]} ',
+        )
+        // Normalize space-separated units (`500 ml` -> `500ml`, `50 g` -> `50g`)
+        .replaceAllMapped(
+          RegExp(r'(\d+(?:\.\d+)?)\s*(?:gm|grms|grams|gr|g)\b'),
           (m) => '${m[1]}g',
         )
         .replaceAllMapped(RegExp(r'(\d+(?:\.\d+)?)\s*ml\b'), (m) => '${m[1]}ml')
@@ -666,12 +777,22 @@ class OrderCatalogService {
 
     final combinedBase =
         '$coreRaw ${coreParts.join(' ')} ${extraParts.join(' ')}'.toLowerCase();
+    final wordTokens = combinedBase
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((w) => w.isNotEmpty)
+        .toSet();
     final aliases = <String>[];
     if (combinedBase.contains('disinfectant') ||
         combinedBase.contains('floor cleaner') ||
         combinedBase.contains('surface cleaner') ||
-        combinedBase.contains('lizol')) {
-      aliases.add('dfc dsc sfc floor cleaner surface cleaner lzl');
+        combinedBase.contains('lizol') ||
+        combinedBase.contains('lysol') ||
+        wordTokens.contains('lys') ||
+        wordTokens.contains('dfc') ||
+        wordTokens.contains('bcl')) {
+      aliases.add(
+        'dfc dsc sfc floor cleaner surface cleaner lizol lysol lys lzl',
+      );
     }
     if (combinedBase.contains('dishwash') ||
         combinedBase.contains('dish wash') ||
@@ -680,11 +801,18 @@ class OrderCatalogService {
       aliases.add('dw dishwash');
     }
     if (combinedBase.contains('detergent')) aliases.add('dtg det');
-    if (combinedBase.contains('powder')) aliases.add('pwdr pdr');
-    if (combinedBase.contains('liquid')) aliases.add('liq ld');
+    if (combinedBase.contains('powder') || wordTokens.contains('pwd')) {
+      aliases.add('pwd pwdr pdr powder');
+    }
+    if (combinedBase.contains('liquid') || wordTokens.contains('liq')) {
+      aliases.add('liq ld liquid');
+    }
     if (combinedBase.contains('handwash') ||
-        combinedBase.contains('hand wash')) {
-      aliases.add('hw handwash');
+        combinedBase.contains('hand wash') ||
+        wordTokens.contains('lhw') ||
+        wordTokens.contains('hwash') ||
+        wordTokens.contains('lsr')) {
+      aliases.add('hw lhw hwash lsr handwash hand wash liquid soap');
     }
     if (combinedBase.contains('bodywash') ||
         combinedBase.contains('body wash')) {
@@ -694,18 +822,88 @@ class OrderCatalogService {
         combinedBase.contains('face wash')) {
       aliases.add('fw facewash');
     }
-    if (combinedBase.contains('hair oil')) aliases.add('ho hairoil');
-    if (combinedBase.contains('shampoo')) aliases.add('shp shmp');
-    if (combinedBase.contains('toothpaste')) aliases.add('tp');
+    if (combinedBase.contains('hair oil') || wordTokens.contains('ho')) {
+      aliases.add('ho hair oil hairoil');
+    }
+    if (combinedBase.contains('shampoo') || wordTokens.contains('sham')) {
+      aliases.add('shp shmp sham shampoo');
+    }
+    if (combinedBase.contains('toothpaste') ||
+        wordTokens.contains('babool') ||
+        wordTokens.contains('meswak')) {
+      aliases.add('tp toothpaste paste');
+    }
     if (combinedBase.contains('boroplus')) aliases.add('bpr bp');
     if (combinedBase.contains('santoor')) aliases.add('sntr sant');
     if (combinedBase.contains('fena')) aliases.add('fna');
-    if (combinedBase.contains('harpic')) aliases.add('hrp har');
-    if (combinedBase.contains('dettol')) aliases.add('dtl detl');
-    if (combinedBase.contains('cadbury') ||
-        combinedBase.contains('dairy milk')) {
-      aliases.add('cdm dm');
+    if (combinedBase.contains('harpic') || wordTokens.contains('hrp')) {
+      aliases.add('hrp har harpic toilet cleaner');
     }
+    if (combinedBase.contains('dettol') || wordTokens.contains('dtl')) {
+      aliases.add('dtl detl dettol');
+    }
+    if (combinedBase.contains('cadbury') ||
+        combinedBase.contains('dairy milk') ||
+        wordTokens.contains('cdm')) {
+      aliases.add('cdm dm cadbury dairy milk dairymilk');
+    }
+    if (wordTokens.contains('arw') ||
+        wordTokens.contains('awick') ||
+        combinedBase.contains('airwick')) {
+      aliases.add('arw awick airwick air wick room freshener');
+    }
+    if (wordTokens.contains('fmr')) aliases.add('freshmatic refill');
+    if (wordTokens.contains('fmc')) aliases.add('freshmatic machine');
+    if (wordTokens.contains('aer')) aliases.add('aerosol spray');
+    if (wordTokens.contains('col')) aliases.add('colin glass cleaner spray');
+    if (wordTokens.contains('brass')) aliases.add('brasso metal polish');
+    if (wordTokens.contains('cws')) aliases.add('cold wax strips wax');
+    if (wordTokens.contains('spary')) aliases.add('spray');
+    if (wordTokens.contains('raqoet')) aliases.add('racket racquet mosquito bat');
+    if (wordTokens.contains('vpr')) {
+      aliases.add('vaporiser vaporizer machine liquid refill');
+    }
+    if (wordTokens.contains('durex') || wordTokens.contains('kohinoor')) {
+      aliases.add('condom condoms');
+    }
+    if (wordTokens.contains('dabar')) aliases.add('dabur');
+    if (wordTokens.contains('chawanprash') || wordTokens.contains('awala')) {
+      aliases.add('chyawanprash chyavanprash chawanprash amla awala');
+    }
+    if (wordTokens.contains('cleasner')) aliases.add('cleanser');
+    if (wordTokens.contains('venilla') || wordTokens.contains('vanila')) {
+      aliases.add('vanilla');
+    }
+    if (wordTokens.contains('choco')) aliases.add('chocolate');
+    if (wordTokens.contains('roast')) aliases.add('roasted');
+    if (wordTokens.contains('alovera')) aliases.add('aloevera aloe vera');
+    if (wordTokens.contains('sensetive') || wordTokens.contains('sen')) {
+      aliases.add('sensitive');
+    }
+    if (wordTokens.contains('orignal') || wordTokens.contains('org')) {
+      aliases.add('original orange');
+    }
+    if (wordTokens.contains('reguler') || wordTokens.contains('reg')) {
+      aliases.add('regular');
+    }
+    if (wordTokens.contains('gow')) aliases.add('gowardhan cow');
+    if (wordTokens.contains('mts')) aliases.add('maha tea tea');
+    if (wordTokens.contains('plstr')) aliases.add('plaster bandage');
+    if (wordTokens.contains('cit') || wordTokens.contains('ncit')) {
+      aliases.add('citrus lemon');
+    }
+    if (wordTokens.contains('lav') || wordTokens.contains('mlav')) {
+      aliases.add('lavender');
+    }
+    if (wordTokens.contains('ros') || wordTokens.contains('kros')) {
+      aliases.add('rose');
+    }
+    if (wordTokens.contains('mar')) aliases.add('marine');
+    if (wordTokens.contains('pwr')) aliases.add('power');
+    if (wordTokens.contains('ble')) aliases.add('bleach');
+    if (wordTokens.contains('trg')) aliases.add('trigger spray');
+    if (wordTokens.contains('pmp')) aliases.add('pump spray');
+    if (wordTokens.contains('ref')) aliases.add('refill');
     if (combinedBase.contains('jasmin') || combinedBase.contains('jaz')) {
       aliases.add('jaz jasmin jasmine');
     }
@@ -2181,4 +2379,215 @@ class OrderCatalogService {
 
     return 'auto:${Uri.encodeComponent(trimmed)}|${Uri.encodeComponent(company.trim())}|${Uri.encodeComponent(category.trim())}';
   }
+
+  /// Extracts a canonical product family key for flat Manas SKUs so packs of
+  /// the same product across different MRPs/weights (e.g. Dairy Milk Rs.5,
+  /// Rs.10, Rs.20, Rs.45, Rs.100) collapse into one order-booking dropdown.
+  static String manasFamilyKeyFor(CatalogProduct product) {
+    var s = product.name.toUpperCase();
+    s = s.replaceAll(RegExp(r'\(\s*MRP[^)]*\)', caseSensitive: false), ' ');
+    s = s.replaceAll(RegExp(r'(?:RS|MRP)\.?\s*\d+(?:\.\d+)?'), ' ');
+    s = s.replaceAll(RegExp(r'\bCL\.?\s*\d*(?:\s*NEW)?'), ' ');
+    s = s.replaceAllMapped(
+      RegExp(r'(COOL|LIME|ORG|NORMAL)(?=\d)'),
+      (m) => '${m[1]} ',
+    );
+    s = s.replaceAll(
+      RegExp(
+        r'\b(?:NEW\s+PACK|NEW\s+PK|NW\s+PRO|NEW|CP|PRC|SS|EMB|JAR|POUCH|BOTTLE|BLISTER|SACHET|SCHT|ENVL|FLOW\s+WRAP|SMALL|LARGE|BUY\s*\d+\s*GET\s*\d+|B\s*\d+\s*G\s*\d+|FREE|FRAG|SQUEZY|SQUEEZY|OINTMENT|OINT|FLAVORS|CONDOMS?|STD|PACK)\b',
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'\bDLS\s*\d*[A-Z]*\b'), ' ');
+    for (var i = 0; i < 3; i++) {
+      s = s.replaceAll(
+        RegExp(
+          r'\d+(?:\.\d+)?\s*(?:GMS?|GR|GM|G|ML|M|LTR|L|KG|U|UN|S|P|H|%)?\s*[+X×]\s*\d+(?:\.\d+)?[A-Z0-9.+%]*',
+        ),
+        ' ',
+      );
+    }
+    s = s.replaceAll(
+      RegExp(
+        r'\b\d+(?:\.\d+)?\s*(?:GMS?|GR|GM|G|ML|LTR|L|KG|U|UN|S|H|M|TAB|TABS|SS|PRC)?\b|\b\d+(?:\.\d+)?%',
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'\b\d+[MLGU]+\b'), ' ');
+    s = s.replaceAll(RegExp(r'[+\-/,&().%]'), ' ');
+    final words = s
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.isNotEmpty) {
+      if (words.first == 'HRP') {
+        words[0] = 'HARPIC';
+      } else if (words.first == 'AWICK' || words.first == 'ARW') {
+        words[0] = 'AIRWICK';
+      } else if (words.first == 'LYS') {
+        words[0] = 'LYSOL';
+      } else if (words.first == 'DABAR') {
+        words[0] = 'DABUR';
+      }
+      if (words.length >= 2 && words[0] == 'GO' && words[1] == 'AVVATAR') {
+        words.removeAt(0);
+      }
+      if (words.length == 3 &&
+          words[0] == 'MTS' &&
+          words[1] == 'FAMILY' &&
+          words[2] == 'MIX') {
+        words.insert(1, 'MAHA');
+      }
+    }
+
+    const tokenReplacements = <String, String>{
+      'HO': 'HAIR OIL',
+      'CHOCO': 'CHOCOLATE',
+      'VENILLA': 'VANILLA',
+      'VANILA': 'VANILLA',
+      'JASMIN': 'JASMINE',
+      'SENSETIVE': 'SENSITIVE',
+      'SEN': 'SENSITIVE',
+      'REGULER': 'REGULAR',
+      'REG': 'REGULAR',
+      'ORG': 'ORIGINAL',
+      'ORIGNAL': 'ORIGINAL',
+      'SPARY': 'SPRAY',
+      'CLEASNER': 'CLEANSER',
+      'ROAST': 'ROASTED',
+      'ALOVERA': 'ALOE VERA',
+      'STRAWT': 'STRAWBERRY',
+      'ZIPPER': 'ZIPP',
+      'AWALA': 'AWLE',
+      'CHAWANPRASH': 'CHYAWANPRASH',
+      'LHW': 'LIQUID HANDWASH',
+      'HWASH': 'HANDWASH',
+      'DFC': 'DISINFECTANT LIQUID',
+      'EXTRATIME': 'EXTRA TIME',
+      'IN': '',
+      'INDIA': '',
+      'DLS': '',
+      'DTAN': 'D TAN',
+      'WAK': 'WAX',
+      'SQURE': 'SQUARE',
+      'PASTE': '',
+      'CREAM': 'CREAM',
+    };
+
+    final normalized = <String>[];
+    final isMoov = words.isNotEmpty && words.first == 'MOOV';
+    for (final w in words) {
+      if (isMoov && w == 'REGULAR') continue;
+      final mapped = tokenReplacements[w] ?? w;
+      for (final part in mapped.split(' ')) {
+        if (part.isEmpty || part == 'X') continue;
+        if (normalized.isEmpty || normalized.last != part) {
+          normalized.add(part);
+        }
+      }
+    }
+    var joined = normalized.join(' ').trim();
+    if (joined == 'DETTOL ORIGINAL LIQUID HANDWASH') {
+      joined = 'DETTOL LIQUID HANDWASH ORIGINAL';
+    } else if (joined == 'HARPIC POWER ORIGINAL') {
+      joined = 'HARPIC PWR ORIGINAL';
+    } else if (joined == 'MOOV') {
+      joined = 'MOOV CREAM';
+    }
+    return joined.isNotEmpty ? joined : product.name.trim().toUpperCase();
+  }
+
+  static int _compareGroupedManasSkus(CatalogProduct a, CatalogProduct b) {
+    final priceA = a.mrp > 0 ? a.mrp : a.rate;
+    final priceB = b.mrp > 0 ? b.mrp : b.rate;
+    if (priceA > 0 && priceB > 0) {
+      final pCmp = priceA.compareTo(priceB);
+      if (pCmp != 0) return pCmp;
+    } else if (priceA > 0 != priceB > 0) {
+      return priceA > 0 ? -1 : 1;
+    }
+    final sizeA = _extractFirstPackMeasure(a.name);
+    final sizeB = _extractFirstPackMeasure(b.name);
+    if (sizeA != sizeB) return sizeA.compareTo(sizeB);
+    final upcCmp = b.unitsPerCase.compareTo(a.unitsPerCase);
+    if (upcCmp != 0) return upcCmp;
+    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  }
+
+  static double _extractFirstPackMeasure(String name) {
+    final m = RegExp(
+      r'(\d+(?:\.\d+)?)\s*(?:KG|GMS?|GR|GM|G|LTR|L|ML|U|S)\b',
+      caseSensitive: false,
+    ).firstMatch(name);
+    if (m == null) return 0.0;
+    final val = double.tryParse(m.group(1)!) ?? 0.0;
+    final full = m.group(0)!.toUpperCase();
+    if (full.endsWith('KG') || full.endsWith('LTR') || full.endsWith('L')) {
+      return val * 1000.0;
+    }
+    return val;
+  }
+
+  /// Groups flat Manas SKUs by product family for Order Booking dropdowns while
+  /// keeping variant-native Purva products untouched.
+  static List<OrderProductGroup> groupProductsForOrderBooking(
+    List<CatalogProduct> products,
+  ) {
+    final groupsByKey = <String, List<CatalogProduct>>{};
+    final groupTitles = <String, String>{};
+    final orderedKeys = <String>[];
+
+    for (final p in products) {
+      final bool isFlatManas = !p.hasVariants && p.firm == manas;
+      final String key;
+      final String title;
+      if (isFlatManas) {
+        final fam = manasFamilyKeyFor(p);
+        key = 'manas::${p.company.trim().toLowerCase()}::$fam';
+        title = fam;
+      } else {
+        key = 'sku::${p.id}';
+        title = p.name;
+      }
+      if (!groupsByKey.containsKey(key)) {
+        orderedKeys.add(key);
+        groupsByKey[key] = <CatalogProduct>[];
+        groupTitles[key] = title;
+      }
+      groupsByKey[key]!.add(p);
+    }
+
+    return orderedKeys.map((key) {
+      final list = groupsByKey[key]!;
+      if (list.length > 1) {
+        list.sort(_compareGroupedManasSkus);
+      }
+      final title = list.length == 1
+          ? list.first.name
+          : (groupTitles[key] ?? list.first.name);
+      return OrderProductGroup(
+        groupKey: key,
+        title: title,
+        skus: List<CatalogProduct>.unmodifiable(list),
+      );
+    }).toList(growable: false);
+  }
+}
+
+/// Display group for order booking cards: wraps either a variant-native Purva
+/// product or 1..N flat Manas SKUs sharing the same product family.
+class OrderProductGroup {
+  final String groupKey;
+  final String title;
+  final List<CatalogProduct> skus;
+
+  const OrderProductGroup({
+    required this.groupKey,
+    required this.title,
+    required this.skus,
+  });
+
+  CatalogProduct get primarySku => skus.first;
+  bool get hasGroupedSkus => !primarySku.hasVariants && skus.length > 1;
 }

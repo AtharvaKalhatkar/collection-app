@@ -12,6 +12,7 @@ import '../providers/collection_provider.dart';
 import '../services/location_tracking_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/order_share_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
@@ -45,7 +46,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   String _selectedCategory = 'All Category';
   String _selectedSubcategory = 'All Subcategory';
   String _searchQuery = '';
-  bool _showSearchBar = false;
 
   // CartKey (productId or productId__variant) -> OrderItem
   final Map<String, OrderItem> _cart = {};
@@ -53,12 +53,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   final Map<String, double> _schemeCaseAmtByKey = {};
   final Set<String> _schemeAmtModeKeys = {};
   final Map<String, String> _selectedVariantLabelByProduct = {};
+  final Map<String, String> _selectedSkuIdByGroup = {};
   final Map<String, TextEditingController> _csControllers = {};
   final Map<String, TextEditingController> _utControllers = {};
   final Map<String, TextEditingController> _schemeControllers = {};
 
   final TextEditingController _notesController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   SalesOrderModel? _activeEditingOrder;
   bool _isSubmitting = false;
 
@@ -206,6 +208,190 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
     return sorted.first;
+  }
+
+  CatalogProduct _activeSkuForGroup(OrderProductGroup group) {
+    if (!group.hasGroupedSkus) return group.primarySku;
+    final chosenId = _selectedSkuIdByGroup[group.groupKey];
+    if (chosenId != null) {
+      for (final sku in group.skus) {
+        if (sku.id == chosenId) return sku;
+      }
+    }
+    final searchTokens = OrderCatalogService.tokenizeProductQuery(_searchQuery);
+    if (searchTokens.isNotEmpty) {
+      for (final sku in group.skus) {
+        final corpus = OrderCatalogService.buildSearchCorpus(sku);
+        if (searchTokens.every(
+          (token) => OrderCatalogService.tokenMatchesCorpus(corpus, token),
+        )) {
+          return sku;
+        }
+      }
+    }
+    for (final sku in group.skus) {
+      if (_cart.containsKey(OrderItem.cartKeyFor(sku.id, null))) {
+        return sku;
+      }
+    }
+    return group.primarySku;
+  }
+
+  Widget _buildPackSelectorDropdown({
+    required BuildContext context,
+    required OrderProductGroup group,
+    required CatalogProduct baseProduct,
+    required ProductPackVariant? activeVariant,
+    required bool isModal,
+    required bool hasQtyInCurrentPack,
+    VoidCallback? onAfterSelect,
+  }) {
+    final bool isGroupedManas = group.hasGroupedSkus;
+    if (!isGroupedManas && (!baseProduct.hasVariants || activeVariant == null)) {
+      return const SizedBox.shrink();
+    }
+
+    final List<({String value, String label, OrderItem? cartItem})> options =
+        isGroupedManas
+        ? group.skus
+              .map(
+                (sku) => (
+                  value: sku.id,
+                  label: sku.tallyDisplayName(),
+                  cartItem: _cart[OrderItem.cartKeyFor(sku.id, null)],
+                ),
+              )
+              .toList(growable: false)
+        : ProductPackVariant.sortMrpWise(baseProduct.variants)
+              .map(
+                (v) => (
+                  value: v.label,
+                  label: baseProduct.tallyDisplayName(v),
+                  cartItem: _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)],
+                ),
+              )
+              .toList(growable: false);
+
+    final String selectedValue = isGroupedManas
+        ? baseProduct.id
+        : activeVariant!.label;
+
+    return Container(
+      height: isModal ? 38 : 32,
+      padding: EdgeInsets.symmetric(horizontal: isModal ? 10 : 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(isModal ? 9 : 7),
+        border: Border.all(
+          color: (!isModal && hasQtyInCurrentPack)
+              ? _bookingBlue.withValues(alpha: 0.65)
+              : const Color(0xFFCBD5E1),
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: selectedValue,
+          isDense: !isModal,
+          isExpanded: true,
+          itemHeight: isModal ? kMinInteractiveDimension : null,
+          menuWidth: isModal
+              ? null
+              : (MediaQuery.sizeOf(context).width - 24)
+                    .clamp(280.0, 560.0)
+                    .toDouble(),
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: isModal ? 20 : 18,
+            color: _bookingBlue,
+          ),
+          selectedItemBuilder: isModal
+              ? null
+              : (context) => options
+                    .map(
+                      (opt) => Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          opt.label,
+                          maxLines: 2,
+                          softWrap: true,
+                          overflow: TextOverflow.visible,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1E293B),
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(growable: false),
+          items: options
+              .map(
+                (opt) => DropdownMenuItem<String>(
+                  value: opt.value,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          opt.label,
+                          maxLines: isModal ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: isModal ? 12.5 : 12,
+                            fontWeight: opt.cartItem != null
+                                ? FontWeight.w800
+                                : (isModal ? FontWeight.w700 : FontWeight.w600),
+                            color: opt.cartItem != null
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                      if (opt.cartItem != null)
+                        Text(
+                          isModal
+                              ? '  ✓'
+                              : '${opt.cartItem!.cases}C ${opt.cartItem!.units}U',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF15803D),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              )
+              .toList(growable: false),
+          onChanged: (val) {
+            if (val == null) return;
+            setState(() {
+              final String nextKey;
+              if (isGroupedManas) {
+                _selectedSkuIdByGroup[group.groupKey] = val;
+                nextKey = OrderItem.cartKeyFor(val, null);
+              } else {
+                _selectedVariantLabelByProduct[baseProduct.id] = val;
+                nextKey = OrderItem.cartKeyFor(baseProduct.id, val);
+              }
+              final existing = _cart[nextKey];
+              _syncControllersForProduct(
+                nextKey,
+                existing?.cases ?? 0,
+                existing?.units ?? 0,
+                discountPercent:
+                    existing?.discountPercent ?? _schemeByKey[nextKey] ?? 0.0,
+                schemePerCase:
+                    existing?.schemePerCase ??
+                    _schemeCaseAmtByKey[nextKey] ??
+                    0.0,
+                syncSchemeText: true,
+              );
+            });
+            onAfterSelect?.call();
+          },
+        ),
+      ),
+    );
   }
 
   void _onTabChanged() {
@@ -446,6 +632,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     _tabController.dispose();
     _notesController.dispose();
     _searchController.dispose();
+    _searchFocusNode.dispose();
     for (final c in _csControllers.values) {
       c.dispose();
     }
@@ -836,11 +1023,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   /// Dedicated Product Photo Detail View with Prev/Next Switcher & Live CS/UT/Scheme Inputs
   void _showProductDetailSheet(
-    List<CatalogProduct> productList,
+    List<OrderProductGroup> groupList,
     int initialIndex,
   ) {
     int currentIndex = initialIndex;
-    final currentProd = productList[currentIndex];
+    final currentGroup = groupList[currentIndex];
+    final currentProd = _activeSkuForGroup(currentGroup);
     final initVariant = _activeVariantFor(currentProd);
     final initKey = OrderItem.cartKeyFor(currentProd.id, initVariant?.label);
     final csModalCtrl = TextEditingController(
@@ -862,7 +1050,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       ),
     );
 
-    void loadProd(CatalogProduct p) {
+    void loadGroup(OrderProductGroup g) {
+      final p = _activeSkuForGroup(g);
       final av = _activeVariantFor(p);
       final k = OrderItem.cartKeyFor(p.id, av?.label);
       final existing = _cart[k];
@@ -882,7 +1071,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
         builder: (dlgCtx, setModalState) {
-          final baseProd = productList[currentIndex];
+          final currentGroup = groupList[currentIndex];
+          final baseProd = _activeSkuForGroup(currentGroup);
           final activeVariant = _activeVariantFor(baseProd);
           final prod = baseProd.resolveVariant(activeVariant);
           final modalCartKey = OrderItem.cartKeyFor(
@@ -912,7 +1102,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               ? () {
                                   setModalState(() {
                                     currentIndex--;
-                                    loadProd(productList[currentIndex]);
+                                    loadGroup(groupList[currentIndex]);
                                   });
                                 }
                               : () => Navigator.pop(ctx),
@@ -945,12 +1135,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           ),
                         ),
                         const SizedBox(width: 10),
-                        if (currentIndex < productList.length - 1)
+                        if (currentIndex < groupList.length - 1)
                           InkWell(
                             onTap: () {
                               setModalState(() {
                                 currentIndex++;
-                                loadProd(productList[currentIndex]);
+                                loadGroup(groupList[currentIndex]);
                               });
                             },
                             borderRadius: BorderRadius.circular(18),
@@ -1000,63 +1190,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         ),
                       ),
                     ),
-                    if (baseProd.hasVariants && activeVariant != null) ...[
+                    if (currentGroup.hasGroupedSkus ||
+                        (baseProd.hasVariants && activeVariant != null)) ...[
                       const SizedBox(height: 10),
-                      Container(
-                        height: 38,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: activeVariant.label,
-                            isExpanded: true,
-                            icon: const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 20,
-                              color: _bookingBlue,
-                            ),
-                            items:
-                                ProductPackVariant.sortMrpWise(
-                                  baseProd.variants,
-                                ).map((v) {
-                                  final inCart =
-                                      _cart[OrderItem.cartKeyFor(
-                                        baseProd.id,
-                                        v.label,
-                                      )];
-                                  return DropdownMenuItem<String>(
-                                    value: v.label,
-                                    child: Text(
-                                      '${baseProd.tallyDisplayName(v)}${inCart != null ? "  ✓" : ""}',
-                                      maxLines: 2,
-                                      softWrap: true,
-                                      overflow: TextOverflow.visible,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: inCart != null
-                                            ? const Color(0xFF15803D)
-                                            : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                            onChanged: (val) {
-                              if (val == null) return;
-                              setState(() {
-                                _selectedVariantLabelByProduct[baseProd.id] =
-                                    val;
-                              });
-                              setModalState(() {
-                                loadProd(baseProd);
-                              });
-                            },
-                          ),
-                        ),
+                      _buildPackSelectorDropdown(
+                        context: dlgCtx,
+                        group: currentGroup,
+                        baseProduct: baseProd,
+                        activeVariant: activeVariant,
+                        isModal: true,
+                        hasQtyInCurrentPack: _cart.containsKey(modalCartKey),
+                        onAfterSelect: () {
+                          setModalState(() {
+                            loadGroup(currentGroup);
+                          });
+                        },
                       ),
                     ],
                     const SizedBox(height: 12),
@@ -1313,7 +1461,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       useCaseAmount: useAmt,
                                       onModeChanged: () {
                                         setModalState(() {
-                                          loadProd(baseProd);
+                                          loadGroup(currentGroup);
                                         });
                                       },
                                     ),
@@ -1504,6 +1652,21 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             ],
           ),
           actions: [
+            OutlinedButton.icon(
+              key: const ValueKey('share_saved_order_whatsapp_btn'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF15803D),
+                side: const BorderSide(color: Color(0xFF25D366)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              icon: const Icon(Icons.share_rounded, size: 17),
+              label: const Text('Share Order'),
+              onPressed: () {
+                shareOrderPlainTextOnWhatsApp(context, order);
+              },
+            ),
             OutlinedButton(
               style: OutlinedButton.styleFrom(
                 shape: RoundedRectangleBorder(
@@ -1583,20 +1746,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ),
           if (_tabController.index == 0)
             IconButton(
-              icon: Icon(
-                _showSearchBar
-                    ? Icons.search_off_rounded
-                    : Icons.search_rounded,
-              ),
+              icon: const Icon(Icons.search_rounded),
               tooltip: 'Search SKU',
               onPressed: () {
-                setState(() {
-                  _showSearchBar = !_showSearchBar;
-                  if (!_showSearchBar) {
-                    _searchController.clear();
-                    _searchQuery = '';
-                  }
-                });
+                _searchFocusNode.requestFocus();
               },
             ),
           if (context.watch<AuthProvider>().currentUser?.canAccessBillingErp ==
@@ -1842,7 +1995,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         ? _selectedSubcategory
         : 'All Subcategory';
 
-    final products = OrderCatalogService.getProducts(
+    var products = OrderCatalogService.getProducts(
       firm: _selectedFirm,
       company: validCompany != 'All Companies' ? validCompany : null,
       category: validCategory != 'All Category' ? validCategory : null,
@@ -1851,6 +2004,34 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           : null,
       query: _searchQuery,
     );
+    var usedFirmWideSearchFallback = false;
+    if (products.isEmpty &&
+        _searchQuery.trim().isNotEmpty &&
+        (validCompany != 'All Companies' ||
+            validCategory != 'All Category' ||
+            validSubcategory != 'All Subcategory')) {
+      final firmWide = OrderCatalogService.getProducts(
+        firm: _selectedFirm,
+        query: _searchQuery,
+      );
+      if (firmWide.isNotEmpty) {
+        products = firmWide;
+        usedFirmWideSearchFallback = true;
+      }
+    }
+    final productGroups = OrderCatalogService.groupProductsForOrderBooking(
+      products,
+    );
+    final String otherFirm = _selectedFirm == OrderCatalogService.purva
+        ? OrderCatalogService.manas
+        : OrderCatalogService.purva;
+    final int otherFirmMatchCount =
+        (productGroups.isEmpty && _searchQuery.trim().isNotEmpty)
+        ? OrderCatalogService.getProducts(
+            firm: otherFirm,
+            query: _searchQuery,
+          ).length
+        : 0;
 
     final provider = context.watch<CollectionProvider>();
     final shopHistory = provider.getPreviousOrdersForShop(
@@ -1904,46 +2085,49 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Collapsible Search Bar (triggered by AppBar magnifying glass)
-              if (_showSearchBar || _searchQuery.isNotEmpty) ...[
-                Container(
-                  height: 38,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    autofocus: _showSearchBar && _searchQuery.isEmpty,
-                    decoration: InputDecoration(
-                      hintText: 'Search SKU / Product name...',
-                      hintStyle: const TextStyle(
-                        fontSize: 12.5,
-                        color: Color(0xFF94A3B8),
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.search,
-                        size: 18,
-                        color: Color(0xFF64748B),
-                      ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, size: 16),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                    ),
-                    onChanged: (val) => setState(() => _searchQuery = val),
+              // Always-accessible inline Search Bar
+              Container(
+                height: 36,
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: _searchQuery.isNotEmpty
+                        ? _bookingBlue.withValues(alpha: 0.6)
+                        : const Color(0xFFE2E8F0),
                   ),
                 ),
-              ],
+                child: TextField(
+                  key: const ValueKey('order_catalog_search_input'),
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  decoration: InputDecoration(
+                    hintText: 'Search SKU / Product name...',
+                    hintStyle: const TextStyle(
+                      fontSize: 12.5,
+                      color: Color(0xFF94A3B8),
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search,
+                      size: 18,
+                      color: Color(0xFF64748B),
+                    ),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 16),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onChanged: (val) => setState(() => _searchQuery = val),
+                ),
+              ),
 
               // Row 1: Firm Pills (Purva | Manas) + Company Dropdown on ONE compact line
               Row(
@@ -2146,9 +2330,53 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ),
         ),
 
+        if (usedFirmWideSearchFallback)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            color: const Color(0xFFFEF3C7),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.travel_explore_rounded,
+                  size: 15,
+                  color: Color(0xFF92400E),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Showing matches across all $_selectedFirm companies',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    setState(() {
+                      _selectedCompany = 'All Companies';
+                      _selectedCategory = 'All Category';
+                      _selectedSubcategory = 'All Subcategory';
+                    });
+                  },
+                  child: const Text(
+                    'Clear Filter',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: _bookingBlue,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         // Product List
         Expanded(
-          child: products.isEmpty
+          child: productGroups.isEmpty
               ? Center(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(24),
@@ -2163,7 +2391,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'No products found in $_selectedCompany > $_selectedCategory',
+                          _searchQuery.trim().isNotEmpty
+                              ? 'No products found for "$_searchQuery" in $_selectedFirm'
+                              : 'No products found in $_selectedCompany > $_selectedCategory',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 14,
@@ -2171,6 +2401,34 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             color: Color(0xFF475569),
                           ),
                         ),
+                        if (otherFirmMatchCount > 0) ...[
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              setState(() {
+                                _selectedFirm = otherFirm;
+                                _selectedCompany = 'All Companies';
+                                _selectedCategory = 'All Category';
+                                _selectedSubcategory = 'All Subcategory';
+                              });
+                            },
+                            icon: const Icon(
+                              Icons.swap_horiz_rounded,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                            label: Text(
+                              'Found $otherFirmMatchCount in $otherFirm — Switch & Show',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F766E),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                          ),
+                        ],
                         if (context
                                 .watch<AuthProvider>()
                                 .currentUser
@@ -2211,11 +2469,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(10, 10, 10, 20),
-                  itemCount: products.length,
+                  itemCount: productGroups.length,
                   separatorBuilder: (context, index) =>
                       const SizedBox(height: 8),
                   itemBuilder: (ctx, index) {
-                    final baseProduct = products[index];
+                    final group = productGroups[index];
+                    final baseProduct = _activeSkuForGroup(group);
                     final activeVariant = _activeVariantFor(baseProduct);
                     final product = baseProduct.resolveVariant(activeVariant);
                     final cartKey = OrderItem.cartKeyFor(
@@ -2241,20 +2500,34 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     final utCtrl = _getUtController(cartKey, unitsVal);
                     final schemeCtrl = _getSchemeController(cartKey, schemeVal);
 
-                    final otherPackItems = baseProduct.hasVariants
-                        ? _cart.values
-                              .where(
-                                (it) =>
-                                    it.productId == baseProduct.id &&
-                                    it.variantLabel != activeVariant?.label,
-                              )
+                    final otherPackItems = group.hasGroupedSkus
+                        ? group.skus
+                              .where((s) => s.id != baseProduct.id)
+                              .map((s) => _cart[OrderItem.cartKeyFor(s.id, null)])
+                              .whereType<OrderItem>()
                               .toList()
-                        : const <OrderItem>[];
-                    final totalCartPacksForProduct = baseProduct.hasVariants
-                        ? _cart.values
-                              .where((it) => it.productId == baseProduct.id)
+                        : (baseProduct.hasVariants
+                              ? _cart.values
+                                    .where(
+                                      (it) =>
+                                          it.productId == baseProduct.id &&
+                                          it.variantLabel != activeVariant?.label,
+                                    )
+                                    .toList()
+                              : const <OrderItem>[]);
+                    final totalCartPacksForProduct = group.hasGroupedSkus
+                        ? group.skus
+                              .where(
+                                (s) => _cart.containsKey(
+                                  OrderItem.cartKeyFor(s.id, null),
+                                ),
+                              )
                               .length
-                        : (cartItem != null ? 1 : 0);
+                        : (baseProduct.hasVariants
+                              ? _cart.values
+                                    .where((it) => it.productId == baseProduct.id)
+                                    .length
+                              : (cartItem != null ? 1 : 0));
 
                     // Check last order for this SKU in shop history
                     int lastOrderCases = 0;
@@ -2315,7 +2588,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               // Left Thumbnail (Tap -> Product Detail Modal)
                               InkWell(
                                 onTap: () =>
-                                    _showProductDetailSheet(products, index),
+                                    _showProductDetailSheet(productGroups, index),
                                 borderRadius: BorderRadius.circular(8),
                                 child: Container(
                                   width: 66,
@@ -2346,7 +2619,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   children: [
                                     InkWell(
                                       onTap: () => _showProductDetailSheet(
-                                        products,
+                                        productGroups,
                                         index,
                                       ),
                                       child: Text(
@@ -2360,164 +2633,18 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         ),
                                       ),
                                     ),
-                                    if (baseProduct.hasVariants &&
-                                        activeVariant != null) ...[
+                                    if (group.hasGroupedSkus ||
+                                        (baseProduct.hasVariants &&
+                                            activeVariant != null)) ...[
                                       const SizedBox(height: 5),
-                                      Container(
-                                        height: 32,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFF8FAFC),
-                                          borderRadius: BorderRadius.circular(
-                                            7,
-                                          ),
-                                          border: Border.all(
-                                            color: casesVal > 0 || unitsVal > 0
-                                                ? _bookingBlue.withValues(
-                                                    alpha: 0.65,
-                                                  )
-                                                : const Color(0xFFCBD5E1),
-                                          ),
-                                        ),
-                                        child: DropdownButtonHideUnderline(
-                                          child: DropdownButton<String>(
-                                            value: activeVariant.label,
-                                            isDense: true,
-                                            isExpanded: true,
-                                            itemHeight: null,
-                                            menuWidth:
-                                                (MediaQuery.sizeOf(
-                                                          context,
-                                                        ).width -
-                                                        24)
-                                                    .clamp(280.0, 560.0)
-                                                    .toDouble(),
-                                            icon: const Icon(
-                                              Icons.keyboard_arrow_down_rounded,
-                                              size: 18,
-                                              color: _bookingBlue,
-                                            ),
-                                            selectedItemBuilder: (context) {
-                                              return ProductPackVariant.sortMrpWise(
-                                                baseProduct.variants,
-                                              ).map((v) {
-                                                return Align(
-                                                  alignment:
-                                                      Alignment.centerLeft,
-                                                  child: Text(
-                                                    baseProduct
-                                                        .tallyDisplayName(v),
-                                                    maxLines: 2,
-                                                    softWrap: true,
-                                                    overflow:
-                                                        TextOverflow.visible,
-                                                    style: const TextStyle(
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                      color: Color(0xFF1E293B),
-                                                    ),
-                                                  ),
-                                                );
-                                              }).toList();
-                                            },
-                                            items:
-                                                ProductPackVariant.sortMrpWise(
-                                                  baseProduct.variants,
-                                                ).map((v) {
-                                                  final vKey =
-                                                      OrderItem.cartKeyFor(
-                                                        baseProduct.id,
-                                                        v.label,
-                                                      );
-                                                  final vCart = _cart[vKey];
-                                                  return DropdownMenuItem<
-                                                    String
-                                                  >(
-                                                    value: v.label,
-                                                    child: Row(
-                                                      children: [
-                                                        Expanded(
-                                                          child: Text(
-                                                            baseProduct
-                                                                .tallyDisplayName(
-                                                                  v,
-                                                                ),
-                                                            maxLines: 1,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
-                                                            style: TextStyle(
-                                                              fontSize: 12,
-                                                              fontWeight:
-                                                                  vCart != null
-                                                                  ? FontWeight
-                                                                        .w800
-                                                                  : FontWeight
-                                                                        .w600,
-                                                              color:
-                                                                  vCart != null
-                                                                  ? const Color(
-                                                                      0xFF15803D,
-                                                                    )
-                                                                  : const Color(
-                                                                      0xFF0F172A,
-                                                                    ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        if (vCart != null)
-                                                          Text(
-                                                            '${vCart.cases}C ${vCart.units}U',
-                                                            style:
-                                                                const TextStyle(
-                                                                  fontSize:
-                                                                      10.5,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w800,
-                                                                  color: Color(
-                                                                    0xFF15803D,
-                                                                  ),
-                                                                ),
-                                                          ),
-                                                      ],
-                                                    ),
-                                                  );
-                                                }).toList(),
-                                            onChanged: (val) {
-                                              if (val == null) return;
-                                              setState(() {
-                                                _selectedVariantLabelByProduct[baseProduct
-                                                        .id] =
-                                                    val;
-                                                final nextKey =
-                                                    OrderItem.cartKeyFor(
-                                                      baseProduct.id,
-                                                      val,
-                                                    );
-                                                final existing = _cart[nextKey];
-                                                _syncControllersForProduct(
-                                                  nextKey,
-                                                  existing?.cases ?? 0,
-                                                  existing?.units ?? 0,
-                                                  discountPercent:
-                                                      existing
-                                                          ?.discountPercent ??
-                                                      _schemeByKey[nextKey] ??
-                                                      0.0,
-                                                  schemePerCase:
-                                                      existing?.schemePerCase ??
-                                                      _schemeCaseAmtByKey[nextKey] ??
-                                                      0.0,
-                                                  syncSchemeText: true,
-                                                );
-                                              });
-                                            },
-                                          ),
-                                        ),
+                                      _buildPackSelectorDropdown(
+                                        context: context,
+                                        group: group,
+                                        baseProduct: baseProduct,
+                                        activeVariant: activeVariant,
+                                        isModal: false,
+                                        hasQtyInCurrentPack:
+                                            casesVal > 0 || unitsVal > 0,
                                       ),
                                     ],
                                     const SizedBox(height: 5),
@@ -2748,15 +2875,46 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         spacing: 6,
                                         runSpacing: 4,
                                         children: otherPackItems.map((it) {
-                                          final lbl =
-                                              it.variantLabel ?? it.packing;
+                                          final lbl = group.hasGroupedSkus
+                                              ? it.displayName
+                                              : (it.variantLabel ?? it.packing);
                                           final qtyStr = [
                                             if (it.cases > 0) '${it.cases} CS',
                                             if (it.units > 0) '${it.units} UT',
                                           ].join(' ');
                                           return InkWell(
                                             onTap: () {
-                                              if (it.variantLabel != null) {
+                                              if (group.hasGroupedSkus) {
+                                                setState(() {
+                                                  _selectedSkuIdByGroup[group
+                                                          .groupKey] =
+                                                      it.productId;
+                                                  final nextKey =
+                                                      OrderItem.cartKeyFor(
+                                                        it.productId,
+                                                        null,
+                                                      );
+                                                  final existing =
+                                                      _cart[nextKey];
+                                                  _syncControllersForProduct(
+                                                    nextKey,
+                                                    existing?.cases ?? 0,
+                                                    existing?.units ?? 0,
+                                                    discountPercent:
+                                                        existing
+                                                            ?.discountPercent ??
+                                                        _schemeByKey[nextKey] ??
+                                                        0.0,
+                                                    schemePerCase:
+                                                        existing
+                                                            ?.schemePerCase ??
+                                                        _schemeCaseAmtByKey[nextKey] ??
+                                                        0.0,
+                                                    syncSchemeText: true,
+                                                  );
+                                                });
+                                              } else if (it.variantLabel !=
+                                                  null) {
                                                 setState(() {
                                                   _selectedVariantLabelByProduct[baseProduct
                                                           .id] =

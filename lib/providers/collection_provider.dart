@@ -5775,8 +5775,16 @@ _Daily Collection Pro Cash Verification_
   List<SalesOrderModel> getPreviousOrdersForShop(
     String shopId, {
     int limit = 3,
+    bool includeCancelled = false,
   }) {
-    final matches = _salesOrders.where((o) => o.shopId == shopId).toList();
+    final matches = _salesOrders.where((o) {
+      if (o.shopId != shopId) return false;
+      if (!includeCancelled) {
+        final s = o.status.trim().toLowerCase();
+        if (s == 'cancelled' || s == 'canceled') return false;
+      }
+      return true;
+    }).toList();
     matches.sort((a, b) => b.orderDate.compareTo(a.orderDate));
     return matches.take(limit).toList();
   }

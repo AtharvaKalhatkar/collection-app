@@ -44,7 +44,11 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
     final provider = context.watch<CollectionProvider>();
     final orders = provider.getPreviousOrdersForShop(widget.shopId, limit: 100);
     final salesBills = provider.salesBills
-        .where((sb) => sb.shopId == widget.shopId)
+        .where((sb) {
+          if (sb.shopId != widget.shopId) return false;
+          final st = sb.status.trim().toLowerCase();
+          return st != 'cancelled' && st != 'canceled';
+        })
         .toList()
       ..sort((a, b) => b.billDate.compareTo(a.billDate));
     final collections = provider.collections

@@ -152,8 +152,13 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     }
   }
 
+  bool _isCancelledOrder(SalesOrderModel order) {
+    final s = order.status.trim().toLowerCase();
+    return s == 'cancelled' || s == 'canceled';
+  }
+
   void _confirmCancelOrder(SalesOrderModel order) {
-    if (order.status.trim().toLowerCase() == 'cancelled') return;
+    if (_isCancelledOrder(order)) return;
     showDialog(
       context: context,
       builder: (dlgCtx) => AlertDialog(
@@ -306,106 +311,108 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               ),
             ),
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(
-                      Icons.picture_as_pdf_rounded,
-                      size: 16,
-                      color: Color(0xFFDC2626),
-                    ),
-                    label: const Text('Godown Slip'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFDC2626),
-                      side: const BorderSide(color: Color(0xFFDC2626)),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      GodownBillingPdfService.previewOrSharePdf(
-                        context,
-                        orders: [order],
-                        salesmanName: order.salesmanName,
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    icon: const Icon(
-                      Icons.edit_note_rounded,
-                      size: 16,
-                      color: Colors.white,
-                    ),
-                    label: const Text(
-                      'Edit Order',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
+                if (!_isCancelledOrder(order)) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(
+                            Icons.picture_as_pdf_rounded,
+                            size: 16,
+                            color: Color(0xFFDC2626),
+                          ),
+                          label: const Text('Godown Slip'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            side: const BorderSide(color: Color(0xFFDC2626)),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            GodownBillingPdfService.previewOrSharePdf(
+                              context,
+                              orders: [order],
+                              salesmanName: order.salesmanName,
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _bizomBlue,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _openOutletOrder(shop, existingOrder: order);
-                    },
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          icon: const Icon(
+                            Icons.edit_note_rounded,
+                            size: 16,
+                            color: Colors.white,
+                          ),
+                          label: const Text(
+                            'Edit Order',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _bizomBlue,
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _openOutletOrder(shop, existingOrder: order);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(
-                      Icons.cancel_outlined,
-                      size: 16,
-                      color: Colors.red,
-                    ),
-                    label: const Text(
-                      'Cancel Order',
-                      style: TextStyle(color: Colors.red),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.red),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _confirmCancelOrder(order);
-                    },
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(
+                            Icons.cancel_outlined,
+                            size: 16,
+                            color: Colors.red,
+                          ),
+                          label: const Text(
+                            'Cancel Order',
+                            style: TextStyle(color: Colors.red),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Colors.red),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _confirmCancelOrder(order);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          icon: const Icon(
+                            Icons.add_shopping_cart,
+                            size: 16,
+                            color: Color(0xFF16A34A),
+                          ),
+                          label: const Text(
+                            'Book Additional',
+                            style: TextStyle(color: Color(0xFF16A34A)),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFF16A34A)),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _openOutletOrder(shop);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(
-                      Icons.add_shopping_cart,
-                      size: 16,
-                      color: Color(0xFF16A34A),
-                    ),
-                    label: const Text(
-                      'Book Additional',
-                      style: TextStyle(color: Color(0xFF16A34A)),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFF16A34A)),
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _openOutletOrder(shop);
-                    },
-                  ),
-                ),
-              ],
-            ),
+                ],
           ],
         ),
       ),
@@ -457,10 +464,16 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               .where((s) => s.routeId == effectiveRouteId)
               .toList();
 
-    // Selected-date orders (newest first so lookup matches latest order)
+    // Selected-date active orders (newest first so lookup matches latest order)
+    // Exclude canceled orders so those outlets immediately leave Completed and
+    // return to Pending while audit history stays intact in All Booked Orders.
     final allDateOrders =
         provider.salesOrders
-            .where((o) => _isSameDay(o.orderDate, _selectedDate))
+            .where(
+              (o) =>
+                  !_isCancelledOrder(o) &&
+                  _isSameDay(o.orderDate, _selectedDate),
+            )
             .toList()
           ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
 
@@ -1895,7 +1908,10 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     final provider = Provider.of<CollectionProvider>(context, listen: false);
     final orderForShop = provider.salesOrders
         .where(
-          (o) => o.shopId == shop.id && _isSameDay(o.orderDate, _selectedDate),
+          (o) =>
+              !_isCancelledOrder(o) &&
+              o.shopId == shop.id &&
+              _isSameDay(o.orderDate, _selectedDate),
         )
         .firstOrNull;
     final hasLatLng = shop.hasLocation;

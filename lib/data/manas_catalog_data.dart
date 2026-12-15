@@ -19,6 +19,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 19.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_70.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_75g_rich_cocoa_rs_135_cl60',
@@ -33,6 +34,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_classic.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_cranberry_30gx44u_rs_55',
@@ -47,6 +49,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 24,
     stock: 103.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_cranberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_cranberry_80g_rs_135_cl60_new',
@@ -61,6 +64,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 6.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_cranberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_fruit_nut_31g_x_40u_rs_55',
@@ -75,6 +79,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 24,
     stock: 9.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_fruit_nut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_fruit_nut_80g_rs_135_cl60',
@@ -89,6 +94,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_fruit_nut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_rich_cocoa_40u_rs_55',
@@ -103,6 +109,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 24,
     stock: 59.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_classic.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournville_rum_raisin_78g_rs_135_cl60',
@@ -117,6 +124,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 6.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournville_rum_raisin.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_1kg_jar_rs_485_cl12',
@@ -131,6 +139,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 12,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_jar.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_200g_jar_rs_110_cl30_new',
@@ -145,6 +154,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 30,
     stock: 235.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_jar.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_250g_pouch_rs_99_cl40',
@@ -159,6 +169,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 40,
     stock: 26.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_pouch.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_500g_jar_rs_263_cl15',
@@ -173,6 +184,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 15,
     stock: 75.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_jar.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_500g_pouch_rs_249_cl32',
@@ -187,6 +199,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 32,
     stock: 17.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_pouch.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_shakti_14_4g_rs_5_cl1008_new',
@@ -201,6 +214,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 1008,
     stock: 2484.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_sachet.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_bournvita_shakti_81g_rs_30_cl192_new',
@@ -215,6 +229,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19019090',
     unitsPerCase: 192,
     stock: 914.0,
+    photoUrl: 'asset:assets/images/manas/cad_bournvita_sachet.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_celebration_rs_110_cl40_new',
@@ -229,6 +244,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069090',
     unitsPerCase: 40,
     stock: 693.0,
+    photoUrl: 'asset:assets/images/manas/cad_celebrations.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_celebration_rs_160_cl30_new',
@@ -243,6 +259,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069090',
     unitsPerCase: 30,
     stock: 386.0,
+    photoUrl: 'asset:assets/images/manas/cad_celebrations.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_celebration_rs_50_cl96_new',
@@ -257,6 +274,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069090',
     unitsPerCase: 96,
     stock: 523.0,
+    photoUrl: 'asset:assets/images/manas/cad_celebrations.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_celebration_rs_80_cl24',
@@ -271,6 +289,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069090',
     unitsPerCase: 24,
     stock: 73.0,
+    photoUrl: 'asset:assets/images/manas/cad_celebrations.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_12_1g_15u_rs_10_cl600_new',
@@ -285,6 +304,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 600,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_13_2g_rs_10_cl672_new',
@@ -299,6 +319,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 672,
     stock: 4827.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_145g_rs_100_cl80_new',
@@ -313,6 +334,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 80,
     stock: 149.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_family.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_23_3g_rs_20_cl480_new',
@@ -327,6 +349,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 480,
     stock: 1161.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_52gx30u_rs_45_cl240_new',
@@ -341,6 +364,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 240,
     stock: 1331.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_6_6g_rs_5_cl1728_new',
@@ -355,6 +379,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 1728,
     stock: 5652.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_dairy_milk_lollyb_48u_rs_240_new',
@@ -369,6 +394,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069020',
     unitsPerCase: 24,
     stock: 11.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_lolly.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_fuse_21g_rs_20_cl384_new',
@@ -383,6 +409,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 384,
     stock: 102.0,
+    photoUrl: 'asset:assets/images/manas/cad_fuse.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cadbury_fuse_43gx24u_rs_45_new',
@@ -397,6 +424,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 24,
     stock: 171.0,
+    photoUrl: 'asset:assets/images/manas/cad_fuse.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_crackle_10_5g_rs_10_cl624',
@@ -411,6 +439,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 624,
     stock: 520.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_crackle.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_crackle_36g_rs_50_cl360_new',
@@ -425,6 +454,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 360,
     stock: 206.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_crackle.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_crackle_75gx15u_rs_105_cl150',
@@ -439,6 +469,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 150,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_crackle.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_crispello_13g_x_44u_rs_10_cl528_new',
@@ -453,6 +484,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 528,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_crispello.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_crispello_35g_x_28u_rs_40_cl224_new',
@@ -467,6 +499,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 224,
     stock: 468.0,
+    photoUrl: 'asset:assets/images/manas/cad_crispello.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_fruit_nut_36gx40u_rs_50_cl360_new',
@@ -481,6 +514,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 360,
     stock: 62.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_fruit_nut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_fruit_nut_80gx15u_rs_105_cl150',
@@ -495,6 +529,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 150,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_fruit_nut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_lickables_tyrion_20g_rs_45_cl108_new',
@@ -509,6 +544,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 108,
     stock: 372.0,
+    photoUrl: 'asset:assets/images/manas/cad_lickables.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_milkinis_17gx48u_rs_20_cl_576',
@@ -523,6 +559,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_milkinis.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_milkinis_duo_pack_34gx_32u_rs_36_cl256',
@@ -537,6 +574,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 256,
     stock: 148.0,
+    photoUrl: 'asset:assets/images/manas/cad_milkinis.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_roast_almond_36gx40u_rs_50_cl360_new',
@@ -551,6 +589,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 360,
     stock: 176.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_roast_almond.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_roasted_almond_80gx15u_rs_105_cl150_new',
@@ -565,6 +604,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 150,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_dairy_milk_roast_almond.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_shot_lar_1_8gx16px64u_rs_5_cl1152_new',
@@ -579,6 +619,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 1152,
     stock: 978.0,
+    photoUrl: 'asset:assets/images/manas/cad_shots.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_shot_lar_48u_rs_10_cl576_new',
@@ -593,6 +634,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069010',
     unitsPerCase: 576,
     stock: 1040.0,
+    photoUrl: 'asset:assets/images/manas/cad_shots.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_bubbly_112g_rs_215_cl60',
@@ -607,6 +649,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 21.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_bubbly.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_bubbly_50g_rs_100_cl120_new',
@@ -621,6 +664,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 120,
     stock: 99.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_bubbly.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_fruit_nut_129g_rs_215_cl60_new',
@@ -635,6 +679,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 11.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_fruit_nut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_fruit_nut_55g_rs_100_cl180new',
@@ -649,6 +694,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 102.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_fruit_nut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_ganache_large_137g_rs_215_cl60',
@@ -663,6 +709,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 2.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_ganache.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_ganache_small_54g_rs_100_cl192_new',
@@ -677,6 +724,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 192,
     stock: 78.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_ganache.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_mousse_110g_rs_215_cl72',
@@ -691,6 +739,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 72,
     stock: 35.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_mousse.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_mousse_small_rs_100_cl144_new',
@@ -705,6 +754,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 144,
     stock: 97.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_mousse.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_plain_140g_rs_205_cl60',
@@ -719,6 +769,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 17.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_plain.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_plain_40g_rs_60_cl192_new',
@@ -733,6 +784,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 192,
     stock: 76.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_plain.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_plain_rs_90_cl192_new',
@@ -747,6 +799,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 192,
     stock: 91.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_plain.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_roasted_almond_137g_rs_215_cl60',
@@ -761,6 +814,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 20.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_roast_almond.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_roasted_almond_58g_rs_100_cl180new',
@@ -775,6 +829,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 103.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_roast_almond.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_whole_hazelnut_134g_rs_215_cl60_new',
@@ -789,6 +844,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 13.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_hazelnut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_cdm_silk_whole_hazelnut_rs_100_cl180_new',
@@ -803,6 +859,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 180,
     stock: 135.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_hazelnut.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_choclairs_3_2g_x_1000u_rs_1000_cl2',
@@ -817,6 +874,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069020',
     unitsPerCase: 2,
     stock: 22.0,
+    photoUrl: 'asset:assets/images/manas/cad_choclairs_jar.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_choclairs_3_2g_x_120_rs_120_cl32',
@@ -831,6 +889,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069020',
     unitsPerCase: 32,
     stock: 197.0,
+    photoUrl: 'asset:assets/images/manas/cad_choclairs_jar.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_choclairs_3_2g_x_60_rs_60_cl54_new',
@@ -845,6 +904,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 54,
     stock: 293.0,
+    photoUrl: 'asset:assets/images/manas/cad_choclairs_pouch.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_choclairs_3_8g_x_165_rs_180_cl16',
@@ -859,6 +919,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069020',
     unitsPerCase: 16,
     stock: 58.0,
+    photoUrl: 'asset:assets/images/manas/cad_choclairs_jar.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_chocobakes_cakes_10x15_rs_10_cl360_new',
@@ -873,6 +934,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19059010',
     unitsPerCase: 360,
     stock: 1545.0,
+    photoUrl: 'asset:assets/images/manas/cad_chocobakes_cakes.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_chocobakes_centre_filled_cookis_rs_30_cl72',
@@ -887,6 +949,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 72,
     stock: 343.0,
+    photoUrl: 'asset:assets/images/manas/cad_chocobakes_cookies.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_11_1g_x54_rs_5_cl972_new',
@@ -901,6 +964,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 972,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_22_4gx15u_rs_10_cl600_new',
@@ -915,6 +979,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 600,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_22_4gx40u_rs_10_cl480_new',
@@ -929,6 +994,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 480,
     stock: 25.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_3d_22g_rs_20_cl384',
@@ -943,6 +1009,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 384,
     stock: 14.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star_3d.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_3d_45g_rs_40_new',
@@ -957,6 +1024,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 24,
     stock: 80.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star_3d.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_43g_rs_20_cl280',
@@ -971,6 +1039,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 280,
     stock: 671.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_oreo_22gx24u_rs_20_cl288',
@@ -985,6 +1054,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 288,
     stock: 23.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star_oreo.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_five_star_oreo_40g_rs_45_cl216_new',
@@ -999,6 +1069,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063100',
     unitsPerCase: 216,
     stock: 45.0,
+    photoUrl: 'asset:assets/images/manas/cad_5star_oreo.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_gems_10_68gm_x_108u_rs_5_cl1296_new',
@@ -1013,6 +1084,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069010',
     unitsPerCase: 1296,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_gems.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_gems_21_36gm_x_64u_rs_10_cl768_new',
@@ -1027,6 +1099,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069010',
     unitsPerCase: 768,
     stock: 1070.0,
+    photoUrl: 'asset:assets/images/manas/cad_gems.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_gems_surprise_14_69g_rs_45_cl108',
@@ -1041,6 +1114,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18069010',
     unitsPerCase: 108,
     stock: 145.0,
+    photoUrl: 'asset:assets/images/manas/cad_gems_surprise.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_choco_108_55g_rs_30_cl60',
@@ -1055,6 +1129,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 60,
     stock: 300.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_choco.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_choco_83_5g_rs_20_cl90',
@@ -1069,6 +1144,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 90,
     stock: 786.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_choco.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_chocolate_46_3g_rs_10_cl120',
@@ -1083,6 +1159,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 120,
     stock: 18268.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_choco.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_golden_vanilla_108_55g_rs_30_cl60_new',
@@ -1097,6 +1174,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_golden.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_golden_vanilla_43_g_rs_10_cl120_new',
@@ -1111,6 +1189,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 120,
     stock: 194.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_golden.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_strawberry_120g_rs_30_cl60_new',
@@ -1125,6 +1204,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 60,
     stock: 60.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_strawberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_strawberry_41_75g_rs_10_cl120_new',
@@ -1139,6 +1219,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 120,
     stock: 312.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_strawberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_vanilla_116_9g_rs_30_cl60_new',
@@ -1153,6 +1234,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 60,
     stock: 325.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_vanilla.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_vanilla_46_3g_rs_10_cl120',
@@ -1167,6 +1249,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053100',
     unitsPerCase: 120,
     stock: 3930.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_vanilla.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_oreo_vanilla_70g_rs_20_cl90',
@@ -1181,6 +1264,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 90,
     stock: 871.0,
+    photoUrl: 'asset:assets/images/manas/cad_oreo_vanilla.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_perk_11g_48u_rs_5_cl576',
@@ -1195,6 +1279,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053290',
     unitsPerCase: 576,
     stock: 1140.0,
+    photoUrl: 'asset:assets/images/manas/cad_perk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_perk_12g_30u_rs_5_cl720',
@@ -1209,6 +1294,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053290',
     unitsPerCase: 720,
     stock: 1427.0,
+    photoUrl: 'asset:assets/images/manas/cad_perk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_perk_12g_96x10u_rs_5_cl960_new',
@@ -1223,6 +1309,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053211',
     unitsPerCase: 960,
     stock: 336.0,
+    photoUrl: 'asset:assets/images/manas/cad_perk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_perk_22g_rs_10_cl360',
@@ -1237,6 +1324,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053290',
     unitsPerCase: 360,
     stock: 284.0,
+    photoUrl: 'asset:assets/images/manas/cad_perk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_perk_40gm_rs_20_cl288',
@@ -1251,6 +1339,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053211',
     unitsPerCase: 288,
     stock: 512.0,
+    photoUrl: 'asset:assets/images/manas/cad_perk.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_silk_oreo_124g_rs_215_cl72_new',
@@ -1265,6 +1354,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 72,
     stock: 6.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_oreo.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_silk_oreo_40g_rs_60_cl192',
@@ -1279,6 +1369,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 192,
     stock: 22.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_oreo.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_silk_oreo_60g_rs_100_cl192_new',
@@ -1293,6 +1384,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 192,
     stock: 31.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_oreo.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_silk_valentines_250g_rs_370_cl40',
@@ -1307,6 +1399,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 40,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_silk_heart_blush.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_lemon_500g_rs_165_cl24',
@@ -1321,6 +1414,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 24,
     stock: 28.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_lemon.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_lemon_75g_rs_30_cl96',
@@ -1335,6 +1429,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 96,
     stock: 78.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_lemon.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_lemon_scht_18g_rs_5_cl_360',
@@ -1349,6 +1444,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 360,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_lemon.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_mango_500g_rs_165_cl24',
@@ -1363,6 +1459,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 24,
     stock: 21.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_mango.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_mango_75g_rs_30_cl96',
@@ -1377,6 +1474,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 96,
     stock: 192.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_mango.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_orange_500g_rs_165_cl24',
@@ -1391,6 +1489,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 24,
     stock: 33.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_orange.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_orange_75g_rs_30_cl96',
@@ -1405,6 +1504,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 96,
     stock: 438.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_orange.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_tang_orange_scht_18g_rs_5_cl_360',
@@ -1419,6 +1519,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069050',
     unitsPerCase: 360,
     stock: 752.0,
+    photoUrl: 'asset:assets/images/manas/cad_tang_orange.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_temptation_almond_treat_70g_rs_125_cl60',
@@ -1433,6 +1534,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 7.0,
+    photoUrl: 'asset:assets/images/manas/cad_temptations_almond.jpg',
   ),
   CatalogProduct(
     id: 'manas_cadbury_temptation_rum_raisin_70g_rs_125_cl60',
@@ -1447,6 +1549,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '18063200',
     unitsPerCase: 60,
     stock: 7.0,
+    photoUrl: 'asset:assets/images/manas/cad_temptations_rum_raisin.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_almond_hair_oil_100ml_rs_85_cl48',
@@ -1461,6 +1564,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 48,
     stock: 249.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_almond_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_almond_hair_oil_27ml_jar_rs_220_cl10',
@@ -1475,6 +1579,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 10,
     stock: 9.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_almond_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_almond_hair_oil_45ml_rs_42_cl72',
@@ -1489,6 +1594,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 72,
     stock: 56.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_almond_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_almond_ho_190ml_95ml_cp_rs_185_cl24',
@@ -1503,6 +1609,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 24,
     stock: 66.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_almond_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_almond_ho_485ml_95ml_cp_rs_375_cl12',
@@ -1517,6 +1624,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 12,
     stock: 60.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_almond_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_amla_hair_oil_180ml_rs_105_cl48',
@@ -1531,6 +1639,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 48,
     stock: 79.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_amla_hair_oil_275ml_cp_rs_155_cl36',
@@ -1545,6 +1654,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 36,
     stock: 65.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_amla_hair_oil_30ml_cp_rs_10_cl432',
@@ -1559,6 +1669,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 432,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_amla_hair_oil_450ml_cp_rs_240_cl20',
@@ -1573,6 +1684,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 20,
     stock: 25.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_amla_hair_oil_45ml_rs_20_cl240_new',
@@ -1587,6 +1699,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 240,
     stock: 2402.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_amla_hair_oil_90ml_rs_58_cl84',
@@ -1601,6 +1714,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 84,
     stock: 610.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_anmol_coconut_oil_100ml_rs_42_cl120',
@@ -1615,6 +1729,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '15131900',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_anmol_coconut_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_anmol_coconut_oil_175ml_rs_110_cl60_new',
@@ -1629,6 +1744,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '15131900',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_anmol_coconut_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_anmol_jasmin_ho_200ml_rs_90_cl48',
@@ -1643,6 +1759,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 48,
     stock: 192.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_anmol_jasmine_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_anmol_jasmin_ho_450ml_cp_rs_270_cl16',
@@ -1657,6 +1774,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 16,
     stock: 32.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_anmol_jasmine_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_babool_paste_175_175gm_rs_135_cl36',
@@ -1671,6 +1789,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 36,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_babool.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_babool_paste_175gm_rs_70_cl72',
@@ -1685,6 +1804,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 72,
     stock: 2.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_babool.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_babool_paste_26_14gm_rs_10_cl288_new',
@@ -1699,6 +1819,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 288,
     stock: 158.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_babool.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_babool_paste_40_24gm_rs_20_cl144',
@@ -1713,6 +1834,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 144,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_babool.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_babool_paste_70_20gm_rs_30_cl96',
@@ -1727,6 +1849,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 96,
     stock: 68.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_babool.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_chawanprash_awala_250gm_rs_99_cl48',
@@ -1741,6 +1864,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '300490',
     unitsPerCase: 48,
     stock: 46.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_chyawanprash_awaleha.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_chawanprash_awle_450g_rs_250_cl24',
@@ -1755,6 +1879,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '300490',
     unitsPerCase: 24,
     stock: 38.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_chyawanprash_awaleha.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_chawanprash_awle_900g_100g_rs_440_cl12',
@@ -1769,6 +1894,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '300490',
     unitsPerCase: 12,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_chyawanprash_awaleha.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabar_honey_100gm_rs_70_cl72',
@@ -1783,6 +1909,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 72,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabar_honey_1kg_rs_495_cl9',
@@ -1797,6 +1924,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 9,
     stock: 18.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabar_honey_20gm_rs_24_cl300',
@@ -1811,6 +1939,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 300,
     stock: 393.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabar_honey_300gm_rs_125_cl36',
@@ -1825,6 +1954,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 36,
     stock: 293.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabar_honey_500gm_rs_250_cl16',
@@ -1839,6 +1969,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 16,
     stock: 13.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabar_honey_50gm_rs_45_cl144',
@@ -1853,6 +1984,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 144,
     stock: 303.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_honey_225gm_squeezy_rs_249_cl24',
@@ -1867,6 +1999,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 24,
     stock: 16.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey_squeezy.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_honey_400gm_squeezy_rs_420_cl12',
@@ -1881,6 +2014,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04090000',
     unitsPerCase: 12,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_honey_squeezy.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_jasmin_oil_100ml_rs_42_cl96',
@@ -1895,6 +2029,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 96,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_jasmine_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_jasmin_oil_40ml_rs_10_cl',
@@ -1909,6 +2044,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 24,
     stock: 128.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_jasmine_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_jasmin_oil_70ml_rs_20_cl120',
@@ -1923,6 +2059,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_jasmine_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_lal_dantmanjan_100gm_rs_75_cl80',
@@ -1937,6 +2074,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061010',
     unitsPerCase: 80,
     stock: 73.0,
+    photoUrl: 'asset:assets/images/dabur/lal_dant_manjan.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_lal_dantmanjan_50gm_rs_40_cl144_new',
@@ -1951,6 +2089,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061010',
     unitsPerCase: 144,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/lal_dant_manjan.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_lal_tail_100ml_rs_150_cl60',
@@ -1965,6 +2104,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 60,
     stock: 122.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_lal_tail.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_lal_tail_25ml_rs_360',
@@ -1979,6 +2119,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 24,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_lal_tail.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_lal_tail_50ml_rs_70_cl120',
@@ -1993,6 +2134,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_lal_tail.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_lal_tail_50ml_rs_75_cl120',
@@ -2007,6 +2149,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 120,
     stock: 231.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_lal_tail.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_meswak_100g_rs_75_cl72_new',
@@ -2021,6 +2164,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 72,
     stock: 394.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_meswak.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_meswak_200g_100g_rs_220_cl24_new',
@@ -2035,6 +2179,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 24,
     stock: 4.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_meswak.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_meswak_200g_rs_147_cl36',
@@ -2049,6 +2194,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 36,
     stock: 87.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_meswak.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_meswak_45g_rs_20_cl144_new',
@@ -2063,6 +2209,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 144,
     stock: 191.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_meswak.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_meswak_paste_18_gm_rs_10_cl288',
@@ -2077,6 +2224,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 288,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_meswak.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_citrus_rs_60_cl120',
@@ -2091,6 +2239,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_daffodil_rs_60_cl120',
@@ -2105,6 +2254,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 120,
     stock: 9.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipper_10g_mix_rs_99_cl60',
@@ -2119,6 +2269,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 60,
     stock: 180.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_mix.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_floral_rs_65_cl120',
@@ -2133,6 +2284,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_jasmin_rs_60_cl120',
@@ -2147,6 +2299,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_lavender_rs_60_cl120',
@@ -2161,6 +2314,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_lavender.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_rose_rs_65_cl120',
@@ -2175,6 +2329,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 120,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipp_rose.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odonil_zipp_rs_60_cl',
@@ -2189,6 +2344,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_zipper.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_odopic_bar_115gm_3_1_rs_30_cl24',
@@ -2203,6 +2359,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34054000',
     unitsPerCase: 24,
     stock: 48.0,
+    photoUrl: 'asset:assets/images/dabur/odopic_bar.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_red_bae_fresh_80g_rs_59',
@@ -2217,6 +2374,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/dab_red_bae.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_red_paste_100g_rs_75_cl72',
@@ -2231,6 +2389,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 72,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_red_toothpaste.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_red_paste_18g_rs_10_cl288',
@@ -2245,6 +2404,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 288,
     stock: 1440.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_red_toothpaste.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_red_paste_200g_rs_147_cl36',
@@ -2259,6 +2419,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 36,
     stock: 119.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_red_toothpaste.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_red_paste_300g_rs_220_cl24',
@@ -2273,6 +2434,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 24,
     stock: 48.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_red_toothpaste.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dabur_red_paste_40g_rs_20_cl288_new',
@@ -2287,6 +2449,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33061020',
     unitsPerCase: 288,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_red_toothpaste.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dazzl_floor_cleaner_200ml_rs_30_cl48',
@@ -2301,6 +2464,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33049990',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/dazzl_floor_cleaner.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_dazzl_floor_cleaner_500_500ml_rs_123_cl12',
@@ -2315,6 +2479,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34029099',
     unitsPerCase: 12,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/dabur/dazzl_floor_cleaner.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_gulabari_120ml_rs_54_cl72_new',
@@ -2329,6 +2494,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33030020',
     unitsPerCase: 72,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/gulabari_rose_water.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_gulabari_250ml_rs_92_cl36',
@@ -2343,6 +2509,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33030020',
     unitsPerCase: 36,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/gulabari_rose_water.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_gulabari_30ml_rs_17_cl240',
@@ -2357,6 +2524,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33030020',
     unitsPerCase: 240,
     stock: 117.0,
+    photoUrl: 'asset:assets/images/dabur/gulabari_rose_water.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_gulabari_60ml_rs_30_cl96',
@@ -2371,6 +2539,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33030020',
     unitsPerCase: 96,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/gulabari_rose_water.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_gulabari_rose_glow_cleasner_100ml_rs_99_cl36',
@@ -2385,6 +2554,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33049990',
     unitsPerCase: 36,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/gulabari_face_cleanser.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_gulabari_rose_glow_cleasner_50ml_rs_60_cl60',
@@ -2399,6 +2569,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33049990',
     unitsPerCase: 60,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/dabur/gulabari_face_cleanser.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_hajmola_120_tab_bottle_anardana_rs_70_cl72',
@@ -2413,6 +2584,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 72,
     stock: 3.0,
+    photoUrl: 'asset:assets/images/dabur/hajmola_anardana.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_hajmola_120_tab_bottle_imli_rs_70_cl72',
@@ -2427,6 +2599,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 72,
     stock: 8.0,
+    photoUrl: 'asset:assets/images/dabur/hajmola_imli.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_hajmola_120_tab_bottle_reguler_rs_70_cl72',
@@ -2441,6 +2614,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 72,
     stock: 7.0,
+    photoUrl: 'asset:assets/images/dabur/hajmola_bottle.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_hajmola_170_sachet_jar_4_tabs_imli_rs_170_cl16',
@@ -2455,6 +2629,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 16,
     stock: 17.0,
+    photoUrl: 'asset:assets/images/dabur/hajmola_imli.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_hajmola_170_sachet_jar_4_tabs_regular_rs_170_cl16',
@@ -2469,6 +2644,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 16,
     stock: 20.0,
+    photoUrl: 'asset:assets/images/dabur/hajmola_sachets.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odomos_cream_vitamin_e_100gm_rs_105_cl36',
@@ -2483,6 +2659,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 36,
     stock: 17.0,
+    photoUrl: 'asset:assets/images/dabur/odomos_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odomos_cream_vitamin_e_23gm_rs_34_cl144',
@@ -2497,6 +2674,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 144,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odomos_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odomos_cream_vitamin_e_50gm_rs_65_cl72_new',
@@ -2511,6 +2689,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 72,
     stock: 103.0,
+    photoUrl: 'asset:assets/images/dabur/odomos_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odomos_fabric_roll_8ml_rs_85_cl48',
@@ -2525,6 +2704,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 48,
     stock: 30.0,
+    photoUrl: 'asset:assets/images/dabur/odomos_fabric_roll_on.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odomos_m_machine_odomos_vp4_rs_100_cl48',
@@ -2539,6 +2719,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odomos_machine_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odomos_universal_refill_45ml_rs_80_cl100',
@@ -2553,6 +2734,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 100,
     stock: 41.0,
+    photoUrl: 'asset:assets/images/dabur/odomos_liquid_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_block_48g_mix_pack_of4_rs_245_cl48',
@@ -2567,6 +2749,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 48,
     stock: 48.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_air_freshner.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_citrus_220_ml_rs_179_cl12_new',
@@ -2581,6 +2764,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_floral_220ml_rs_179_cl24',
@@ -2595,6 +2779,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_aerosol.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_jasmin_220ml_rs_179_cl12',
@@ -2609,6 +2794,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_jasmin_240ml_rs_169_cl12',
@@ -2623,6 +2809,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 2.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_lavender_220_ml_rs_179_cl12_new',
@@ -2637,6 +2824,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_lavender.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_ocean_bre_220_ml_rs_179_cl12_new',
@@ -2651,6 +2839,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_ocean.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_rose_220_ml_rs_179_cl12_new',
@@ -2665,6 +2854,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_rose.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_odonil_room_spray_sandal_220ml_rs_179_cl12',
@@ -2679,6 +2869,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/odonil_spray_sandal.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sanifresh_200ml_rs_45_cl48',
@@ -2693,6 +2884,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/sanifresh.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sanifresh_500ml_2_1_rs_260_cl8',
@@ -2707,6 +2899,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 8,
     stock: 1.0,
+    photoUrl: 'asset:assets/images/dabur/sanifresh.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sanifresh_adv_1ltr_odonil_48g_mrp_235_cl6',
@@ -2721,6 +2914,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 6,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/sanifresh.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sanifresh_bathroom_cleaner_450ml_rs120_cl12',
@@ -2735,6 +2929,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34029099',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/sanifresh_bathroom_cleaner.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sarso_amla_175ml_rs_65_cl72',
@@ -2749,6 +2944,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 72,
     stock: 65.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_sarson_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sarso_amla_35ml_rs_10_cl240',
@@ -2763,6 +2959,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 240,
     stock: 76.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_sarson_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sarso_amla_500ml_rs_165_cl24',
@@ -2777,6 +2974,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 24,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_sarson_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_sarso_amla_80ml_rs_20_cl168',
@@ -2791,6 +2989,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 168,
     stock: 481.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_sarson_amla_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_anti_dand_sham_4ml_black_rs_16_cl60',
@@ -2805,6 +3004,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33051090',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/vatika_black_shine_shampoo.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_anti_dand_sham_4ml_yellow_rs_16_cl60',
@@ -2819,6 +3019,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33051090',
     unitsPerCase: 60,
     stock: 63.0,
+    photoUrl: 'asset:assets/images/dabur/vatika_anti_dandruff_shampoo.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_hair_oil_145ml_enriched_rs_100_cl72',
@@ -2833,6 +3034,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 72,
     stock: 32.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_vatika_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_hair_oil_80ml_enriched_rs_55_cl144',
@@ -2847,6 +3049,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33059011',
     unitsPerCase: 144,
     stock: 60.0,
+    photoUrl: 'asset:assets/images/dabur/dabur_vatika_hair_oil.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_health_sham_4ml_green_rs_16_cl60_new',
@@ -2861,6 +3064,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33051090',
     unitsPerCase: 60,
     stock: 3584.0,
+    photoUrl: 'asset:assets/images/dabur/vatika_health_shampoo.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_shampoo_100ml_rs_65_cl48',
@@ -2875,6 +3079,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33051090',
     unitsPerCase: 48,
     stock: 48.0,
+    photoUrl: 'asset:assets/images/dabur/vatika_health_shampoo.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_shampoo_180ml_rs_140_cl24',
@@ -2889,6 +3094,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33051090',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/vatika_health_shampoo.jpg',
   ),
   CatalogProduct(
     id: 'manas_dabur_vatika_shampoo_640ml_rs_699_cl6_new',
@@ -2903,6 +3109,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33051090',
     unitsPerCase: 6,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/dabur/vatika_health_shampoo.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_avvatar_wafer_bar_cheese_rs_792_cl8',
@@ -2917,6 +3124,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053211',
     unitsPerCase: 8,
     stock: 8.0,
+    photoUrl: 'asset:assets/images/manas/manas_avvatar_wafer_cheese.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_avvatar_wafer_bar_chocolate_rs_792_cl8',
@@ -2931,6 +3139,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053211',
     unitsPerCase: 8,
     stock: 1.0,
+    photoUrl: 'asset:assets/images/manas/avv_wafer_choc.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_avvatar_wafer_bar_coffee_rs_792_cl8',
@@ -2945,6 +3154,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053211',
     unitsPerCase: 8,
     stock: 11.0,
+    photoUrl: 'asset:assets/images/manas/avv_wafer_coffee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_avvatar_wafer_bar_tiramisu_rs_792_cl8',
@@ -2959,6 +3169,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '19053211',
     unitsPerCase: 8,
     stock: 8.0,
+    photoUrl: 'asset:assets/images/manas/avv_wafer_tiramisu.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_avvatar_classic_cold_coffee_250ml_rs_120_cl12',
@@ -2973,6 +3184,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 12,
     stock: 2.0,
+    photoUrl: 'asset:assets/images/manas/manas_avvatar_cold_coffee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_avvatar_venilla_cold_coffee_250ml_rs_120_cl12',
@@ -2987,6 +3199,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '22029930',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/avv_cold_coffee_vanilla.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_cheese_angle_160g_rs_160_cl40',
@@ -3001,6 +3214,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 40,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/gow_cheese_angle.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_cheese_high_melt_200g_rs_155_cl40_new',
@@ -3015,6 +3229,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 40,
     stock: 6.0,
+    photoUrl: 'asset:assets/images/manas/gow_cheese_highmelt.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_cheese_mozzarella_pizza_blend_200g_rs_159_cl30',
@@ -3029,6 +3244,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 30,
     stock: 56.0,
+    photoUrl: 'asset:assets/images/manas/manas_go_mozzarella.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_cheese_slice_100g_rs_99_cl72',
@@ -3043,6 +3259,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 72,
     stock: 146.0,
+    photoUrl: 'asset:assets/images/manas/manas_go_cheese_slice.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_cheese_slice_180g_rs_140_cl48_new',
@@ -3057,6 +3274,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_go_cheese_slice.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_pizza_cheese_200g_rs_155_cl40_new',
@@ -3071,6 +3289,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 40,
     stock: 80.0,
+    photoUrl: 'asset:assets/images/manas/manas_go_pizza_cheese.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_go_processed_cheese_squre_cube_1kg_rs_625_cl10_new',
@@ -3085,6 +3304,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04062000',
     unitsPerCase: 10,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_go_cheese_squares.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_dry_fruit_chikki_25gx20_rs_500_cl8',
@@ -3099,6 +3319,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '210690',
     unitsPerCase: 8,
     stock: 22.0,
+    photoUrl: 'asset:assets/images/manas/gow_dry_fruit_chikki.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_gulab_jamun_mix_200g_rs_155_cl40',
@@ -3113,6 +3334,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069099',
     unitsPerCase: 40,
     stock: 221.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_gulab_jamun.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_gulab_jamun_mix_rs_155_cl60',
@@ -3127,6 +3349,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069099',
     unitsPerCase: 60,
     stock: 102.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_gulab_jamun.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_kaju_katli_200gm_rs_285_cl24',
@@ -3141,6 +3364,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069099',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/gow_kaju_katli.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_kaju_pista_roll_200gm_rs_325_cl24',
@@ -3155,6 +3379,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069099',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/gow_kaju_pista_roll.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_kesar_pedha_200gm_rs_200_cl_24',
@@ -3169,6 +3394,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069099',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/gow_kesar_pedha.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_malai_pedha_200gm_rs_175_cl24',
@@ -3183,6 +3409,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '21069099',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/gow_malai_pedha.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_paneer_block_200gm_rs_115_cl24',
@@ -3197,6 +3424,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04069000',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_paneer.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_peanut_chikki_25g_rs_200_cl8',
@@ -3211,6 +3439,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '210690',
     unitsPerCase: 8,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/gow_peanut_chikki.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_pure_cow_ghee_1000ml_rs_925_cl18',
@@ -3225,6 +3454,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04059020',
     unitsPerCase: 18,
     stock: 70.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_ghee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_pure_cow_ghee_100ml_rs_110_cl100_new',
@@ -3239,6 +3469,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04059020',
     unitsPerCase: 100,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_ghee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_pure_cow_ghee_200ml_rs_210_cl60',
@@ -3253,6 +3484,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04059020',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_ghee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_pure_cow_ghee_20ml_rs_20_cl384',
@@ -3267,6 +3499,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04059020',
     unitsPerCase: 384,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_ghee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_pure_cow_ghee_500ml_rs_480_cl36',
@@ -3281,6 +3514,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '04059020',
     unitsPerCase: 36,
     stock: 103.0,
+    photoUrl: 'asset:assets/images/manas/manas_gow_ghee.jpg',
   ),
   CatalogProduct(
     id: 'manas_gowardhan_gow_sesame_chikki_25gm_rs_200_cl8',
@@ -3295,6 +3529,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 8,
     stock: 15.0,
+    photoUrl: 'asset:assets/images/manas/gow_sesame_chikki.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_bahana_elaichi_250gr_rs_100',
@@ -3309,6 +3544,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 24,
     stock: 120.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_bahana_elaichi.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_family_mix_5kg_rs_1500_cl6',
@@ -3323,6 +3559,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 6,
     stock: 19.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_family_mix.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_maha_family_mix_1kg_rs_520',
@@ -3337,6 +3574,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 24,
     stock: 11.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_family_mix.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_maha_family_mix_500g_rs_260',
@@ -3351,6 +3589,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 24,
     stock: 81.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_family_mix.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_maha_family_mix_5kg_rs_1300',
@@ -3365,6 +3604,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 24,
     stock: 1.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_family_mix.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_maha_gold_tea_1kg_rs_570_cl30',
@@ -3379,6 +3619,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 30,
     stock: 34.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_maha_gold.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_maha_gold_tea_500g_rs_290_cl30',
@@ -3393,6 +3634,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 30,
     stock: 40.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_maha_gold.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_maha_special_tea_250g_box_rs_135',
@@ -3407,6 +3649,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '09021030',
     unitsPerCase: 24,
     stock: 231.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_maha_special.jpg',
   ),
   CatalogProduct(
     id: 'manas_maha_tea_mts_mast_ctc_1kg_rs_230',
@@ -3421,6 +3664,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/manas_mts_ctc_leaf.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_airwick_aerosol_mlav_245ml_rs_169_cl12',
@@ -3435,6 +3679,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_aerosol.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_airwick_aerosol_ncit_245ml_rs_169_cl12',
@@ -3449,6 +3694,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_aerosol.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmc_hill_of_munnar_lav_250ml_rs_599_cl6',
@@ -3463,6 +3709,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 6,
     stock: 6.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_matic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmc_lssd_250ml_emb_rs_599_cl6',
@@ -3477,6 +3724,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 6,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_matic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmc_ncit_250ml_emb_rs_599_cl6',
@@ -3491,6 +3739,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 6,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_matic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmr_lssd_250ml_rs_330_cl12',
@@ -3505,6 +3754,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmr_ncit_250ml_rs_330_cl12',
@@ -3519,6 +3769,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmr_ros_250ml_rs_330_cl12',
@@ -3533,6 +3784,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_arw_fmr_to_250ml_rs_330_cl12',
@@ -3547,6 +3799,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_awick_aer_kros_245ml_rs_169_cl12',
@@ -3561,6 +3814,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 1.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_aerosol.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_awick_india_aerosols_245ml_rs_169_cl12',
@@ -3575,6 +3829,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_aerosol.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_awick_in_fmr_mlav_250ml_new_pack_rs_330_cl12',
@@ -3589,6 +3844,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33074900',
     unitsPerCase: 12,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/manas/rec_airwick_refill.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_brass_liq_100ml_rs_120_cl96',
@@ -3603,6 +3859,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34059010',
     unitsPerCase: 96,
     stock: 46.0,
+    photoUrl: 'asset:assets/images/manas/rec_brasso.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_blossom_black_cream_48gm_rs_249cl24',
@@ -3617,6 +3874,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 45.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_cream_black.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_blossom_wak_black_15gm_rs_54_cl432',
@@ -3631,6 +3889,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 432,
     stock: 111.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_wax.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_blossom_wak_black_40gm_rs_98_cl216',
@@ -3645,6 +3904,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 216,
     stock: 191.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_wax.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_blossom_wak_d_tan_15gm_rs_54_cl432',
@@ -3659,6 +3919,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 432,
     stock: 260.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_wax.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_blossom_wak_d_tan_40gm_rs_98_cl216',
@@ -3673,6 +3934,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 216,
     stock: 116.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_wax.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_handyshine_black_rs_95_cl96',
@@ -3687,6 +3949,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 96,
     stock: 110.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_handyshine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_liq_black_75ml_rs_138_cl96',
@@ -3701,6 +3964,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 96,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_liquid.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_cherry_liq_dtan_75ml_rs_138_cl96',
@@ -3715,6 +3979,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34051000',
     unitsPerCase: 96,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_cherry_liquid.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_col_pmp_reg_250ml_rs_79_cl48',
@@ -3729,6 +3994,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 48,
     stock: 403.0,
+    photoUrl: 'asset:assets/images/manas/rec_colin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_col_ref_reg_1ltr_rs_229_cl8',
@@ -3743,6 +4009,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 8,
     stock: 69.0,
+    photoUrl: 'asset:assets/images/manas/rec_colin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_col_trg_reg_500ml_rs_120_cl25',
@@ -3757,6 +4024,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 25,
     stock: 390.0,
+    photoUrl: 'asset:assets/images/manas/rec_colin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_col_trg_ult_125ml_rs_42_cl72',
@@ -3771,6 +4039,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 72,
     stock: 671.0,
+    photoUrl: 'asset:assets/images/manas/rec_colin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_antiseptic_liquid_125ml_rs_91_33_cl96',
@@ -3785,6 +4054,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 96,
     stock: 98.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_antiseptic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_antiseptic_liquid_1ltr_rs_500_35_cl16',
@@ -3799,6 +4069,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 16,
     stock: 40.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_antiseptic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_antiseptic_liquid_250ml_rs_167_34_cl60',
@@ -3813,6 +4084,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 60,
     stock: 205.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_antiseptic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_antiseptic_liquid_550ml_rs_293_79_cl30',
@@ -3827,6 +4099,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 30,
     stock: 8.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_antiseptic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_antiseptic_liquid_5ltr_rs_2253_21_cl4',
@@ -3841,6 +4114,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 4,
     stock: 4.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_antiseptic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_antiseptic_liquid_60ml_rs_45_63_cl200',
@@ -3855,6 +4129,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 200,
     stock: 657.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_antiseptic.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_bodywash_icy_cool_250ml_rs_129_cl24',
@@ -3869,6 +4144,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 39.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_bodywash.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_bodywash_lime_fresh_250ml_rs_129_cl24',
@@ -3883,6 +4159,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_bodywash.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_bodywash_skin_care_250ml_rs_129_cl24',
@@ -3897,6 +4174,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_bodywash.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_cool250ml_rs_170_04_cl60',
@@ -3911,6 +4189,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 60,
     stock: 41.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_cool550ml_rs_256_88_cl30',
@@ -3925,6 +4204,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 30,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_lav_1ltr_rs_533_73_cl16',
@@ -3939,6 +4219,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 16,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_lime1ltr_rs_485_21_cl16',
@@ -3953,6 +4234,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 16.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_lime250ml_rs_187_04_cl60',
@@ -3967,6 +4249,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 60,
     stock: 15.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_lime550ml_rs_256_88_cl30',
@@ -3981,6 +4264,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 30,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_peach_250ml_rs_185_cl60',
@@ -3995,6 +4279,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 60,
     stock: 48.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_peach_550ml_rs_325_cl30',
@@ -4009,6 +4294,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 30,
     stock: 32.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_tea_250ml_rs_185_cl60',
@@ -4023,6 +4309,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 60,
     stock: 105.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_disinfectant_liquid_tea_550ml_rs_325_cl30',
@@ -4037,6 +4324,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 30,
     stock: 15.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_disinfectant.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_in_foaming_hwash_aloe_coco_250ml_rs_109_cl24',
@@ -4051,6 +4339,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 64.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_foaming_hw.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_in_foaming_hwash_aloe_coco_700ml_rs_179_cl16',
@@ -4065,6 +4354,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 16,
     stock: 50.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_foaming_hw.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_in_foaming_hwash_original_250ml_rs_109_cl24',
@@ -4079,6 +4369,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 104.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_foaming_hw.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_in_foaming_hwash_original_700ml_rs_179_cl16',
@@ -4093,6 +4384,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 16,
     stock: 89.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_foaming_hw.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_in_foaming_hwash_strawberry_rs_109_cl24',
@@ -4107,6 +4399,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 57.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_foaming_hw.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_in_foaming_hwash_strawt_700mlrs_179_cl16_new',
@@ -4121,6 +4414,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 16,
     stock: 47.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_foaming_hw.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_instant_hand_sanitiser_47_ml_rs_35_cl96',
@@ -4135,6 +4429,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 96,
     stock: 90.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_sanitizer.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_kitchen_lemon_gel_500_ml_rs_99_cl_24',
@@ -4149,6 +4444,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 24,
     stock: 51.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_kitchen_gel.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_org_200ml_dls175prc_rs_99_cl24',
@@ -4163,6 +4459,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 73.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_org_200ml_rs_79_cl48',
@@ -4177,6 +4474,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_org210ml_org210ml_rs_129_cl24',
@@ -4191,6 +4489,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 72.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_org_squezy_100ml_rs_35_cl96_new',
@@ -4205,6 +4504,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 96,
     stock: 139.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_original_175ml_buy_2_get1_rs_140_cl20',
@@ -4219,6 +4519,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 20,
     stock: 340.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_original_175ml_rs_50_cl60',
@@ -4233,6 +4534,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 60,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_original_180ml_b1_g1_rs_90_cl24',
@@ -4247,6 +4549,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 96.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_original_5ltr_rs_880_cl3',
@@ -4261,6 +4564,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 3,
     stock: 3.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_powder_flow_wrap_8g_x13_rs_120_cl40',
@@ -4275,6 +4579,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 40,
     stock: 942.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_powder.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_sen_200ml_dls_175ml_rs_99_cl24',
@@ -4289,6 +4594,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_sensitive.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_sensitive_175ml_buy_2_get1_rs_140_cl20',
@@ -4303,6 +4609,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 20,
     stock: 15.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_sensitive.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_skincare_175ml_buy_2_get1_rs_140_cl20',
@@ -4317,6 +4624,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 20,
     stock: 156.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_skincare_175ml_rs_50_cl60',
@@ -4331,6 +4639,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 60,
     stock: 140.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_skincare_200ml_dls175prc_rs_99_cl24',
@@ -4345,6 +4654,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 24,
     stock: 108.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lhw_skincare_200ml_rs_79_cl48',
@@ -4359,6 +4669,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 48,
     stock: 32.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lsr_fresh_675mlss_rs_109_cl16',
@@ -4373,6 +4684,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 16,
     stock: 128.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lsr_sensetive_675ml_prc_rs_109_cl16',
@@ -4387,6 +4699,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 16,
     stock: 170.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_sensitive.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lsr_skin_care_1350ml_prc_rs_219_cl8',
@@ -4401,6 +4714,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 8,
     stock: 9.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_lsr_skin_care_675ml_prc_rs_109_cl16',
@@ -4415,6 +4729,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 16,
     stock: 63.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_orignal_liquid_handwash_1350ml_rs_219_cl8',
@@ -4429,6 +4744,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 8,
     stock: 12.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_orignal_liquid_handwash_650ml_rs_99_cl16',
@@ -4443,6 +4759,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 16,
     stock: 661.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_lhw_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_plaster_10s_envl_rs_28_cl360',
@@ -4457,6 +4774,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30051090',
     unitsPerCase: 360,
     stock: 360.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_plaster.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_plstr_jar_24x110_62fr_rs_310_cl24',
@@ -4471,6 +4789,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30051090',
     unitsPerCase: 24,
     stock: 86.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_plaster.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_shaving_cream_78g_rs_82_cl144',
@@ -4485,6 +4804,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33071010',
     unitsPerCase: 144,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_shaving_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_alovera_100_gm_rs_43_cl144',
@@ -4499,6 +4819,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 144,
     stock: 144.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_aloe.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_cool_100gm_rs_40_cl180_new',
@@ -4513,6 +4834,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 180,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_cool.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_cool_100gx5_rs_182_cl36',
@@ -4527,6 +4849,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 36,
     stock: 568.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_cool.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_cool_150gx4_rs_217_cl30',
@@ -4541,6 +4864,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 30,
     stock: 315.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_cool.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_deo_fresh_cologne_100x4_rs_160_cl42',
@@ -4555,6 +4879,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 42,
     stock: 112.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_cologne.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_deo_fresh_cologne_100x4_rs_168_cl42',
@@ -4569,6 +4894,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 42,
     stock: 117.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_cologne.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_lime_cool_100gx4_rs_156_cl42',
@@ -4583,6 +4909,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 42,
     stock: 157.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_lime.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_lime_cool_150gx4_rs_217_cl30',
@@ -4597,6 +4924,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 30,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_lime.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_neem_75g_b3g1_rs_135_cl54',
@@ -4611,6 +4939,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 54,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_neem.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_original_100gm_rs_40_cl180',
@@ -4625,6 +4954,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 180,
     stock: 664.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_original_100gx5_rs_182_cl36',
@@ -4639,6 +4969,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 36,
     stock: 3088.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_original_150gm_rs_72_cl125',
@@ -4653,6 +4984,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 125,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_original_150gx4_rs_217_cl30',
@@ -4667,6 +4999,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34013090',
     unitsPerCase: 30,
     stock: 93.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_original_45g_rs_10_cl400_new',
@@ -4681,6 +5014,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 400,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_original.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_skin_care_100gm_rs_42_cl180_new',
@@ -4695,6 +5029,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 180,
     stock: 780.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_skin_care_100gx4_rs_156_cl42',
@@ -4709,6 +5044,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 42,
     stock: 334.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_soap_skin_care_150gx4_rs_217_cl30',
@@ -4723,6 +5059,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34011190',
     unitsPerCase: 30,
     stock: 182.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_soap_skincare.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_dettol_wipes_org_40s_rs_149_cl24',
@@ -4737,6 +5074,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 6.0,
+    photoUrl: 'asset:assets/images/manas/rec_dettol_wipes.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_disprin_tablet_regular_325mg_rs_90_cl48',
@@ -4751,6 +5089,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049062',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_disprin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_air_condom_10unx9_rs_356_cl54',
@@ -4765,6 +5104,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_air.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_air_condom_3unx27x6_rs_99_cl162',
@@ -4779,6 +5119,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_air.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_bubblegum_3x27x6_rs_60_cl162',
@@ -4793,6 +5134,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 139.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_bubblegum.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_closefit_condoms_10x12x6_rs_599_cl72',
@@ -4807,6 +5149,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 72,
     stock: 66.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_closefit.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_closefit_condoms_3x24x12_rs_181_cl288',
@@ -4821,6 +5164,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 288,
     stock: 28.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_closefit.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_dots_condom_10unx9x6_rs_356_cl54',
@@ -4835,6 +5179,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 18.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_dots.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_dots_condom_3unx27x6_rs_99_cl162_new',
@@ -4849,6 +5194,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_dots.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_ribbed_condom_10unx9x6_rs_356_cl54',
@@ -4863,6 +5209,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 51.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_ribbed.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_ribbed_condom_3unx27x6_rs_99_cl162_new',
@@ -4877,6 +5224,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_ribbed.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_thin_condom_10unx9_rs_356_cl54',
@@ -4891,6 +5239,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 23.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_thin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_thin_condom_3unx27x6_rs_99_cl162_new',
@@ -4905,6 +5254,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 83.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_thin.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extratime_condom_10ux9x6_rs_356_cl54',
@@ -4919,6 +5269,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 47.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_extra_time.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_time_condom_3unx27x6_rs_99_cl162_new',
@@ -4933,6 +5284,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_extra_time.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_extra_time_ultra_thin_3ux12x12_rs_135_cl144',
@@ -4947,6 +5299,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 144,
     stock: 39.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_extra_time.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_flavors_intense_choco_12x9x6_rs_216_cl54',
@@ -4961,6 +5314,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 31.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_choco.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_flavors_wild_strawberry_12x9x6_rs_216_cl54',
@@ -4975,6 +5329,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 54,
     stock: 35.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_strawberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_intense_choco_3x27x6_rs_60_cl162',
@@ -4989,6 +5344,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 3.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_choco.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_intense_tingling_lube_50ml_rs_399_cl12',
@@ -5003,6 +5359,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38249090',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_lube_tingle.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_intense_vibrating_ring_rs_799_cl12',
@@ -5017,6 +5374,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '90191010',
     unitsPerCase: 12,
     stock: 10.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_vibrating_ring.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_invisible_003_10ux72_rs_650_cl72',
@@ -5031,6 +5389,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 72,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_invisible.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_invisible_10x72_rs_550_cl72',
@@ -5045,6 +5404,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 72,
     stock: 64.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_invisible.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_invisible_003_condom_3ux6x24_rs_199_cl144',
@@ -5059,6 +5419,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 144,
     stock: 8.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_invisible.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_lube_cherry_50ml_mrp_525_rs_399_cl12',
@@ -5073,6 +5434,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38249090',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_lube_cherry.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_lube_strawberry_50ml_mrp_525_rs_399_cl12',
@@ -5087,6 +5449,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38249090',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_lube_strawberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_mutual_climax_condom_10ux9_rs_499_cl54',
@@ -5101,6 +5464,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 54,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_climax.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_mutual_climax_condom_3unx27x6_rs_174_cl162',
@@ -5115,6 +5479,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 162,
     stock: 72.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_climax.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_real_feel_condom_10ux12x6_rs_650_cl72_new',
@@ -5129,6 +5494,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 72,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_real.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_real_feel_condom_10ux9x6_rs_181_cl',
@@ -5143,6 +5509,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_real.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_durex_wild_strawberry_3x27x6_rs_60_cl162',
@@ -5157,6 +5524,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 162,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_durex_strawberry.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_harpic_itc_stfish_citrus_50g_rs_99_cl96',
@@ -5171,6 +5539,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 96,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_toilet_block.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_harpic_itc_stfish_mar_50gm_rs_99_cl96',
@@ -5185,6 +5554,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 96,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_toilet_block.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_harpic_organic_fresh_citrus_500m_rs_115_cl24',
@@ -5199,6 +5569,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_harpic_pwr_plus_5ltr_rs_1149_cl3',
@@ -5213,6 +5584,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 3,
     stock: 18.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_harpic_pwr_plus_900ml_rs_195_cl16',
@@ -5227,6 +5599,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 623.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_arrow_bleach_white_1ltr_rs_249_cl16',
@@ -5241,6 +5614,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bleach.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_floral_1_ltr_rs_230_cl12',
@@ -5255,6 +5629,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 12,
     stock: 34.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_floral_250mlrs_63_cl48',
@@ -5269,6 +5644,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 48,
     stock: 573.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_floral_500ml_rs_120_cl24',
@@ -5283,6 +5659,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 223.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_lemon_1_ltr_rs_230_cl12',
@@ -5297,6 +5674,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 12,
     stock: 42.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_lemon_250ml_rs_63_cl48',
@@ -5311,6 +5689,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 48,
     stock: 154.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_lemon_500ml_rs_120_cl24',
@@ -5325,6 +5704,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 232.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_ultra_citrus_200ml_rs_63_cl48',
@@ -5339,6 +5719,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 48,
     stock: 447.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_ultra_citrus_500ml_rs_149_cl24',
@@ -5353,6 +5734,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 70.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_bcl_ultra_petal_breeze_500ml_rs_149_cl24',
@@ -5367,6 +5749,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 92.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bathroom_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_ble_reg_white_500ml_rs_120_cl24',
@@ -5381,6 +5764,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 24,
     stock: 267.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_bleach.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_itc_stfish_mar_50g_rs_99_cl96',
@@ -5395,6 +5779,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 96,
     stock: 30.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_toilet_block.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwd_drain_clen_50gm_rs_33_cl240',
@@ -5409,6 +5794,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 240,
     stock: 333.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_drain.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_jasmine_1000ml_frag_rs_249_cl16',
@@ -5423,6 +5809,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 16,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_jasmine_500ml_20_rs_120_cl24',
@@ -5437,6 +5824,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_lemon_1000ml_frag_rs_249_cl16',
@@ -5451,6 +5839,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 16,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_lemon_500ml_20_rs_120_cl24',
@@ -5465,6 +5854,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 24,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_marine_1000ml_frag_rs_249_cl16',
@@ -5479,6 +5869,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_marine_500ml_20_rs_120_cl24',
@@ -5493,6 +5884,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
@@ -5507,6 +5899,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 48,
     stock: 2068.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_org_500ml_20_rs_115_cl24',
@@ -5521,6 +5914,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 387.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_hrp_pwr_org_500ml_rs_110_cl24',
@@ -5535,6 +5929,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 3420.0,
+    photoUrl: 'asset:assets/images/manas/rec_harpic_power.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_itch_guard_plus_cream_12g_rs_67_23_cl240',
@@ -5549,6 +5944,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 240,
     stock: 263.0,
+    photoUrl: 'asset:assets/images/manas/rec_itch_guard.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_itch_guard_plus_cream_5gm_rs_20_cl480',
@@ -5563,6 +5959,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 480,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_itch_guard.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_kohinoor_extra_time_condom_10ux9_rs_119_70_cl108',
@@ -5577,6 +5974,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 108,
     stock: 81.0,
+    photoUrl: 'asset:assets/images/manas/rec_kohinoor.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_kohinoor_extra_time_condom_3ux27_rs_38_70_cl324',
@@ -5591,6 +5989,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 324,
     stock: 293.0,
+    photoUrl: 'asset:assets/images/manas/rec_kohinoor.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_kohinoor_pink_condom_10unx9_rs_96_30_cl108',
@@ -5605,6 +6004,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 108,
     stock: 99.0,
+    photoUrl: 'asset:assets/images/manas/rec_kohinoor.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_kohinoor_pink_condom_3unx27_rs_31_70_cl324',
@@ -5619,6 +6019,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '40141010',
     unitsPerCase: 324,
     stock: 472.0,
+    photoUrl: 'asset:assets/images/manas/rec_kohinoor.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lizol_shakti_aqua_fresh_450ml_rs_69_cl24',
@@ -5633,6 +6034,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 60.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_shakti_aqua.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lizol_shakti_aqua_fresh_900ml_rs_135_cl16',
@@ -5647,6 +6049,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 21.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_shakti_aqua.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lizol_shakti_rose_fresh_450ml_rs_69_cl24',
@@ -5661,6 +6064,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 79.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_shakti_rose.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lizol_shakti_rose_fresh_900ml_rs_135_cl16',
@@ -5675,6 +6079,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 48.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_shakti_rose.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_bcl_floral_500_200ml_rs_149_cl12',
@@ -5689,6 +6094,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 12,
     stock: 55.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_bcl_pine_forest_200ml_rs_63_cl48',
@@ -5703,6 +6109,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 48,
     stock: 155.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_pine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_bcl_pine_forest_500_200ml_rs_149_cl12',
@@ -5717,6 +6124,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 12,
     stock: 77.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_pine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_citrus_500ml_rs_129_cl24',
@@ -5731,6 +6139,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 372.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_floral_500ml_rs_129_cl24',
@@ -5745,6 +6154,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 868.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_jasmin_200ml_rs_49_cl64',
@@ -5759,6 +6169,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 64,
     stock: 332.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_jasmin_500ml_rs_129_cl24',
@@ -5773,6 +6184,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 101.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_lavender_500ml_rs_129_cl_24',
@@ -5787,6 +6199,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 338.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_lavender.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_pine_500ml_rs_129_cl24',
@@ -5801,6 +6214,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089490',
     unitsPerCase: 24,
     stock: 42.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_pine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lys_dfc_sandal_500ml_rs_129_cl24',
@@ -5815,6 +6229,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 24,
     stock: 216.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_sandal.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_dfc_lavender_2l_rs_510_cl6',
@@ -5829,6 +6244,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 6,
     stock: 20.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_lavender.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_citrus_200mlrs_49_cl64',
@@ -5843,6 +6259,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 64,
     stock: 998.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_citrus_5ltr_rs_1129_cl3',
@@ -5857,6 +6274,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 3,
     stock: 15.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_citrus_975ml_rs_249_cl16',
@@ -5871,6 +6289,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 50.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_citrus_rs_510_cl6',
@@ -5885,6 +6304,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 6,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_citrus.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_floral_200ml_rs_49_cl64',
@@ -5899,6 +6319,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 64,
     stock: 427.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_floral_2ltr_rs_510_cl6',
@@ -5913,6 +6334,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 6,
     stock: 34.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_floral_975ml_rs_249_cl16',
@@ -5927,6 +6349,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 81.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_floral.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_jasmin_2l_rs_510_cl6',
@@ -5941,6 +6364,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 6,
     stock: 8.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_jasmin_975ml_rs_249_cl16_new',
@@ -5955,6 +6379,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 80.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_jasmine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_lysol_in_dfc_lavender_975ml_rs_249_cl16',
@@ -5969,6 +6394,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089400',
     unitsPerCase: 16,
     stock: 54.0,
+    photoUrl: 'asset:assets/images/manas/rec_lizol_lavender.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_cream_30gm_rs_875_cl20',
@@ -5983,6 +6409,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 20,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_cream_30gm_rs_900_cl20',
@@ -5997,6 +6424,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 20,
     stock: 20.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_cream_regular_10gm_oint_rs_68_cl240',
@@ -6011,6 +6439,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 240,
     stock: 391.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_cream_regular_50gm_new_pk_rs248_cl144',
@@ -6025,6 +6454,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 144,
     stock: 184.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_ointment_20gm_rs_123_cl240',
@@ -6039,6 +6469,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 240,
     stock: 493.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_spary_35g_rs_186_cl60',
@@ -6053,6 +6484,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 60,
     stock: 86.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_spary_50g_rs_233_cl60',
@@ -6067,6 +6499,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 60,
     stock: 138.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_spary_80g_rs_339_cl60',
@@ -6081,6 +6514,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 60,
     stock: 90.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_moov_spary_activ_15g_rs_92_cl144',
@@ -6095,6 +6529,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049011',
     unitsPerCase: 144,
     stock: 207.0,
+    photoUrl: 'asset:assets/images/manas/rec_moov_activ.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_advanced_raqoet_mrp_600_cl20',
@@ -6109,6 +6544,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '85167920',
     unitsPerCase: 20,
     stock: 18.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_racquet.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_coil_green_8h_rs_35_cl60',
@@ -6123,6 +6559,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 60,
     stock: 369.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_coil.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_coil_red_10h_rs_38_cl60',
@@ -6137,6 +6574,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 60,
     stock: 1290.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_coil_red.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_coil_red_12h_rs_40_cl60',
@@ -6151,6 +6589,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 60,
     stock: 363.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_coil_red.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_dual_2n1_insect_killer_200ml_rs_99_cl48',
@@ -6165,6 +6604,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 48,
     stock: 238.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_dual_2n1_insect_killer_400ml_rs_210_cl24',
@@ -6179,6 +6619,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 24.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_dual_2n1_insect_killer_400ml_rs_230_cl24',
@@ -6193,6 +6634,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 23.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_dual_2n1_insect_killer_800ml_rs_350_cl12',
@@ -6207,6 +6649,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 12,
     stock: 15.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_inst_vpr_45ml_org_sop_rs_85_cl100',
@@ -6221,6 +6664,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 100,
     stock: 22.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_liquid_machine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_mosquito_spary_416_50_free_rs_275_cl12',
@@ -6235,6 +6679,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089199',
     unitsPerCase: 12,
     stock: 10.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_spray.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_smart_45ml_liquid_machin_rs_100_cl72',
@@ -6249,6 +6694,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 72,
     stock: 96.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_liquid_machine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_mortein_smart_45ml_mnd_2n1_liquid_rs_180_cl40',
@@ -6263,6 +6709,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '38089191',
     unitsPerCase: 40,
     stock: 238.0,
+    photoUrl: 'asset:assets/images/manas/rec_mortein_liquid_machine.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_ring_guard_cream_12g_rs_90_03_cl240',
@@ -6277,6 +6724,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 240,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_ring_guard.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_ring_guard_cream_5gm_rs_24_14_cl480',
@@ -6291,6 +6739,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '30049099',
     unitsPerCase: 480,
     stock: 180.0,
+    photoUrl: 'asset:assets/images/manas/rec_ring_guard.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_strepsils_dry_cough_128s_blister_jar_rs_624_cl24',
@@ -6305,6 +6754,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '300490',
     unitsPerCase: 24,
     stock: 124.0,
+    photoUrl: 'asset:assets/images/manas/rec_strepsils.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_strepsils_orange_128s_blister_rs_420_cl24',
@@ -6319,6 +6769,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '300490',
     unitsPerCase: 24,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_strepsils.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_strepsils_orange_288s_blister_rs_840_cl12',
@@ -6333,6 +6784,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '300490',
     unitsPerCase: 12,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_strepsils.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_vanish_pink_liquid_180ml_rs_80_cl60',
@@ -6347,6 +6799,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 60,
     stock: 109.0,
+    photoUrl: 'asset:assets/images/manas/rec_vanish_liq.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_vanish_pink_liquid_400ml_rs_155_cl36',
@@ -6361,6 +6814,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 36,
     stock: 96.0,
+    photoUrl: 'asset:assets/images/manas/rec_vanish_liq.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_vanish_pink_liquid_800ml_rs_279_cl18',
@@ -6375,6 +6829,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 18,
     stock: 27.0,
+    photoUrl: 'asset:assets/images/manas/rec_vanish_liq.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_vanish_pwd_oxy_100gm_rs_79_cl72',
@@ -6389,6 +6844,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 72,
     stock: 26.0,
+    photoUrl: 'asset:assets/images/manas/rec_vanish_pwd.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_vanish_pwd_oxy_200gm_rs_149_cl36',
@@ -6403,6 +6859,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 36,
     stock: 93.0,
+    photoUrl: 'asset:assets/images/manas/rec_vanish_pwd.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_vanish_pwd_oxy_30gm_rs_15_cl240',
@@ -6417,6 +6874,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '34025000',
     unitsPerCase: 240,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_vanish_pwd.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cream_men_normal30gm_rs_115_cl144',
@@ -6431,6 +6889,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 144,
     stock: 87.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_men.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cream_pure_alsk_15g_sachet_rs_59_cl144',
@@ -6445,6 +6904,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 144,
     stock: 228.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cream_pure_dry_cool_30g_rs_115_cl144',
@@ -6459,6 +6919,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 144,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cream_pure_normal_30g_rs_115_cl144',
@@ -6473,6 +6934,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 144,
     stock: 377.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cream_pure_normal_50g_rs_175_cl144',
@@ -6487,6 +6949,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 144,
     stock: 28.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cream_pure_sensitive_30g_rs_115_cl144',
@@ -6501,6 +6964,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 144,
     stock: 159.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_cream.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cws_dry_20s_nw_pro_rs_280_cl24',
@@ -6515,6 +6979,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 24,
     stock: 20.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_wax_strips.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cws_dry_8s_nw_pro_rs_129_cl48',
@@ -6529,6 +6994,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 48,
     stock: 0.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_wax_strips.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cws_normal_20s_nw_pro_rs_280_cl24',
@@ -6543,6 +7009,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 24,
     stock: 20.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_wax_strips.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cws_normal_8s_nw_pro_rs_129_cl48',
@@ -6557,6 +7024,7 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '33079010',
     unitsPerCase: 48,
     stock: 54.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_wax_strips.jpg',
   ),
   CatalogProduct(
     id: 'manas_reckitt_veet_cws_sensetive_8s_nw_pro_rs_129_cl48',
@@ -6571,5 +7039,6 @@ const List<CatalogProduct> manasBuiltInCatalog = [
     hsnCode: '',
     unitsPerCase: 48,
     stock: 30.0,
+    photoUrl: 'asset:assets/images/manas/rec_veet_wax_strips.jpg',
   ),
 ];

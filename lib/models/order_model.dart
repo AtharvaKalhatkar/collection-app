@@ -1084,6 +1084,122 @@ class SalesOrderModel {
       items.fold(0.0, (sum, i) => sum + i.totalWeightKg);
   int get linesCount => items.length;
 
+  /// Resolves whether an order line belongs to Purva Enterprises, Manas Sales,
+  /// or another custom firm using an optional catalog lookup, `productId`
+  /// prefix, known company names, or [fallbackFirm].
+  static String resolveItemFirm(
+    OrderItem item, {
+    String? Function(OrderItem item)? resolveCatalogFirm,
+    String fallbackFirm = 'Purva Enterprises',
+  }) {
+    final catalogFirm = resolveCatalogFirm?.call(item)?.trim() ?? '';
+    if (catalogFirm.isNotEmpty) return catalogFirm;
+    final idLower = item.productId.trim().toLowerCase();
+    if (idLower.startsWith('purva_')) return 'Purva Enterprises';
+    if (idLower.startsWith('manas_')) return 'Manas Sales';
+    final compLower = item.company.trim().toLowerCase();
+    const purvaCompanies = {
+      'wipro',
+      'fena',
+      'emami',
+      'funfoods',
+      'santoor',
+      'boroplus',
+      'zandu',
+      'dermicool',
+      'navratna',
+      'kesh king',
+    };
+    const manasCompanies = {
+      'cadbury',
+      'dabur',
+      'gowardhan',
+      'reckitt',
+      'maha tea',
+    };
+    if (purvaCompanies.contains(compLower)) return 'Purva Enterprises';
+    if (manasCompanies.contains(compLower)) return 'Manas Sales';
+    return fallbackFirm;
+  }
+
+  /// Plain-text order summary containing only Outlet, Route, Date, and items,
+  /// automatically separating Purva Enterprises and Manas Sales into distinct
+  /// sections whenever an order contains products from both firms.
+  String toPlainShareText({
+    String? Function(OrderItem item)? resolveCatalogFirm,
+  }) {
+    final cleanOutlet = shopName.trim();
+    final cleanRoute = routeName.trim().isNotEmpty
+        ? routeName.trim()
+        : 'General Route';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final dateStr =
+        '${orderDate.day.toString().padLeft(2, '0')} ${months[orderDate.month - 1]} ${orderDate.year}';
+
+    final Map<String, List<OrderItem>> byFirm = {};
+    for (final it in items) {
+      final f = resolveItemFirm(
+        it,
+        resolveCatalogFirm: resolveCatalogFirm,
+        fallbackFirm: firm,
+      );
+      byFirm.putIfAbsent(f, () => <OrderItem>[]).add(it);
+    }
+
+    String formatLine(int idx, OrderItem it) {
+      final qtyParts = <String>[
+        if (it.cases > 0) '${it.cases} CS',
+        if (it.units > 0) '${it.units} UT',
+      ];
+      final qtyStr = qtyParts.isNotEmpty
+          ? qtyParts.join(' ')
+          : '${it.quantity} ${it.unit}';
+      return '${idx + 1}. ${it.displayName} - $qtyStr';
+    }
+
+    final buffer = StringBuffer()
+      ..writeln('Outlet: $cleanOutlet')
+      ..writeln('Route: $cleanRoute')
+      ..writeln('Date: $dateStr');
+
+    if (byFirm.length > 1) {
+      final orderedFirms = <String>[
+        if (byFirm.containsKey('Purva Enterprises')) 'Purva Enterprises',
+        if (byFirm.containsKey('Manas Sales')) 'Manas Sales',
+        ...byFirm.keys.where(
+          (k) => k != 'Purva Enterprises' && k != 'Manas Sales',
+        ),
+      ];
+      for (final fName in orderedFirms) {
+        final firmItems = byFirm[fName]!;
+        buffer.writeln();
+        buffer.writeln('$fName Order:');
+        for (var i = 0; i < firmItems.length; i++) {
+          buffer.writeln(formatLine(i, firmItems[i]));
+        }
+      }
+    } else {
+      buffer.writeln('Order:');
+      for (var i = 0; i < items.length; i++) {
+        buffer.writeln(formatLine(i, items[i]));
+      }
+    }
+    return buffer.toString().trim();
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'orderNumber': orderNumber,

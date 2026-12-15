@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -10,6 +11,20 @@ import '../utils/file_download/file_download.dart';
 import '../utils/pdf_devanagari_renderer.dart';
 
 class GodownBillingPdfService {
+  static Future<({pw.Font regular, pw.Font bold, List<pw.Font> fallback})>
+  _loadFontsSafe() async {
+    final reg = pw.Font.helvetica();
+    final bld = pw.Font.helveticaBold();
+    try {
+      final devanagariData = await rootBundle.load(
+        'assets/fonts/NotoSansDevanagari.ttf',
+      );
+      return (regular: reg, bold: bld, fallback: [pw.Font.ttf(devanagariData)]);
+    } catch (_) {
+      return (regular: reg, bold: bld, fallback: const <pw.Font>[]);
+    }
+  }
+
   /// Generates a consolidated PDF for godown picking and billing staff.
   static Future<Uint8List> generateGodownBillingPdf({
     required List<SalesOrderModel> orders,
@@ -17,95 +32,111 @@ class GodownBillingPdfService {
     String? firmFilter,
     DateTime? reportDate,
   }) async {
-    final devanagariFont = await PdfGoogleFonts.notoSansDevanagariRegular();
-    final devanagariBoldFont = await PdfGoogleFonts.notoSansDevanagariBold();
+    final fonts = await _loadFontsSafe();
 
-    final baseStyle = pw.TextStyle(font: devanagariFont, fontSize: 8.5);
-    final boldStyle = pw.TextStyle(font: devanagariBoldFont, fontSize: 8.5, fontWeight: pw.FontWeight.bold);
-    final titleStyle = pw.TextStyle(font: devanagariBoldFont, fontSize: 15, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900);
-    final subTitleStyle = pw.TextStyle(font: devanagariBoldFont, fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo800);
-    final headerStyle = pw.TextStyle(font: devanagariBoldFont, fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.white);
+    final baseStyle = pw.TextStyle(
+      font: fonts.regular,
+      fontFallback: fonts.fallback,
+      fontSize: 8.5,
+      color: PdfColors.black,
+    );
+    final boldStyle = pw.TextStyle(
+      font: fonts.bold,
+      fontFallback: fonts.fallback,
+      fontSize: 8.5,
+      fontWeight: pw.FontWeight.bold,
+      color: PdfColors.black,
+    );
+    final titleStyle = pw.TextStyle(
+      font: fonts.bold,
+      fontFallback: fonts.fallback,
+      fontSize: 15,
+      fontWeight: pw.FontWeight.bold,
+      color: PdfColors.black,
+    );
+    final subTitleStyle = pw.TextStyle(
+      font: fonts.bold,
+      fontFallback: fonts.fallback,
+      fontSize: 10,
+      fontWeight: pw.FontWeight.bold,
+      color: PdfColors.black,
+    );
+    final headerStyle = pw.TextStyle(
+      font: fonts.bold,
+      fontFallback: fonts.fallback,
+      fontSize: 8.5,
+      fontWeight: pw.FontWeight.bold,
+      color: PdfColors.black,
+    );
 
     final date = reportDate ?? DateTime.now();
     final dateStr = DateFormat('dd MMM yyyy, hh:mm a').format(date);
-    final filterTag = (firmFilter == null || firmFilter == 'All') ? 'Purva Enterprises & Manas Sales' : firmFilter;
+    final filterTag = (firmFilter == null || firmFilter == 'All')
+        ? 'Purva Enterprises & Manas Sales'
+        : firmFilter;
 
     final totalOrdersCount = orders.length;
-    final grandTotalAmount = orders.fold<double>(0.0, (s, o) => s + o.totalAmount);
-    final totalUnitsCount = orders.fold<int>(0.0.toInt(), (s, o) => s + o.items.fold<int>(0, (si, i) => si + i.quantity));
-
-    // Consolidate items across all orders for Master Picking List
-    final Map<String, _ConsolidatedPickingItem> pickingMap = {};
-    for (final order in orders) {
-      for (final item in order.items) {
-        final key = '${item.cartKey}_${item.unit}';
-        if (pickingMap.containsKey(key)) {
-          pickingMap[key]!.totalQuantity += item.quantity;
-          pickingMap[key]!.totalAmount += item.subtotal;
-          if (!pickingMap[key]!.shopNames.contains(order.shopName)) {
-            pickingMap[key]!.shopNames.add(order.shopName);
-          }
-        } else {
-          pickingMap[key] = _ConsolidatedPickingItem(
-            productId: item.productId,
-            productName: item.displayName,
-            company: item.company,
-            category: item.category,
-            packing: item.packing,
-            unit: item.unit,
-            totalQuantity: item.quantity,
-            totalAmount: item.subtotal,
-            shopNames: [order.shopName],
-          );
-        }
-      }
-    }
-
-    final consolidatedList = pickingMap.values.toList()
-      ..sort((a, b) {
-        final comp = a.company.compareTo(b.company);
-        if (comp != 0) return comp;
-        return a.productName.compareTo(b.productName);
-      });
+    final grandTotalAmount = orders.fold<double>(
+      0.0,
+      (s, o) => s + o.totalAmount,
+    );
+    final totalUnitsCount = orders.fold<int>(
+      0,
+      (s, o) => s + o.items.fold<int>(0, (si, i) => si + i.quantity),
+    );
+    final distinctSkuCount = {
+      for (final order in orders)
+        for (final item in order.items) '${item.cartKey}_${item.unit}',
+    }.length;
 
     // Group orders by route beat
     final Map<String, List<SalesOrderModel>> routeGroups = {};
     for (final order in orders) {
-      final rName = order.routeName.isNotEmpty ? order.routeName : 'General Beat';
+      final rName = order.routeName.isNotEmpty
+          ? order.routeName
+          : 'General Beat';
       routeGroups.putIfAbsent(rName, () => []).add(order);
     }
 
-    final devanagariSpecs = <
-      ({
-        String text,
-        double fontSize,
-        FontWeight fontWeight,
-        Color color,
-        double maxWidthPt,
-      })
-    >[
-      (
-        text: 'ORDER DISPATCH SHEET (ऑर्डर डिस्पॅच यादी)',
-        fontSize: 10,
-        fontWeight: FontWeight.w700,
-        color: const Color(0xFF283593),
-        maxWidthPt: 340,
-      ),
-      if (salesmanName.trim().isNotEmpty)
-        (
-          text: 'Booked By Salesman: $salesmanName',
-          fontSize: 8.5,
-          fontWeight: FontWeight.w700,
-          color: Colors.black,
-          maxWidthPt: 340,
-        ),
-    ];
+    final devanagariSpecs =
+        <
+          ({
+            String text,
+            double fontSize,
+            FontWeight fontWeight,
+            Color color,
+            double maxWidthPt,
+          })
+        >[
+          (
+            text: 'ORDER DISPATCH SHEET (ऑर्डर डिस्पॅच यादी)',
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: Colors.black,
+            maxWidthPt: 340,
+          ),
+          (
+            text: 'ROUTE & SHOP ORDERS (रूटनिहाय ऑर्डर्स)',
+            fontSize: 8.5,
+            fontWeight: FontWeight.w700,
+            color: Colors.black,
+            maxWidthPt: 320,
+          ),
+          if (salesmanName.trim().isNotEmpty)
+            (
+              text: 'Booked By Salesman: $salesmanName',
+              fontSize: 8.5,
+              fontWeight: FontWeight.w700,
+              color: Colors.black,
+              maxWidthPt: 340,
+            ),
+        ];
     for (final rName in routeGroups.keys) {
       devanagariSpecs.add((
         text: 'ROUTE: $rName',
         fontSize: 10,
         fontWeight: FontWeight.w700,
-        color: const Color(0xFF1A237E),
+        color: Colors.black,
         maxWidthPt: 320,
       ));
     }
@@ -114,7 +145,7 @@ class GodownBillingPdfService {
         text: order.shopName,
         fontSize: 9.5,
         fontWeight: FontWeight.w700,
-        color: const Color(0xFF1A237E),
+        color: Colors.black,
         maxWidthPt: 260,
       ));
       if (order.notes != null && order.notes!.trim().isNotEmpty) {
@@ -122,7 +153,7 @@ class GodownBillingPdfService {
           text: 'Note: ${order.notes}',
           fontSize: 7.5,
           fontWeight: FontWeight.w400,
-          color: const Color(0xFFE65100),
+          color: Colors.black,
           maxWidthPt: 480,
         ));
       }
@@ -139,13 +170,13 @@ class GodownBillingPdfService {
         margin: const pw.EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         build: (pw.Context context) {
           return [
-            // Top Document Header
+            // Top Document Header (plain monochrome)
             pw.Container(
               padding: const pw.EdgeInsets.all(12),
               decoration: pw.BoxDecoration(
-                color: PdfColors.indigo50,
-                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
-                border: pw.Border.all(color: PdfColors.indigo300, width: 1),
+                color: PdfColors.white,
+                borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
+                border: pw.Border.all(color: PdfColors.black, width: 0.8),
               ),
               child: pw.Row(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -176,8 +207,20 @@ class GodownBillingPdfService {
                     children: [
                       pw.Text('Date: $dateStr', style: baseStyle),
                       pw.SizedBox(height: 3),
-                      pw.Text('Total Bookings: $totalOrdersCount Orders', style: boldStyle),
-                      pw.Text('Total Value: INR ${grandTotalAmount.toStringAsFixed(0)}', style: pw.TextStyle(font: devanagariBoldFont, fontSize: 10, color: PdfColors.indigo900, fontWeight: pw.FontWeight.bold)),
+                      pw.Text(
+                        'Total Bookings: $totalOrdersCount Orders',
+                        style: boldStyle,
+                      ),
+                      pw.Text(
+                        'Total Value: ${grandTotalAmount.toStringAsFixed(0)}',
+                        style: pw.TextStyle(
+                          font: fonts.bold,
+                          fontFallback: fonts.fallback,
+                          fontSize: 10,
+                          color: PdfColors.black,
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -191,62 +234,65 @@ class GodownBillingPdfService {
                 _metricBox(
                   title: 'TOTAL ORDERS',
                   value: '$totalOrdersCount',
-                  color: PdfColors.indigo900,
-                  fontBold: devanagariBoldFont,
-                  fontRegular: devanagariFont,
+                  fontBold: fonts.bold,
+                  fontFallback: fonts.fallback,
                 ),
                 pw.SizedBox(width: 8),
                 _metricBox(
                   title: 'TOTAL SKUs',
-                  value: '${consolidatedList.length} items',
-                  color: PdfColors.blue800,
-                  fontBold: devanagariBoldFont,
-                  fontRegular: devanagariFont,
+                  value: '$distinctSkuCount items',
+                  fontBold: fonts.bold,
+                  fontFallback: fonts.fallback,
                 ),
                 pw.SizedBox(width: 8),
                 _metricBox(
                   title: 'TOTAL UNITS',
                   value: '$totalUnitsCount',
-                  color: PdfColors.teal800,
-                  fontBold: devanagariBoldFont,
-                  fontRegular: devanagariFont,
+                  fontBold: fonts.bold,
+                  fontFallback: fonts.fallback,
                 ),
                 pw.SizedBox(width: 8),
                 _metricBox(
                   title: 'EST. VALUE',
-                  value: 'INR ${grandTotalAmount.toStringAsFixed(0)}',
-                  color: PdfColors.indigo900,
-                  fontBold: devanagariBoldFont,
-                  fontRegular: devanagariFont,
+                  value: grandTotalAmount.toStringAsFixed(0),
+                  fontBold: fonts.bold,
+                  fontFallback: fonts.fallback,
                 ),
               ],
             ),
             pw.SizedBox(height: 14),
 
-            // SECTION 1: MASTER PICKING LIST
+            // ROUTE & SHOP ORDERS BREAKDOWN (plain monochrome)
             pw.Container(
               padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: const pw.BoxDecoration(
-                color: PdfColors.indigo900,
-                borderRadius: pw.BorderRadius.all(pw.Radius.circular(4)),
+              decoration: pw.BoxDecoration(
+                color: PdfColors.white,
+                border: pw.Border.all(color: PdfColors.black, width: 0.7),
               ),
               child: pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
-                  pw.Text(
-                    '1. ITEM SUMMARY (एकत्रित माल यादी)',
+                  PdfDevanagariTextRenderer.buildPdfText(
+                    'ROUTE & SHOP ORDERS (रूटनिहाय ऑर्डर्स)',
                     style: headerStyle,
+                    shapedImages: shapedImages,
+                    maxWidthPt: 320,
                   ),
                   pw.Text(
-                    'Total items across all orders',
-                    style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.white),
+                    'Organized by route beat for dispatch',
+                    style: pw.TextStyle(
+                      font: fonts.regular,
+                      fontFallback: fonts.fallback,
+                      fontSize: 7.5,
+                      color: PdfColors.grey800,
+                    ),
                   ),
                 ],
               ),
             ),
-            pw.SizedBox(height: 6),
+            pw.SizedBox(height: 8),
 
-            if (consolidatedList.isEmpty)
+            if (orders.isEmpty)
               pw.Padding(
                 padding: const pw.EdgeInsets.all(12),
                 child: pw.Center(
@@ -254,200 +300,239 @@ class GodownBillingPdfService {
                 ),
               )
             else
-              pw.TableHelper.fromTextArray(
-                headers: ['#', 'Product Name', 'Company', 'Packing', 'Total Qty', 'Unit', 'Shops Count', 'Est. Total'],
-                headerStyle: headerStyle,
-                headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey800),
-                cellStyle: baseStyle,
-                cellAlignment: pw.Alignment.centerLeft,
-                headerAlignment: pw.Alignment.centerLeft,
-                cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3.5),
-                data: List.generate(consolidatedList.length, (idx) {
-                  final item = consolidatedList[idx];
-                  return [
-                    '${idx + 1}',
-                    item.productName,
-                    item.company,
-                    item.packing,
-                    '${item.totalQuantity}',
-                    item.unit,
-                    '${item.shopNames.length} shops',
-                    'INR ${item.totalAmount.toStringAsFixed(0)}',
-                  ];
-                }),
-              ),
+              ...routeGroups.entries.expand((rEntry) {
+                final rName = rEntry.key;
+                final rOrders = rEntry.value;
+                final rUnits = rOrders.fold<int>(
+                  0,
+                  (s, o) => s + o.totalQuantity,
+                );
+                final rTotal = rOrders.fold<double>(
+                  0.0,
+                  (s, o) => s + o.totalAmount,
+                );
 
-            pw.SizedBox(height: 16),
-
-            // SECTION 2: ROUTE & SHOP ORDERS BREAKDOWN
-            pw.Container(
-              padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: const pw.BoxDecoration(
-                color: PdfColors.indigo900,
-                borderRadius: pw.BorderRadius.all(pw.Radius.circular(4)),
-              ),
-              child: pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Text(
-                    '2. ROUTE & SHOP ORDERS (रूटनिहाय ऑर्डर्स)',
-                    style: headerStyle,
-                  ),
-                  pw.Text(
-                    'Organized by route beat for dispatch',
-                    style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.white),
-                  ),
-                ],
-              ),
-            ),
-            pw.SizedBox(height: 8),
-
-            ...routeGroups.entries.expand((rEntry) {
-              final rName = rEntry.key;
-              final rOrders = rEntry.value;
-              final rUnits = rOrders.fold<int>(0, (s, o) => s + o.totalQuantity);
-              final rTotal = rOrders.fold<double>(0.0, (s, o) => s + o.totalAmount);
-
-              return [
-                // Route Group Header Banner
-                pw.Container(
-                  margin: const pw.EdgeInsets.only(top: 6, bottom: 6),
-                  padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: pw.BoxDecoration(
-                    color: PdfColors.indigo100,
-                    borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
-                    border: pw.Border.all(color: PdfColors.indigo300, width: 0.8),
-                  ),
-                  child: pw.Row(
-                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                    children: [
-                      pw.Expanded(
-                        child: PdfDevanagariTextRenderer.buildPdfText(
-                          'ROUTE: $rName',
-                          style: pw.TextStyle(font: devanagariBoldFont, fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
-                          shapedImages: shapedImages,
-                          maxWidthPt: 320,
-                        ),
-                      ),
-                      pw.Text('${rOrders.length} Orders • $rUnits units • INR ${rTotal.toStringAsFixed(0)}', style: pw.TextStyle(font: devanagariBoldFont, fontSize: 8.5, color: PdfColors.indigo900, fontWeight: pw.FontWeight.bold)),
-                    ],
-                  ),
-                ),
-
-                // Orders under this route
-                ...rOrders.map((order) {
-                  final timeStr = DateFormat('hh:mm a').format(order.orderDate);
-
-                  return pw.Container(
-                    margin: const pw.EdgeInsets.only(bottom: 8),
-                    padding: const pw.EdgeInsets.all(8),
+                return [
+                  // Route Group Header Banner (plain)
+                  pw.Container(
+                    margin: const pw.EdgeInsets.only(top: 6, bottom: 6),
+                    padding: const pw.EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: pw.BoxDecoration(
                       color: PdfColors.white,
-                      borderRadius: const pw.BorderRadius.all(pw.Radius.circular(5)),
-                      border: pw.Border.all(color: PdfColors.grey300, width: 0.8),
+                      border: pw.Border.all(color: PdfColors.grey800, width: 0.6),
                     ),
-                    child: pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    child: pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
-                        // Order Sub-header
-                        pw.Row(
-                          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                          children: [
-                            pw.Expanded(
-                              child: pw.Row(
-                                children: [
-                                  pw.Container(
-                                    padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: const pw.BoxDecoration(
-                                      color: PdfColors.indigo700,
-                                      borderRadius: pw.BorderRadius.all(pw.Radius.circular(3)),
-                                    ),
-                                    child: pw.Text(order.orderNumber, style: pw.TextStyle(font: devanagariBoldFont, fontSize: 8, color: PdfColors.white, fontWeight: pw.FontWeight.bold)),
+                        pw.Expanded(
+                          child: PdfDevanagariTextRenderer.buildPdfText(
+                            'ROUTE: $rName',
+                            style: pw.TextStyle(
+                              font: fonts.bold,
+                              fontFallback: fonts.fallback,
+                              fontSize: 10,
+                              fontWeight: pw.FontWeight.bold,
+                              color: PdfColors.black,
+                            ),
+                            shapedImages: shapedImages,
+                            maxWidthPt: 320,
+                          ),
+                        ),
+                        pw.Text(
+                          '${rOrders.length} Orders • $rUnits units • ${rTotal.toStringAsFixed(0)}',
+                          style: boldStyle,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Orders under this route
+                  ...rOrders.map((order) {
+                    final timeStr = DateFormat('hh:mm a').format(order.orderDate);
+
+                    return pw.Container(
+                      margin: const pw.EdgeInsets.only(bottom: 8),
+                      padding: const pw.EdgeInsets.all(8),
+                      decoration: pw.BoxDecoration(
+                        color: PdfColors.white,
+                        border: pw.Border.all(color: PdfColors.black, width: 0.6),
+                      ),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          // Order Sub-header (shop name only, no order ID)
+                          pw.Row(
+                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            children: [
+                              pw.Expanded(
+                                child: PdfDevanagariTextRenderer.buildPdfText(
+                                  order.shopName,
+                                  style: pw.TextStyle(
+                                    font: fonts.bold,
+                                    fontFallback: fonts.fallback,
+                                    fontSize: 9.5,
+                                    fontWeight: pw.FontWeight.bold,
+                                    color: PdfColors.black,
                                   ),
-                                  pw.SizedBox(width: 8),
-                                  pw.Expanded(
-                                    child: PdfDevanagariTextRenderer.buildPdfText(
-                                      order.shopName,
-                                      style: pw.TextStyle(font: devanagariBoldFont, fontSize: 9.5, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
-                                      shapedImages: shapedImages,
-                                      maxWidthPt: 260,
+                                  shapedImages: shapedImages,
+                                  maxWidthPt: 260,
+                                ),
+                              ),
+                              pw.Column(
+                                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                                children: [
+                                  pw.Text(order.businessName, style: boldStyle),
+                                  pw.Text(
+                                    'Time: $timeStr',
+                                    style: pw.TextStyle(
+                                      font: fonts.regular,
+                                      fontFallback: fonts.fallback,
+                                      fontSize: 7.5,
+                                      color: PdfColors.grey800,
                                     ),
                                   ),
                                 ],
                               ),
-                            ),
-                            pw.Column(
-                              crossAxisAlignment: pw.CrossAxisAlignment.end,
-                              children: [
-                                pw.Text(order.businessName, style: boldStyle),
-                                pw.Text('Time: $timeStr', style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.grey700)),
-                              ],
+                            ],
+                          ),
+                          if (order.notes != null && order.notes!.isNotEmpty) ...[
+                            pw.SizedBox(height: 3),
+                            PdfDevanagariTextRenderer.buildPdfText(
+                              'Note: ${order.notes}',
+                              style: pw.TextStyle(
+                                font: fonts.regular,
+                                fontFallback: fonts.fallback,
+                                fontSize: 7.5,
+                                color: PdfColors.black,
+                                fontStyle: pw.FontStyle.italic,
+                              ),
+                              shapedImages: shapedImages,
+                              maxWidthPt: 480,
                             ),
                           ],
-                        ),
-                        if (order.notes != null && order.notes!.isNotEmpty) ...[
-                          pw.SizedBox(height: 3),
-                          PdfDevanagariTextRenderer.buildPdfText(
-                            'Note: ${order.notes}',
-                            style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.orange900, fontStyle: pw.FontStyle.italic),
-                            shapedImages: shapedImages,
-                            maxWidthPt: 480,
+                          pw.SizedBox(height: 6),
+
+                          // Plain black-and-white items table
+                          pw.TableHelper.fromTextArray(
+                            headers: const [
+                              'Sr No',
+                              'Item Description',
+                              'Qty',
+                              'Unit',
+                              'Rate',
+                              'Disc%',
+                              'Total',
+                            ],
+                            border: pw.TableBorder.all(
+                              color: PdfColors.black,
+                              width: 0.5,
+                            ),
+                            headerDecoration: const pw.BoxDecoration(
+                              color: PdfColors.white,
+                            ),
+                            headerStyle: pw.TextStyle(
+                              font: fonts.bold,
+                              fontFallback: fonts.fallback,
+                              fontSize: 7.5,
+                              color: PdfColors.black,
+                              fontWeight: pw.FontWeight.bold,
+                            ),
+                            cellStyle: pw.TextStyle(
+                              font: fonts.regular,
+                              fontFallback: fonts.fallback,
+                              fontSize: 7.5,
+                              color: PdfColors.black,
+                            ),
+                            cellAlignment: pw.Alignment.centerLeft,
+                            headerAlignment: pw.Alignment.centerLeft,
+                            cellAlignments: const {
+                              0: pw.Alignment.center,
+                              1: pw.Alignment.centerLeft,
+                              2: pw.Alignment.centerRight,
+                              3: pw.Alignment.center,
+                              4: pw.Alignment.centerRight,
+                              5: pw.Alignment.centerRight,
+                              6: pw.Alignment.centerRight,
+                            },
+                            columnWidths: const {
+                              0: pw.FixedColumnWidth(34),
+                              1: pw.FlexColumnWidth(1),
+                              2: pw.FixedColumnWidth(36),
+                              3: pw.FixedColumnWidth(36),
+                              4: pw.FixedColumnWidth(44),
+                              5: pw.FixedColumnWidth(38),
+                              6: pw.FixedColumnWidth(50),
+                            },
+                            cellPadding: const pw.EdgeInsets.symmetric(
+                              horizontal: 3,
+                              vertical: 3,
+                            ),
+                            data: List.generate(order.items.length, (iIdx) {
+                              final item = order.items[iIdx];
+                              final discText = item.discountPercent > 0
+                                  ? OrderItem.formatDiscountPercent(
+                                      item.discountPercent,
+                                    )
+                                  : '-';
+                              return [
+                                '${iIdx + 1}',
+                                item.displayName,
+                                '${item.quantity}',
+                                item.unit,
+                                item.rate.toStringAsFixed(0),
+                                discText,
+                                item.subtotal.toStringAsFixed(0),
+                              ];
+                            }),
+                          ),
+                          pw.SizedBox(height: 4),
+
+                          // Subtotal row
+                          pw.Row(
+                            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                            children: [
+                              pw.Text(
+                                'Total Items: ${order.items.length} (${order.totalQuantity} units)',
+                                style: pw.TextStyle(
+                                  font: fonts.regular,
+                                  fontFallback: fonts.fallback,
+                                  fontSize: 8,
+                                  color: PdfColors.grey800,
+                                ),
+                              ),
+                              pw.Text(
+                                'Shop Total: ${order.totalAmount.toStringAsFixed(0)}',
+                                style: pw.TextStyle(
+                                  font: fonts.bold,
+                                  fontFallback: fonts.fallback,
+                                  fontSize: 9,
+                                  fontWeight: pw.FontWeight.bold,
+                                  color: PdfColors.black,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
-                        pw.SizedBox(height: 6),
-
-                        // Items table
-                        pw.TableHelper.fromTextArray(
-                          headers: ['#', 'Item Description', 'Packing', 'Qty', 'Unit', 'Rate', 'Disc%', 'Total'],
-                          headerStyle: pw.TextStyle(font: devanagariBoldFont, fontSize: 7.5, color: PdfColors.white, fontWeight: pw.FontWeight.bold),
-                          headerDecoration: const pw.BoxDecoration(color: PdfColors.indigo800),
-                          cellStyle: pw.TextStyle(font: devanagariFont, fontSize: 7.5),
-                          cellAlignment: pw.Alignment.centerLeft,
-                          headerAlignment: pw.Alignment.centerLeft,
-                          cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2.5),
-                          data: List.generate(order.items.length, (iIdx) {
-                            final item = order.items[iIdx];
-                            final discText = item.discountPercent > 0
-                                ? OrderItem.formatDiscountPercent(item.discountPercent)
-                                : '-';
-                            return [
-                              '${iIdx + 1}',
-                              item.displayName,
-                              item.packing,
-                              '${item.quantity}',
-                              item.unit,
-                              'INR ${item.rate.toStringAsFixed(0)}',
-                              discText,
-                              'INR ${item.subtotal.toStringAsFixed(0)}',
-                            ];
-                          }),
-                        ),
-                        pw.SizedBox(height: 4),
-
-                        // Subtotal row
-                        pw.Row(
-                          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                          children: [
-                            pw.Text('Total Items: ${order.items.length} (${order.totalQuantity} units)', style: pw.TextStyle(font: devanagariFont, fontSize: 8, color: PdfColors.grey700)),
-                            pw.Text(
-                              'Shop Total: INR ${order.totalAmount.toStringAsFixed(0)}',
-                              style: pw.TextStyle(font: devanagariBoldFont, fontSize: 9, fontWeight: pw.FontWeight.bold, color: PdfColors.indigo900),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-              ];
-            }),
+                      ),
+                    );
+                  }),
+                ];
+              }),
 
             pw.SizedBox(height: 12),
             pw.Align(
               alignment: pw.Alignment.centerRight,
               child: pw.Text(
                 'Generated via Daily Collection Pro on ${DateFormat('dd-MM-yyyy hh:mm a').format(DateTime.now())}',
-                style: pw.TextStyle(font: devanagariFont, fontSize: 7.5, color: PdfColors.grey600),
+                style: pw.TextStyle(
+                  font: fonts.regular,
+                  fontFallback: fonts.fallback,
+                  fontSize: 7.5,
+                  color: PdfColors.grey700,
+                ),
               ),
             ),
           ];
@@ -461,29 +546,39 @@ class GodownBillingPdfService {
   static pw.Widget _metricBox({
     required String title,
     required String value,
-    required PdfColor color,
     required pw.Font fontBold,
-    required pw.Font fontRegular,
+    required List<pw.Font> fontFallback,
   }) {
     return pw.Expanded(
       child: pw.Container(
         padding: const pw.EdgeInsets.all(8),
         decoration: pw.BoxDecoration(
-          color: PdfColors.grey100,
-          borderRadius: const pw.BorderRadius.all(pw.Radius.circular(4)),
-          border: pw.Border.all(color: PdfColors.grey300, width: 0.5),
+          color: PdfColors.white,
+          borderRadius: const pw.BorderRadius.all(pw.Radius.circular(3)),
+          border: pw.Border.all(color: PdfColors.grey700, width: 0.6),
         ),
         child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
             pw.Text(
               title,
-              style: pw.TextStyle(font: fontBold, fontSize: 7, color: PdfColors.grey700),
+              style: pw.TextStyle(
+                font: fontBold,
+                fontFallback: fontFallback,
+                fontSize: 7,
+                color: PdfColors.grey800,
+              ),
             ),
             pw.SizedBox(height: 2),
             pw.Text(
               value,
-              style: pw.TextStyle(font: fontBold, fontSize: 10, color: color, fontWeight: pw.FontWeight.bold),
+              style: pw.TextStyle(
+                font: fontBold,
+                fontFallback: fontFallback,
+                fontSize: 10,
+                color: PdfColors.black,
+                fontWeight: pw.FontWeight.bold,
+              ),
             ),
           ],
         ),
@@ -535,28 +630,4 @@ class GodownBillingPdfService {
       }
     }
   }
-}
-
-class _ConsolidatedPickingItem {
-  final String productId;
-  final String productName;
-  final String company;
-  final String category;
-  final String packing;
-  final String unit;
-  int totalQuantity;
-  double totalAmount;
-  final List<String> shopNames;
-
-  _ConsolidatedPickingItem({
-    required this.productId,
-    required this.productName,
-    required this.company,
-    required this.category,
-    required this.packing,
-    required this.unit,
-    required this.totalQuantity,
-    required this.totalAmount,
-    required this.shopNames,
-  });
 }

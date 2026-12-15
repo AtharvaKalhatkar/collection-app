@@ -254,8 +254,16 @@ void main() {
       final cartRect = tester.getRect(cartBtnFinder);
       expect(cardRect.overlaps(cartRect), isFalse, reason: 'Product card and Cart CTA must never overlap');
 
-      // Enter quantity and switch to Submit Order tab at narrow 320px width
-      await tester.enterText(find.byType(TextField).first, '2');
+      // Enter quantity in product card CS box and switch to Submit Order tab at narrow 320px width
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(TextField),
+            )
+            .first,
+        '2',
+      );
       await tester.pump();
       tester.view.physicalSize = const Size(320, 620);
       final submitErrors = await runCapturingErrors(tester, () async {

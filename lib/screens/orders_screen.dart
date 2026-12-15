@@ -14,6 +14,7 @@ import '../providers/collection_provider.dart';
 import '../services/godown_billing_pdf_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/order_share_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
@@ -56,6 +57,7 @@ class _OrdersScreenState extends State<OrdersScreen>
   // Cart: Map of cartKey (productId or productId__variant) -> OrderItem
   final Map<String, OrderItem> _cart = {};
   final Map<String, String> _selectedVariantByProduct = {};
+  final Map<String, String> _selectedSkuIdByGroup = {};
 
   final TextEditingController _notesController = TextEditingController();
   final Uuid _uuid = const Uuid();
@@ -130,6 +132,22 @@ class _OrdersScreenState extends State<OrdersScreen>
       }
     }
     return sorted.first;
+  }
+
+  CatalogProduct _activeSkuForGroup(OrderProductGroup group) {
+    if (!group.hasGroupedSkus) return group.primarySku;
+    final chosenId = _selectedSkuIdByGroup[group.groupKey];
+    if (chosenId != null) {
+      for (final sku in group.skus) {
+        if (sku.id == chosenId) return sku;
+      }
+    }
+    for (final sku in group.skus) {
+      if (_cart.containsKey(OrderItem.cartKeyFor(sku.id, null))) {
+        return sku;
+      }
+    }
+    return group.primarySku;
   }
 
   // Cart Operations
@@ -1065,6 +1083,21 @@ class _OrdersScreenState extends State<OrdersScreen>
             },
           ),
           OutlinedButton.icon(
+            icon: const Icon(
+              Icons.share_rounded,
+              size: 16,
+              color: Color(0xFF15803D),
+            ),
+            label: const Text('Share Order'),
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: Color(0xFF25D366)),
+              foregroundColor: const Color(0xFF15803D),
+            ),
+            onPressed: () {
+              shareOrderPlainTextOnWhatsApp(context, order);
+            },
+          ),
+          OutlinedButton.icon(
             icon: const Icon(Icons.chat, size: 16, color: Color(0xFF25D366)),
             label: const Text('WhatsApp to Staff'),
             style: OutlinedButton.styleFrom(
@@ -1238,6 +1271,9 @@ class _OrdersScreenState extends State<OrdersScreen>
       company: _selectedCompany,
       category: _selectedCategory,
       subcategory: _selectedSubcategory,
+    );
+    final productGroups = OrderCatalogService.groupProductsForOrderBooking(
+      products,
     );
 
     // Customer previous 3 orders history
@@ -1854,7 +1890,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Text(
-                            'PRODUCTS CATALOG (${products.length})',
+                            'PRODUCTS CATALOG (${productGroups.length})',
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
@@ -1934,10 +1970,11 @@ class _OrdersScreenState extends State<OrdersScreen>
                           ),
                         )
                       else
-                        ...products.map((prod) {
+                        ...productGroups.map((group) {
+                          final prod = _activeSkuForGroup(group);
                           final qty = _getItemQuantity(prod);
                           final unit = _getItemUnit(prod);
-                          return _buildProductCard(prod, qty, unit);
+                          return _buildProductCard(group, prod, qty, unit);
                         }),
 
                       const SizedBox(
@@ -2219,12 +2256,14 @@ class _OrdersScreenState extends State<OrdersScreen>
 
   // Individual Product Card with Unit and Stepper
   Widget _buildProductCard(
+    OrderProductGroup group,
     CatalogProduct baseProduct,
     int qty,
     String currentUnit,
   ) {
     final activeVariant = _activeVariantFor(baseProduct);
     final product = baseProduct.resolveVariant(activeVariant);
+    final isGroupedManas = group.hasGroupedSkus;
     final hasPhoto =
         (product.photoBase64 != null &&
             product.photoBase64!.trim().isNotEmpty) ||
@@ -2273,7 +2312,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      product.name,
+                      baseProduct.tallyDisplayName(activeVariant),
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
@@ -2288,7 +2327,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                         color: Colors.blueGrey.shade600,
                       ),
                     ),
-                    if (baseProduct.hasVariants && activeVariant != null) ...[
+                    if (isGroupedManas ||
+                        (baseProduct.hasVariants && activeVariant != null)) ...[
                       const SizedBox(height: 5),
                       Container(
                         height: 30,
@@ -2300,7 +2340,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                         ),
                         child: DropdownButtonHideUnderline(
                           child: DropdownButton<String>(
-                            value: activeVariant.label,
+                            value: isGroupedManas
+                                ? baseProduct.id
+                                : activeVariant!.label,
                             isDense: true,
                             isExpanded: true,
                             style: const TextStyle(
@@ -2308,28 +2350,43 @@ class _OrdersScreenState extends State<OrdersScreen>
                               fontWeight: FontWeight.w700,
                               color: AppTheme.textPrimary,
                             ),
-                            items:
-                                ProductPackVariant.sortMrpWise(
-                                  baseProduct.variants,
-                                ).map((v) {
-                                  final vCart =
-                                      _cart[OrderItem.cartKeyFor(
-                                        baseProduct.id,
-                                        v.label,
-                                      )];
-                                  return DropdownMenuItem<String>(
-                                    value: v.label,
-                                    child: Text(
-                                      '${v.dropdownDisplayLabel(includeMargin: false)}${vCart != null ? " (${vCart.quantity})" : ""}',
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  );
-                                }).toList(),
+                            items: isGroupedManas
+                                ? group.skus.map((sku) {
+                                    final vCart =
+                                        _cart[OrderItem.cartKeyFor(sku.id, null)];
+                                    return DropdownMenuItem<String>(
+                                      value: sku.id,
+                                      child: Text(
+                                        '${sku.tallyDisplayName()}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    );
+                                  }).toList()
+                                : ProductPackVariant.sortMrpWise(
+                                    baseProduct.variants,
+                                  ).map((v) {
+                                    final vCart =
+                                        _cart[OrderItem.cartKeyFor(
+                                          baseProduct.id,
+                                          v.label,
+                                        )];
+                                    return DropdownMenuItem<String>(
+                                      value: v.label,
+                                      child: Text(
+                                        '${v.dropdownDisplayLabel(includeMargin: false)}${vCart != null ? " (${vCart.quantity})" : ""}',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    );
+                                  }).toList(),
                             onChanged: (val) {
                               if (val != null) {
                                 setState(() {
-                                  _selectedVariantByProduct[baseProduct.id] =
-                                      val;
+                                  if (isGroupedManas) {
+                                    _selectedSkuIdByGroup[group.groupKey] = val;
+                                  } else {
+                                    _selectedVariantByProduct[baseProduct.id] =
+                                        val;
+                                  }
                                 });
                               }
                             },

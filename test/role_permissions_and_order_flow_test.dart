@@ -917,8 +917,13 @@ void main() {
         expect(find.text('Subcategory'), findsOneWidget);
         expect(find.text('NIPMB-115GX4(11.04KG)Rs.30 -GREEN'), findsOneWidget);
 
-        // Enter 2 in direct CS TextField
-        final csField = find.byType(TextField).first;
+        // Enter 2 in direct CS TextField inside the product list
+        final csField = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(TextField),
+            )
+            .first;
         await tester.enterText(csField, '2');
         await tester.pumpAndSettle();
 
@@ -1397,8 +1402,13 @@ void main() {
         expect(find.textContaining('Margin:'), findsNothing);
         expect(find.text('Scheme: 12+1 Free'), findsOneWidget);
 
-        // Enter 24 in the UT box (2nd TextField) -> automatically converts to 1 CS, 0 UT!
-        final utField = find.byType(TextField).at(1);
+        // Enter 24 in the UT box (2nd TextField inside product list) -> automatically converts to 1 CS, 0 UT!
+        final utField = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(TextField),
+            )
+            .at(1);
         await tester.enterText(utField, '24');
         await tester.pumpAndSettle();
 
@@ -1711,18 +1721,20 @@ void main() {
         await tester.pumpAndSettle();
 
         // Narrow the list to the Amla packs with the in-screen search.
-        await tester.tap(find.byIcon(Icons.search).first);
+        await tester.tap(find.byIcon(Icons.search_rounded).first);
         await tester.pumpAndSettle();
         await tester.enterText(find.byType(TextField).first, 'AMLA HAIR OIL');
         await tester.pumpAndSettle();
 
-        // Each pack is its own flat Tally SKU card: no pack dropdown, no Margin.
+        // Grouped like Purva: single Amla card starts on the lowest MRP (Rs.10) with pack dropdown, no Margin.
         expect(find.text('AMLA HAIR OIL 30ML CP Rs.10 CL432'), findsWidgets);
-        expect(find.text('AMLA HAIR OIL 45ML Rs.20 CL240 NEW'), findsWidgets);
-        expect(find.text('AMLA HAIR OIL 180ML Rs.105 CL48'), findsWidgets);
         expect(find.textContaining('Margin:'), findsNothing);
 
-        // Book 1 case of the ₹20 45ML pack and 2 cases of the ₹105 180ML pack.
+        // Select the ₹20 45ML pack from the dropdown and book 1 CS.
+        await tester.tap(find.text('AMLA HAIR OIL 30ML CP Rs.10 CL432').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AMLA HAIR OIL 45ML Rs.20 CL240 NEW').last);
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(
             const ValueKey(
@@ -1731,6 +1743,12 @@ void main() {
           ),
           '1',
         );
+        await tester.pumpAndSettle();
+
+        // Switch dropdown to the ₹105 180ML pack and book 2 CS.
+        await tester.tap(find.text('AMLA HAIR OIL 45ML Rs.20 CL240 NEW').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AMLA HAIR OIL 180ML Rs.105 CL48').last);
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(
@@ -2515,6 +2533,148 @@ void main() {
             tester.getTopLeft(find.byKey(const ValueKey('pending_bill_card_pb_p_near'))).dy,
           ),
         );
+      },
+    );
+
+    testWidgets(
+      'Canceling an order removes the outlet from OrderDashboardScreen Completed and moves it back to Pending',
+      (tester) async {
+        final route = RouteModel(id: 'r_chakan_cancel', name: 'CHAKAN');
+        final tushar = ShopModel(
+          id: 's_tushar_cancel',
+          name: 'Tushar Provision Stores',
+          address: 'Market yard Chakan',
+          mobileNumber: '9822001101',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final javed = ShopModel(
+          id: 's_javed_cancel',
+          name: 'Javed Kirana Stores',
+          address: 'Chakan Road',
+          mobileNumber: '9822001102',
+          routeId: route.id,
+          routeName: route.name,
+        );
+
+        final today = DateTime.now();
+        final tusharOrder = SalesOrderModel(
+          id: 'ord_tushar_1',
+          orderNumber: 'ORD-261215-6126',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: tushar.id,
+          shopName: tushar.name,
+          shopMobile: tushar.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: today,
+          items: [
+            OrderItem(
+              productId: 'p_fena_test',
+              productName: 'Fena Soap Test',
+              company: 'Fena',
+              category: 'Home Care',
+              packing: 'Rs.10',
+              rate: 4.0,
+              quantity: 1,
+              cases: 0,
+              units: 1,
+              unitsPerCase: 60,
+            ),
+          ],
+          totalAmount: 4.0,
+          totalQuantity: 1,
+        );
+        final javedOrder = SalesOrderModel(
+          id: 'ord_javed_1',
+          orderNumber: 'ORD-261215-6127',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: javed.id,
+          shopName: javed.name,
+          shopMobile: javed.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: today,
+          items: [
+            OrderItem(
+              productId: 'p_nip_test',
+              productName: 'Nip Soap Test',
+              company: 'Fena',
+              category: 'Home Care',
+              packing: 'Rs.92',
+              rate: 92.0,
+              quantity: 1,
+              cases: 0,
+              units: 1,
+              unitsPerCase: 24,
+            ),
+          ],
+          totalAmount: 92.0,
+          totalQuantity: 1,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[
+            jsonEncode(tushar.toJson()),
+            jsonEncode(javed.toJson()),
+          ],
+        });
+        final auth = AuthProvider();
+        await auth.initialize();
+        await auth.login('9822217901', '1234'); // Super Admin
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        await provider.addSalesOrder(tusharOrder);
+        await provider.addSalesOrder(javedOrder);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OrderDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Pending (0)'), findsOneWidget);
+        expect(find.text('Completed (2)'), findsOneWidget);
+        expect(find.text('Transactions (2)'), findsOneWidget);
+
+        // Open Completed tab and cancel Tushar's order via sheet -> confirmation dialog
+        await tester.tap(find.text('Completed (2)'));
+        await tester.pumpAndSettle();
+        expect(find.text('TUSHAR PROVISION STORES'), findsOneWidget);
+
+        await tester.tap(find.text('TUSHAR PROVISION STORES'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel Order'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel Order'));
+        await tester.pumpAndSettle();
+
+        // Tushar immediately leaves Completed and returns to Pending; audit order remains Cancelled
+        expect(find.text('Pending (1)'), findsOneWidget);
+        expect(find.text('Completed (1)'), findsOneWidget);
+        expect(find.text('Transactions (1)'), findsOneWidget);
+        expect(find.text('TUSHAR PROVISION STORES'), findsNothing);
+        expect(find.text('JAVED KIRANA STORES'), findsOneWidget);
+        expect(
+          provider.salesOrders.firstWhere((o) => o.id == tusharOrder.id).status,
+          equals('Cancelled'),
+        );
+
+        await tester.tap(find.text('Pending (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('TUSHAR PROVISION STORES'), findsOneWidget);
+        expect(find.text('Last Visited: Not visited'), findsOneWidget);
       },
     );
   });
