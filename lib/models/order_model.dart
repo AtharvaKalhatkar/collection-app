@@ -1122,6 +1122,164 @@ class SalesOrderModel {
     return fallbackFirm;
   }
 
+  /// Resolves an order line's firm strictly from the live product catalog or
+  /// explicit `purva_`/`manas_` SKU ID prefixes, falling back to [fallbackFirm]
+  /// for legacy/custom lines without heuristics that could misclassify fixtures.
+  static String resolveStrictItemFirm(
+    OrderItem item, {
+    String? Function(OrderItem item)? resolveCatalogFirm,
+    required String fallbackFirm,
+  }) {
+    final catalogFirm = resolveCatalogFirm?.call(item)?.trim() ?? '';
+    if (catalogFirm.isNotEmpty) return catalogFirm;
+    final idLower = item.productId.trim().toLowerCase();
+    if (idLower.startsWith('purva_')) return 'Purva Enterprises';
+    if (idLower.startsWith('manas_')) return 'Manas Sales';
+    return fallbackFirm;
+  }
+
+  static String firmTag(String firm) {
+    if (firm == 'Purva Enterprises') return 'P';
+    if (firm == 'Manas Sales') return 'M';
+    final clean = firm.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    return clean.isEmpty ? 'F' : clean.substring(0, 1);
+  }
+
+  static String firmSlug(String firm) {
+    if (firm == 'Purva Enterprises') return 'purva';
+    if (firm == 'Manas Sales') return 'manas';
+    final clean = firm
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    return clean.isEmpty ? 'firm' : clean;
+  }
+
+  static String _stripSplitIdSuffix(String rawId) {
+    var s = rawId.trim();
+    for (final suffix in const ['__purva', '__manas', '-p', '-m']) {
+      if (s.toLowerCase().endsWith(suffix)) {
+        return s.substring(0, s.length - suffix.length);
+      }
+    }
+    return s;
+  }
+
+  static String _stripSplitOrderNoSuffix(String rawOrderNo) {
+    var s = rawOrderNo.trim();
+    for (final suffix in const ['-P', '-M', '-p', '-m']) {
+      if (s.endsWith(suffix)) {
+        return s.substring(0, s.length - suffix.length);
+      }
+    }
+    return s;
+  }
+
+  /// Splits [order] into one firm-pure [SalesOrderModel] per catalog firm if
+  /// it contains lines from multiple firms (or fixes [firm] when all lines belong
+  /// to a single different catalog firm).
+  static List<SalesOrderModel> splitByFirm(
+    SalesOrderModel order, {
+    String? Function(OrderItem item)? resolveCatalogFirm,
+    bool keepOriginalPrimaryId = true,
+  }) {
+    if (order.items.isEmpty) return <SalesOrderModel>[order];
+
+    final Map<String, List<OrderItem>> byFirm = {};
+    for (final it in order.items) {
+      final f = resolveStrictItemFirm(
+        it,
+        resolveCatalogFirm: resolveCatalogFirm,
+        fallbackFirm: order.firm,
+      );
+      byFirm.putIfAbsent(f, () => <OrderItem>[]).add(it);
+    }
+
+    final orderedFirms = <String>[
+      if (byFirm.containsKey('Purva Enterprises')) 'Purva Enterprises',
+      if (byFirm.containsKey('Manas Sales')) 'Manas Sales',
+      ...byFirm.keys.where(
+        (k) => k != 'Purva Enterprises' && k != 'Manas Sales',
+      ),
+    ];
+
+    if (orderedFirms.length == 1) {
+      final onlyFirm = orderedFirms.first;
+      if (onlyFirm == order.firm) return <SalesOrderModel>[order];
+      return <SalesOrderModel>[
+        order.copyWith(firm: onlyFirm, updatedAt: order.updatedAt),
+      ];
+    }
+
+    final primaryFirm = byFirm.containsKey(order.firm)
+        ? order.firm
+        : orderedFirms.first;
+    final baseId = _stripSplitIdSuffix(order.id);
+    final baseOrderNo = _stripSplitOrderNoSuffix(order.orderNumber);
+
+    return orderedFirms.map((f) {
+      final firmItems = byFirm[f]!;
+      final sliceAmount = firmItems.fold<double>(
+        0.0,
+        (sum, it) => sum + it.subtotal,
+      );
+      final sliceQty = firmItems.fold<int>(
+        0,
+        (sum, it) => sum + it.totalUnits,
+      );
+      final isPrimary = keepOriginalPrimaryId && f == primaryFirm;
+      return order.copyWith(
+        id: isPrimary
+            ? order.id
+            : (keepOriginalPrimaryId
+                  ? '${baseId}__${firmSlug(f)}'
+                  : '${baseId}_${firmSlug(f)}'),
+        orderNumber: isPrimary
+            ? order.orderNumber
+            : '$baseOrderNo-${firmTag(f)}',
+        firm: f,
+        items: firmItems,
+        totalAmount: sliceAmount,
+        totalQuantity: sliceQty,
+        updatedAt: order.updatedAt,
+      );
+    }).toList(growable: false);
+  }
+
+  /// Combines one or more firm orders from the same outlet booking session into
+  /// a single plain-text WhatsApp message with separated Purva / Manas blocks.
+  static String formatPlainShareTextForOrders(
+    List<SalesOrderModel> orders, {
+    String? Function(OrderItem item)? resolveCatalogFirm,
+  }) {
+    if (orders.isEmpty) return '';
+    if (orders.length == 1) {
+      return orders.first.toPlainShareText(
+        resolveCatalogFirm: resolveCatalogFirm,
+      );
+    }
+    final first = orders.first;
+    final combinedItems = <OrderItem>[
+      for (final ord in orders) ...ord.items,
+    ];
+    final combinedOrder = first.copyWith(
+      items: combinedItems,
+      totalAmount: orders.fold<double>(0.0, (s, o) => s + o.totalAmount),
+      totalQuantity: orders.fold<int>(0, (s, o) => s + o.totalQuantity),
+    );
+    return combinedOrder.toPlainShareText(
+      resolveCatalogFirm: (item) {
+        final direct = resolveCatalogFirm?.call(item)?.trim() ?? '';
+        if (direct.isNotEmpty) return direct;
+        for (final ord in orders) {
+          if (ord.items.any((it) => identical(it, item))) return ord.firm;
+        }
+        return null;
+      },
+    );
+  }
+
   /// Plain-text order summary containing only Outlet, Route, Date, and items,
   /// automatically separating Purva Enterprises and Manas Sales into distinct
   /// sections whenever an order contains products from both firms.

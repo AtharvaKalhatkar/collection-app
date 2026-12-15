@@ -11,8 +11,18 @@ import '../services/order_catalog_service.dart';
 Future<void> shareOrderPlainTextOnWhatsApp(
   BuildContext context,
   SalesOrderModel order,
+) => shareOrdersPlainTextOnWhatsApp(context, <SalesOrderModel>[order]);
+
+/// Launches WhatsApp with one combined plain-text summary for [orders] (e.g.
+/// split Purva Enterprises & Manas Sales orders booked for the same outlet),
+/// keeping Outlet, Route, and Date once at top with separated firm sections.
+Future<void> shareOrdersPlainTextOnWhatsApp(
+  BuildContext context,
+  List<SalesOrderModel> orders,
 ) async {
-  final text = order.toPlainShareText(
+  if (orders.isEmpty) return;
+  final text = SalesOrderModel.formatPlainShareTextForOrders(
+    orders,
     resolveCatalogFirm: (item) =>
         OrderCatalogService.findProductById(item.productId)?.firm,
   );

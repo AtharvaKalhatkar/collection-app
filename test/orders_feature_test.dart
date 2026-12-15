@@ -14,6 +14,7 @@ import 'package:daily_collection_app/models/shop_model.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/services/godown_billing_pdf_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
@@ -1223,6 +1224,263 @@ void main() {
           idsFor('chyawanprash'),
           contains('manas_dabur_chawanprash_awle_450g_rs_250_cl24'),
         );
+      },
+    );
+
+    testWidgets(
+      'OutletOrderBookingScreen punches Purva + Manas in one session, splits into separate ERP orders by firm, and shares one combined WhatsApp text',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final route = RouteModel(id: 'r_k', name: 'खाराबवाडी महाळुंगे');
+        final shop = ShopModel(
+          id: 's_shruti',
+          name: 'SHRUTI GENERAL STORES',
+          address: 'Main Road',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        await auth.login('order1', 'pass123');
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 15, 12, 10),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Add a Purva item in Purva tab
+        await tester.enterText(
+          find.byKey(const ValueKey('order_catalog_search_input')),
+          'FENA SOAP',
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(TextField),
+              )
+              .first,
+          '1',
+        );
+        await tester.pumpAndSettle();
+
+        // 2. Switch toggle to Manas in the SAME booking session & add Harpic
+        await tester.tap(find.text('Manas'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('order_catalog_search_input')),
+          'HRP PWR ORG 200ML',
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(
+            const ValueKey(
+              'order_ut_input_manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
+            ),
+          ),
+          '6',
+        );
+        await tester.pumpAndSettle();
+
+        // 3. Submit unified cart -> separates into Purva & Manas orders in ERP!
+        await tester.tap(find.byTooltip('Review & Submit Order'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Submit Order'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Order Booked!'), findsOneWidget);
+        expect(find.text('Split by Firm for Billing ERP:'), findsOneWidget);
+        expect(find.textContaining('Purva: #ORD-'), findsOneWidget);
+        expect(find.textContaining('Manas: #ORD-'), findsOneWidget);
+
+        expect(provider.salesOrders.length, equals(2));
+        final purvaOrd = provider.salesOrders.firstWhere(
+          (o) => o.firm == OrderCatalogService.purva,
+        );
+        final manasOrd = provider.salesOrders.firstWhere(
+          (o) => o.firm == OrderCatalogService.manas,
+        );
+        expect(purvaOrd.items.length, equals(1));
+        expect(purvaOrd.items.single.company, equals('Fena'));
+        expect(purvaOrd.orderNumber, endsWith('-P'));
+        expect(manasOrd.items.length, equals(1));
+        expect(
+          manasOrd.items.single.productId,
+          equals('manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48'),
+        );
+        expect(manasOrd.orderNumber, endsWith('-M'));
+
+        // WhatsApp Share still keeps ONE message with separated Purva & Manas blocks!
+        final combinedMsg = SalesOrderModel.formatPlainShareTextForOrders(
+          [purvaOrd, manasOrd],
+          resolveCatalogFirm: (it) =>
+              OrderCatalogService.findProductById(it.productId)?.firm,
+        );
+        expect(combinedMsg, contains('Purva Enterprises Order:\n1. '));
+        expect(combinedMsg, contains('Manas Sales Order:\n1. '));
+      },
+    );
+
+    testWidgets(
+      'CollectionProvider auto-splits legacy mixed orders on load and OfficeBillingHubScreen shows separate Purva vs Manas orders',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final route = RouteModel(id: 'r_k', name: 'खाराबवाडी महाळुंगे');
+        final shop = ShopModel(
+          id: 's_shruti_leg',
+          name: 'SHRUTI GENRAL STORES',
+          address: 'Main Road',
+          mobileNumber: '9822001122',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final fenaProd = OrderCatalogService.findProductById(
+          'purva_fena_detergents_wash_fena_detergent_powder',
+        )!;
+        final hrpProd = OrderCatalogService.findProductById(
+          'manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
+        )!;
+
+        // Legacy mixed unbilled order like #ORD-261215-7875 saved under Manas
+        final legacyMixed = SalesOrderModel(
+          id: 'ord_legacy_7875',
+          orderNumber: 'ORD-261215-7875',
+          firm: OrderCatalogService.manas,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'order 1',
+          orderDate: DateTime(2026, 12, 15, 12, 10),
+          items: [
+            OrderItem(
+              productId: fenaProd.id,
+              productName: fenaProd.name,
+              company: fenaProd.company,
+              category: fenaProd.category,
+              subcategory: fenaProd.subcategory,
+              packing: fenaProd.packing,
+              rate: 100,
+              quantity: 25,
+              cases: 1,
+              units: 0,
+              unitsPerCase: fenaProd.unitsPerCase,
+            ),
+            OrderItem(
+              productId: hrpProd.id,
+              productName: hrpProd.name,
+              company: hrpProd.company,
+              category: hrpProd.category,
+              subcategory: hrpProd.subcategory,
+              packing: hrpProd.packing,
+              rate: 38,
+              quantity: 6,
+              cases: 0,
+              units: 6,
+              unitsPerCase: hrpProd.unitsPerCase,
+            ),
+          ],
+          totalAmount: 2728,
+          totalQuantity: 31,
+        );
+
+        final adminUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'current_logged_in_user_id_v1': adminUser.id,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[jsonEncode(shop.toJson())],
+          'app_sales_orders_v1': <String>[jsonEncode(legacyMixed.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        // Provider normalized the legacy mixed order into firm-pure ERP orders
+        expect(provider.salesOrders.length, equals(2));
+        final purvaSplit = provider.salesOrders.firstWhere(
+          (o) => o.firm == OrderCatalogService.purva,
+        );
+        final manasSplit = provider.salesOrders.firstWhere(
+          (o) => o.firm == OrderCatalogService.manas,
+        );
+        expect(purvaSplit.items.map((i) => i.productId), equals([fenaProd.id]));
+        expect(manasSplit.items.map((i) => i.productId), equals([hrpProd.id]));
+        expect(purvaSplit.orderNumber, equals('ORD-261215-7875-P'));
+        expect(manasSplit.orderNumber, equals('ORD-261215-7875'));
+
+        // OfficeBillingHubScreen shows Shruti's Purva items under Purva Enterprises
+        // and Shruti's Manas items under Manas Sales separately!
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: OfficeBillingHubScreen(initialTab: 0),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('ORD-261215-7875-P'), findsOneWidget);
+        expect(find.textContaining('1 SKUs • 1C 0U'), findsOneWidget);
+        expect(find.textContaining('ORD-261215-7875 •'), findsNothing);
+
+        // Switch firm dropdown in ERP to Manas Sales
+        await tester.tap(
+          find.byKey(const ValueKey('erp_active_firm_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manas Sales').last);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('ORD-261215-7875'), findsOneWidget);
+        expect(find.textContaining('1 SKUs • 0C 6U'), findsOneWidget);
+        expect(find.textContaining('ORD-261215-7875-P'), findsNothing);
       },
     );
   });

@@ -62,6 +62,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   SalesOrderModel? _activeEditingOrder;
+  final Map<String, SalesOrderModel> _editingOrdersByFirm = {};
   bool _isSubmitting = false;
 
   static String _formatNumInput(double val) {
@@ -109,6 +110,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(_onTabChanged);
     _activeEditingOrder = widget.existingOrder;
+    if (widget.existingOrder != null) {
+      _editingOrdersByFirm[widget.existingOrder!.firm] = widget.existingOrder!;
+    }
     _selectedFirm = widget.existingOrder?.firm ?? OrderCatalogService.purva;
     _initCatalogHierarchy();
 
@@ -1559,6 +1563,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final salesmanName = user != null ? user.plainName : 'Staff';
 
       final existing = _activeEditingOrder;
+      final hadPreviousOrders = _editingOrdersByFirm.isNotEmpty;
       final isEditing = existing != null;
       final orderNum = isEditing
           ? existing.orderNumber
@@ -1567,7 +1572,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ? existing.id
           : 'ord-${DateTime.now().millisecondsSinceEpoch}';
 
-      final order = SalesOrderModel(
+      final rawOrder = SalesOrderModel(
         id: orderId,
         orderNumber: orderNum,
         firm: _selectedFirm,
@@ -1595,14 +1600,22 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         status: isEditing ? existing.status : 'Booked',
       );
 
-      await provider.addSalesOrder(order);
+      final savedOrders = await provider.saveBookingOrdersByFirm(
+        rawOrder,
+        existingOrdersByFirm:
+            hadPreviousOrders ? Map<String, SalesOrderModel>.of(_editingOrdersByFirm) : null,
+      );
 
       if (!mounted) return;
       setState(() {
         _isSubmitting = false;
-        _activeEditingOrder = order;
+        _editingOrdersByFirm
+          ..clear()
+          ..addEntries(savedOrders.map((o) => MapEntry(o.firm, o)));
+        _activeEditingOrder = savedOrders.first;
       });
 
+      final isSplitMultiFirm = savedOrders.length > 1;
       await showDialog(
         context: context,
         barrierDismissible: false,
@@ -1633,13 +1646,37 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Order #$orderNum',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
+              if (!isSplitMultiFirm)
+                Text(
+                  'Order #${savedOrders.single.orderNumber}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                )
+              else ...[
+                const Text(
+                  'Split by Firm for Billing ERP:',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13.5,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
-              ),
+                const SizedBox(height: 6),
+                for (final firmOrd in savedOrders)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• ${firmOrd.firm == OrderCatalogService.purva ? "Purva" : "Manas"}: #${firmOrd.orderNumber} (${firmOrd.items.length} items)',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: Color(0xFF1E3A8A),
+                      ),
+                    ),
+                  ),
+              ],
               const SizedBox(height: 6),
               Text(
                 'Outlet: ${provider.formatBillingDisplay(widget.shop.name)}',
@@ -1664,7 +1701,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               icon: const Icon(Icons.share_rounded, size: 17),
               label: const Text('Share Order'),
               onPressed: () {
-                shareOrderPlainTextOnWhatsApp(context, order);
+                shareOrdersPlainTextOnWhatsApp(context, savedOrders);
               },
             ),
             OutlinedButton(

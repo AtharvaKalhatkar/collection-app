@@ -941,7 +941,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                 ),
                               ),
                               onPressed: () async {
-                                final order = SalesOrderModel(
+                                final rawOrder = SalesOrderModel(
                                   id: _uuid.v4(),
                                   orderNumber:
                                       'ORD-${DateFormat("yyMMdd").format(DateTime.now())}-${(1000 + provider.salesOrders.length + 1)}',
@@ -963,14 +963,15 @@ class _OrdersScreenState extends State<OrdersScreen>
                                       : _notesController.text.trim(),
                                 );
 
-                                await provider.addSalesOrder(order);
+                                final savedOrders = await provider
+                                    .saveBookingOrdersByFirm(rawOrder);
 
                                 if (ctx.mounted) {
                                   Navigator.pop(ctx);
                                 }
                                 if (mounted) {
                                   _clearCart();
-                                  _showOrderSuccessDialog(order, provider);
+                                  _showOrderSuccessDialog(savedOrders, provider);
                                 }
                               },
                             ),
@@ -990,9 +991,13 @@ class _OrdersScreenState extends State<OrdersScreen>
 
   // Order Placed Success Dialog - Share to Godown/Billing
   void _showOrderSuccessDialog(
-    SalesOrderModel order,
+    List<SalesOrderModel> orders,
     CollectionProvider provider,
   ) {
+    final primaryOrder = orders.first;
+    final totalAmount = orders.fold<double>(0.0, (s, o) => s + o.totalAmount);
+    final totalUnits = orders.fold<int>(0, (s, o) => s + o.totalQuantity);
+    final totalItems = orders.fold<int>(0, (s, o) => s + o.items.length);
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -1012,12 +1017,13 @@ class _OrdersScreenState extends State<OrdersScreen>
             ),
             const SizedBox(height: 4),
             Text(
-              order.orderNumber,
+              orders.map((o) => o.orderNumber).join(' • '),
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
                 color: Colors.blueGrey.shade600,
               ),
+              textAlign: TextAlign.center,
             ),
           ],
         ),
@@ -1025,16 +1031,19 @@ class _OrdersScreenState extends State<OrdersScreen>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildDialogRow('Outlet:', order.shopName),
-            _buildDialogRow('Route:', order.routeName),
-            _buildDialogRow('Firm:', order.firm),
+            _buildDialogRow('Outlet:', primaryOrder.shopName),
+            _buildDialogRow('Route:', primaryOrder.routeName),
+            _buildDialogRow(
+              'Firm:',
+              orders.map((o) => o.firm).join(' + '),
+            ),
             _buildDialogRow(
               'Items:',
-              '${order.items.length} items (${order.totalQuantity} units)',
+              '$totalItems items ($totalUnits units)',
             ),
             _buildDialogRow(
               'Total Value:',
-              CurrencyFormatter.format(order.totalAmount),
+              CurrencyFormatter.format(totalAmount),
               isBold: true,
             ),
             const SizedBox(height: 12),
@@ -1075,10 +1084,10 @@ class _OrdersScreenState extends State<OrdersScreen>
             onPressed: () {
               GodownBillingPdfService.previewOrSharePdf(
                 context,
-                orders: [order],
+                orders: orders,
                 salesmanName: provider.salesmanName,
-                firmFilter: order.firm,
-                reportDate: order.orderDate,
+                firmFilter: orders.length == 1 ? primaryOrder.firm : null,
+                reportDate: primaryOrder.orderDate,
               );
             },
           ),
@@ -1094,7 +1103,7 @@ class _OrdersScreenState extends State<OrdersScreen>
               foregroundColor: const Color(0xFF15803D),
             ),
             onPressed: () {
-              shareOrderPlainTextOnWhatsApp(context, order);
+              shareOrdersPlainTextOnWhatsApp(context, orders);
             },
           ),
           OutlinedButton.icon(
@@ -1105,7 +1114,9 @@ class _OrdersScreenState extends State<OrdersScreen>
               foregroundColor: const Color(0xFF25D366),
             ),
             onPressed: () {
-              _shareGodownOrderOnWhatsApp(order);
+              for (final ord in orders) {
+                _shareGodownOrderOnWhatsApp(ord);
+              }
             },
           ),
           ElevatedButton(

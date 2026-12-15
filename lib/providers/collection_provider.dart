@@ -1543,6 +1543,7 @@ class CollectionProvider extends ChangeNotifier {
     }
 
     await _reconcilePendingBillsFromCollections(pushToCloud: false);
+    await _normalizeMixedFirmOrders(pushDirtyToCloud: false);
 
     // Instant UI load from local cache / prefetch
     _isLoading = false;
@@ -2398,6 +2399,9 @@ class CollectionProvider extends ChangeNotifier {
             _salesOrders = merged;
             _syncOpenOrderStockReservations();
             await _storage.saveSalesOrders(_salesOrders);
+            hasDataChanged = true;
+          }
+          if (await _normalizeMixedFirmOrders(pushDirtyToCloud: true)) {
             hasDataChanged = true;
           }
         }
@@ -5618,7 +5622,155 @@ _Daily Collection Pro Cash Verification_
     OrderCatalogService.setReservedOrderStock(_salesOrders);
   }
 
+  bool _canSplitOrderByFirm(SalesOrderModel order) {
+    final st = order.status.trim().toLowerCase();
+    if (st == 'billed' || st == 'delivered' || st == 'cancelled' || st == 'canceled') {
+      return false;
+    }
+    final hasLiveBill = _salesBills.any(
+      (b) =>
+          b.orderId == order.id &&
+          b.status.trim().toLowerCase() != 'cancelled' &&
+          b.status.trim().toLowerCase() != 'canceled',
+    );
+    return !hasLiveBill;
+  }
+
+  /// Splits any unbilled mixed-firm order (or corrects a mis-tagged single-firm
+  /// order) into clean firm-pure Purva Enterprises and Manas Sales orders so ERP
+  /// and Orders Master keep both firms strictly separated.
+  Future<bool> _normalizeMixedFirmOrders({
+    bool pushDirtyToCloud = false,
+  }) async {
+    final effectiveTombstones = {
+      ..._locallyDeletedOrderIds,
+      ..._cloudDeletedOrderIds,
+      ..._sessionDeletedOrderIds,
+    };
+    final existingIds = {for (final o in _salesOrders) o.id};
+    final List<SalesOrderModel> nextOrders = [];
+    final Set<String> seenIds = {};
+    final List<SalesOrderModel> changedToPush = [];
+    bool changed = false;
+
+    for (final ord in _salesOrders) {
+      if (!_canSplitOrderByFirm(ord)) {
+        if (seenIds.add(ord.id)) nextOrders.add(ord);
+        continue;
+      }
+      final slices = SalesOrderModel.splitByFirm(
+        ord,
+        resolveCatalogFirm: (it) =>
+            OrderCatalogService.findProductById(it.productId)?.firm,
+        keepOriginalPrimaryId: true,
+      );
+      if (slices.length == 1 && slices.single.firm == ord.firm) {
+        if (seenIds.add(ord.id)) nextOrders.add(ord);
+        continue;
+      }
+
+      changed = true;
+      final now = DateTime.now();
+      for (final rawSlice in slices) {
+        if (rawSlice.id != ord.id && effectiveTombstones.contains(rawSlice.id)) {
+          continue;
+        }
+        // If another device already created & synced this deterministic secondary
+        // slice, keep the existing cloud/local copy rather than overwriting it.
+        if (rawSlice.id != ord.id && existingIds.contains(rawSlice.id)) {
+          continue;
+        }
+        final slice = rawSlice.copyWith(updatedAt: now);
+        if (seenIds.add(slice.id)) {
+          nextOrders.add(slice);
+          _dirtyOrderIds.add(slice.id);
+          changedToPush.add(slice);
+        }
+      }
+    }
+
+    if (!changed) return false;
+    nextOrders.sort((a, b) => b.orderDate.compareTo(a.orderDate));
+    _salesOrders = nextOrders;
+    _syncOpenOrderStockReservations();
+    await _storage.saveSalesOrders(_salesOrders);
+    await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+
+    if (pushDirtyToCloud && changedToPush.isNotEmpty) {
+      if (await _supabase.saveSalesOrdersBulk(changedToPush)) {
+        for (final s in changedToPush) {
+          _dirtyOrderIds.remove(s.id);
+        }
+        await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+      }
+    }
+    return true;
+  }
+
+  /// Saves an outlet booking session, automatically separating Purva Enterprises
+  /// and Manas Sales products into firm-pure ERP orders while preserving edits.
+  Future<List<SalesOrderModel>> saveBookingOrdersByFirm(
+    SalesOrderModel rawOrder, {
+    Map<String, SalesOrderModel>? existingOrdersByFirm,
+  }) async {
+    final isSingleExistingEdit =
+        existingOrdersByFirm != null && existingOrdersByFirm.length == 1;
+    final slices = SalesOrderModel.splitByFirm(
+      rawOrder,
+      resolveCatalogFirm: (it) =>
+          OrderCatalogService.findProductById(it.productId)?.firm,
+      keepOriginalPrimaryId: isSingleExistingEdit,
+    );
+
+    final List<SalesOrderModel> savedOrders = [];
+    final Set<String> activeFirms = {};
+    for (final slice in slices) {
+      activeFirms.add(slice.firm);
+      final prevForFirm = existingOrdersByFirm?[slice.firm];
+      final resolved = prevForFirm != null
+          ? slice.copyWith(
+              id: prevForFirm.id,
+              orderNumber: prevForFirm.orderNumber,
+              salesmanName: prevForFirm.salesmanName,
+              salesmanPhone: prevForFirm.salesmanPhone,
+              orderDate: prevForFirm.orderDate,
+              status: prevForFirm.status,
+              updatedAt: DateTime.now(),
+            )
+          : slice;
+      await _saveSingleSalesOrder(resolved);
+      savedOrders.add(resolved);
+    }
+
+    if (existingOrdersByFirm != null) {
+      for (final entry in existingOrdersByFirm.entries) {
+        if (!activeFirms.contains(entry.key)) {
+          await deleteSalesOrder(entry.value.id);
+        }
+      }
+    }
+    return savedOrders;
+  }
+
   Future<void> addSalesOrder(SalesOrderModel order) async {
+    if (_canSplitOrderByFirm(order)) {
+      final slices = SalesOrderModel.splitByFirm(
+        order,
+        resolveCatalogFirm: (it) =>
+            OrderCatalogService.findProductById(it.productId)?.firm,
+        keepOriginalPrimaryId: true,
+      );
+      if (slices.length > 1 || slices.single.firm != order.firm) {
+        for (final slice in slices) {
+          await _saveSingleSalesOrder(slice);
+        }
+        return;
+      }
+    }
+    await _saveSingleSalesOrder(order);
+  }
+
+  Future<void> _saveSingleSalesOrder(SalesOrderModel order) async {
     final isEdit = _salesOrders.any((o) => o.id == order.id);
     final savedOrder = isEdit
         ? order.copyWith(updatedAt: DateTime.now())
@@ -5649,7 +5801,7 @@ _Daily Collection Pro Cash Verification_
         final lng = shop?.longitude ?? _currentUser?.longitude;
         if (lat != null && lng != null && lat != 0.0 && lng != 0.0) {
           final tlEntry = LocationTimelineEntry(
-            id: 'tl_${_currentUser?.id ?? "staff"}_ord_${DateTime.now().millisecondsSinceEpoch}',
+            id: 'tl_${_currentUser?.id ?? "staff"}_ord_${savedOrder.id}_${DateTime.now().millisecondsSinceEpoch}',
             userId: _currentUser?.id ?? 'staff',
             staffName: savedOrder.salesmanName.isNotEmpty
                 ? savedOrder.salesmanName

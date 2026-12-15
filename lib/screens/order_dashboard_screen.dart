@@ -248,172 +248,206 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     } catch (_) {}
   }
 
-  void _showCompletedShopSheet(ShopModel shop, SalesOrderModel order) {
+  void _showCompletedShopSheet(ShopModel shop, List<SalesOrderModel> orders) {
+    if (orders.isEmpty) return;
+    final activeOrders = orders.where((o) => !_isCancelledOrder(o)).toList();
+    final displayOrders = activeOrders.isNotEmpty ? activeOrders : orders;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    shop.name,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                shop.name,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: order.status == 'Cancelled'
-                        ? const Color(0xFFFEF2F2)
-                        : const Color(0xFFDCFCE7),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    '${order.firm == 'Purva Enterprises' ? 'PURVA' : 'MANAS'} • ${order.status}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: order.status == 'Cancelled'
-                          ? AppTheme.balanceDueColor
-                          : const Color(0xFF15803D),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Order #${order.orderNumber} • ${DateFormat('dd MMM hh:mm a').format(order.orderDate)}',
-              style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
-            ),
-            Text(
-              order.totalAmount > 0
-                  ? 'Amount: ${CurrencyFormatter.format(order.totalAmount)} • ${order.totalCases} CS, ${order.totalLooseUnits} UT (${order.items.length} lines)'
-                  : '${order.totalCases} CS, ${order.totalLooseUnits} UT • ${order.items.length} lines',
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 13,
-                color: Color(0xFF0F172A),
               ),
-            ),
-            const SizedBox(height: 14),
-                if (!_isCancelledOrder(order)) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(
-                            Icons.picture_as_pdf_rounded,
-                            size: 16,
-                            color: Color(0xFFDC2626),
-                          ),
-                          label: const Text('Godown Slip'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFFDC2626),
-                            side: const BorderSide(color: Color(0xFFDC2626)),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            GodownBillingPdfService.previewOrSharePdf(
-                              context,
-                              orders: [order],
-                              salesmanName: order.salesmanName,
-                            );
-                          },
+              const SizedBox(height: 10),
+              for (int idx = 0; idx < displayOrders.length; idx++) ...[
+                if (idx > 0) const Divider(height: 22),
+                Builder(
+                  builder: (_) {
+                    final order = displayOrders[idx];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Order #${order.orderNumber} • ${DateFormat('dd MMM hh:mm a').format(order.orderDate)}',
+                                style: const TextStyle(
+                                  color: Color(0xFF64748B),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _isCancelledOrder(order)
+                                    ? const Color(0xFFFEF2F2)
+                                    : const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '${order.firm == 'Purva Enterprises' ? 'PURVA' : 'MANAS'} • ${order.status}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: _isCancelledOrder(order)
+                                      ? AppTheme.balanceDueColor
+                                      : const Color(0xFF15803D),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          icon: const Icon(
-                            Icons.edit_note_rounded,
-                            size: 16,
-                            color: Colors.white,
+                        const SizedBox(height: 4),
+                        Text(
+                          order.totalAmount > 0
+                              ? 'Amount: ${CurrencyFormatter.format(order.totalAmount)} • ${order.totalCases} CS, ${order.totalLooseUnits} UT (${order.items.length} lines)'
+                              : '${order.totalCases} CS, ${order.totalLooseUnits} UT • ${order.items.length} lines',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: Color(0xFF0F172A),
                           ),
-                          label: const Text(
-                            'Edit Order',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
+                        ),
+                        if (!_isCancelledOrder(order)) ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  icon: const Icon(
+                                    Icons.picture_as_pdf_rounded,
+                                    size: 16,
+                                    color: Color(0xFFDC2626),
+                                  ),
+                                  label: const Text('Godown Slip'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFFDC2626),
+                                    side: const BorderSide(
+                                      color: Color(0xFFDC2626),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    GodownBillingPdfService.previewOrSharePdf(
+                                      context,
+                                      orders: [order],
+                                      salesmanName: order.salesmanName,
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  icon: const Icon(
+                                    Icons.edit_note_rounded,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                                  label: const Text(
+                                    'Edit Order',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _bizomBlue,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _openOutletOrder(
+                                      shop,
+                                      existingOrder: order,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              icon: const Icon(
+                                Icons.cancel_outlined,
+                                size: 16,
+                                color: Colors.red,
+                              ),
+                              label: Text(
+                                displayOrders.length > 1
+                                    ? 'Cancel ${order.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'} Order'
+                                    : 'Cancel Order',
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(color: Colors.red),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 9,
+                                ),
+                              ),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _confirmCancelOrder(order);
+                              },
                             ),
                           ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _bizomBlue,
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _openOutletOrder(shop, existingOrder: order);
-                          },
-                        ),
-                      ),
-                    ],
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  icon: const Icon(
+                    Icons.add_shopping_cart,
+                    size: 16,
+                    color: Color(0xFF16A34A),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(
-                            Icons.cancel_outlined,
-                            size: 16,
-                            color: Colors.red,
-                          ),
-                          label: const Text(
-                            'Cancel Order',
-                            style: TextStyle(color: Colors.red),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Colors.red),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _confirmCancelOrder(order);
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          icon: const Icon(
-                            Icons.add_shopping_cart,
-                            size: 16,
-                            color: Color(0xFF16A34A),
-                          ),
-                          label: const Text(
-                            'Book Additional',
-                            style: TextStyle(color: Color(0xFF16A34A)),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Color(0xFF16A34A)),
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                          ),
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _openOutletOrder(shop);
-                          },
-                        ),
-                      ),
-                    ],
+                  label: const Text(
+                    'Book Additional',
+                    style: TextStyle(color: Color(0xFF16A34A)),
                   ),
-                ],
-          ],
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF16A34A)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _openOutletOrder(shop);
+                  },
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1169,10 +1203,26 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               currentPosition: livePos,
             );
             final isNearby = ShopProximityHelper.isWithinRadius(distMeters);
-            final orderForShop = dateOrders
+            final shopTodayOrders = dateOrders
                 .where((o) => o.shopId == shop.id)
-                .firstOrNull;
-            final hasOrder = orderForShop != null;
+                .toList();
+            final hasOrder = shopTodayOrders.isNotEmpty;
+            final shopDayCases = shopTodayOrders.fold<int>(
+              0,
+              (sum, o) => sum + o.totalCases,
+            );
+            final shopDayUnits = shopTodayOrders.fold<int>(
+              0,
+              (sum, o) => sum + o.totalLooseUnits,
+            );
+            final shopDayAmount = shopTodayOrders.fold<double>(
+              0.0,
+              (sum, o) => sum + o.totalAmount,
+            );
+            final shopDayLines = shopTodayOrders.fold<int>(
+              0,
+              (sum, o) => sum + o.items.length,
+            );
 
             final allShopHistory = provider.getPreviousOrdersForShop(
               shop.id,
@@ -1224,7 +1274,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => hasOrder
-                    ? _showCompletedShopSheet(shop, orderForShop)
+                    ? _showCompletedShopSheet(shop, shopTodayOrders)
                     : _openOutletOrder(shop),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1469,9 +1519,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         ),
                         const Spacer(),
                         Text(
-                          orderForShop.totalAmount > 0
-                              ? '${orderForShop.totalCases} CS, ${orderForShop.totalLooseUnits} UT • ${CurrencyFormatter.format(orderForShop.totalAmount)}'
-                              : '${orderForShop.totalCases} CS, ${orderForShop.totalLooseUnits} UT • ${orderForShop.items.length} items',
+                          shopDayAmount > 0
+                              ? '$shopDayCases CS, $shopDayUnits UT • ${CurrencyFormatter.format(shopDayAmount)}'
+                              : '$shopDayCases CS, $shopDayUnits UT • $shopDayLines items',
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w800,
