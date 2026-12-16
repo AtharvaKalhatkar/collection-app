@@ -740,6 +740,12 @@ using (bucket_id = 'product-images');
     if (id.startsWith('disp_') || role == 'delivery_dispatch') {
       return 'app_users:dispatches';
     }
+    if (id.startsWith('cnote_') ||
+        id.startsWith('dnote_') ||
+        role == 'credit_note' ||
+        role == 'debit_note') {
+      return 'app_users:notes';
+    }
     if (id.startsWith('cp_') ||
         id == 'cfg_hidden_products' ||
         role == 'custom_product') {
@@ -907,35 +913,69 @@ using (bucket_id = 'product-images');
     }
   }
 
-  bool _isStaffUserRow(Map<String, dynamic> row) {
-    final id = row['id'] as String? ?? '';
-    final role = (row['role'] as String? ?? '').toLowerCase();
-    return id.isNotEmpty &&
-        id != 'config_gemini_api' &&
-        !id.startsWith('config_') &&
-        !id.startsWith('tl_') &&
-        !id.startsWith('timeline_') &&
-        !id.startsWith('att_') &&
-        !id.startsWith('route_order_') &&
-        !id.startsWith('so_') &&
-        !id.startsWith('cp_') &&
-        !id.startsWith('ch_') &&
-        !id.startsWith('vc_') &&
-        !id.startsWith('cfg_') &&
-        !id.startsWith('pbill_') &&
-        !id.startsWith('sbill_') &&
-        !id.startsWith('disp_') &&
-        role != 'sales_order' &&
-        role != 'custom_product' &&
-        role != 'route_order' &&
-        role != 'cash_handover' &&
-        role != 'vehicle_collection' &&
-        role != 'app_config' &&
-        role != 'purchase_bill' &&
-        role != 'sales_bill' &&
-        role != 'delivery_dispatch' &&
-        role != 'advance';
+  static const List<String> nonStaffIdPrefixes = [
+    'config_',
+    'tl_',
+    'timeline_',
+    'att_',
+    'route_order_',
+    'so_',
+    'cp_',
+    'ch_',
+    'vc_',
+    'cfg_',
+    'pbill_',
+    'sbill_',
+    'disp_',
+    'cnote_',
+    'dnote_',
+    'po_',
+    'ledger_',
+  ];
+
+  static const Set<String> _validStaffRoles = {
+    'superadmin',
+    'super_admin',
+    'office',
+    'salesman',
+    'collection',
+    'driver',
+    'order',
+    'order_man',
+    'orderman',
+    'user',
+  };
+
+  /// Returns true only for genuine staff accounts stored in `app_users`,
+  /// rejecting all prefixed ERP/note documents, unknown roles, and JSON blobs.
+  static bool isStaffUserMap(Map<String, dynamic> row) {
+    final id = (row['id'] as String? ?? '').trim();
+    final lowerId = id.toLowerCase();
+    if (lowerId.isEmpty || lowerId == 'config_gemini_api') return false;
+    for (final prefix in nonStaffIdPrefixes) {
+      if (lowerId.startsWith(prefix)) return false;
+    }
+    final role = (row['role'] as String? ?? '').trim().toLowerCase();
+    if (role.isNotEmpty && !_validStaffRoles.contains(role)) {
+      return false;
+    }
+    final rawPass = (row['password'] as String? ?? '').trim();
+    final basePass = rawPass.split(':::').first.trim();
+    if ((basePass.startsWith('{') && basePass.endsWith('}')) ||
+        (basePass.startsWith('[') && basePass.endsWith(']')) ||
+        basePass.startsWith('{"')) {
+      return false;
+    }
+    final lowerName = (row['name'] as String? ?? '').trim().toLowerCase();
+    if (lowerName == 'b g mart' ||
+        lowerName == 'g r mart' ||
+        lowerName.contains('unknown')) {
+      return false;
+    }
+    return true;
   }
+
+  bool _isStaffUserRow(Map<String, dynamic> row) => isStaffUserMap(row);
 
   // --- Users ---
   Future<CloudFetchResult<UserModel>> fetchUsersWithStatus() async {
@@ -960,6 +1000,8 @@ using (bucket_id = 'product-images');
             .not('id', 'like', 'pbill_%')
             .not('id', 'like', 'sbill_%')
             .not('id', 'like', 'disp_%')
+            .not('id', 'like', 'cnote_%')
+            .not('id', 'like', 'dnote_%')
             .neq('id', 'config_gemini_api'),
       );
       final items = data

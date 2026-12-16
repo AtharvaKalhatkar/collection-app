@@ -36,6 +36,7 @@ import 'package:daily_collection_app/services/bill_ocr_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ocr_parser.dart';
+import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/utils/image_compress_helper.dart';
 import 'package:daily_collection_app/utils/marathi_search_helper.dart';
 import 'package:daily_collection_app/utils/pdf_devanagari_renderer.dart';
@@ -576,18 +577,49 @@ void main() {
           role: UserRole.salesman,
           password: '{}',
         );
+        final leakedCreditNoteRow = <String, dynamic>{
+          'id': 'cnote_cn_1',
+          'name': 'सतिश प्रोव्हिजन स्टोअर्स',
+          'role': 'credit_note',
+          'phone': 'CN-001',
+          'password': '{"id":"cn_1","partyName":"सतिश प्रोव्हिजन स्टोअर्स"}',
+          'isActive': true,
+        };
+        final leakedDebitNoteRow = <String, dynamic>{
+          'id': 'dnote_dn_1',
+          'name': 'Supplier Agency',
+          'role': 'debit_note',
+          'phone': 'DN-001',
+          'password': '{"id":"dn_1"}',
+          'isActive': true,
+        };
+        final leakedUnknownRoleRow = <String, dynamic>{
+          'id': 'legacy_doc_99',
+          'name': 'Other Party Store',
+          'role': 'credit_note',
+          'phone': '9999999999',
+          'password': '{"foo":"bar"}',
+          'isActive': true,
+        };
 
         SharedPreferences.setMockInitialValues({
           'app_users_cache_v1': jsonEncode([
             office.toJson(),
             fakeErpDoc.toJson(),
             fakeDispDoc.toJson(),
+            leakedCreditNoteRow,
+            leakedDebitNoteRow,
+            leakedUnknownRoleRow,
           ]),
         });
 
         final loaded = await AuthService().loadUsers();
         expect(loaded.length, equals(1));
         expect(loaded.first.id, equals('user_office_1'));
+        expect(SupabaseService.isStaffUserMap(leakedCreditNoteRow), isFalse);
+        expect(SupabaseService.isStaffUserMap(leakedDebitNoteRow), isFalse);
+        expect(SupabaseService.isStaffUserMap(leakedUnknownRoleRow), isFalse);
+        expect(SupabaseService.isStaffUserMap(office.toJson()), isTrue);
       },
     );
   });

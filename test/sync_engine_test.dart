@@ -827,6 +827,13 @@ void main() {
         equals('routes'),
       );
       expect(
+        SupabaseService.classifyRealtimeSignal(
+          'app_users',
+          newRecord: {'id': 'cnote_1', 'role': 'credit_note'},
+        ),
+        equals('app_users:notes'),
+      );
+      expect(
         SupabaseService.classifyRealtimeSignal('collections'),
         equals('collections'),
       );

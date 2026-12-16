@@ -12,19 +12,15 @@ class AuthService {
   final SupabaseService _supabase = SupabaseService();
 
   static bool _isValidStaff(UserModel u) {
-    if (u.id == 'config_gemini_api' || u.id.startsWith('config_')) return false;
-    if (u.id.startsWith('so_') ||
-        u.id.startsWith('cp_') ||
-        u.id.startsWith('pbill_') ||
-        u.id.startsWith('sbill_') ||
-        u.id.startsWith('disp_') ||
-        u.id.startsWith('att_') ||
-        u.id.startsWith('tl_') ||
-        u.id.startsWith('timeline_') ||
-        u.id.startsWith('route_order_') ||
-        u.id.startsWith('ch_') ||
-        u.id.startsWith('vc_') ||
-        u.id.startsWith('cfg_')) {
+    final lowerId = u.id.trim().toLowerCase();
+    if (lowerId.isEmpty || lowerId == 'config_gemini_api') return false;
+    for (final prefix in SupabaseService.nonStaffIdPrefixes) {
+      if (lowerId.startsWith(prefix)) return false;
+    }
+    final cleanPass = u.actualPassword.trim();
+    if ((cleanPass.startsWith('{') && cleanPass.endsWith('}')) ||
+        (cleanPass.startsWith('[') && cleanPass.endsWith(']')) ||
+        cleanPass.startsWith('{"')) {
       return false;
     }
     final lowerName = u.name.trim().toLowerCase();
@@ -46,24 +42,49 @@ class AuthService {
     await prefs.setStringList(key, ids.toList());
   }
 
-  List<UserModel> _loadCachedUsersSync(SharedPreferences prefs) {
+  ({List<UserModel> users, bool hadStaleNonStaff}) _loadCachedUsersSyncWithFlag(
+    SharedPreferences prefs,
+  ) {
     final jsonStr = prefs.getString(_keyUsers);
-    if (jsonStr == null) return [];
+    if (jsonStr == null) return (users: [], hadStaleNonStaff: false);
     try {
       final List<dynamic> list = jsonDecode(jsonStr);
-      return list
-          .map((item) => UserModel.fromJson(item as Map<String, dynamic>))
-          .where(_isValidStaff)
-          .toList();
+      final valid = <UserModel>[];
+      bool hadStale = false;
+      for (final raw in list) {
+        if (raw is! Map) {
+          hadStale = true;
+          continue;
+        }
+        final map = Map<String, dynamic>.from(raw);
+        if (!SupabaseService.isStaffUserMap(map)) {
+          hadStale = true;
+          continue;
+        }
+        final parsed = UserModel.fromJson(map);
+        if (!_isValidStaff(parsed)) {
+          hadStale = true;
+          continue;
+        }
+        valid.add(parsed);
+      }
+      return (users: valid, hadStaleNonStaff: hadStale);
     } catch (e) {
       debugPrint('Error decoding users cache: $e');
-      return [];
+      return (users: [], hadStaleNonStaff: false);
     }
   }
 
+  List<UserModel> _loadCachedUsersSync(SharedPreferences prefs) =>
+      _loadCachedUsersSyncWithFlag(prefs).users;
+
   Future<List<UserModel>> loadUsers() async {
     final prefs = await SharedPreferences.getInstance();
-    List<UserModel> users = _loadCachedUsersSync(prefs);
+    final cachedRes = _loadCachedUsersSyncWithFlag(prefs);
+    List<UserModel> users = cachedRes.users;
+    if (cachedRes.hadStaleNonStaff) {
+      await saveUsersLocally(users);
+    }
     final dirtyIds = await _getIdSet(_keyDirtyUserIds);
     final deletedIds = await _getIdSet(_keyDeletedUserIds);
 
@@ -200,6 +221,7 @@ class AuthService {
   }
 
   Future<void> persistSessionUser(UserModel user) async {
+    if (!_isValidStaff(user)) return;
     final prefs = await SharedPreferences.getInstance();
     final users = _loadCachedUsersSync(prefs);
     final idx = users.indexWhere((u) => u.id == user.id);
@@ -259,6 +281,7 @@ class AuthService {
   }
 
   Future<void> saveUser(UserModel user) async {
+    if (!_isValidStaff(user)) return;
     final prefs = await SharedPreferences.getInstance();
     final users = _loadCachedUsersSync(prefs);
     final index = users.indexWhere((u) => u.id == user.id);
