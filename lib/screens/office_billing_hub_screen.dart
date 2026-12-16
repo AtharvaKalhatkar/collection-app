@@ -3926,6 +3926,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           key,
           () => _ItemWiseSaleRow(
             key: key,
+            firm: _activeFirm,
+            productId: line.productId,
+            variantLabel: line.variantLabel,
             name: line.displayName,
             unit: line.unit,
             unitsPerCase: line.safeUnitsPerCase,
@@ -4141,7 +4144,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       ),
                     ),
                     SizedBox(
-                      width: isTabular ? 116 : 0,
+                      width: isTabular ? 108 : 0,
                       child: isTabular
                           ? const Text(
                               'Quantity',
@@ -4154,6 +4157,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             )
                           : const SizedBox.shrink(),
                     ),
+                    if (isTabular)
+                      const SizedBox(
+                        width: 108,
+                        child: Text(
+                          'Cur Stock',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: TallyPalette.textDark,
+                          ),
+                        ),
+                      ),
                     if (isTabular)
                       const SizedBox(
                         width: 88,
@@ -4289,7 +4305,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                               ),
                                               const SizedBox(height: 1),
                                               Text(
-                                                '${row.qtyLabel} • ${CurrencyFormatter.format(row.avgRate, showDecimals: true)}/unit • ${row.billCount} Vch',
+                                                '${row.qtyLabel} • Stk ${row.currentStockLabel} • ${CurrencyFormatter.format(row.avgRate, showDecimals: true)}/unit • ${row.billCount} Vch',
                                                 style: const TextStyle(
                                                   fontSize: 9.5,
                                                   color: TallyPalette.textMuted,
@@ -4299,7 +4315,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                           ),
                                   ),
                                   SizedBox(
-                                    width: isTabular ? 116 : 0,
+                                    width: isTabular ? 108 : 0,
                                     child: isTabular
                                         ? Text(
                                             row.qtyLabel,
@@ -4312,6 +4328,21 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                           )
                                         : const SizedBox.shrink(),
                                   ),
+                                  if (isTabular)
+                                    SizedBox(
+                                      width: 108,
+                                      child: Text(
+                                        row.currentStockLabel,
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: row.currentStockUnits <= 0.0001
+                                              ? const Color(0xFFDC2626)
+                                              : const Color(0xFF0F766E),
+                                        ),
+                                      ),
+                                    ),
                                   if (isTabular)
                                     SizedBox(
                                       width: 88,
@@ -4550,6 +4581,16 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
                         color: TallyPalette.textDark,
+                      ),
+                    ),
+                    Text(
+                      'Cur Stock ${row.currentStockLabel}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: row.currentStockUnits <= 0.0001
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF0F766E),
                       ),
                     ),
                     Text(
@@ -6459,6 +6500,9 @@ class _ItemWiseSaleEntry {
 
 class _ItemWiseSaleRow {
   final String key;
+  final String firm;
+  final String productId;
+  final String? variantLabel;
   final String name;
   final String unit;
   final int unitsPerCase;
@@ -6478,6 +6522,9 @@ class _ItemWiseSaleRow {
 
   _ItemWiseSaleRow({
     required this.key,
+    required this.firm,
+    required this.productId,
+    this.variantLabel,
     required this.name,
     required this.unit,
     required this.unitsPerCase,
@@ -6486,6 +6533,50 @@ class _ItemWiseSaleRow {
   });
 
   double get avgRate => totalUnits == 0 ? 0.0 : taxable / totalUnits;
+
+  double get currentStockUnits {
+    if (OrderCatalogService.findProductById(productId) != null) {
+      return OrderCatalogService.getLiveStock(
+        productId,
+        variantLabel: variantLabel,
+        includeOrderReservations: false,
+      );
+    }
+    final normName = name.trim().toLowerCase();
+    for (final candidate in OrderCatalogService.getProducts(firm: firm)) {
+      if (candidate.name.trim().toLowerCase() == normName ||
+          candidate.tallyDisplayName().trim().toLowerCase() == normName) {
+        return OrderCatalogService.getLiveStock(
+          candidate.id,
+          variantLabel: variantLabel,
+          includeOrderReservations: false,
+        );
+      }
+    }
+    return 0.0;
+  }
+
+  String get currentStockLabel {
+    final stk = currentStockUnits;
+    if (stk <= 0.0001) return '0 ${unit.toUpperCase()}';
+    final upc = unitsPerCase > 0 ? unitsPerCase : 1;
+    if (upc > 1) {
+      final wholeUnits = stk.round();
+      if ((stk - wholeUnits).abs() < 0.01) {
+        final cs = wholeUnits ~/ upc;
+        final rem = wholeUnits % upc;
+        final parts = <String>[
+          if (cs > 0) '$cs CS',
+          if (rem > 0 || cs == 0) '$rem ${unit.toUpperCase()}',
+        ];
+        return parts.join(' + ');
+      }
+    }
+    final numTxt = stk == stk.roundToDouble()
+        ? '${stk.toInt()}'
+        : stk.toStringAsFixed(1);
+    return '$numTxt ${unit.toUpperCase()}';
+  }
 
   String get qtyLabel {
     final parts = <String>[];

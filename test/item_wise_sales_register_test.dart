@@ -96,15 +96,14 @@ void main() {
         pendingBillId: 'pb_iw_m1',
         items: const [
           ErpBillLineItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil',
-            variantLabel: '₹92 • 180ML New (48/CS)',
-            packing: '₹92 • 180ML New (48/CS)',
+            productId: 'manas_dabur_amla_hair_oil_180ml_rs_105_cl48',
+            productName: 'AMLA HAIR OIL 180ML Rs.105 CL48',
+            packing: '₹105',
             unit: 'Pcs',
             unitsPerCase: 48,
             cases: 1,
             units: 0,
-            mrp: 92,
+            mrp: 105,
             rate: 50,
             gstPercent: 18,
           ),
@@ -127,15 +126,14 @@ void main() {
         pendingBillId: 'pb_iw_m2',
         items: const [
           ErpBillLineItem(
-            productId: 'manas_dabur_dabur_amla_hair_oil',
-            productName: 'Dabur Amla Hair Oil',
-            variantLabel: '₹92 • 180ML New (48/CS)',
-            packing: '₹92 • 180ML New (48/CS)',
+            productId: 'manas_dabur_amla_hair_oil_180ml_rs_105_cl48',
+            productName: 'AMLA HAIR OIL 180ML Rs.105 CL48',
+            packing: '₹105',
             unit: 'Pcs',
             unitsPerCase: 48,
             cases: 2,
             units: 12,
-            mrp: 92,
+            mrp: 105,
             rate: 50,
             gstPercent: 18,
           ),
@@ -192,6 +190,10 @@ void main() {
       await provider.initialize();
       addTearDown(provider.dispose);
       provider.setCurrentUser(office);
+      await provider.adjustProductVariantStock(
+        productId: 'manas_dabur_amla_hair_oil_180ml_rs_105_cl48',
+        newStockUnits: 96, // 2 CS
+      );
 
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -218,12 +220,15 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Item-wise Sales Register'), findsOneWidget);
+      expect(find.text('Cur Stock'), findsOneWidget);
+      expect(find.text('2 CS'), findsOneWidget);
       expect(find.textContaining('1 Items • 2 Vch'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('item_wise_sale_row_0')));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('VOUCHER BREAKUP'), findsOneWidget);
+      expect(find.text('Cur Stock 2 CS'), findsOneWidget);
       expect(find.textContaining('MS-2612-001'), findsOneWidget);
       expect(find.textContaining('MS-2612-002'), findsOneWidget);
       expect(find.textContaining('2 Vouchers'), findsWidgets);
