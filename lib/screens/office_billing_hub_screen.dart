@@ -365,7 +365,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
     final activeFirm = _activeFirm;
     final bookedCount = provider.salesOrders
-        .where((o) => o.status == 'Booked' && o.firm == activeFirm)
+        .where((o) => !o.isNoOrder && o.status == 'Booked' && o.firm == activeFirm)
         .length;
     final salesBills = provider.salesBills
         .where((b) => b.firm == activeFirm)
@@ -1488,6 +1488,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
 
   Widget _buildOrdersToBillingTab(CollectionProvider provider) {
     final orders = provider.salesOrders.where((o) {
+      if (o.isNoOrder) return false;
       if (o.firm != _activeFirm) return false;
       if (!_ordersAllDates && !_isSameDay(o.orderDate, _orderDate))
         return false;

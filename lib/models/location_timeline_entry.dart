@@ -37,6 +37,7 @@ class LocationTimelineEntry {
   bool get isSalesman => staffRole.toLowerCase() == 'salesman';
   bool get isCollection => eventType == 'collection';
   bool get isOrderBooked => eventType == 'orderBooked';
+  bool get isNoOrderVisit => eventType == 'noOrder';
   bool get isDelivery => eventType == 'deliveryVisit';
   bool get isLogin => eventType == 'login';
   bool get isGpsPing => eventType == 'gpsPing';

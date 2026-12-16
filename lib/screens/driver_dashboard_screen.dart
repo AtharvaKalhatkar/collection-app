@@ -45,22 +45,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   SmoothMapStyle _mapStyle = SmoothMapStyle.street;
 
   ll.LatLng _getShopLatLng(ShopModel shop) {
-    if (shop.latitude != null &&
-        shop.longitude != null &&
-        shop.latitude != 0.0) {
-      return ll.LatLng(shop.latitude!, shop.longitude!);
-    }
-    if (shop.locationUrl != null && shop.locationUrl!.trim().isNotEmpty) {
-      final match = RegExp(
-        r'(-?\d{1,2}\.\d+)[,\s]+(-?\d{1,3}\.\d+)',
-      ).firstMatch(shop.locationUrl!);
-      if (match != null) {
-        final lat = double.tryParse(match.group(1)!);
-        final lng = double.tryParse(match.group(2)!);
-        if (lat != null && lng != null && lat != 0.0) {
-          return ll.LatLng(lat, lng);
-        }
-      }
+    final resolved = ShopProximityHelper.resolveShopCoordinates(shop);
+    if (resolved != null) {
+      return ll.LatLng(resolved.latitude, resolved.longitude);
     }
     final hash = shop.id.hashCode.abs();
     final jitterLat = ((hash % 60) - 30) * 0.00030;

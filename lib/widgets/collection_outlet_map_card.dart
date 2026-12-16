@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
@@ -7,7 +8,9 @@ import '../models/pending_bill_model.dart';
 import '../models/route_model.dart';
 import '../models/shop_model.dart';
 import '../providers/collection_provider.dart';
+import '../services/location_tracking_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/shop_proximity_helper.dart';
 import '../utils/theme.dart';
 import 'smooth_map_controls.dart';
 
@@ -62,16 +65,25 @@ class CollectionOutletMapCard extends StatefulWidget {
       _CollectionOutletMapCardState();
 }
 
-class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
+class _CollectionOutletMapCardState extends State<CollectionOutletMapCard>
+    with TickerProviderStateMixin {
   String? _selectedShopId;
   late String _activeRouteFilter;
-  MapController _inlineMapController = MapController();
+  late final MapController _inlineMapController;
   SmoothMapStyle _inlineMapStyle = SmoothMapStyle.street;
 
   @override
   void initState() {
     super.initState();
     _activeRouteFilter = widget.initialRouteFilterId ?? 'all';
+    _inlineMapController = MapController();
+  }
+
+  @override
+  void dispose() {
+    cancelSmoothMapAnimation(_inlineMapController);
+    _inlineMapController.dispose();
+    super.dispose();
   }
 
   @override
@@ -83,12 +95,64 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     }
   }
 
-  void _fitCameraToShops(List<ShopModel> shops) {
-    if (shops.isEmpty) return;
+  ll.LatLng? _coordsFor(ShopModel shop) {
+    final resolved = ShopProximityHelper.resolveShopCoordinates(shop);
+    if (resolved == null) return null;
+    return ll.LatLng(resolved.latitude, resolved.longitude);
+  }
+
+  void _fitCameraToShops(
+    List<ShopModel> shops, {
+    MapController? controller,
+  }) {
+    final ctrl = controller ?? _inlineMapController;
+    final pts = <ll.LatLng>[
+      for (final s in shops) ?_coordsFor(s),
+    ];
+    if (pts.isEmpty) return;
     try {
-      final center = _centerOf(shops);
-      _inlineMapController.move(center, shops.length == 1 ? 15.0 : 12.2);
+      cancelSmoothMapAnimation(ctrl);
+      if (pts.length == 1) {
+        smoothAnimatedMapMove(
+          controller: ctrl,
+          vsync: this,
+          destLocation: pts.first,
+          destZoom: 15.2,
+          minZoom: 5.0,
+          maxZoom: 20.0,
+        );
+      } else {
+        final bounds = LatLngBounds.fromPoints(pts);
+        ctrl.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.all(52),
+            maxZoom: 16.0,
+          ),
+        );
+      }
     } catch (_) {}
+  }
+
+  void _focusShopOnMap(
+    ShopModel shop, {
+    MapController? controller,
+  }) {
+    final pos = _coordsFor(shop);
+    if (pos == null) return;
+    final ctrl = controller ?? _inlineMapController;
+    double targetZoom = 15.5;
+    try {
+      targetZoom = math.max(ctrl.camera.zoom, 15.2).clamp(5.0, 20.0);
+    } catch (_) {}
+    smoothAnimatedMapMove(
+      controller: ctrl,
+      vsync: this,
+      destLocation: pos,
+      destZoom: targetZoom,
+      minZoom: 5.0,
+      maxZoom: 20.0,
+    );
   }
 
   @override
@@ -210,6 +274,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                             routes: assignedRoutes,
                             dueShops: allDueShops,
                             dueByShop: dueByShop,
+                            firstPendingBillByShop: firstPendingBillByShop,
                           ),
                     icon: const Icon(Icons.fullscreen_rounded),
                     visualDensity: VisualDensity.compact,
@@ -235,12 +300,22 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
             else
               SizedBox(
                 height: 360,
-                child: _buildMap(
-                  locatedShops: locatedShops,
-                  dueByShop: dueByShop,
-                  selectedShopId: _selectedShopId,
-                  onSelect: (shopId) =>
-                      setState(() => _selectedShopId = shopId),
+                child: SmoothGoogleMapSurface(
+                  controller: _inlineMapController,
+                  minZoom: 5.0,
+                  maxZoom: 20.0,
+                  child: _buildMap(
+                    locatedShops: locatedShops,
+                    dueByShop: dueByShop,
+                    selectedShopId: _selectedShopId,
+                    controller: _inlineMapController,
+                    mapStyle: _inlineMapStyle,
+                    onSelect: (shopId) {
+                      setState(() => _selectedShopId = shopId);
+                      final picked = _shopById(locatedShops, shopId);
+                      if (picked != null) _focusShopOnMap(picked);
+                    },
+                  ),
                 ),
               ),
             Padding(
@@ -370,7 +445,13 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                             setState(() {
                               _activeRouteFilter = 'all';
                               _selectedShopId = null;
-                              _inlineMapController = MapController();
+                            });
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) {
+                                _fitCameraToShops(
+                                  allDueShops.where(_hasCoordinates).toList(),
+                                );
+                              }
                             });
                           },
                         ),
@@ -395,7 +476,17 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                                   setState(() {
                                     _activeRouteFilter = route.id;
                                     _selectedShopId = null;
-                                    _inlineMapController = MapController();
+                                  });
+                                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                                    if (!mounted) return;
+                                    final nextLocated = allDueShops
+                                        .where(
+                                          (s) =>
+                                              s.routeId == route.id &&
+                                              _hasCoordinates(s),
+                                        )
+                                        .toList();
+                                    _fitCameraToShops(nextLocated);
                                   });
                                 },
                               ),
@@ -459,140 +550,189 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                     ),
                   ),
                 )
-              : Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    SmoothGoogleMapSurface(
-                      controller: _inlineMapController,
-                      minZoom: 5.0,
-                      maxZoom: 20.0,
-                      child: _buildMap(
-                        mapKey: ValueKey(
-                          'collection_tab_map_$effectiveRouteFilter',
+              : SmoothGoogleMapSurface(
+                  controller: _inlineMapController,
+                  minZoom: 5.0,
+                  maxZoom: 20.0,
+                  child: ValueListenableBuilder<
+                    ({double latitude, double longitude})?
+                  >(
+                    valueListenable:
+                        LocationTrackingService().livePositionNotifier,
+                    builder: (ctx, livePos, _) => Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        _buildMap(
+                          mapKey: const ValueKey('collection_tab_map'),
+                          locatedShops: locatedShops,
+                          dueByShop: dueByShop,
+                          selectedShopId: _selectedShopId,
+                          controller: _inlineMapController,
+                          mapStyle: _inlineMapStyle,
+                          livePosition: livePos,
+                          showLabels: true,
+                          onSelect: (shopId) {
+                            setState(() => _selectedShopId = shopId);
+                            final picked = _shopById(locatedShops, shopId);
+                            if (picked != null) _focusShopOnMap(picked);
+                          },
                         ),
-                        locatedShops: locatedShops,
-                        dueByShop: dueByShop,
-                        selectedShopId: _selectedShopId,
-                        controller: _inlineMapController,
-                        mapStyle: _inlineMapStyle,
-                        showLabels: true,
-                        onSelect: (shopId) =>
-                            setState(() => _selectedShopId = shopId),
-                      ),
-                    ),
-                    Positioned(
-                      top: 10,
-                      left: 10,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.94),
-                          borderRadius: BorderRadius.circular(18),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black26, blurRadius: 4),
-                          ],
-                        ),
-                        child: Text(
-                          '${locatedShops.length} on map',
-                          style: const TextStyle(
-                            color: AppTheme.primary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      top: 10,
-                      right: 10,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          GoogleMapStylePill(
-                            currentStyle: _inlineMapStyle,
-                            onChanged: (style) =>
-                                setState(() => _inlineMapStyle = style),
-                          ),
-                          const SizedBox(width: 6),
-                          Material(
-                            color: Colors.white,
-                            shape: const CircleBorder(),
-                            elevation: 2,
-                            child: IconButton(
-                              key: const ValueKey('expand_collection_outlet_map'),
-                              tooltip: 'Expand map',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => _showFullScreenMap(
-                                routes: assignedRoutes,
-                                dueShops: allDueShops,
-                                dueByShop: dueByShop,
-                              ),
-                              icon: const Icon(
-                                Icons.fullscreen_rounded,
+                        Positioned(
+                          top: 10,
+                          left: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.94),
+                              borderRadius: BorderRadius.circular(18),
+                              boxShadow: const [
+                                BoxShadow(color: Colors.black26, blurRadius: 4),
+                              ],
+                            ),
+                            child: Text(
+                              '${locatedShops.length} on map',
+                              style: const TextStyle(
                                 color: AppTheme.primary,
-                                size: 20,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
                               ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Positioned(
-                      top: 58,
-                      right: 10,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          MapZoomControlPill(
-                            onZoomIn: () =>
-                                _stepMapZoom(_inlineMapController, 1),
-                            onZoomOut: () =>
-                                _stepMapZoom(_inlineMapController, -1),
-                          ),
-                          const SizedBox(height: 6),
-                          Material(
-                            color: Colors.white,
-                            shape: const CircleBorder(),
-                            elevation: 2,
-                            child: IconButton(
-                              tooltip: 'Center on Pending Outlets',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => _fitCameraToShops(locatedShops),
-                              icon: const Icon(
-                                Icons.my_location_rounded,
-                                size: 18,
-                                color: AppTheme.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (selectedShop != null)
-                      Positioned(
-                        left: 8,
-                        right: 8,
-                        bottom: 8,
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 460),
-                            child: _buildSelectedOutlet(
-                              context,
-                              selectedShop,
-                              dueByShop[selectedShop.id] ?? 0,
-                              billCount: dueBillCountByShop[selectedShop.id] ?? 0,
-                              firstPendingBill:
-                                  firstPendingBillByShop[selectedShop.id],
-                              onClose: () =>
-                                  setState(() => _selectedShopId = null),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                        Positioned(
+                          top: 10,
+                          right: 10,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              GoogleMapStylePill(
+                                currentStyle: _inlineMapStyle,
+                                onChanged: (style) =>
+                                    setState(() => _inlineMapStyle = style),
+                              ),
+                              const SizedBox(width: 6),
+                              Material(
+                                color: Colors.white,
+                                shape: const CircleBorder(),
+                                elevation: 2,
+                                child: IconButton(
+                                  key: const ValueKey(
+                                    'expand_collection_outlet_map',
+                                  ),
+                                  tooltip: 'Expand map',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _showFullScreenMap(
+                                    routes: assignedRoutes,
+                                    dueShops: allDueShops,
+                                    dueByShop: dueByShop,
+                                    firstPendingBillByShop:
+                                        firstPendingBillByShop,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.fullscreen_rounded,
+                                    color: AppTheme.primary,
+                                    size: 20,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Positioned(
+                          top: 58,
+                          right: 10,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              MapZoomControlPill(
+                                onZoomIn: () =>
+                                    _stepMapZoom(_inlineMapController, 1),
+                                onZoomOut: () =>
+                                    _stepMapZoom(_inlineMapController, -1),
+                              ),
+                              const SizedBox(height: 6),
+                              Material(
+                                color: Colors.white,
+                                shape: const CircleBorder(),
+                                elevation: 2,
+                                child: IconButton(
+                                  tooltip: 'Nearest Pending Outlet',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () {
+                                    final origin = livePos != null
+                                        ? ll.LatLng(
+                                            livePos.latitude,
+                                            livePos.longitude,
+                                          )
+                                        : _centerOf(locatedShops);
+                                    final nearest = findNearestShop(
+                                      origin: origin,
+                                      candidates: locatedShops,
+                                      getLatLng: (s) => _coordsFor(s)!,
+                                    );
+                                    if (nearest == null) return;
+                                    setState(
+                                      () => _selectedShopId = nearest.shop.id,
+                                    );
+                                    _focusShopOnMap(nearest.shop);
+                                  },
+                                  icon: const Icon(
+                                    Icons.near_me_rounded,
+                                    size: 18,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Material(
+                                color: Colors.white,
+                                shape: const CircleBorder(),
+                                elevation: 2,
+                                child: IconButton(
+                                  tooltip: 'Center on Pending Outlets',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      _fitCameraToShops(locatedShops),
+                                  icon: const Icon(
+                                    Icons.my_location_rounded,
+                                    size: 18,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (selectedShop != null)
+                          Positioned(
+                            left: 8,
+                            right: 8,
+                            bottom: 8,
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 460,
+                                ),
+                                child: _buildSelectedOutlet(
+                                  context,
+                                  selectedShop,
+                                  dueByShop[selectedShop.id] ?? 0,
+                                  billCount:
+                                      dueBillCountByShop[selectedShop.id] ?? 0,
+                                  firstPendingBill:
+                                      firstPendingBillByShop[selectedShop.id],
+                                  onClose: () =>
+                                      setState(() => _selectedShopId = null),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
         ),
       ],
@@ -699,6 +839,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     Key? mapKey,
     MapController? controller,
     SmoothMapStyle? mapStyle,
+    ({double latitude, double longitude})? livePosition,
     bool showLabels = false,
   }) {
     return FlutterMap(
@@ -706,23 +847,47 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
       mapController: controller,
       options: MapOptions(
         initialCenter: _centerOf(locatedShops),
-        initialZoom: 12,
+        initialZoom: locatedShops.length == 1 ? 15.0 : 12.5,
+        minZoom: 5.0,
+        maxZoom: 20.0,
         interactionOptions: kSmoothMapInteractionOptions,
       ),
       children: [
-        buildSmoothMapTileLayer(style: mapStyle, maxZoom: 18),
+        buildSmoothMapTileLayer(style: mapStyle, maxZoom: 20),
         MarkerLayer(
-          markers: locatedShops
-              .map(
-                (shop) => _buildMarker(
-                  shop,
-                  dueByShop[shop.id] ?? 0,
-                  isSelected: shop.id == selectedShopId,
-                  showLabel: showLabels,
-                  onTap: () => onSelect(shop.id),
+          markers: [
+            for (final shop in locatedShops)
+              _buildMarker(
+                shop,
+                dueByShop[shop.id] ?? 0,
+                isSelected: shop.id == selectedShopId,
+                showLabel: showLabels,
+                onTap: () => onSelect(shop.id),
+              ),
+            if (livePosition != null &&
+                livePosition.latitude != 0.0 &&
+                livePosition.longitude != 0.0)
+              Marker(
+                point: ll.LatLng(livePosition.latitude, livePosition.longitude),
+                width: 34,
+                height: 34,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1A73E8),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2.5),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black38, blurRadius: 5),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.my_location_rounded,
+                    color: Colors.white,
+                    size: 17,
+                  ),
                 ),
-              )
-              .toList(),
+              ),
+          ],
         ),
       ],
     );
@@ -903,6 +1068,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     required List<RouteModel> routes,
     required List<ShopModel> dueShops,
     required Map<String, double> dueByShop,
+    Map<String, PendingBillModel> firstPendingBillByShop = const {},
   }) async {
     if (routes.isEmpty) return;
     var selectedRouteId =
@@ -917,87 +1083,121 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
       dueShops.where((shop) => shop.routeId == selectedRouteId).toList(),
       _selectedShopId,
     )?.id;
-    var mapController = MapController();
+    final mapController = MapController();
     var mapStyle = SmoothMapStyle.street;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final routeShops = dueShops
-              .where((shop) => shop.routeId == selectedRouteId)
-              .toList();
-          final routeLocatedShops = routeShops.where(_hasCoordinates).toList();
-          void selectRoute(String routeId) {
-            setDialogState(() {
-              selectedRouteId = routeId;
-              selectedShopId = null;
-              mapController = MapController();
-            });
-          }
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) {
+            final routeShops = dueShops
+                .where((shop) => shop.routeId == selectedRouteId)
+                .toList();
+            final routeLocatedShops = routeShops.where(_hasCoordinates).toList();
+            void selectRoute(String routeId) {
+              setDialogState(() {
+                selectedRouteId = routeId;
+                selectedShopId = null;
+              });
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                final nextLocated = dueShops
+                    .where((s) => s.routeId == routeId && _hasCoordinates(s))
+                    .toList();
+                _fitCameraToShops(nextLocated, controller: mapController);
+              });
+            }
 
-          return Dialog.fullscreen(
-            child: SafeArea(
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-                    child: Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Collection route map',
-                            style: TextStyle(
-                              color: AppTheme.primary,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
+            return Dialog.fullscreen(
+              child: SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Collection route map',
+                              style: TextStyle(
+                                color: AppTheme.primary,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close map',
-                          onPressed: () => Navigator.pop(dialogContext),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                      ],
+                          IconButton(
+                            tooltip: 'Close map',
+                            onPressed: () => Navigator.pop(dialogContext),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isWide = constraints.maxWidth >= 720;
-                        final routeSidebar = _buildRouteSidebar(
-                          routes: routes,
-                          selectedRouteId: selectedRouteId,
-                          dueShops: dueShops,
-                          horizontal: false,
-                          compact: !isWide,
-                          onSelect: selectRoute,
-                        );
-                        final mapArea = _buildFullScreenMapArea(
-                          routeId: selectedRouteId,
-                          locatedShops: routeLocatedShops,
-                          dueShops: routeShops,
-                          dueByShop: dueByShop,
-                          selectedShopId: selectedShopId,
-                          mapController: mapController,
-                          mapStyle: mapStyle,
-                          onMapStyleChanged: (style) {
-                            setDialogState(() => mapStyle = style);
-                          },
-                          onSelectShop: (shopId) {
-                            setDialogState(() => selectedShopId = shopId);
-                          },
-                          onCloseDetails: () {
-                            setDialogState(() => selectedShopId = null);
-                          },
-                        );
-                        if (isWide) {
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isWide = constraints.maxWidth >= 720;
+                          final routeSidebar = _buildRouteSidebar(
+                            routes: routes,
+                            selectedRouteId: selectedRouteId,
+                            dueShops: dueShops,
+                            horizontal: false,
+                            compact: !isWide,
+                            onSelect: selectRoute,
+                          );
+                          final mapArea = _buildFullScreenMapArea(
+                            routeId: selectedRouteId,
+                            locatedShops: routeLocatedShops,
+                            dueShops: routeShops,
+                            dueByShop: dueByShop,
+                            firstPendingBillByShop: firstPendingBillByShop,
+                            selectedShopId: selectedShopId,
+                            mapController: mapController,
+                            mapStyle: mapStyle,
+                            onMapStyleChanged: (style) {
+                              setDialogState(() => mapStyle = style);
+                            },
+                            onSelectShop: (shopId) {
+                              setDialogState(() => selectedShopId = shopId);
+                              final picked = _shopById(routeLocatedShops, shopId);
+                              if (picked != null) {
+                                _focusShopOnMap(
+                                  picked,
+                                  controller: mapController,
+                                );
+                              }
+                            },
+                            onCloseDetails: () {
+                              setDialogState(() => selectedShopId = null);
+                            },
+                          );
+                          if (isWide) {
+                            return Row(
+                              key: const ValueKey(
+                                'collection_fullscreen_split_layout',
+                              ),
+                              children: [
+                                SizedBox(width: 244, child: routeSidebar),
+                                const VerticalDivider(
+                                  width: 1,
+                                  thickness: 1,
+                                  color: AppTheme.border,
+                                ),
+                                Expanded(child: mapArea),
+                              ],
+                            );
+                          }
                           return Row(
                             key: const ValueKey(
-                              'collection_fullscreen_split_layout',
+                              'collection_fullscreen_mobile_split_layout',
                             ),
                             children: [
-                              SizedBox(width: 244, child: routeSidebar),
+                              SizedBox(
+                                width: (constraints.maxWidth * 0.33)
+                                    .clamp(104.0, 144.0)
+                                    .toDouble(),
+                                child: routeSidebar,
+                              ),
                               const VerticalDivider(
                                 width: 1,
                                 thickness: 1,
@@ -1006,36 +1206,20 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                               Expanded(child: mapArea),
                             ],
                           );
-                        }
-                        return Row(
-                          key: const ValueKey(
-                            'collection_fullscreen_mobile_split_layout',
-                          ),
-                          children: [
-                            SizedBox(
-                              width: (constraints.maxWidth * 0.33)
-                                  .clamp(104.0, 144.0)
-                                  .toDouble(),
-                              child: routeSidebar,
-                            ),
-                            const VerticalDivider(
-                              width: 1,
-                              thickness: 1,
-                              color: AppTheme.border,
-                            ),
-                            Expanded(child: mapArea),
-                          ],
-                        );
-                      },
+                        },
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          );
-        },
-      ),
-    );
+            );
+          },
+        ),
+      );
+    } finally {
+      cancelSmoothMapAnimation(mapController);
+      mapController.dispose();
+    }
     if (mounted && _selectedShopId != selectedShopId) {
       setState(() => _selectedShopId = selectedShopId);
     }
@@ -1189,6 +1373,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     required List<ShopModel> locatedShops,
     required List<ShopModel> dueShops,
     required Map<String, double> dueByShop,
+    Map<String, PendingBillModel> firstPendingBillByShop = const {},
     required String? selectedShopId,
     required MapController mapController,
     required SmoothMapStyle mapStyle,
@@ -1213,45 +1398,58 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                 )
               : KeyedSubtree(
                   key: const ValueKey('collection_fullscreen_map'),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      _buildMap(
-                        locatedShops: locatedShops,
-                        dueByShop: dueByShop,
-                        selectedShopId: selectedShopId,
-                        onSelect: onSelectShop,
-                        mapKey: ValueKey('collection_route_map_$routeId'),
-                        controller: mapController,
-                        mapStyle: mapStyle,
+                  child: SmoothGoogleMapSurface(
+                    controller: mapController,
+                    minZoom: 5.0,
+                    maxZoom: 20.0,
+                    child: ValueListenableBuilder<
+                      ({double latitude, double longitude})?
+                    >(
+                      valueListenable:
+                          LocationTrackingService().livePositionNotifier,
+                      builder: (ctx, livePos, _) => Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildMap(
+                            locatedShops: locatedShops,
+                            dueByShop: dueByShop,
+                            selectedShopId: selectedShopId,
+                            onSelect: onSelectShop,
+                            mapKey: ValueKey('collection_route_map_$routeId'),
+                            controller: mapController,
+                            mapStyle: mapStyle,
+                            livePosition: livePos,
+                          ),
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: KeyedSubtree(
+                              key: const ValueKey(
+                                'collection_fullscreen_map_style_control',
+                              ),
+                              child: GoogleMapStylePill(
+                                currentStyle: mapStyle,
+                                onChanged: onMapStyleChanged,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 58,
+                            right: 10,
+                            child: KeyedSubtree(
+                              key: const ValueKey(
+                                'collection_fullscreen_map_zoom_controls',
+                              ),
+                              child: MapZoomControlPill(
+                                onZoomIn: () => _stepMapZoom(mapController, 1),
+                                onZoomOut: () =>
+                                    _stepMapZoom(mapController, -1),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      Positioned(
-                        top: 10,
-                        right: 10,
-                        child: KeyedSubtree(
-                          key: const ValueKey(
-                            'collection_fullscreen_map_style_control',
-                          ),
-                          child: GoogleMapStylePill(
-                            currentStyle: mapStyle,
-                            onChanged: onMapStyleChanged,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 58,
-                        right: 10,
-                        child: KeyedSubtree(
-                          key: const ValueKey(
-                            'collection_fullscreen_map_zoom_controls',
-                          ),
-                          child: MapZoomControlPill(
-                            onZoomIn: () => _stepMapZoom(mapController, 1),
-                            onZoomOut: () => _stepMapZoom(mapController, -1),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
         ),
@@ -1260,6 +1458,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
             context,
             selectedShop,
             dueByShop[selectedShop.id] ?? 0,
+            firstPendingBill: firstPendingBillByShop[selectedShop.id],
             onClose: onCloseDetails,
           ),
       ],
@@ -1267,13 +1466,13 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
   }
 
   void _stepMapZoom(MapController controller, double delta) {
-    try {
-      final camera = controller.camera;
-      controller.move(
-        camera.center,
-        (camera.zoom + delta).clamp(5.0, 18.0).toDouble(),
-      );
-    } catch (_) {}
+    smoothStepMapZoom(
+      controller: controller,
+      vsync: this,
+      deltaZoom: delta,
+      minZoom: 5.0,
+      maxZoom: 20.0,
+    );
   }
 
   Marker _buildMarker(
@@ -1283,13 +1482,14 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     bool showLabel = false,
     required VoidCallback onTap,
   }) {
+    final point = _coordsFor(shop)!;
     if (showLabel) {
       final accent = isSelected
           ? AppTheme.manasPrimary
           : const Color(0xFFB45309);
       return Marker(
-        point: ll.LatLng(shop.latitude!, shop.longitude!),
-        width: 136,
+        point: point,
+        width: 122,
         height: 54,
         alignment: Alignment.bottomCenter,
         child: GestureDetector(
@@ -1328,7 +1528,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
                 Icon(
                   Icons.location_on_rounded,
                   color: accent,
-                  size: isSelected ? 30 : 25,
+                  size: isSelected ? 28 : 24,
                 ),
               ],
             ),
@@ -1338,7 +1538,7 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     }
 
     return Marker(
-      point: ll.LatLng(shop.latitude!, shop.longitude!),
+      point: point,
       width: 52,
       height: 60,
       child: GestureDetector(
@@ -1378,23 +1578,18 @@ class _CollectionOutletMapCardState extends State<CollectionOutletMapCard> {
     );
   }
 
-  bool _hasCoordinates(ShopModel shop) {
-    final latitude = shop.latitude;
-    final longitude = shop.longitude;
-    return latitude != null &&
-        longitude != null &&
-        latitude.isFinite &&
-        longitude.isFinite &&
-        latitude >= -90 &&
-        latitude <= 90 &&
-        longitude >= -180 &&
-        longitude <= 180;
-  }
+  bool _hasCoordinates(ShopModel shop) => _coordsFor(shop) != null;
 
-  ll.LatLng _centerOf(List<ShopModel> shops) => ll.LatLng(
-    shops.map((shop) => shop.latitude!).reduce((a, b) => a + b) / shops.length,
-    shops.map((shop) => shop.longitude!).reduce((a, b) => a + b) / shops.length,
-  );
+  ll.LatLng _centerOf(List<ShopModel> shops) {
+    final pts = <ll.LatLng>[
+      for (final s in shops) ?_coordsFor(s),
+    ];
+    if (pts.isEmpty) return const ll.LatLng(18.7565, 73.8550);
+    return ll.LatLng(
+      pts.map((p) => p.latitude).reduce((a, b) => a + b) / pts.length,
+      pts.map((p) => p.longitude).reduce((a, b) => a + b) / pts.length,
+    );
+  }
 
   ShopModel? _shopById(List<ShopModel> shops, String? id) {
     for (final shop in shops) {

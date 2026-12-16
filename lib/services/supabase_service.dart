@@ -87,7 +87,22 @@ using (bucket_id = 'product-images');
   bool _isInitialized = false;
   String? _lastError;
 
+  /// Reactive cloud/internet reachability status (true = connected, false = offline/disconnected).
+  final ValueNotifier<bool> cloudOnlineNotifier = ValueNotifier<bool>(false);
+
+  void _setCloudOnline(bool value) {
+    if (cloudOnlineNotifier.value != value) {
+      cloudOnlineNotifier.value = value;
+    }
+  }
+
+  @visibleForTesting
+  void setMockCloudOnline(bool value) {
+    _setCloudOnline(value);
+  }
+
   bool get isInitialized => _isInitialized && !_isTestEnvironment;
+  bool get isCloudOnline => isInitialized && cloudOnlineNotifier.value;
   bool get isTestMode => _isTestEnvironment;
   String? get lastError => _lastError;
 
@@ -112,10 +127,14 @@ using (bucket_id = 'product-images');
       return;
     }
     try {
-      if (_isInitialized) return;
+      if (_isInitialized) {
+        _setCloudOnline(true);
+        return;
+      }
       try {
         final _ = Supabase.instance.client;
         _isInitialized = true;
+        _setCloudOnline(true);
         return;
       } catch (_) {}
 
@@ -125,6 +144,7 @@ using (bucket_id = 'product-images');
       );
       _isInitialized = true;
       _lastError = null;
+      _setCloudOnline(true);
     } catch (e) {
       _lastError = e.toString();
       debugPrint('Supabase init notice: $e');
@@ -132,7 +152,33 @@ using (bucket_id = 'product-images');
         final _ = Supabase.instance.client;
         _isInitialized = true;
         _lastError = null;
-      } catch (_) {}
+        _setCloudOnline(true);
+      } catch (_) {
+        _setCloudOnline(false);
+      }
+    }
+  }
+
+  /// Performs a quick lightweight query to verify live cloud reachability and
+  /// updates [cloudOnlineNotifier] immediately.
+  Future<bool> checkCloudConnectivity() async {
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
+    try {
+      await client
+          .from('routes')
+          .select('id')
+          .limit(1)
+          .timeout(const Duration(seconds: 4));
+      _lastError = null;
+      _setCloudOnline(true);
+      return true;
+    } catch (e) {
+      _lastError = e.toString();
+      _setCloudOnline(false);
+      return false;
     }
   }
 
@@ -155,21 +201,27 @@ using (bucket_id = 'product-images');
   }) async {
     final allRows = <Map<String, dynamic>>[];
     int offset = 0;
-    while (true) {
-      var query = client.from(table).select(columns);
-      if (filter != null) {
-        query = filter(query);
+    try {
+      while (true) {
+        var query = client.from(table).select(columns);
+        if (filter != null) {
+          query = filter(query);
+        }
+        final List<dynamic> batch = await query
+            .order(orderColumn, ascending: ascending)
+            .range(offset, offset + pageSize - 1);
+        for (final row in batch) {
+          allRows.add(Map<String, dynamic>.from(row as Map));
+        }
+        if (batch.length < pageSize) break;
+        offset += pageSize;
       }
-      final List<dynamic> batch = await query
-          .order(orderColumn, ascending: ascending)
-          .range(offset, offset + pageSize - 1);
-      for (final row in batch) {
-        allRows.add(Map<String, dynamic>.from(row as Map));
-      }
-      if (batch.length < pageSize) break;
-      offset += pageSize;
+      _setCloudOnline(true);
+      return allRows;
+    } catch (_) {
+      _setCloudOnline(false);
+      rethrow;
     }
-    return allRows;
   }
 
   Future<bool> _upsertChunked(
@@ -179,16 +231,21 @@ using (bucket_id = 'product-images');
     String errorLabel = 'records',
   }) async {
     if (rows.isEmpty) return true;
-    if (!await _ensureReady()) return false;
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
 
     try {
       for (int i = 0; i < rows.length; i += chunkSize) {
         final end = (i + chunkSize < rows.length) ? i + chunkSize : rows.length;
         await client.from(table).upsert(rows.sublist(i, end));
       }
+      _setCloudOnline(true);
       return true;
     } catch (e) {
       _lastError = e.toString();
+      _setCloudOnline(false);
       debugPrint('Error saving $errorLabel to Supabase: $e');
       return false;
     }
@@ -202,16 +259,21 @@ using (bucket_id = 'product-images');
     String errorLabel = 'records',
   }) async {
     if (ids.isEmpty) return true;
-    if (!await _ensureReady()) return false;
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
 
     try {
       for (int i = 0; i < ids.length; i += chunkSize) {
         final end = (i + chunkSize < ids.length) ? i + chunkSize : ids.length;
         await client.from(table).delete().inFilter(column, ids.sublist(i, end));
       }
+      _setCloudOnline(true);
       return true;
     } catch (e) {
       _lastError = e.toString();
+      _setCloudOnline(false);
       debugPrint('Error deleting $errorLabel from Supabase: $e');
       return false;
     }
@@ -803,7 +865,15 @@ using (bucket_id = 'product-images');
           },
         );
       }
-      channel.subscribe();
+      channel.subscribe((status, [error]) {
+        if (status == RealtimeSubscribeStatus.subscribed) {
+          _setCloudOnline(true);
+        } else if (status == RealtimeSubscribeStatus.channelError ||
+            status == RealtimeSubscribeStatus.timedOut ||
+            status == RealtimeSubscribeStatus.closed) {
+          _setCloudOnline(false);
+        }
+      });
       return channel;
     } catch (e) {
       debugPrint('Error subscribing to lightweight changes: $e');
@@ -1536,13 +1606,18 @@ using (bucket_id = 'product-images');
       _salesOrderRow(order);
 
   Future<bool> saveSalesOrder(SalesOrderModel order) async {
-    if (!await _ensureReady()) return false;
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
 
     try {
       await client.from('app_users').upsert(_salesOrderRow(order));
+      _setCloudOnline(true);
       return true;
     } catch (e) {
       _lastError = e.toString();
+      _setCloudOnline(false);
       debugPrint('Error saving sales order to Supabase: $e');
       return false;
     }

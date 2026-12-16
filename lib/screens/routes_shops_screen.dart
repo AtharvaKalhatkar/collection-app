@@ -37,8 +37,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
   String? _selectedRouteId;
   String? _selectedShopId;
   String _shopSearch = '';
-  int _collectionViewTab = 0; // 0 = Outlets, 1 = Maps (Pending Only)
-  bool _onlyPendingInOutlets = false;
+  int _collectionViewTab = 0; // 0 = Outlets (Pending Due Only), 1 = Maps (Pending Only)
 
   @override
   void initState() {
@@ -950,26 +949,27 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                 : RouteModel(id: '', name: 'No Beat Selected'),
           );
 
-    final outletsInSelectedRoute = isAllRoutes
-        ? provider.shops
-        : provider.getShopsForRoute(_selectedRouteId!);
-
     final dueShopIds = <String>{
       for (final s in provider.getAllBillSummaries())
         if (s.balanceDue > 0) s.shopId,
     };
+    final isCollectionUser = currentUser?.isCollection == true;
+    final allVisibleOutlets = isCollectionUser
+        ? provider.shops.where((s) => dueShopIds.contains(s.id)).toList()
+        : provider.shops;
+    final outletsInSelectedRoute = isAllRoutes
+        ? allVisibleOutlets
+        : allVisibleOutlets
+              .where((s) => s.routeId == _selectedRouteId)
+              .toList();
+
     final pendingShopCount = provider.shops
         .where((s) => dueShopIds.contains(s.id))
         .length;
 
-    final shopsInRoute = provider.shops.where((s) {
+    final shopsInRoute = allVisibleOutlets.where((s) {
       if (!isAllRoutes) {
         if (s.routeId != _selectedRouteId) return false;
-      }
-      if (currentUser?.isCollection == true &&
-          _onlyPendingInOutlets &&
-          !dueShopIds.contains(s.id)) {
-        return false;
       }
       if (_selectedShopId != null && _selectedShopId!.isNotEmpty) {
         if (s.id != _selectedShopId) return false;
@@ -1153,7 +1153,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                               const SizedBox(width: 6),
                               Flexible(
                                 child: Text(
-                                  'Outlets (${provider.shops.length})',
+                                  'Outlets ($pendingShopCount Due)',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -1361,7 +1361,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Text(
-                                      '${provider.shops.length} outlets',
+                                      '${allVisibleOutlets.length} outlets',
                                       style: const TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
@@ -1373,8 +1373,8 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                               ),
                             ),
                             ...routes.map((r) {
-                              final count = provider
-                                  .getShopsForRoute(r.id)
+                              final count = allVisibleOutlets
+                                  .where((s) => s.routeId == r.id)
                                   .length;
                               return DropdownMenuItem<String>(
                                 value: r.id,
@@ -1830,35 +1830,6 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                     ),
                     onChanged: (val) => setState(() => _shopSearch = val),
                   ),
-                  if (currentUser?.isCollection == true) ...[
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: const Text(
-                            'All Outlets',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          selected: !_onlyPendingInOutlets,
-                          onSelected: (_) =>
-                              setState(() => _onlyPendingInOutlets = false),
-                        ),
-                        ChoiceChip(
-                          key: const ValueKey('collection_outlets_pending_filter'),
-                          label: Text(
-                            'Pending Due ($pendingShopCount)',
-                            style: const TextStyle(fontSize: 11.5),
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          selected: _onlyPendingInOutlets,
-                          onSelected: (_) =>
-                              setState(() => _onlyPendingInOutlets = true),
-                        ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),

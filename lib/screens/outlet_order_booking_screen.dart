@@ -13,6 +13,7 @@ import '../services/location_tracking_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/order_share_helper.dart';
+import '../utils/shop_proximity_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
 import '../widgets/clean_ui.dart';
@@ -63,6 +64,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   final FocusNode _searchFocusNode = FocusNode();
   SalesOrderModel? _activeEditingOrder;
   final Map<String, SalesOrderModel> _editingOrdersByFirm = {};
+  String? _selectedNoOrderReason;
   bool _isSubmitting = false;
 
   static String _formatNumInput(double val) {
@@ -107,7 +109,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.existingOrder?.isNoOrder == true ? 2 : 0,
+    );
     _tabController.addListener(_onTabChanged);
     _activeEditingOrder = widget.existingOrder;
     if (widget.existingOrder != null) {
@@ -162,11 +168,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       if (widget.existingOrder!.notes != null) {
         _notesController.text = widget.existingOrder!.notes!;
       }
+      if (widget.existingOrder!.noOrderReason != null &&
+          SalesOrderModel.kNoOrderReasons.contains(
+            widget.existingOrder!.noOrderReason,
+          )) {
+        _selectedNoOrderReason = widget.existingOrder!.noOrderReason;
+      }
     }
 
-    // Sync latest operational stock/catalog rates/GST/schemes if stale (>20s) & record store visit
+    // Sync latest operational stock/catalog rates/GST/schemes if stale (>20s),
+    // refresh live GPS for On-Location verification, & record store visit
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      LocationTrackingService().ensureFreshPosition();
       context.read<CollectionProvider>().syncLightweightOperationalIfStale(
         minAge: const Duration(seconds: 20),
         notify: false,
@@ -1542,12 +1556,220 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     cacheWidth: cacheWidth,
   );
 
+  Future<
+    ({
+      bool? onLocation,
+      double? distanceMeters,
+      double? latitude,
+      double? longitude,
+    })
+  >
+  _captureVisitGps() async {
+    var pos = LocationTrackingService().currentLivePosition;
+    if (pos == null) {
+      await LocationTrackingService().ensureFreshPosition();
+      pos = LocationTrackingService().currentLivePosition;
+    }
+    if (pos == null) {
+      return (
+        onLocation: null,
+        distanceMeters: null,
+        latitude: null,
+        longitude: null,
+      );
+    }
+    final dist = ShopProximityHelper.distanceMeters(
+      shop: widget.shop,
+      currentPosition: pos,
+    );
+    final onLoc = dist != null ? ShopProximityHelper.isWithinRadius(dist) : null;
+    return (
+      onLocation: onLoc,
+      distanceMeters: dist,
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+    );
+  }
+
+  Future<String?> _openNoOrderReasonSheet() async {
+    String? tempSelected = _selectedNoOrderReason;
+    return showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Reason for Not Ordering',
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.pop(sheetCtx),
+                    ),
+                  ],
+                ),
+                const Divider(height: 12),
+                for (final reason in SalesOrderModel.kNoOrderReasons)
+                  InkWell(
+                    key: ValueKey('no_order_reason_option_$reason'),
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () {
+                      setSheetState(() => tempSelected = reason);
+                      Navigator.pop(sheetCtx, reason);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            tempSelected == reason
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            size: 22,
+                            color: tempSelected == reason
+                                ? _bookingBlue
+                                : const Color(0xFF94A3B8),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Text(
+                              reason,
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: tempSelected == reason
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: const Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submitNoOrder() async {
+    if (_isSubmitting) return;
+    var reason = _selectedNoOrderReason?.trim();
+    if (reason == null || reason.isEmpty) {
+      reason = await _openNoOrderReasonSheet();
+      if (!mounted || reason == null || reason.isEmpty) return;
+      setState(() => _selectedNoOrderReason = reason);
+    }
+
+    setState(() => _isSubmitting = true);
+    try {
+      final auth = context.read<AuthProvider>();
+      final provider = context.read<CollectionProvider>();
+      final user = auth.currentUser;
+      final salesmanName = user != null ? user.plainName : 'Staff';
+      final gps = await _captureVisitGps();
+
+      final existing = _activeEditingOrder;
+      final hadPreviousOrders = _editingOrdersByFirm.isNotEmpty;
+      final isEditing = existing != null;
+      final orderNum = isEditing
+          ? existing.orderNumber
+          : 'NOORD-${DateFormat('yyMMdd').format(widget.selectedDate)}-${1000 + Random().nextInt(9000)}';
+      final orderId = isEditing
+          ? existing.id
+          : 'noord-${DateTime.now().millisecondsSinceEpoch}';
+
+      final noOrderRecord = SalesOrderModel(
+        id: orderId,
+        orderNumber: orderNum,
+        firm: _selectedFirm,
+        routeId: widget.shop.routeId,
+        routeName: widget.shop.routeName,
+        shopId: widget.shop.id,
+        shopName: widget.shop.name,
+        shopMobile: widget.shop.mobileNumber,
+        salesmanName: isEditing ? existing.salesmanName : salesmanName,
+        salesmanPhone: isEditing
+            ? (existing.salesmanPhone.isNotEmpty
+                  ? existing.salesmanPhone
+                  : (user?.phone ?? ''))
+            : (user?.phone ?? ''),
+        orderDate: isEditing ? existing.orderDate : widget.selectedDate,
+        items: const [],
+        totalAmount: 0.0,
+        totalQuantity: 0,
+        notes: _notesController.text.trim().isNotEmpty
+            ? _notesController.text.trim()
+            : null,
+        status: 'No Order',
+        noOrderReason: reason,
+        visitedOnLocation: gps.onLocation,
+        visitDistanceMeters: gps.distanceMeters,
+        visitLatitude: gps.latitude,
+        visitLongitude: gps.longitude,
+      );
+
+      final savedOrders = await provider.saveBookingOrdersByFirm(
+        noOrderRecord,
+        existingOrdersByFirm:
+            hadPreviousOrders ? Map<String, SalesOrderModel>.of(_editingOrdersByFirm) : null,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _editingOrdersByFirm
+          ..clear()
+          ..addEntries(savedOrders.map((o) => MapEntry(o.firm, o)));
+        _activeEditingOrder = savedOrders.first;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Saved No Order ($reason) for ${widget.shop.name}'),
+          backgroundColor: const Color(0xFFB45309),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      if (Navigator.canPop(context)) {
+        Navigator.pop(context, true);
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
   Future<void> _submitOrder() async {
     if (_isSubmitting) return;
     if (_cart.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Cart is empty. Add at least 1 product.'),
+          content: Text('Cart is empty. Add at least 1 product or select a No Order reason.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -1561,6 +1783,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       final provider = context.read<CollectionProvider>();
       final user = auth.currentUser;
       final salesmanName = user != null ? user.plainName : 'Staff';
+      final gps = await _captureVisitGps();
 
       final existing = _activeEditingOrder;
       final hadPreviousOrders = _editingOrdersByFirm.isNotEmpty;
@@ -1597,7 +1820,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         notes: _notesController.text.trim().isNotEmpty
             ? _notesController.text.trim()
             : null,
-        status: isEditing ? existing.status : 'Booked',
+        status: isEditing && !existing.isNoOrder ? existing.status : 'Booked',
+        visitedOnLocation: gps.onLocation ?? existing?.visitedOnLocation,
+        visitDistanceMeters: gps.distanceMeters ?? existing?.visitDistanceMeters,
+        visitLatitude: gps.latitude ?? existing?.visitLatitude,
+        visitLongitude: gps.longitude ?? existing?.visitLongitude,
       );
 
       final savedOrders = await provider.saveBookingOrdersByFirm(
@@ -1728,7 +1955,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               ),
               onPressed: () {
                 Navigator.pop(dialogCtx);
-                Navigator.pop(context, true);
+                if (Navigator.canPop(context)) {
+                  Navigator.pop(context, true);
+                }
               },
               child: const Text('Save'),
             ),
@@ -1989,7 +2218,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           color: Colors.white,
                         ),
                         label: Text(
-                          _cart.isEmpty ? 'Cart' : 'Review (${_cart.length})',
+                          _cart.isEmpty ? 'No Order / Cart' : 'Review (${_cart.length})',
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 13,
@@ -3337,47 +3566,329 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
   }
 
-  /// Tabular Submit Order Tab (Matching Reference Image 5: cafe1eca-26f4-4b9d-ba4c-28458ea05fb9.jpeg)
-  Widget _buildSubmitOrderTab() {
-    if (_cart.isEmpty) {
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
+  Widget _buildOnLocationStatusCard(CollectionProvider provider) {
+    final shopCoords = ShopProximityHelper.resolveShopCoordinates(widget.shop);
+    return ValueListenableBuilder<({double latitude, double longitude})?>(
+      valueListenable: LocationTrackingService().livePositionNotifier,
+      builder: (context, livePos, _) {
+        final dist = ShopProximityHelper.distanceMeters(
+          shop: widget.shop,
+          currentPosition: livePos,
+        );
+        final bool isOnLocation =
+            dist != null && ShopProximityHelper.isWithinRadius(dist);
+        final String statusSubtitle;
+        final Color statusColor;
+        if (shopCoords == null) {
+          statusSubtitle = 'Store GPS not saved yet';
+          statusColor = const Color(0xFF64748B);
+        } else if (dist == null) {
+          statusSubtitle = 'Fetching your GPS location...';
+          statusColor = const Color(0xFFD97706);
+        } else if (isOnLocation) {
+          statusSubtitle =
+              'Verified at store (${ShopProximityHelper.formatDistanceLabel(dist)})';
+          statusColor = const Color(0xFF15803D);
+        } else {
+          final distLabel = dist < 1000
+              ? '${dist.round()} m away'
+              : '${(dist / 1000).toStringAsFixed(1)} km away';
+          statusSubtitle = 'Not at store • $distLabel (outside 50 m)';
+          statusColor = const Color(0xFFDC2626);
+        }
+
+        return Container(
+          key: const ValueKey('order_on_location_status_card'),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isOnLocation
+                  ? const [Color(0xFFECFDF5), Color(0xFFF0FDF4)]
+                  : const [Color(0xFFF8FAFC), Color(0xFFFFFFFF)],
+            ),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: isOnLocation
+                  ? const Color(0xFF86EFAC)
+                  : const Color(0xFFE2E8F0),
+            ),
+          ),
+          child: Row(
             children: [
-              const Icon(
-                Icons.shopping_cart_outlined,
-                size: 56,
-                color: Color(0xFFCBD5E1),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Summary',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      statusSubtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: statusColor,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              const Text(
-                'Your cart is empty',
+              Text(
+                'On Location',
                 style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color: Color(0xFF475569),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: statusColor,
                 ),
               ),
-              const SizedBox(height: 6),
-              const Text(
-                'Add products from the Order tab to submit.',
-                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _bookingBlue,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () => _tabController.animateTo(0),
-                child: const Text('Go to Products'),
+              const SizedBox(width: 8),
+              Switch(
+                key: const ValueKey('on_location_auto_switch'),
+                value: isOnLocation,
+                onChanged: null,
+                activeThumbColor: Colors.white,
+                activeTrackColor: const Color(0xFF15803D),
               ),
             ],
           ),
-        ),
+        );
+      },
+    );
+  }
+
+  /// Tabular Submit Order Tab + Empty-Cart "No Order / Reason" Flow
+  Widget _buildSubmitOrderTab() {
+    final provider = context.read<CollectionProvider>();
+    if (_cart.isEmpty) {
+      return Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEFCE8),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Outlet details',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          provider.formatOutletDisplay(widget.shop.name).toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.shop.routeName,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildOnLocationStatusCard(provider),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEFCE8),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            'Reason for Not Ordering',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Reason for not ordering',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        InkWell(
+                          key: const ValueKey('select_no_order_reason_btn'),
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () async {
+                            final picked = await _openNoOrderReasonSheet();
+                            if (picked != null && mounted) {
+                              setState(() => _selectedNoOrderReason = picked);
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 13,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFCBD5E1)),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _selectedNoOrderReason ?? 'Select Reason',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: _selectedNoOrderReason != null
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: _selectedNoOrderReason != null
+                                          ? const Color(0xFF0F172A)
+                                          : const Color(0xFF94A3B8),
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _notesController,
+                          decoration: InputDecoration(
+                            hintText: 'Optional visit remark...',
+                            hintStyle: const TextStyle(fontSize: 12),
+                            filled: true,
+                            fillColor: const Color(0xFFF8FAFC),
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () => _tabController.animateTo(0),
+                          icon: const Icon(Icons.add_shopping_cart, size: 16),
+                          label: const Text('Add Products Instead'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.08),
+                  blurRadius: 10,
+                  offset: const Offset(0, -3),
+                ),
+              ],
+            ),
+            child: SafeArea(
+              top: false,
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'TOTAL AMOUNT: 0.00',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF16A34A),
+                      ),
+                    ),
+                  ),
+                  ElevatedButton(
+                    key: const ValueKey('no_order_submit_btn'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _bookingBlue,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 26,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _isSubmitting ? null : _submitNoOrder,
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Text(
+                            _selectedNoOrderReason != null
+                                ? 'Save No Order'
+                                : 'Next',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14.5,
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       );
     }
 
@@ -3386,38 +3897,50 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
     return Column(
       children: [
-        // Top Cream/Yellow Summary Strip
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          color: const Color(0xFFFEFCE8),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            spacing: 14,
-            runSpacing: 8,
-            children: [
-              if (hasAmount)
-                _buildSummaryPill('Amount', _totalAmount.toStringAsFixed(2)),
-              _buildSummaryPill('Lines', '${_cart.length}'),
-              _buildSummaryPill('Case/Bags', '$_totalCases'),
-              _buildSummaryPill('Unit', '$_totalUnits'),
-              if (hasKg)
-                _buildSummaryPill('Kg', _totalKg.toStringAsFixed(2))
-              else
-                _buildSummaryPill('Total Pcs', '$_totalAllUnits'),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-
-        // Tabular Items Breakdown Cards + Scrollable Order Notes
+        // Scrollable Status, Summary Strip, Tabular Items & Notes (Zero vertical overflow on 320px/short screens)
         Expanded(
           child: ListView.separated(
             padding: const EdgeInsets.all(10),
-            itemCount: _cart.values.length + 1,
+            itemCount: _cart.values.length + 3,
             separatorBuilder: (context, index) => const SizedBox(height: 8),
             itemBuilder: (ctx, index) {
-              if (index == _cart.values.length) {
+              if (index == 0) {
+                return _buildOnLocationStatusCard(provider);
+              }
+              if (index == 1) {
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEFCE8),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 14,
+                    runSpacing: 8,
+                    children: [
+                      if (hasAmount)
+                        _buildSummaryPill(
+                          'Amount',
+                          _totalAmount.toStringAsFixed(2),
+                        ),
+                      _buildSummaryPill('Lines', '${_cart.length}'),
+                      _buildSummaryPill('Case/Bags', '$_totalCases'),
+                      _buildSummaryPill('Unit', '$_totalUnits'),
+                      if (hasKg)
+                        _buildSummaryPill('Kg', _totalKg.toStringAsFixed(2))
+                      else
+                        _buildSummaryPill('Total Pcs', '$_totalAllUnits'),
+                    ],
+                  ),
+                );
+              }
+              if (index == _cart.values.length + 2) {
                 return Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: TextField(
@@ -3435,7 +3958,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   ),
                 );
               }
-              final item = _cart.values.elementAt(index);
+              final item = _cart.values.elementAt(index - 2);
               final itemHasRate = item.rate > 0;
 
               return InkWell(

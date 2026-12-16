@@ -2632,7 +2632,9 @@ class _OrdersScreenState extends State<OrdersScreen>
 
   // TAB 2: Booked Orders Tab with Consolidated Godown Billing PDF Sharing
   Widget _buildBookedOrdersTab(CollectionProvider provider) {
-    final allOrders = provider.salesOrders;
+    final allOrders = provider.salesOrders
+        .where((o) => !o.isNoOrder)
+        .toList();
     final orders = allOrders.where((o) {
       if (_bookedOrdersFirmFilter != 'All' &&
           o.firm != _bookedOrdersFirmFilter) {

@@ -312,8 +312,9 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
         );
       }).toList();
 
-      // 4. Synthesize sales orders booked on this date
+      // 4. Synthesize sales orders & no-order visits booked on this date
       final dayOrders = collectionProvider.salesOrders.where((o) {
+        if (o.isCancelled) return false;
         final sameDay = o.orderDate.year == _selectedDate.year &&
             o.orderDate.month == _selectedDate.month &&
             o.orderDate.day == _selectedDate.day;
@@ -324,18 +325,27 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
       final synthesizedOrders = dayOrders.map((o) {
         final shop = collectionProvider.getShopById(o.shopId);
         final pos = shop != null ? _getShopLatLng(shop) : null;
+        final lat = o.visitLatitude ?? pos?.latitude ?? 0.0;
+        final lng = o.visitLongitude ?? pos?.longitude ?? 0.0;
+        final locTag = o.visitedOnLocation == true
+            ? 'On Location${o.formattedVisitDistance.isNotEmpty ? " (${o.formattedVisitDistance})" : ""}'
+            : (o.visitedOnLocation == false
+                  ? 'Not on Location (${o.formattedVisitDistance} away)'
+                  : '');
+        final baseDetails = o.isNoOrder
+            ? 'No Order: ${o.noOrderReason ?? "Not specified"}'
+            : 'Order #${o.orderNumber} (${o.items.length} items, ${o.totalCases} CS ${o.totalLooseUnits} UT)';
         return LocationTimelineEntry(
           id: 'ord_${o.id}',
           userId: o.salesmanName,
           staffName: o.salesmanName,
           staffRole: 'order',
           timestamp: o.orderDate,
-          latitude: pos?.latitude ?? 0.0,
-          longitude: pos?.longitude ?? 0.0,
+          latitude: lat,
+          longitude: lng,
           landmark: shop != null ? shop.name : o.shopName,
-          eventType: 'orderBooked',
-          details:
-              'Order #${o.orderNumber} (${o.items.length} items, ${o.totalCases} CS ${o.totalLooseUnits} UT)',
+          eventType: o.isNoOrder ? 'noOrder' : 'orderBooked',
+          details: locTag.isNotEmpty ? '$baseDetails • $locTag' : baseDetails,
           amount: o.totalAmount > 0 ? o.totalAmount : null,
           shopName: o.shopName,
           routeName: o.routeName,
@@ -362,7 +372,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
       }
       for (final e in synthesizedOrders) {
         final exists = mergedMap.values.any((m) =>
-            m.isOrderBooked &&
+            (m.isOrderBooked || m.isNoOrderVisit) &&
             m.billNumber == e.billNumber &&
             _matchesStaffFilter(m.staffName, m.userId, e.staffName));
         if (!exists) mergedMap[e.id] = e;
@@ -1270,9 +1280,11 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                         decoration: BoxDecoration(
                           color: ev.isCollection
                               ? const Color(0xFFDCFCE7)
-                              : (ev.isOrderBooked
-                                  ? const Color(0xFFFEF3C7)
-                                  : const Color(0xFFE0F2FE)),
+                              : (ev.isNoOrderVisit
+                                    ? const Color(0xFFFEE2E2)
+                                    : (ev.isOrderBooked
+                                          ? const Color(0xFFFEF3C7)
+                                          : const Color(0xFFE0F2FE))),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
@@ -1282,9 +1294,11 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                             fontWeight: FontWeight.w700,
                             color: ev.isCollection
                                 ? const Color(0xFF15803D)
-                                : (ev.isOrderBooked
-                                    ? const Color(0xFFB45309)
-                                    : const Color(0xFF0369A1)),
+                                : (ev.isNoOrderVisit
+                                      ? const Color(0xFFB91C1C)
+                                      : (ev.isOrderBooked
+                                            ? const Color(0xFFB45309)
+                                            : const Color(0xFF0369A1))),
                           ),
                         ),
                       ),

@@ -1020,9 +1020,23 @@ class SalesOrderModel {
   final double totalAmount;
   final int totalQuantity;
   final String
-  status; // 'Booked', 'Dispatched', 'Billed', 'Delivered', 'Cancelled'
+  status; // 'Booked', 'Dispatched', 'Billed', 'Delivered', 'Cancelled', 'No Order'
   final String? notes;
+  final String? noOrderReason;
+  final bool? visitedOnLocation;
+  final double? visitDistanceMeters;
+  final double? visitLatitude;
+  final double? visitLongitude;
   final DateTime updatedAt;
+
+  /// Fixed 5-item "Reason for Not Ordering" catalog shown to salesmen.
+  static const List<String> kNoOrderReasons = <String>[
+    'Outlet closed',
+    'Adequate Stock Available',
+    'Previous Outstanding not clear',
+    'Owner Not Available',
+    'No Sale',
+  ];
 
   SalesOrderModel({
     required this.id,
@@ -1041,6 +1055,11 @@ class SalesOrderModel {
     required this.totalQuantity,
     this.status = 'Booked',
     this.notes,
+    this.noOrderReason,
+    this.visitedOnLocation,
+    this.visitDistanceMeters,
+    this.visitLatitude,
+    this.visitLongitude,
     DateTime? updatedAt,
   }) : updatedAt = updatedAt ?? orderDate;
 
@@ -1061,6 +1080,12 @@ class SalesOrderModel {
     int? totalQuantity,
     String? status,
     String? notes,
+    String? noOrderReason,
+    bool clearNoOrderReason = false,
+    bool? visitedOnLocation,
+    double? visitDistanceMeters,
+    double? visitLatitude,
+    double? visitLongitude,
     DateTime? updatedAt,
   }) {
     return SalesOrderModel(
@@ -1080,11 +1105,38 @@ class SalesOrderModel {
       totalQuantity: totalQuantity ?? this.totalQuantity,
       status: status ?? this.status,
       notes: notes ?? this.notes,
+      noOrderReason:
+          clearNoOrderReason ? null : (noOrderReason ?? this.noOrderReason),
+      visitedOnLocation: visitedOnLocation ?? this.visitedOnLocation,
+      visitDistanceMeters: visitDistanceMeters ?? this.visitDistanceMeters,
+      visitLatitude: visitLatitude ?? this.visitLatitude,
+      visitLongitude: visitLongitude ?? this.visitLongitude,
       updatedAt: updatedAt ?? DateTime.now(),
     );
   }
 
   String get businessName => firm;
+
+  bool get isCancelled {
+    final s = status.trim().toLowerCase();
+    return s == 'cancelled' || s == 'canceled';
+  }
+
+  bool get isNoOrder {
+    final s = status.trim().toLowerCase();
+    return s == 'no order' ||
+        (items.isEmpty &&
+            noOrderReason != null &&
+            noOrderReason!.trim().isNotEmpty);
+  }
+
+  String get formattedVisitDistance {
+    final d = visitDistanceMeters;
+    if (d == null) return '';
+    if (d < 10) return 'At Store';
+    if (d < 1000) return '${d.round()}m';
+    return '${(d / 1000).toStringAsFixed(1)}km';
+  }
 
   int get totalCases => items.fold(0, (sum, i) => sum + i.cases);
   int get totalLooseUnits => items.fold(0, (sum, i) => sum + i.units);
@@ -1341,6 +1393,11 @@ class SalesOrderModel {
       ..writeln('Route: $cleanRoute')
       ..writeln('Date: $dateStr');
 
+    if (isNoOrder) {
+      buffer.writeln('No Order Reason: ${noOrderReason ?? "Not specified"}');
+      return buffer.toString().trim();
+    }
+
     if (byFirm.length > 1) {
       final orderedFirms = <String>[
         if (byFirm.containsKey('Purva Enterprises')) 'Purva Enterprises',
@@ -1383,6 +1440,11 @@ class SalesOrderModel {
     'totalQuantity': totalQuantity,
     'status': status,
     'notes': notes,
+    if (noOrderReason != null) 'noOrderReason': noOrderReason,
+    if (visitedOnLocation != null) 'visitedOnLocation': visitedOnLocation,
+    if (visitDistanceMeters != null) 'visitDistanceMeters': visitDistanceMeters,
+    if (visitLatitude != null) 'visitLatitude': visitLatitude,
+    if (visitLongitude != null) 'visitLongitude': visitLongitude,
     'updatedAt': updatedAt.toIso8601String(),
   };
 
@@ -1412,6 +1474,11 @@ class SalesOrderModel {
       totalQuantity: (json['totalQuantity'] as num).toInt(),
       status: json['status'] as String? ?? 'Booked',
       notes: json['notes'] as String?,
+      noOrderReason: json['noOrderReason'] as String?,
+      visitedOnLocation: json['visitedOnLocation'] as bool?,
+      visitDistanceMeters: (json['visitDistanceMeters'] as num?)?.toDouble(),
+      visitLatitude: (json['visitLatitude'] as num?)?.toDouble(),
+      visitLongitude: (json['visitLongitude'] as num?)?.toDouble(),
       updatedAt: parsedUpdatedAt,
     );
   }

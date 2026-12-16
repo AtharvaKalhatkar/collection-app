@@ -64,7 +64,7 @@ class LocationTrackingService {
   String? _activeDateKey;
   ({double latitude, double longitude})? _mockLivePosition;
 
-  /// Reactive latest GPS fix for instant 100m store proximity sorting & highlights.
+  /// Reactive latest GPS fix for instant 50m store proximity sorting & highlights.
   final ValueNotifier<({double latitude, double longitude})?>
       livePositionNotifier = ValueNotifier(null);
 

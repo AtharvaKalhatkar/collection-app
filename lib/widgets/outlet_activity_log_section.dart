@@ -285,6 +285,7 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
 
   Widget _buildOrderEntry(SalesOrderModel ord) {
     final bool isBilled = ord.status == 'Billed';
+    final bool isNoOrder = ord.isNoOrder;
     final timeStr = DateFormat('hh:mm a').format(ord.orderDate);
     final totalAmount = ord.items.fold<double>(
       0.0,
@@ -295,9 +296,11 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xFFFAFAFA),
+        color: isNoOrder ? const Color(0xFFFFFBEB) : const Color(0xFFFAFAFA),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isNoOrder ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -308,16 +311,18 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
                 width: 8,
                 height: 8,
                 decoration: BoxDecoration(
-                  color: isBilled
-                      ? const Color(0xFF16A34A)
-                      : const Color(0xFF2563EB),
+                  color: isNoOrder
+                      ? const Color(0xFFD97706)
+                      : (isBilled
+                            ? const Color(0xFF16A34A)
+                            : const Color(0xFF2563EB)),
                   shape: BoxShape.circle,
                 ),
               ),
               const SizedBox(width: 6),
-              const Text(
-                'Order',
-                style: TextStyle(
+              Text(
+                isNoOrder ? 'No Order Visit' : 'Order',
+                style: const TextStyle(
                   fontWeight: FontWeight.w800,
                   fontSize: 13.5,
                   color: Color(0xFF0F172A),
@@ -328,24 +333,30 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isBilled
-                      ? const Color(0xFFDCFCE7)
-                      : const Color(0xFFDBEAFE),
+                  color: isNoOrder
+                      ? const Color(0xFFFEF3C7)
+                      : (isBilled
+                            ? const Color(0xFFDCFCE7)
+                            : const Color(0xFFDBEAFE)),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  isBilled ? 'Fulfilled' : ord.status,
+                  isNoOrder
+                      ? 'No Order'
+                      : (isBilled ? 'Fulfilled' : ord.status),
                   style: TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
-                    color: isBilled
-                        ? const Color(0xFF166534)
-                        : const Color(0xFF1E40AF),
+                    color: isNoOrder
+                        ? const Color(0xFFB45309)
+                        : (isBilled
+                              ? const Color(0xFF166534)
+                              : const Color(0xFF1E40AF)),
                   ),
                 ),
               ),
               const Spacer(),
-              if (widget.onRepeatOrder != null)
+              if (widget.onRepeatOrder != null && !isNoOrder && ord.items.isNotEmpty)
                 TextButton(
                   style: TextButton.styleFrom(
                     padding:
@@ -373,6 +384,17 @@ class _OutletActivityLogSectionState extends State<OutletActivityLogSection> {
             'Time: $timeStr • ${ord.firm == "Purva Enterprises" ? "Purva" : "Manas"} • By: ${ord.salesmanName}',
             style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
           ),
+          if (isNoOrder && (ord.noOrderReason?.isNotEmpty ?? false)) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Reason: ${ord.noOrderReason}',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFB45309),
+              ),
+            ),
+          ],
           if (ord.items.isNotEmpty) ...[
             const SizedBox(height: 8),
             _buildSkuItemsTable(

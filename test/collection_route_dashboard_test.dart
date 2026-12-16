@@ -612,7 +612,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Separate Outlets & Maps options shown; defaults to Outlets without inline map clutter
+      // Separate Outlets & Maps options shown; Collection strictly shows due outlets only
       expect(
         find.byKey(const ValueKey('collection_view_outlets_btn')),
         findsOneWidget,
@@ -621,19 +621,15 @@ void main() {
         find.byKey(const ValueKey('collection_view_maps_btn')),
         findsOneWidget,
       );
-      expect(find.text('Outlets (3)'), findsOneWidget);
+      expect(find.text('Outlets (2 Due)'), findsOneWidget);
       expect(find.text('Maps (2 Due)'), findsOneWidget);
       expect(find.byType(FlutterMap), findsNothing);
       expect(find.text('Omkar Super Market'), findsWidgets);
-      expect(find.text('Settled Mart'), findsWidgets);
-
-      // Pending Due filter inside Outlets narrows list to due outlets only
-      await tester.tap(
-        find.byKey(const ValueKey('collection_outlets_pending_filter')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Omkar Super Market'), findsWidgets);
       expect(find.text('Settled Mart'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('collection_outlets_pending_filter')),
+        findsNothing,
+      );
 
       // Switch to Maps tab -> dedicated map showing ONLY pending collection outlets
       await tester.tap(find.byKey(const ValueKey('collection_view_maps_btn')));

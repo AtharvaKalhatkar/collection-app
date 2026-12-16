@@ -2128,8 +2128,9 @@ void main() {
     );
 
     test(
-      'ShopProximityHelper floats <=100m stores to top and restores original order outside 100m',
+      'ShopProximityHelper floats <=50m stores to top and restores original order outside 50m',
       () {
+        expect(ShopProximityHelper.radiusMeters, equals(50.0));
         final farShop = ShopModel(
           id: 's_far',
           name: 'Far Store',
@@ -2161,7 +2162,7 @@ void main() {
 
         final original = [farShop, unmappedShop, nearShop];
 
-        // Inside 100m of nearShop -> nearShop floats to top; others keep exact order
+        // Inside 50m of nearShop -> nearShop floats to top; others keep exact order
         final whenNear = ShopProximityHelper.sortByProximity(
           original,
           shopFor: (s) => s,
@@ -2172,24 +2173,25 @@ void main() {
           equals(['s_near', 's_far', 's_none']),
         );
 
-        // Outside 100m (~130m away: +0.0012 lat) -> exact original sequence restored
-        final whenOutside = ShopProximityHelper.sortByProximity(
+        // Outside 50m (~75m away: 18.86468 lat) -> exact original sequence restored
+        final whenOutside50m = ShopProximityHelper.sortByProximity(
           original,
           shopFor: (s) => s,
-          currentPosition: (latitude: 18.86415, longitude: 73.89800),
+          currentPosition: (latitude: 18.86468, longitude: 73.89800),
         );
         expect(
-          whenOutside.map((s) => s.id).toList(),
+          whenOutside50m.map((s) => s.id).toList(),
           equals(['s_far', 's_none', 's_near']),
         );
       },
     );
 
     testWidgets(
-      'DriverDashboardScreen and OrderDashboardScreen float <=100m store in light green and restore outside 100m',
+      'DriverDashboardScreen and OrderDashboardScreen float <=50m store in light green, restore outside 50m, and show compact Red/Green connection dot',
       (WidgetTester tester) async {
         LocationTrackingService().setMockLivePosition(null, null);
         addTearDown(() => LocationTrackingService().setMockLivePosition(null, null));
+        addTearDown(() => SupabaseService().setMockCloudOnline(false));
 
         final route = RouteModel(id: 'r_geo', name: 'Geo Route', priority: 1);
         final shopFar = ShopModel(
@@ -2304,7 +2306,23 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Refresh Location'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('cloud_connectivity_status_pill')),
+          findsOneWidget,
+        );
+        expect(find.text('Disconnected'), findsOneWidget);
+        expect(find.textContaining('Location off •'), findsNothing);
+
+        // Connected turns indicator green
+        SupabaseService().setMockCloudOnline(true);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('connectivity_dot_green')),
+          findsOneWidget,
+        );
+        expect(find.text('Connected'), findsOneWidget);
+        SupabaseService().setMockCloudOnline(false);
+        await tester.pumpAndSettle();
 
         // Without GPS near shopNear -> billFar is above billNear
         expect(
@@ -2314,7 +2332,7 @@ void main() {
           ),
         );
 
-        // Enter within 100m of shopNear (~39m) -> billNear floats to top & turns light green
+        // Enter within 50m of shopNear (~39m) -> billNear floats to top & turns light green
         LocationTrackingService().setMockLivePosition(18.86500, 73.89800);
         await tester.pumpAndSettle();
 
@@ -2333,8 +2351,8 @@ void main() {
         );
         expect(nearCard.color, equals(ShopProximityHelper.nearbyFillColor));
 
-        // Leave 100m radius (~400m away) -> reverts back below billFar
-        LocationTrackingService().setMockLivePosition(18.86000, 73.89800);
+        // Leave 50m radius (~75m away) -> reverts back below billFar
+        LocationTrackingService().setMockLivePosition(18.86468, 73.89800);
         await tester.pumpAndSettle();
         expect(
           tester.getTopLeft(find.byKey(const ValueKey('driver_bill_card_pb_geo_far'))).dy,
@@ -2344,7 +2362,7 @@ void main() {
         );
         expect(find.textContaining('NEARBY •'), findsNothing);
 
-        // Also verify OrderDashboardScreen floats shopNear within 100m
+        // Also verify OrderDashboardScreen floats shopNear within 50m
         provider.setCurrentUser(orderUser);
         await auth.login(orderUser.phone, '123');
         await tester.pumpWidget(
@@ -2357,7 +2375,11 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Refresh Location'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('cloud_connectivity_status_pill')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Location off •'), findsNothing);
 
         expect(
           tester.getTopLeft(find.byKey(const ValueKey('order_shop_card_shop_geo_far'))).dy,
@@ -2390,6 +2412,7 @@ void main() {
       (WidgetTester tester) async {
         LocationTrackingService().setMockLivePosition(null, null);
         addTearDown(() => LocationTrackingService().setMockLivePosition(null, null));
+        addTearDown(() => SupabaseService().setMockCloudOnline(false));
 
         final route = RouteModel(id: 'r_col', name: 'Chakan', priority: 1);
         final shopOnlyPurva = ShopModel(
@@ -2762,6 +2785,183 @@ void main() {
         } finally {
           debugDefaultTargetPlatformOverride = null;
         }
+      },
+    );
+
+    testWidgets(
+      'No-Order 5 reasons, auto On-Location GPS check, and SuperAdmin AllOrdersScreen visibility',
+      (tester) async {
+        LocationTrackingService().setMockLivePosition(null, null);
+        addTearDown(() => LocationTrackingService().setMockLivePosition(null, null));
+        addTearDown(() => SupabaseService().setMockCloudOnline(false));
+
+        final route = RouteModel(id: 'r_noord', name: 'CHAKAN', priority: 1);
+        final store = ShopModel(
+          id: 's_noord_1',
+          name: 'Sadanand Traders',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9881112233',
+          address: 'Market Yard',
+          latitude: 18.75650,
+          longitude: 73.85500,
+        );
+        final urlOnlyStore = ShopModel(
+          id: 's_url_map',
+          name: 'Url Map Store',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9881112244',
+          address: 'Main Road',
+          locationUrl: 'https://maps.google.com/?q=18.75800,73.85600',
+        );
+        final adminUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        final orderUser = UserModel(
+          id: 'usr_ord_noord',
+          phone: '9881112255',
+          password: '123',
+          name: 'Ramesh Order',
+          role: UserRole.order,
+          assignedRouteIds: [route.id],
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[
+            jsonEncode(store.toJson()),
+            jsonEncode(urlOnlyStore.toJson()),
+          ],
+          'app_users_cache_v1': jsonEncode([
+            adminUser.toJson(),
+            orderUser.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': orderUser.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        provider.setCurrentUser(orderUser);
+        addTearDown(auth.dispose);
+        addTearDown(provider.dispose);
+
+        // Outside 50m (~500m away) -> auto On-Location switch must be OFF
+        LocationTrackingService().setMockLivePosition(18.76100, 73.85500);
+
+        tester.view.physicalSize = const Size(430, 932);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: store,
+                selectedDate: DateTime.now(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap No Order / Cart -> shows Summary with auto On-Location OFF (not at store)
+        await tester.tap(find.text('No Order / Cart'));
+        await tester.pumpAndSettle();
+
+        final onLocSwitchOff = tester.widget<Switch>(
+          find.byKey(const ValueKey('on_location_auto_switch')),
+        );
+        expect(onLocSwitchOff.value, isFalse);
+        expect(find.textContaining('Not at store'), findsOneWidget);
+
+        // Move inside 50m (~22m away) -> switch automatically turns ON
+        LocationTrackingService().setMockLivePosition(18.75670, 73.85500);
+        await tester.pumpAndSettle();
+        final onLocSwitchOn = tester.widget<Switch>(
+          find.byKey(const ValueKey('on_location_auto_switch')),
+        );
+        expect(onLocSwitchOn.value, isTrue);
+
+        // Open Reason for Not Ordering -> strictly 5 exact reasons
+        await tester.tap(find.byKey(const ValueKey('select_no_order_reason_btn')));
+        await tester.pumpAndSettle();
+        expect(SalesOrderModel.kNoOrderReasons, hasLength(5));
+        for (final r in SalesOrderModel.kNoOrderReasons) {
+          expect(find.text(r), findsOneWidget);
+        }
+        expect(find.text('I was Unable to sell'), findsNothing);
+        expect(find.text('CDG sale'), findsNothing);
+
+        // Choose 'Outlet closed' & save No Order
+        await tester.tap(find.text('Outlet closed'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('no_order_submit_btn')));
+        await tester.pumpAndSettle();
+
+        expect(provider.salesOrders.length, equals(1));
+        final savedNoOrder = provider.salesOrders.first;
+        expect(savedNoOrder.isNoOrder, isTrue);
+        expect(savedNoOrder.status, equals('No Order'));
+        expect(savedNoOrder.noOrderReason, equals('Outlet closed'));
+        expect(savedNoOrder.visitedOnLocation, isTrue);
+
+        // Billing ERP ignores 'No Order' visits
+        provider.setCurrentUser(adminUser);
+        await auth.login(adminUser.phone, 'admin123');
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('NOORD-'), findsNothing);
+
+        // SuperAdmin AllOrdersScreen shows salesman filter with No Order reason & GPS verification
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: AllOrdersScreen(initialStaffName: orderUser.plainName),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Sadanand Traders'), findsWidgets);
+        expect(find.text('No Order'), findsWidgets);
+        expect(find.text('Reason: Outlet closed'), findsOneWidget);
+        expect(find.textContaining('On Location'), findsOneWidget);
+
+        // OrderDashboardScreen Route Map does NOT crash on URL-only shops
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OrderDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Route Map'));
+        await tester.pumpAndSettle();
+        expect(find.text('Url Map Store'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });

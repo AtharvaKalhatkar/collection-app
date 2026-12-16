@@ -290,9 +290,10 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     }
 
     if (_selectedStatus != 'ALL') {
-      dateOrders = dateOrders
-          .where((o) => o.status == _selectedStatus)
-          .toList();
+      dateOrders = dateOrders.where((o) {
+        if (_selectedStatus == 'No Order') return o.isNoOrder;
+        return !o.isNoOrder && o.status == _selectedStatus;
+      }).toList();
     }
 
     final staffSet = auth.users
@@ -336,7 +337,11 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           o.salesmanName.toLowerCase().contains(q);
     }).toList();
 
-    final reportValues = filteredOrders
+    final bookedFilteredOrders =
+        filteredOrders.where((o) => !o.isNoOrder).toList();
+    final noOrderFilteredCount =
+        filteredOrders.where((o) => o.isNoOrder).length;
+    final reportValues = bookedFilteredOrders
         .map((order) => _orderReportValues(order, provider.salesBills))
         .toList();
     final grossAmount = reportValues.fold<double>(
@@ -348,12 +353,12 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       (sum, values) => sum + values.cancelled,
     );
     final netAmount = grossAmount - cancelledAmount;
-    final totalCases = filteredOrders.fold(0, (sum, o) => sum + o.totalCases);
-    final totalUnits = filteredOrders.fold(
+    final totalCases = bookedFilteredOrders.fold(0, (sum, o) => sum + o.totalCases);
+    final totalUnits = bookedFilteredOrders.fold(
       0,
       (sum, o) => sum + o.totalLooseUnits,
     );
-    final totalWeight = filteredOrders.fold(
+    final totalWeight = bookedFilteredOrders.fold(
       0.0,
       (sum, o) => sum + o.totalWeightKg,
     );
@@ -370,7 +375,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
             padding: EdgeInsets.only(right: 4),
             child: Center(child: OutletLanguageToggleButton(compact: true)),
           ),
-          if (filteredOrders.isNotEmpty) ...[
+          if (bookedFilteredOrders.isNotEmpty) ...[
             if (auth.currentUser?.canAccessTally == true)
               IconButton(
                 icon: const Icon(
@@ -393,7 +398,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
               onPressed: () {
                 GodownBillingPdfService.previewOrSharePdf(
                   context,
-                  orders: filteredOrders,
+                  orders: bookedFilteredOrders,
                   salesmanName: validStaffSelection,
                   firmFilter: _selectedFirm == 'ALL' ? null : _selectedFirm,
                   reportDate:
@@ -553,6 +558,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                     [
                       'ALL',
                       'Booked',
+                      'No Order',
                       'Dispatched',
                       'Billed',
                       'Delivered',
@@ -806,7 +812,9 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
               spacing: 16,
               runSpacing: 10,
               children: [
-                _buildSummaryCol('Orders', '${filteredOrders.length}'),
+                _buildSummaryCol('Orders', '${bookedFilteredOrders.length}'),
+                if (noOrderFilteredCount > 0)
+                  _buildSummaryCol('No Order', '$noOrderFilteredCount'),
                 _buildSummaryCol(
                   'Canceled',
                   CurrencyFormatter.format(cancelledAmount),
@@ -942,6 +950,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
 
   Widget _buildOrderCard(SalesOrderModel order) {
     final provider = context.watch<CollectionProvider>();
+    final isNoOrder = order.isNoOrder;
     final orderValues = _orderReportValues(order, provider.salesBills);
     final netOrderValue = orderValues.gross - orderValues.cancelled;
     final staffColor = _getStaffColor(order.salesmanName);
@@ -950,20 +959,24 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     final firmColor = isPurva ? AppTheme.purvaPrimary : AppTheme.manasPrimary;
     final canUpdateStatus =
         context.read<AuthProvider>().currentUser?.canAccessTally == true;
-    final statusColor = order.status == 'Billed' || order.status == 'Delivered'
-        ? AppTheme.manasPrimary
-        : (order.status == 'Cancelled'
-              ? AppTheme.balanceDueColor
-              : AppTheme.purvaPrimary);
+    final statusColor = isNoOrder
+        ? const Color(0xFFD97706)
+        : (order.status == 'Billed' || order.status == 'Delivered'
+              ? AppTheme.manasPrimary
+              : (order.status == 'Cancelled'
+                    ? AppTheme.balanceDueColor
+                    : AppTheme.purvaPrimary));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: Color(0xFFE2E8F0)),
+        side: BorderSide(
+          color: isNoOrder ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+        ),
       ),
       elevation: 0,
-      color: Colors.white,
+      color: isNoOrder ? const Color(0xFFFFFBEB) : Colors.white,
       child: ExpansionTile(
         key: ValueKey('order_card_${order.id}'),
         tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
@@ -972,10 +985,16 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           width: 40,
           height: 40,
           decoration: BoxDecoration(
-            color: staffColor.withValues(alpha: 0.12),
+            color: (isNoOrder ? const Color(0xFFD97706) : staffColor).withValues(
+              alpha: 0.12,
+            ),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Icon(staffIcon, color: staffColor, size: 20),
+          child: Icon(
+            isNoOrder ? Icons.event_busy_rounded : staffIcon,
+            color: isNoOrder ? const Color(0xFFD97706) : staffColor,
+            size: 20,
+          ),
         ),
         title: Row(
           children: [
@@ -992,17 +1011,19 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
             ),
             const SizedBox(width: 6),
             InkWell(
-              onTap: canUpdateStatus ? () => _showStatusPicker(order) : null,
+              onTap: (!isNoOrder && canUpdateStatus)
+                  ? () => _showStatusPicker(order)
+                  : null,
               borderRadius: BorderRadius.circular(4),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.1),
+                  color: statusColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                  border: Border.all(color: statusColor.withValues(alpha: 0.35)),
                 ),
                 child: Text(
-                  order.status,
+                  isNoOrder ? 'No Order' : order.status,
                   style: TextStyle(
                     fontSize: 9.5,
                     fontWeight: FontWeight.w800,
@@ -1012,84 +1033,140 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
               ),
             ),
             const SizedBox(width: 6),
-            Text(
-              netOrderValue > 0
-                  ? CurrencyFormatter.format(netOrderValue)
-                  : (order.status.trim().toLowerCase() == 'cancelled'
-                        ? 'Cancelled'
-                        : '${order.totalCases} CS, ${order.totalLooseUnits} UT'),
-              style: AppTheme.tabularAmount(
-                fontWeight: FontWeight.w800,
-                fontSize: 13,
-                color: order.status.trim().toLowerCase() == 'cancelled'
-                    ? AppTheme.balanceDueColor
-                    : const Color(0xFF16A34A),
+            if (!isNoOrder)
+              Text(
+                netOrderValue > 0
+                    ? CurrencyFormatter.format(netOrderValue)
+                    : (order.status.trim().toLowerCase() == 'cancelled'
+                          ? 'Cancelled'
+                          : '${order.totalCases} CS, ${order.totalLooseUnits} UT'),
+                style: AppTheme.tabularAmount(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                  color: order.status.trim().toLowerCase() == 'cancelled'
+                      ? AppTheme.balanceDueColor
+                      : const Color(0xFF16A34A),
+                ),
               ),
-            ),
           ],
         ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 4.0),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 5,
-                  vertical: 1.5,
-                ),
-                decoration: BoxDecoration(
-                  color: firmColor.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  isPurva ? 'PURVA' : 'MANAS',
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
-                    color: firmColor,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: staffColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(staffIcon, size: 11, color: staffColor),
-                    const SizedBox(width: 3),
-                    Text(
-                      order.salesmanName,
+              Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: firmColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      isPurva ? 'PURVA' : 'MANAS',
                       style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.bold,
-                        color: staffColor,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        color: firmColor,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '${order.routeName} • ${DateFormat('hh:mm a').format(order.orderDate)}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF64748B),
                   ),
-                  overflow: TextOverflow.ellipsis,
-                ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: staffColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(staffIcon, size: 11, color: staffColor),
+                        const SizedBox(width: 3),
+                        Text(
+                          order.salesmanName,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: staffColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (order.visitedOnLocation != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: order.visitedOnLocation!
+                            ? const Color(0xFFDCFCE7)
+                            : const Color(0xFFFEE2E2),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            order.visitedOnLocation!
+                                ? Icons.verified_rounded
+                                : Icons.location_off_rounded,
+                            size: 10.5,
+                            color: order.visitedOnLocation!
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFFB91C1C),
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            order.visitedOnLocation!
+                                ? 'On Location${order.formattedVisitDistance.isNotEmpty ? " (${order.formattedVisitDistance})" : ""}'
+                                : 'Not at Store${order.formattedVisitDistance.isNotEmpty ? " (${order.formattedVisitDistance})" : ""}',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: order.visitedOnLocation!
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFFB91C1C),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Text(
+                    '${order.routeName} • ${DateFormat('hh:mm a').format(order.orderDate)}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF64748B),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
+              if (isNoOrder && (order.noOrderReason?.isNotEmpty ?? false)) ...[
+                const SizedBox(height: 5),
+                Text(
+                  'Reason: ${order.noOrderReason}',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
         children: [
           const Divider(height: 12),
-          // Quantity info chips
+          // Quantity / Reason info chips
           Row(
             children: [
               Container(
@@ -1099,7 +1176,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  'Order: ${order.orderNumber}',
+                  '${isNoOrder ? "Visit" : "Order"}: ${order.orderNumber}',
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -1108,70 +1185,81 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 ),
               ),
               const Spacer(),
-              Text(
-                order.totalWeightKg > 0
-                    ? '${order.totalCases} CS + ${order.totalLooseUnits} UT (${order.totalWeightKg.toStringAsFixed(1)} kg)'
-                    : '${order.totalCases} CS + ${order.totalLooseUnits} UT',
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF0284C7),
+              if (!isNoOrder)
+                Text(
+                  order.totalWeightKg > 0
+                      ? '${order.totalCases} CS + ${order.totalLooseUnits} UT (${order.totalWeightKg.toStringAsFixed(1)} kg)'
+                      : '${order.totalCases} CS + ${order.totalLooseUnits} UT',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0284C7),
+                  ),
+                )
+              else
+                const Text(
+                  'No Order Logged',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+            ],
+          ),
+          if (order.items.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            // Items List
+            for (final it in order.items) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3.0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            it.displayName,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF1E293B),
+                            ),
+                          ),
+                          Text(
+                            '${it.subcategory} • 1 CS = ${it.unitsPerCase} UT${it.discountPercent > 0 ? " • Sch ${OrderItem.formatDiscountPercent(it.discountPercent)}" : ""}',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      '${it.cases} CS + ${it.units} UT',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    if (it.subtotal > 0) ...[
+                      const SizedBox(width: 14),
+                      Text(
+                        CurrencyFormatter.format(it.subtotal),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF16A34A),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 8),
-
-          // Items List
-          for (final it in order.items) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3.0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          it.displayName,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF1E293B),
-                          ),
-                        ),
-                        Text(
-                          '${it.subcategory} • 1 CS = ${it.unitsPerCase} UT${it.discountPercent > 0 ? " • Sch ${OrderItem.formatDiscountPercent(it.discountPercent)}" : ""}',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: Color(0xFF94A3B8),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    '${it.cases} CS + ${it.units} UT',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  if (it.subtotal > 0) ...[
-                    const SizedBox(width: 14),
-                    Text(
-                      CurrencyFormatter.format(it.subtotal),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF16A34A),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
           ],
 
           if (order.notes != null && order.notes!.isNotEmpty) ...[
@@ -1193,31 +1281,33 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(
-                    Icons.picture_as_pdf_rounded,
-                    size: 15,
-                    color: Color(0xFF1E3A8A),
+              if (!isNoOrder) ...[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(
+                      Icons.picture_as_pdf_rounded,
+                      size: 15,
+                      color: Color(0xFF1E3A8A),
+                    ),
+                    label: const Text(
+                      'Godown Slip',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF1E3A8A)),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      side: const BorderSide(color: Color(0xFF1E3A8A)),
+                    ),
+                    onPressed: () {
+                      GodownBillingPdfService.previewOrSharePdf(
+                        context,
+                        orders: [order],
+                        salesmanName: order.salesmanName,
+                      );
+                    },
                   ),
-                  label: const Text(
-                    'Godown Slip',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF1E3A8A)),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    side: const BorderSide(color: Color(0xFF1E3A8A)),
-                  ),
-                  onPressed: () {
-                    GodownBillingPdfService.previewOrSharePdf(
-                      context,
-                      orders: [order],
-                      salesmanName: order.salesmanName,
-                    );
-                  },
                 ),
-              ),
-              const SizedBox(width: 6),
+                const SizedBox(width: 6),
+              ],
               Expanded(
                 child: ElevatedButton.icon(
                   icon: const Icon(
@@ -1238,7 +1328,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
               ),
               const SizedBox(width: 6),
               IconButton(
-                tooltip: 'Edit Order',
+                tooltip: isNoOrder ? 'Edit / Book Order' : 'Edit Order',
                 icon: const Icon(
                   Icons.edit_note_rounded,
                   color: Color(0xFF1E3A8A),
@@ -1249,7 +1339,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                     : () => _openEditOrder(order),
               ),
               IconButton(
-                tooltip: 'Cancel Order',
+                tooltip: isNoOrder ? 'Cancel Visit' : 'Cancel Order',
                 icon: const Icon(
                   Icons.cancel_outlined,
                   color: Colors.red,

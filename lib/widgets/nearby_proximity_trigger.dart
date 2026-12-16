@@ -3,16 +3,13 @@ import 'package:flutter/material.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/location_tracking_service.dart';
-import '../utils/theme.dart';
+import '../services/supabase_service.dart';
 
-/// One-tap location refresh for field staff.
+/// Compact cloud/internet connectivity dot + silent GPS proximity initializer.
 ///
-/// Tapping "Refresh Location" (re)prompts for GPS permission and acquires a
-/// fix, which updates [LocationTrackingService.livePositionNotifier] and makes
-/// every proximity screen (Driver Bills, Collection, Order, Pending Bills)
-/// auto-float stores within 100 m to the top, highlight them light green, and
-/// show the cross-firm red dot. When no fix is available, proximity sorting &
-/// highlighting stay off.
+/// Displays a minimal Green (`Connected`) or Red (`Disconnected`) status dot
+/// pill instead of a full-width red/green location banner bar, while silently
+/// refreshing GPS so nearby (<= 50 m) stores still float to the top.
 class NearbyProximityTrigger extends StatefulWidget {
   final AuthProvider auth;
   final CollectionProvider provider;
@@ -24,9 +21,9 @@ class NearbyProximityTrigger extends StatefulWidget {
     required this.auth,
     required this.provider,
     this.hintWhenNearby =
-        'Location on • Stores within 100 m rise to the top & highlight light green',
+        'Location on • Stores within 50 m rise to the top & highlight light green',
     this.hintWhenOffline =
-        'Location off • Tap “Refresh Location” so nearby stores rise to the top',
+        'Location off • Tap to refresh nearby stores & connection',
   });
 
   @override
@@ -34,91 +31,97 @@ class NearbyProximityTrigger extends StatefulWidget {
 }
 
 class _NearbyProximityTriggerState extends State<NearbyProximityTrigger> {
-  bool _acquiring = false;
+  bool _checking = false;
 
-  Future<void> _refreshLocation() async {
-    setState(() => _acquiring = true);
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        LocationTrackingService().ensureFreshPosition();
+      }
+    });
+  }
+
+  Future<void> _refreshStatusAndLocation() async {
+    if (_checking) return;
+    setState(() => _checking = true);
     try {
-      final ok = await LocationTrackingService().captureImmediate(
+      await LocationTrackingService().captureImmediate(
         auth: widget.auth,
         collectionProvider: widget.provider,
       );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            ok
-                ? 'Location acquired — nearby stores will rise to the top & highlight green'
-                : 'Could not acquire location — allow GPS permission and retry',
-          ),
-          backgroundColor: ok ? AppTheme.success : AppTheme.error,
-          duration: const Duration(seconds: 4),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Location error: $e'),
-          backgroundColor: AppTheme.error,
-          duration: const Duration(seconds: 4),
-        ),
-      );
+      final online = await SupabaseService().checkCloudConnectivity();
+      if (online) {
+        await widget.provider.syncAllWithCloud(notify: true);
+      }
+    } catch (_) {
     } finally {
-      if (mounted) setState(() => _acquiring = false);
+      if (mounted) setState(() => _checking = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<({double latitude, double longitude})?>(
-      valueListenable: LocationTrackingService().livePositionNotifier,
-      builder: (ctx, livePos, _) {
-        final hasFix = livePos != null;
+    return ValueListenableBuilder<bool>(
+      valueListenable: SupabaseService().cloudOnlineNotifier,
+      builder: (ctx, isCloudOnline, _) {
+        final connected = isCloudOnline || widget.provider.isCloudConnected;
+        final dotColor = connected
+            ? const Color(0xFF16A34A)
+            : const Color(0xFFDC2626);
         return Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-          color: hasFix ? const Color(0xFFF0FDF4) : const Color(0xFFFEF2F2),
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              Icon(
-                hasFix ? Icons.my_location_rounded : Icons.location_off_rounded,
-                size: 16,
-                color: hasFix ? AppTheme.success : AppTheme.error,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  hasFix
-                      ? '${widget.hintWhenNearby} (${livePos.latitude.toStringAsFixed(4)}, ${livePos.longitude.toStringAsFixed(4)})'
-                      : widget.hintWhenOffline,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: hasFix
-                        ? const Color(0xFF166534)
-                        : const Color(0xFF991B1B),
+              InkWell(
+                key: const ValueKey('cloud_connectivity_status_pill'),
+                borderRadius: BorderRadius.circular(20),
+                onTap: _checking ? null : _refreshStatusAndLocation,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              ActionChip(
-                visualDensity: VisualDensity.compact,
-                backgroundColor: _acquiring ? AppTheme.primaryLight : null,
-                onPressed: _acquiring ? null : _refreshLocation,
-                label: Text(
-                  _acquiring ? 'Acquiring…' : 'Refresh Location',
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_checking)
+                        SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: dotColor,
+                          ),
+                        )
+                      else
+                        Container(
+                          key: ValueKey(
+                            connected
+                                ? 'connectivity_dot_green'
+                                : 'connectivity_dot_red',
+                          ),
+                          width: 9,
+                          height: 9,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      const SizedBox(width: 6),
+                      Text(
+                        connected ? 'Connected' : 'Disconnected',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: dotColor,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                avatar: Icon(
-                  Icons.refresh,
-                  size: 14,
-                  color: _acquiring ? Colors.white : null,
                 ),
               ),
             ],

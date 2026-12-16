@@ -27,6 +27,7 @@ import '../widgets/tally_sync_dialog.dart';
 import '../utils/firm_details.dart';
 import '../widgets/clean_ui.dart';
 import '../services/location_tracking_service.dart';
+import '../services/supabase_service.dart';
 import '../utils/shop_proximity_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -988,74 +989,85 @@ class HomeDashboardScreen extends StatelessWidget {
                         const SizedBox(width: 6),
 
                         // Compact Live Cloud Sync Status Button
-                        InkWell(
-                          onTap: () async {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Syncing data across devices...'),
-                                duration: Duration(seconds: 1),
-                              ),
-                            );
-                            final ok = await provider.syncAllWithCloud(
-                              notify: true,
-                            );
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    ok
-                                        ? 'Synced ${provider.collections.length} collections & ${provider.pendingBills.length} bills'
-                                        : 'Offline cache active',
-                                  ),
-                                  backgroundColor: ok
-                                      ? AppTheme.manasPrimary
-                                      : AppTheme.textSecondary,
-                                  duration: const Duration(seconds: 2),
-                                ),
-                              );
-                            }
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Tooltip(
-                            message: provider.isCloudConnected
-                                ? 'Cloud Synced'
-                                : 'Offline Cache',
-                            child: Container(
-                              padding: const EdgeInsets.all(7),
-                              decoration: BoxDecoration(
-                                color: provider.isCloudConnected
-                                    ? AppTheme.manasLight
-                                    : AppTheme.subtleSurface,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: provider.isCloudConnected
-                                      ? AppTheme.manasBorder
-                                      : AppTheme.border,
-                                ),
-                              ),
-                              child: provider.isSyncing
-                                  ? const SizedBox(
-                                      width: 15,
-                                      height: 15,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              AppTheme.manasPrimary,
-                                            ),
-                                      ),
-                                    )
-                                  : Icon(
-                                      provider.isCloudConnected
-                                          ? Icons.cloud_done_outlined
-                                          : Icons.cloud_off_outlined,
-                                      size: 16,
-                                      color: provider.isCloudConnected
-                                          ? AppTheme.manasPrimary
-                                          : AppTheme.textSecondary,
+                        ValueListenableBuilder<bool>(
+                          valueListenable:
+                              SupabaseService().cloudOnlineNotifier,
+                          builder: (ctx, isOnline, _) {
+                            final connected =
+                                isOnline || provider.isCloudConnected;
+                            final statusColor = connected
+                                ? AppTheme.manasPrimary
+                                : AppTheme.balanceDueColor;
+                            return InkWell(
+                              onTap: () async {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Syncing data across devices...',
                                     ),
-                            ),
-                          ),
+                                    duration: Duration(seconds: 1),
+                                  ),
+                                );
+                                final ok = await provider.syncAllWithCloud(
+                                  notify: true,
+                                );
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        ok
+                                            ? 'Synced ${provider.collections.length} collections & ${provider.pendingBills.length} bills'
+                                            : 'Offline / Disconnected',
+                                      ),
+                                      backgroundColor: ok
+                                          ? AppTheme.manasPrimary
+                                          : AppTheme.balanceDueColor,
+                                      duration: const Duration(seconds: 2),
+                                    ),
+                                  );
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Tooltip(
+                                message: connected
+                                    ? 'Connected'
+                                    : 'Disconnected',
+                                child: Container(
+                                  padding: const EdgeInsets.all(7),
+                                  decoration: BoxDecoration(
+                                    color: connected
+                                        ? AppTheme.manasLight
+                                        : const Color(0xFFFEF2F2),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: connected
+                                          ? AppTheme.manasBorder
+                                          : const Color(0xFFFCA5A5),
+                                    ),
+                                  ),
+                                  child: provider.isSyncing
+                                      ? SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            valueColor:
+                                                AlwaysStoppedAnimation<Color>(
+                                                  statusColor,
+                                                ),
+                                          ),
+                                        )
+                                      : Icon(
+                                          connected
+                                              ? Icons.cloud_done_outlined
+                                              : Icons.cloud_off_outlined,
+                                          size: 16,
+                                          color: statusColor,
+                                        ),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),

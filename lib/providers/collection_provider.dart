@@ -839,7 +839,7 @@ class CollectionProvider extends ChangeNotifier {
   String? get filterBusiness => _filterBusiness;
   String? get filterRouteId => _filterRouteId;
   String get searchQuery => _searchQuery;
-  bool get isCloudConnected => _supabase.isInitialized;
+  bool get isCloudConnected => _supabase.isCloudOnline;
   bool get isSupabaseConnected => _supabase.isInitialized;
   bool get isFirebaseConnected => isCloudConnected;
   String? get cloudError => _supabase.lastError;
@@ -5634,6 +5634,7 @@ _Daily Collection Pro Cash Verification_
   }
 
   bool _canSplitOrderByFirm(SalesOrderModel order) {
+    if (order.isNoOrder) return false;
     final st = order.status.trim().toLowerCase();
     if (st == 'billed' || st == 'delivered' || st == 'cancelled' || st == 'canceled') {
       return false;
@@ -5726,12 +5727,14 @@ _Daily Collection Pro Cash Verification_
   }) async {
     final isSingleExistingEdit =
         existingOrdersByFirm != null && existingOrdersByFirm.length == 1;
-    final slices = SalesOrderModel.splitByFirm(
-      rawOrder,
-      resolveCatalogFirm: (it) =>
-          OrderCatalogService.findProductById(it.productId)?.firm,
-      keepOriginalPrimaryId: isSingleExistingEdit,
-    );
+    final slices = rawOrder.isNoOrder
+        ? <SalesOrderModel>[rawOrder]
+        : SalesOrderModel.splitByFirm(
+            rawOrder,
+            resolveCatalogFirm: (it) =>
+                OrderCatalogService.findProductById(it.productId)?.firm,
+            keepOriginalPrimaryId: isSingleExistingEdit,
+          );
 
     final List<SalesOrderModel> savedOrders = [];
     final Set<String> activeFirms = {};
@@ -5745,7 +5748,10 @@ _Daily Collection Pro Cash Verification_
               salesmanName: prevForFirm.salesmanName,
               salesmanPhone: prevForFirm.salesmanPhone,
               orderDate: prevForFirm.orderDate,
-              status: prevForFirm.status,
+              status: slice.isNoOrder
+                  ? 'No Order'
+                  : (prevForFirm.isNoOrder ? 'Booked' : prevForFirm.status),
+              clearNoOrderReason: !slice.isNoOrder && prevForFirm.isNoOrder,
               updatedAt: DateTime.now(),
             )
           : slice;
@@ -5804,13 +5810,28 @@ _Daily Collection Pro Cash Verification_
       await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
     }
 
-    // Record new order booking visit onto staff chronological timeline
-    if (!isEdit) {
+    // Record order booking / no-order visit onto staff chronological timeline
+    if (!isEdit || savedOrder.isNoOrder) {
       try {
         final shop = getShopById(savedOrder.shopId);
-        final lat = shop?.latitude ?? _currentUser?.latitude;
-        final lng = shop?.longitude ?? _currentUser?.longitude;
+        final lat =
+            savedOrder.visitLatitude ?? shop?.latitude ?? _currentUser?.latitude;
+        final lng =
+            savedOrder.visitLongitude ??
+            shop?.longitude ??
+            _currentUser?.longitude;
         if (lat != null && lng != null && lat != 0.0 && lng != 0.0) {
+          final locTag = savedOrder.visitedOnLocation == true
+              ? 'On Location${savedOrder.formattedVisitDistance.isNotEmpty ? " (${savedOrder.formattedVisitDistance})" : ""}'
+              : (savedOrder.visitedOnLocation == false
+                    ? 'Remote (${savedOrder.formattedVisitDistance} away)'
+                    : '');
+          final baseDetails = savedOrder.isNoOrder
+              ? 'No Order: ${savedOrder.noOrderReason ?? "Not specified"}'
+              : 'Order #${savedOrder.orderNumber} (${savedOrder.items.length} items, ${savedOrder.totalCases} CS ${savedOrder.totalLooseUnits} UT)';
+          final detailsText = locTag.isNotEmpty
+              ? '$baseDetails • $locTag'
+              : baseDetails;
           final tlEntry = LocationTimelineEntry(
             id: 'tl_${_currentUser?.id ?? "staff"}_ord_${savedOrder.id}_${DateTime.now().millisecondsSinceEpoch}',
             userId: _currentUser?.id ?? 'staff',
@@ -5822,9 +5843,8 @@ _Daily Collection Pro Cash Verification_
             latitude: lat,
             longitude: lng,
             landmark: shop?.name ?? savedOrder.shopName,
-            eventType: 'orderBooked',
-            details:
-                'Order #${savedOrder.orderNumber} (${savedOrder.items.length} items, ${savedOrder.totalCases} CS ${savedOrder.totalLooseUnits} UT)',
+            eventType: savedOrder.isNoOrder ? 'noOrder' : 'orderBooked',
+            details: detailsText,
             amount: savedOrder.totalAmount > 0 ? savedOrder.totalAmount : null,
             shopName: savedOrder.shopName,
             routeName: savedOrder.routeName,

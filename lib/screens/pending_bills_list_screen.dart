@@ -280,7 +280,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                   auth: auth,
                   provider: provider,
                   hintWhenNearby:
-                      'Location on • Stores within 100 m rise to the top & highlight light green',
+                      'Location on • Stores within 50 m rise to the top & highlight light green',
                   hintWhenOffline:
                       'Location off • Tap “Refresh Location” so nearby pending-bill stores rise to the top',
                 ),

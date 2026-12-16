@@ -4,10 +4,10 @@ import '../models/shop_model.dart';
 import '../services/location_tracking_service.dart';
 import '../utils/currency_formatter.dart';
 
-/// Shared 100m geofence helpers & cross-firm due alert utilities for field staff
+/// Shared 50m geofence helpers & cross-firm due alert utilities for field staff
 /// (Order, Collection, Delivery Driver).
 class ShopProximityHelper {
-  static const double radiusMeters = 100.0;
+  static const double radiusMeters = 50.0;
   static const Color nearbyFillColor = Color(0xFFECFDF5);
   static const Color nearbyBorderColor = Color(0xFF86EFAC);
   static const Color nearbyAccentColor = Color(0xFF15803D);
@@ -71,7 +71,7 @@ class ShopProximityHelper {
     return '${meters.round()}m away';
   }
 
-  /// Floats items within [maxMeters] (100m) to the top sorted closest-first,
+  /// Floats items within [maxMeters] (50m) to the top sorted closest-first,
   /// while preserving the exact original order of every item outside the radius.
   static List<T> sortByProximity<T>(
     List<T> items, {
@@ -116,7 +116,7 @@ class ShopProximityHelper {
   /// Summarizes open unpaid bills per firm (`Purva Enterprises` / `Manas Sales`)
   /// across the given [allBills], plus which shops should trigger a cross-firm alert dot.
   ///
-  /// When at least one shop in [allShops] (or [candidateShops]) is within 100m
+  /// When at least one shop in [allShops] (or [candidateShops]) is within 50m
   /// of [currentPosition], firm red-dot alerts focus specifically on those nearby
   /// store(s) so staff immediately know that the store in front of them also owes
   /// the other firm. Otherwise, falls back to [candidateShops].
@@ -218,7 +218,7 @@ class FirmAlertRedDot extends StatelessWidget {
   }
 }
 
-/// Compact pill badge shown on nearby (<= 100m) stores & bills.
+/// Compact pill badge shown on nearby (<= 50m) stores & bills.
 class NearbyStoreBadge extends StatelessWidget {
   final double distanceMeters;
 

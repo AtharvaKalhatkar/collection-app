@@ -40,7 +40,8 @@ class TimelineStopItem extends TimelineDayNode {
       endTime.difference(startTime).inMinutes.clamp(0, 24 * 60);
 
   bool get hasCollection => events.any((e) => e.isCollection);
-  bool get hasOrder => events.any((e) => e.isOrderBooked);
+  bool get hasOrder =>
+      events.any((e) => e.isOrderBooked || e.isNoOrderVisit);
   bool get hasDelivery => events.any((e) => e.isDelivery);
 }
 
