@@ -1135,6 +1135,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         reportingUom: _reportingUomController.text.trim(),
         rateOfDuty: _rateOfDutyController.text.trim(),
         maintainInBatches: false,
+        orderGroup: existing?.orderGroup,
       );
 
       final provider = Provider.of<CollectionProvider>(context, listen: false);

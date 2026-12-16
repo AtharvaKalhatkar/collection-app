@@ -20,6 +20,7 @@ import 'package:daily_collection_app/services/godown_billing_pdf_service.dart';
 import 'package:daily_collection_app/services/load_sheet_pdf_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
+import 'package:daily_collection_app/widgets/erp_catalog_hierarchy_panel.dart';
 import 'package:daily_collection_app/widgets/tally_voucher_widgets.dart';
 
 void main() {
@@ -1817,6 +1818,287 @@ void main() {
         expect(find.text('Generate Load Sheet (2 Bills)'), findsOneWidget);
         await tester.tap(find.text('Print Load Sheet'));
         await tester.pumpAndSettle();
+      },
+    );
+
+    test(
+      'CatalogProduct.orderGroup merges custom & auto groups, ungroups Manas SKUs, groups Purva SKUs, and matches search',
+      () async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        final hrpOrg200 = OrderCatalogService.findProductById(
+          'manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
+        )!;
+        final hrpLemon250 = OrderCatalogService.findProductById(
+          'manas_reckitt_hrp_bcl_lemon_250ml_rs_63_cl48',
+        )!;
+        final hrpDrain50 = OrderCatalogService.findProductById(
+          'manas_reckitt_hrp_pwd_drain_clen_50gm_rs_33_cl240',
+        )!;
+
+        // 1. Round-trip orderGroup serialization
+        final serialized = CatalogProduct.fromJson(
+          hrpDrain50.copyWith(orderGroup: 'HARPIC PWR ORIGINAL').toJson(),
+        );
+        expect(serialized.orderGroup, equals('HARPIC PWR ORIGINAL'));
+
+        // 2. Drag/assign Drain Cleaner into existing auto-group HARPIC PWR ORIGINAL + ungroup Lemon 250ml
+        await provider.assignProductsToOrderGroup(
+          products: [hrpDrain50],
+          targetGroupName: 'HARPIC PWR ORIGINAL',
+        );
+        await provider.assignProductsToOrderGroup(
+          products: [hrpOrg200],
+          targetGroupName: null, // explicitly standalone via marker
+        );
+
+        final reckittGroups = OrderCatalogService.groupProductsForOrderBooking(
+          OrderCatalogService.getProducts(
+            firm: OrderCatalogService.manas,
+            company: 'Reckitt',
+          ),
+        );
+        final harpicOrgGroup = reckittGroups.firstWhere(
+          (g) => g.title == 'HARPIC PWR ORIGINAL',
+        );
+        expect(
+          harpicOrgGroup.skus.any((s) => s.id == hrpDrain50.id),
+          isTrue,
+        );
+        expect(
+          harpicOrgGroup.skus.any((s) => s.id == hrpOrg200.id),
+          isFalse,
+        );
+        // Pulled-out item stands alone!
+        final standalone200 = reckittGroups.firstWhere(
+          (g) => !g.hasGroupedSkus && g.primarySku.id == hrpOrg200.id,
+        );
+        expect(standalone200.skus.length, equals(1));
+
+        // 3. Assign 2 flat Purva SKUs into a custom dropdown group & search by group name
+        final purvaCustom1 = const CatalogProduct(
+          id: 'purva_custom_grp_1',
+          name: 'FENA ULTRA BAR 150G',
+          category: 'Home Care',
+          subcategory: 'Detergents & Wash',
+          company: 'Fena',
+          firm: OrderCatalogService.purva,
+          mrp: 15.0,
+          rate: 12.0,
+          unitsPerCase: 48,
+        );
+        final purvaCustom2 = const CatalogProduct(
+          id: 'purva_custom_grp_2',
+          name: 'FENA ULTRA BAR 250G',
+          category: 'Home Care',
+          subcategory: 'Detergents & Wash',
+          company: 'Fena',
+          firm: OrderCatalogService.purva,
+          mrp: 25.0,
+          rate: 21.0,
+          unitsPerCase: 24,
+        );
+        await provider.addCustomProduct(purvaCustom1);
+        await provider.addCustomProduct(purvaCustom2);
+        await provider.assignProductsToOrderGroup(
+          products: [purvaCustom1, purvaCustom2],
+          targetGroupName: 'FENA SUPER PACKS',
+        );
+
+        final searchMatched = OrderCatalogService.getProducts(
+          firm: OrderCatalogService.purva,
+          query: 'FENA SUPER PACKS',
+        );
+        expect(searchMatched.length, greaterThanOrEqualTo(2));
+        final purvaGroups = OrderCatalogService.groupProductsForOrderBooking(
+          searchMatched,
+        );
+        final fenaGroup = purvaGroups.firstWhere(
+          (g) => g.title == 'FENA SUPER PACKS',
+        );
+        expect(fenaGroup.hasGroupedSkus, isTrue);
+        expect(fenaGroup.skus.length, equals(2));
+        expect(hrpLemon250.firm, equals(OrderCatalogService.manas));
+      },
+    );
+
+    testWidgets(
+      'ErpCatalogHierarchyPanel shows product dropdown groups, supports drag & drop into custom groups, and updates Order Booking dropdowns',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        final route = RouteModel(id: 'r_c', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_c',
+          name: 'SUPER STORE',
+          address: 'Main',
+          mobileNumber: '9822001199',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final user = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([user.toJson()]),
+          'current_logged_in_user_id_v1': user.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        tester.view.physicalSize = const Size(1280, 860);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final firmNotifier = ValueNotifier<String>(OrderCatalogService.manas);
+        addTearDown(firmNotifier.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: ErpCatalogHierarchyPanel(firmNotifier: firmNotifier),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Select Reckitt in Companies column, search "hrp", & collapse all for overview
+        await tester.tap(find.text('Reckitt'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('hierarchy_product_search')),
+          'hrp',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('hierarchy_toggle_collapse_all_btn')),
+        );
+        await tester.pumpAndSettle();
+
+        // Shows auto-detected Order Screen dropdown group
+        expect(find.text('HARPIC PWR ORIGINAL'), findsOneWidget);
+
+        // Expand HARPIC PWR ORIGINAL & drag 200ML onto pinned Drop-to-New-Group zone -> "HRP SPECIAL MIX"
+        await tester.tap(
+          find.byKey(const ValueKey('hierarchy_group_header_HARPIC PWR ORIGINAL')),
+        );
+        await tester.pumpAndSettle();
+        final dragSrc200 = find.byKey(
+          const ValueKey(
+            'hierarchy_product_drag_manas_reckitt_hrp_pwr_org_200ml_rs_46_cl48',
+          ),
+        );
+        final dropNewGroup = find.byKey(
+          const ValueKey('hierarchy_drop_new_group_zone'),
+        );
+        await tester.ensureVisible(dragSrc200);
+        await tester.pumpAndSettle();
+        final g1 = await tester.startGesture(tester.getCenter(dragSrc200));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g1.moveTo(tester.getCenter(dropNewGroup));
+        await tester.pump();
+        await g1.up();
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byType(TextField).last,
+          'HRP SPECIAL MIX',
+        );
+        await tester.tap(find.text('Create Group'));
+        await tester.pumpAndSettle();
+
+        // Collapse HARPIC PWR ORIGINAL so top groups sit together, then scroll to HRP SPECIAL MIX
+        await tester.tap(
+          find.byKey(const ValueKey('hierarchy_group_header_HARPIC PWR ORIGINAL')),
+        );
+        await tester.pumpAndSettle();
+        final productsScrollable = find.descendant(
+          of: find.byKey(const ValueKey('hierarchy_products_listview')),
+          matching: find.byType(Scrollable),
+        );
+        final dropCustomGrp = find.byKey(
+          const ValueKey('hierarchy_group_drop_HRP SPECIAL MIX'),
+        );
+        await tester.scrollUntilVisible(
+          dropCustomGrp,
+          -250,
+          scrollable: productsScrollable,
+        );
+        await tester.pumpAndSettle();
+        expect(dropCustomGrp, findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('hierarchy_group_header_HARPIC BCL LEMON')),
+        );
+        await tester.pumpAndSettle();
+        final dragSrcLemon = find.byKey(
+          const ValueKey(
+            'hierarchy_product_drag_manas_reckitt_hrp_bcl_lemon_250ml_rs_63_cl48',
+          ),
+        );
+        expect(dragSrcLemon, findsOneWidget);
+        final g2 = await tester.startGesture(tester.getCenter(dragSrcLemon));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g2.moveTo(tester.getCenter(dropCustomGrp));
+        await tester.pump();
+        await g2.up();
+        await tester.pumpAndSettle();
+
+        // Verify OutletOrderBookingScreen renders the newly organized dropdown group!
+        tester.view.physicalSize = const Size(412, 915);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 16),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manas'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.search_rounded).first);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField).first,
+          'HRP SPECIAL MIX',
+        );
+        await tester.pumpAndSettle();
+
+        // Dropdown shows lowest MRP SKU (Rs.46) with Rs.63 Lemon 250ml in its pack dropdown
+        expect(find.textContaining('200ML'), findsWidgets);
+        await tester.tap(find.textContaining('200ML').last);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('LEMON 250ML'), findsWidgets);
       },
     );
   });

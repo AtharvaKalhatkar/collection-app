@@ -6211,6 +6211,39 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
+  /// Assigns [products] to [targetGroupName] (or ungroups/resets when null or
+  /// [OrderCatalogService.ungroupedOrderGroupMarker]) and syncs locally + cloud.
+  Future<void> assignProductsToOrderGroup({
+    required List<CatalogProduct> products,
+    String? targetGroupName,
+    bool resetToAutoGroup = false,
+  }) async {
+    if (products.isEmpty) return;
+    final cleanTarget = targetGroupName?.trim();
+    final updated = <CatalogProduct>[];
+    for (final p in products) {
+      if (p.hasVariants) continue;
+      final CatalogProduct next;
+      if (resetToAutoGroup) {
+        next = p.copyWith(clearOrderGroup: true);
+      } else if (cleanTarget == null || cleanTarget.isEmpty) {
+        // Explicit ungrouped marker prevents Manas SKUs from snapping back
+        // into their auto-detected family while leaving Purva SKUs standalone.
+        if (p.firm == OrderCatalogService.manas) {
+          next = p.copyWith(
+            orderGroup: OrderCatalogService.ungroupedOrderGroupMarker,
+          );
+        } else {
+          next = p.copyWith(clearOrderGroup: true);
+        }
+      } else {
+        next = p.copyWith(orderGroup: cleanTarget);
+      }
+      updated.add(next);
+    }
+    await _bulkUpdateCatalogProducts(updated);
+  }
+
   Future<void> addCatalogCompany(String name, {String? firm}) async {
     final t = name.trim();
     if (t.isEmpty) return;

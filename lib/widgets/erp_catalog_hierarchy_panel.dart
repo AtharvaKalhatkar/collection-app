@@ -10,8 +10,9 @@ import 'add_product_dialog.dart';
 import 'clean_ui.dart';
 
 /// Dedicated Catalog & Stock Hierarchy Explorer allowing Office Staff and Super
-/// Admin to browse, add, rename/edit, and delete Companies -> Categories ->
-/// Subcategories -> Products with full cross-login persistence & cloud sync.
+/// Admin to browse, add, rename/edit, delete Companies -> Categories ->
+/// Subcategories -> Product Groups / Products, and drag-and-drop products into
+/// salesman Order Booking dropdown groups with full cloud sync.
 class ErpCatalogHierarchyPanel extends StatefulWidget {
   final ValueNotifier<String>? firmNotifier;
 
@@ -22,16 +23,47 @@ class ErpCatalogHierarchyPanel extends StatefulWidget {
       _ErpCatalogHierarchyPanelState();
 }
 
+class _GroupBucket {
+  final String normKey;
+  final String title;
+  final List<CatalogProduct> skus;
+  final bool isCustom;
+  final bool isPendingEmpty;
+
+  const _GroupBucket({
+    required this.normKey,
+    required this.title,
+    required this.skus,
+    this.isCustom = false,
+    this.isPendingEmpty = false,
+  });
+}
+
 class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   String _firm = 'All';
   String? _selectedCompany;
   String? _selectedCategory;
   String? _selectedSubcategory;
 
+  final TextEditingController _productSearchCtrl = TextEditingController();
+  String _productQuery = '';
+
+  // Tracks collapsed group normKeys; empty = groups expanded by default.
+  final Set<String> _collapsedGroupKeys = {};
+  bool _ungroupedCollapsed = false;
+  bool _allCollapsedMode = false;
+
+  // Newly created empty group names scoped by Firm|Company|Category|Subcategory.
+  final Map<String, List<String>> _pendingEmptyGroupsByScope = {};
+  CatalogProduct? _draggingProduct;
+
   String get _effectiveActiveFirm => widget.firmNotifier?.value ?? _firm;
 
   String? get _effectiveFirm =>
       _effectiveActiveFirm == 'All' ? null : _effectiveActiveFirm;
+
+  String get _currentScopeKey =>
+      '${_effectiveFirm ?? "All"}|${_selectedCompany ?? ""}|${_selectedCategory ?? ""}|${_selectedSubcategory ?? ""}';
 
   @override
   void initState() {
@@ -51,6 +83,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   @override
   void dispose() {
     widget.firmNotifier?.removeListener(_onExternalFirmChanged);
+    _productSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -60,6 +93,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       _selectedCompany = null;
       _selectedCategory = null;
       _selectedSubcategory = null;
+      _collapsedGroupKeys.clear();
+      _allCollapsedMode = false;
     });
   }
 
@@ -130,6 +165,347 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     return ok == true;
   }
 
+  void _addPendingEmptyGroup(String groupName) {
+    final trimmed = groupName.trim();
+    if (trimmed.isEmpty) return;
+    final scope = _currentScopeKey;
+    final list = _pendingEmptyGroupsByScope.putIfAbsent(scope, () => []);
+    if (!list.any((g) => g.toLowerCase() == trimmed.toLowerCase())) {
+      list.insert(0, trimmed);
+    }
+    _collapsedGroupKeys.remove(trimmed.toUpperCase());
+  }
+
+  void _removePendingEmptyGroup(String groupName) {
+    final norm = groupName.trim().toUpperCase();
+    _pendingEmptyGroupsByScope[_currentScopeKey]?.removeWhere(
+      (g) => g.trim().toUpperCase() == norm,
+    );
+  }
+
+  bool _hasExplicitCustomGroup(OrderProductGroup g) => g.skus.any((p) {
+        final og = p.orderGroup?.trim() ?? '';
+        return og.isNotEmpty &&
+            og != OrderCatalogService.ungroupedOrderGroupMarker;
+      });
+
+  ({List<_GroupBucket> groups, List<CatalogProduct> ungrouped})
+      _buildGroupViewData(List<CatalogProduct> products) {
+    final q = _productQuery.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? products
+        : products.where((p) {
+            final grp = OrderCatalogService.effectiveOrderGroupTitle(p) ?? '';
+            if (grp.toLowerCase().contains(q)) return true;
+            final corpus = OrderCatalogService.buildSearchCorpus(p);
+            final tokens = OrderCatalogService.tokenizeProductQuery(q);
+            return tokens.isNotEmpty &&
+                tokens.every(
+                  (t) => OrderCatalogService.tokenMatchesCorpus(corpus, t),
+                );
+          }).toList();
+
+    final orderGroups = OrderCatalogService.groupProductsForOrderBooking(
+      filtered,
+    );
+    final groups = <_GroupBucket>[];
+    final ungrouped = <CatalogProduct>[];
+    final seenNormKeys = <String>{};
+
+    for (final og in orderGroups) {
+      final isExplicitCustom = _hasExplicitCustomGroup(og);
+      if (og.skus.length > 1 || isExplicitCustom) {
+        final normKey = og.title.trim().toUpperCase();
+        seenNormKeys.add(normKey);
+        groups.add(
+          _GroupBucket(
+            normKey: normKey,
+            title: og.title,
+            skus: og.skus,
+            isCustom: isExplicitCustom,
+          ),
+        );
+      } else {
+        ungrouped.addAll(og.skus);
+      }
+    }
+
+    // Remove pending empty groups that are now populated, prepend still-empty ones.
+    final pending = _pendingEmptyGroupsByScope[_currentScopeKey];
+    if (pending != null) {
+      pending.removeWhere((g) => seenNormKeys.contains(g.trim().toUpperCase()));
+      for (final emptyName in pending.reversed) {
+        if (q.isNotEmpty && !emptyName.toLowerCase().contains(q)) continue;
+        groups.insert(
+          0,
+          _GroupBucket(
+            normKey: emptyName.trim().toUpperCase(),
+            title: emptyName,
+            skus: const [],
+            isCustom: true,
+            isPendingEmpty: true,
+          ),
+        );
+      }
+    }
+
+    return (groups: groups, ungrouped: ungrouped);
+  }
+
+  Future<void> _moveProductToGroup(
+    CollectionProvider provider,
+    CatalogProduct product,
+    String? targetGroupName,
+  ) async {
+    if (product.hasVariants) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '"${product.name}" already manages internal pack variants.',
+          ),
+        ),
+      );
+      return;
+    }
+    await provider.assignProductsToOrderGroup(
+      products: [product],
+      targetGroupName: targetGroupName,
+    );
+    if (targetGroupName != null && targetGroupName.trim().isNotEmpty) {
+      setState(() {
+        _removePendingEmptyGroup(targetGroupName);
+        _collapsedGroupKeys.remove(targetGroupName.trim().toUpperCase());
+      });
+    } else {
+      setState(() {
+        _ungroupedCollapsed = false;
+      });
+    }
+    if (!mounted) return;
+    final msg = (targetGroupName == null || targetGroupName.trim().isEmpty)
+        ? 'Moved "${product.name}" to Individual / Ungrouped.'
+        : 'Moved "${product.name}" into group "${targetGroupName.trim()}".';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _createNewGroupWithProducts(
+    CollectionProvider provider,
+    List<CatalogProduct> items, {
+    String suggestedName = '',
+  }) async {
+    final flatItems = items.where((p) => !p.hasVariants).toList();
+    if (flatItems.isEmpty) {
+      if (mounted && items.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Products with internal variants cannot be merged.'),
+          ),
+        );
+      }
+      return;
+    }
+    final name = await _promptTextDialog(
+      title: 'Create Product Dropdown Group',
+      label: 'Group Name (e.g. HARPIC PWR ORIGINAL)',
+      initialValue: suggestedName,
+      confirmLabel: 'Create Group',
+    );
+    if (name == null || name.trim().isEmpty) return;
+    await provider.assignProductsToOrderGroup(
+      products: flatItems,
+      targetGroupName: name.trim(),
+    );
+    setState(() {
+      _removePendingEmptyGroup(name);
+      _collapsedGroupKeys.remove(name.trim().toUpperCase());
+    });
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Added ${flatItems.length} item(s) to group "${name.trim()}".',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _renameGroup(
+    CollectionProvider provider,
+    _GroupBucket group,
+  ) async {
+    final nextName = await _promptTextDialog(
+      title: 'Rename Group',
+      label: 'Group Name',
+      initialValue: group.title,
+      confirmLabel: 'Rename',
+    );
+    if (nextName == null ||
+        nextName.trim().isEmpty ||
+        nextName.trim() == group.title.trim()) {
+      return;
+    }
+    final cleanNext = nextName.trim();
+    if (group.isPendingEmpty) {
+      setState(() {
+        _removePendingEmptyGroup(group.title);
+        _addPendingEmptyGroup(cleanNext);
+      });
+      return;
+    }
+    await provider.assignProductsToOrderGroup(
+      products: group.skus,
+      targetGroupName: cleanNext,
+    );
+    setState(() {
+      _collapsedGroupKeys.remove(group.normKey);
+      _collapsedGroupKeys.remove(cleanNext.toUpperCase());
+    });
+  }
+
+  Future<void> _dissolveGroup(
+    CollectionProvider provider,
+    _GroupBucket group,
+  ) async {
+    if (group.isPendingEmpty) {
+      setState(() => _removePendingEmptyGroup(group.title));
+      return;
+    }
+    await provider.assignProductsToOrderGroup(
+      products: group.skus,
+      targetGroupName: null,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Ungrouped ${group.skus.length} item(s) from "${group.title}".',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openMoveProductDialog(
+    CollectionProvider provider,
+    CatalogProduct product,
+    List<_GroupBucket> groups,
+  ) async {
+    final currentGroup =
+        OrderCatalogService.effectiveOrderGroupTitle(product) ?? '';
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text(
+          'Move "${product.name}"',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        content: SizedBox(
+          width: 380,
+          height: 320,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.add_box_outlined, color: AppTheme.primary),
+                title: const Text(
+                  '+ Create New Group...',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+                onTap: () => Navigator.pop(dlgCtx, '__CREATE_NEW__'),
+              ),
+              if (currentGroup.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.link_off_rounded, color: Colors.deepOrange),
+                  title: const Text(
+                    'Ungroup (Standalone Product)',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onTap: () => Navigator.pop(dlgCtx, '__UNGROUP__'),
+                ),
+              const Divider(height: 8),
+              Expanded(
+                child: groups.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No groups yet. Tap "+ Create New Group..." above.',
+                          style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: groups.length,
+                        itemBuilder: (_, i) {
+                          final g = groups[i];
+                          final isHere =
+                              g.normKey == currentGroup.trim().toUpperCase();
+                          return ListTile(
+                            dense: true,
+                            selected: isHere,
+                            leading: Icon(
+                              Icons.layers_rounded,
+                              size: 18,
+                              color: isHere ? AppTheme.primary : Colors.blueGrey,
+                            ),
+                            title: Text(
+                              g.title,
+                              style: TextStyle(
+                                fontWeight: isHere
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            trailing: Text(
+                              '${g.skus.length} SKUs',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                            onTap: isHere
+                                ? null
+                                : () => Navigator.pop(dlgCtx, g.title),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    if (choice == '__CREATE_NEW__') {
+      await _createNewGroupWithProducts(
+        provider,
+        [product],
+        suggestedName:
+            OrderCatalogService.manasFamilyKeyFor(product),
+      );
+      return;
+    }
+    if (choice == '__UNGROUP__') {
+      await _moveProductToGroup(provider, product, null);
+      return;
+    }
+    await _moveProductToGroup(provider, product, choice);
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
@@ -168,6 +544,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
             category: _selectedCategory,
             subcategory: _selectedSubcategory,
           );
+    final groupedData = _buildGroupViewData(products);
+    final groups = groupedData.groups;
+    final ungrouped = groupedData.ungrouped;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -191,7 +570,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                 color: AppTheme.primary,
               ),
               const Text(
-                'Company -> Category -> Subcategory -> Product Master',
+                'Company -> Category -> Subcategory -> Product Groups (Drag & Drop)',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
               ),
               if (widget.firmNotifier == null) ...[
@@ -213,6 +592,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       _selectedCompany = null;
                       _selectedCategory = null;
                       _selectedSubcategory = null;
+                      _collapsedGroupKeys.clear();
+                      _allCollapsedMode = false;
                     }),
                   ),
                 ),
@@ -236,6 +617,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                     _selectedCompany = val;
                     _selectedCategory = null;
                     _selectedSubcategory = null;
+                    _collapsedGroupKeys.clear();
                   }),
                   onAdd: () async {
                     final name = await _promptTextDialog(
@@ -386,8 +768,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                     }
                   },
                   onDelete: (val) async {
-                    if (_selectedCompany == null || _selectedCategory == null)
+                    if (_selectedCompany == null || _selectedCategory == null) {
                       return;
+                    }
                     final ok = await _confirmDeleteDialog(
                       'Delete Subcategory "$val"?',
                       'Deletes products in ${_selectedCompany!} -> ${_selectedCategory!} -> $val.',
@@ -405,213 +788,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                 ),
               ];
 
-              final productsPane = Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(11),
-                        ),
-                        border: Border(
-                          bottom: BorderSide(color: AppTheme.border),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '4. Products (${products.length})',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ),
-                          FilledButton.icon(
-                            key: const ValueKey('hierarchy_add_product_btn'),
-                            style: FilledButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                            ),
-                            icon: const Icon(Icons.add, size: 15),
-                            label: const Text(
-                              '+ Product',
-                              style: TextStyle(fontSize: 11.5),
-                            ),
-                            onPressed: () async {
-                              await showDialog<CatalogProduct>(
-                                context: context,
-                                builder: (_) => AddProductDialog(
-                                  initialFirm:
-                                      _effectiveFirm ??
-                                      OrderCatalogService.purva,
-                                  initialCompany: _selectedCompany,
-                                  initialCategory: _selectedCategory,
-                                  initialSubcategory: _selectedSubcategory,
-                                  enableSchemeAndStock: true,
-                                ),
-                              );
-                              if (mounted) setState(() {});
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: products.isEmpty
-                          ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Text(
-                                  'No products under ${_selectedCompany ?? "-"} -> ${_selectedCategory ?? "-"} -> ${_selectedSubcategory ?? "-"}.\nClick + Product to add.',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Color(0xFF64748B),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            )
-                          : ListView.separated(
-                              padding: const EdgeInsets.all(8),
-                              itemCount: products.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 6),
-                              itemBuilder: (ctx, i) {
-                                final p = products[i];
-                                return Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF8FAFC),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: AppTheme.border),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(6),
-                                        child: SizedBox(
-                                          width: 40,
-                                          height: 40,
-                                          child: CatalogProductImage(
-                                            photoBase64: p.photoBase64,
-                                            photoUrl: p.photoUrl,
-                                            iconSize: 20,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              p.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 12.5,
-                                              ),
-                                            ),
-                                            Builder(
-                                              builder: (_) {
-                                                final liveStk = p.hasVariants
-                                                    ? p.variants.fold<double>(
-                                                        0.0,
-                                                        (s, v) =>
-                                                            s +
-                                                            OrderCatalogService.getLiveStock(
-                                                              p.id,
-                                                              variantLabel:
-                                                                  v.label,
-                                                            ),
-                                                      )
-                                                    : OrderCatalogService.getLiveStock(
-                                                        p.id,
-                                                      );
-                                                final stkLabel =
-                                                    liveStk ==
-                                                        liveStk.roundToDouble()
-                                                    ? '${liveStk.toInt()}'
-                                                    : liveStk.toStringAsFixed(
-                                                        2,
-                                                      );
-                                                return Text(
-                                                  '${p.defaultUnit} (${p.unitsPerCase}/CS) • Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}',
-                                                  style: const TextStyle(
-                                                    fontSize: 10.5,
-                                                    color: Color(0xFF64748B),
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Edit Product',
-                                        icon: const Icon(
-                                          Icons.edit_outlined,
-                                          size: 17,
-                                          color: Color(0xFF1D4ED8),
-                                        ),
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () async {
-                                          await showDialog<CatalogProduct>(
-                                            context: context,
-                                            builder: (_) => AddProductDialog(
-                                              existingProduct: p,
-                                              enableSchemeAndStock: true,
-                                            ),
-                                          );
-                                          if (mounted) setState(() {});
-                                        },
-                                      ),
-                                      IconButton(
-                                        tooltip: 'Delete Product',
-                                        icon: const Icon(
-                                          Icons.delete_outline,
-                                          size: 17,
-                                          color: AppTheme.balanceDueColor,
-                                        ),
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () async {
-                                          final ok = await _confirmDeleteDialog(
-                                            'Delete Product?',
-                                            'Remove "${p.name}" from catalog?',
-                                          );
-                                          if (ok) {
-                                            await provider.deleteCustomProduct(
-                                              p.id,
-                                            );
-                                          }
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
+              final productsPane = _buildGroupedProductsPane(
+                provider: provider,
+                totalProducts: products.length,
+                groups: groups,
+                ungrouped: ungrouped,
               );
 
               if (isWide) {
@@ -622,7 +803,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       Expanded(flex: 2, child: columns[i]),
                       const SizedBox(width: 8),
                     ],
-                    Expanded(flex: 3, child: productsPane),
+                    Expanded(flex: 4, child: productsPane),
                   ],
                 );
               }
@@ -635,13 +816,868 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                   const SizedBox(height: 8),
                   SizedBox(height: 190, child: columns[2]),
                   const SizedBox(height: 8),
-                  SizedBox(height: 300, child: productsPane),
+                  SizedBox(height: 460, child: productsPane),
                 ],
               );
             },
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildGroupedProductsPane({
+    required CollectionProvider provider,
+    required int totalProducts,
+    required List<_GroupBucket> groups,
+    required List<CatalogProduct> ungrouped,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Pane Header + Actions
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '4. Products ($totalProducts)  •  ${groups.length} Groups',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                if (groups.isNotEmpty)
+                  Tooltip(
+                    message: _allCollapsedMode
+                        ? 'Expand All Groups'
+                        : 'Collapse All Groups (Easier Drag & Drop)',
+                    child: TextButton.icon(
+                      key: const ValueKey('hierarchy_toggle_collapse_all_btn'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                      ),
+                      icon: Icon(
+                        _allCollapsedMode
+                            ? Icons.unfold_more_rounded
+                            : Icons.unfold_less_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _allCollapsedMode ? 'Expand' : 'Collapse',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _allCollapsedMode = !_allCollapsedMode;
+                          if (_allCollapsedMode) {
+                            _collapsedGroupKeys.addAll(
+                              groups.map((g) => g.normKey),
+                            );
+                          } else {
+                            _collapsedGroupKeys.clear();
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                OutlinedButton.icon(
+                  key: const ValueKey('hierarchy_add_group_btn'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                  ),
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 14),
+                  label: const Text('+ Group', style: TextStyle(fontSize: 11)),
+                  onPressed: _selectedCompany == null
+                      ? null
+                      : () async {
+                          final name = await _promptTextDialog(
+                            title: 'Add Product Dropdown Group',
+                            label: 'Group Name (e.g. HARPIC ORIGINAL)',
+                            confirmLabel: 'Create Group',
+                          );
+                          if (name != null) {
+                            setState(() => _addPendingEmptyGroup(name));
+                          }
+                        },
+                ),
+                const SizedBox(width: 6),
+                FilledButton.icon(
+                  key: const ValueKey('hierarchy_add_product_btn'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  icon: const Icon(Icons.add, size: 15),
+                  label: const Text(
+                    '+ Product',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  onPressed: () async {
+                    await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        initialFirm:
+                            _effectiveFirm ?? OrderCatalogService.purva,
+                        initialCompany: _selectedCompany,
+                        initialCategory: _selectedCategory,
+                        initialSubcategory: _selectedSubcategory,
+                        enableSchemeAndStock: true,
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ],
+            ),
+          ),
+
+          // Fixed-Height Search & Drag-to-New-Group Bar (no layout jump on drag!)
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFAFAFC),
+              border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 32,
+                    child: TextField(
+                      key: const ValueKey('hierarchy_product_search'),
+                      controller: _productSearchCtrl,
+                      onChanged: (v) => setState(() {
+                        _productQuery = v;
+                        if (v.trim().isNotEmpty) {
+                          _collapsedGroupKeys.clear();
+                          _allCollapsedMode = false;
+                        }
+                      }),
+                      style: const TextStyle(fontSize: 12),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        prefixIcon: const Icon(Icons.search, size: 16),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 30,
+                          minHeight: 30,
+                        ),
+                        suffixIcon: _productQuery.isEmpty
+                            ? null
+                            : IconButton(
+                                padding: EdgeInsets.zero,
+                                icon: const Icon(Icons.close, size: 15),
+                                onPressed: () => setState(() {
+                                  _productSearchCtrl.clear();
+                                  _productQuery = '';
+                                }),
+                              ),
+                        hintText: 'Filter group or product name (e.g. hrp)...',
+                        hintStyle: const TextStyle(fontSize: 11.5),
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(7),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFCBD5E1),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                DragTarget<CatalogProduct>(
+                  key: const ValueKey('hierarchy_drop_new_group_zone'),
+                  onWillAcceptWithDetails: (d) => !d.data.hasVariants,
+                  onAcceptWithDetails: (d) => _createNewGroupWithProducts(
+                    provider,
+                    [d.data],
+                    suggestedName: OrderCatalogService.manasFamilyKeyFor(d.data),
+                  ),
+                  builder: (_, candidateData, _) {
+                    final hovered = candidateData.isNotEmpty;
+                    final dragging = _draggingProduct != null;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: hovered
+                            ? const Color(0xFFDBEAFE)
+                            : (dragging
+                                  ? const Color(0xFFEFF6FF)
+                                  : Colors.white),
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: hovered
+                              ? AppTheme.primary
+                              : (dragging
+                                    ? const Color(0xFF60A5FA)
+                                    : const Color(0xFFCBD5E1)),
+                          width: hovered ? 1.8 : 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.add_circle_outline_rounded,
+                            size: 15,
+                            color: hovered || dragging
+                                ? AppTheme.primary
+                                : const Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            hovered
+                                ? 'Drop to New Group!'
+                                : 'Drop here -> New Group',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: hovered || dragging
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: hovered || dragging
+                                  ? AppTheme.primary
+                                  : const Color(0xFF475569),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+
+          // Group-Wise Body + Ungrouped Drop Zone
+          Expanded(
+            child: (groups.isEmpty && ungrouped.isEmpty)
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        _productQuery.trim().isNotEmpty
+                            ? 'No groups or products matched "${_productQuery.trim()}".'
+                            : 'No products under ${_selectedCompany ?? "-"} -> ${_selectedCategory ?? "-"} -> ${_selectedSubcategory ?? "-"}.\nClick + Product to add.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  )
+                : ListView(
+                    key: const ValueKey('hierarchy_products_listview'),
+                    padding: const EdgeInsets.all(8),
+                    children: [
+                      for (final grp in groups) ...[
+                        _buildGroupDropCard(
+                          provider: provider,
+                          group: grp,
+                          allGroups: groups,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      _buildUngroupedDropSection(
+                        provider: provider,
+                        ungrouped: ungrouped,
+                        allGroups: groups,
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupDropCard({
+    required CollectionProvider provider,
+    required _GroupBucket group,
+    required List<_GroupBucket> allGroups,
+  }) {
+    final isCollapsed = _collapsedGroupKeys.contains(group.normKey);
+
+    return DragTarget<CatalogProduct>(
+      key: ValueKey('hierarchy_group_drop_${group.normKey}'),
+      onWillAcceptWithDetails: (details) {
+        if (details.data.hasVariants) return false;
+        final currentGroup =
+            (OrderCatalogService.effectiveOrderGroupTitle(details.data) ?? '')
+                .trim()
+                .toUpperCase();
+        return currentGroup != group.normKey;
+      },
+      onAcceptWithDetails: (details) =>
+          _moveProductToGroup(provider, details.data, group.title),
+      builder: (ctx, candidateData, _) {
+        final isHovered = candidateData.isNotEmpty;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          decoration: BoxDecoration(
+            color: isHovered ? const Color(0xFFEFF6FF) : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isHovered
+                  ? AppTheme.primary
+                  : (group.isPendingEmpty
+                        ? const Color(0xFF93C5FD)
+                        : const Color(0xFFCBD5E1)),
+              width: isHovered ? 2.0 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Group Header Bar
+              InkWell(
+                key: ValueKey('hierarchy_group_header_${group.normKey}'),
+                onTap: () => setState(() {
+                  if (isCollapsed) {
+                    _collapsedGroupKeys.remove(group.normKey);
+                  } else {
+                    _collapsedGroupKeys.add(group.normKey);
+                  }
+                }),
+                borderRadius: BorderRadius.vertical(
+                  top: const Radius.circular(9),
+                  bottom: isCollapsed
+                      ? const Radius.circular(9)
+                      : Radius.zero,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isHovered
+                        ? const Color(0xFFDBEAFE)
+                        : const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.vertical(
+                      top: const Radius.circular(9),
+                      bottom: isCollapsed
+                          ? const Radius.circular(9)
+                          : Radius.zero,
+                    ),
+                    border: isCollapsed
+                        ? null
+                        : const Border(
+                            bottom: BorderSide(color: Color(0xFFCBD5E1)),
+                          ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isCollapsed
+                            ? Icons.chevron_right_rounded
+                            : Icons.expand_more_rounded,
+                        size: 18,
+                        color: AppTheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.layers_rounded,
+                        size: 16,
+                        color: AppTheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          isHovered
+                              ? 'Drop to add to "${group.title}"'
+                              : group.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1E3A8A),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFBFDBFE)),
+                        ),
+                        child: Text(
+                          '${group.skus.length} SKU${group.skus.length == 1 ? '' : 's'}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF1D4ED8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Tooltip(
+                        message: 'Rename Group',
+                        child: InkWell(
+                          onTap: () => _renameGroup(provider, group),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.edit_outlined,
+                              size: 15,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Tooltip(
+                        message: 'Ungroup all items',
+                        child: InkWell(
+                          onTap: () => _dissolveGroup(provider, group),
+                          borderRadius: BorderRadius.circular(4),
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.link_off_rounded,
+                              size: 15,
+                              color: AppTheme.balanceDueColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              if (!isCollapsed)
+                group.skus.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 14,
+                        ),
+                        child: Text(
+                          'Drag any product here to include it in "${group.title}" dropdown.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Column(
+                          children: [
+                            for (int i = 0; i < group.skus.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 5),
+                              _buildDraggableProductTile(
+                                provider: provider,
+                                product: group.skus[i],
+                                allGroups: allGroups,
+                                showMoveIcon: true,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildUngroupedDropSection({
+    required CollectionProvider provider,
+    required List<CatalogProduct> ungrouped,
+    required List<_GroupBucket> allGroups,
+  }) {
+    final isCollapsed =
+        _ungroupedCollapsed && _productQuery.trim().isEmpty && _draggingProduct == null;
+
+    return DragTarget<CatalogProduct>(
+      key: const ValueKey('hierarchy_ungrouped_drop'),
+      onWillAcceptWithDetails: (details) {
+        if (details.data.hasVariants) return false;
+        final currentGroup = OrderCatalogService.effectiveOrderGroupTitle(
+          details.data,
+        );
+        return currentGroup != null && currentGroup.isNotEmpty;
+      },
+      onAcceptWithDetails: (details) =>
+          _moveProductToGroup(provider, details.data, null),
+      builder: (_, candidateData, _) {
+        final isHovered = candidateData.isNotEmpty;
+        return Container(
+          decoration: BoxDecoration(
+            color: isHovered ? const Color(0xFFFFFBEB) : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isHovered
+                  ? const Color(0xFFD97706)
+                  : const Color(0xFFCBD5E1),
+              width: isHovered ? 2.0 : 1.0,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: () =>
+                    setState(() => _ungroupedCollapsed = !_ungroupedCollapsed),
+                borderRadius: BorderRadius.vertical(
+                  top: const Radius.circular(9),
+                  bottom: isCollapsed
+                      ? const Radius.circular(9)
+                      : Radius.zero,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isHovered
+                        ? const Color(0xFFFEF3C7)
+                        : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.vertical(
+                      top: const Radius.circular(9),
+                      bottom: isCollapsed
+                          ? const Radius.circular(9)
+                          : Radius.zero,
+                    ),
+                    border: isCollapsed
+                        ? null
+                        : const Border(
+                            bottom: BorderSide(color: Color(0xFFCBD5E1)),
+                          ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isCollapsed
+                            ? Icons.chevron_right_rounded
+                            : Icons.expand_more_rounded,
+                        size: 18,
+                        color: const Color(0xFF475569),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.inventory_2_outlined,
+                        size: 15,
+                        color: Color(0xFF475569),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          isHovered
+                              ? 'Drop here to Ungroup (Make Standalone)'
+                              : 'Individual / Single Products (${ungrouped.length})',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (!isCollapsed)
+                ungrouped.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        child: Text(
+                          'Drag a product here to remove it from its group.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Column(
+                          children: [
+                            for (int i = 0; i < ungrouped.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 5),
+                              DragTarget<CatalogProduct>(
+                                onWillAcceptWithDetails: (d) =>
+                                    !d.data.hasVariants &&
+                                    !ungrouped[i].hasVariants &&
+                                    d.data.id != ungrouped[i].id,
+                                onAcceptWithDetails: (d) =>
+                                    _createNewGroupWithProducts(
+                                  provider,
+                                  [ungrouped[i], d.data],
+                                  suggestedName:
+                                      OrderCatalogService.manasFamilyKeyFor(
+                                    ungrouped[i],
+                                  ),
+                                ),
+                                builder: (_, singleHover, _) => Container(
+                                  decoration: singleHover.isNotEmpty
+                                      ? BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          border: Border.all(
+                                            color: AppTheme.primary,
+                                            width: 1.8,
+                                          ),
+                                        )
+                                      : null,
+                                  child: _buildDraggableProductTile(
+                                    provider: provider,
+                                    product: ungrouped[i],
+                                    allGroups: allGroups,
+                                    showMoveIcon: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDraggableProductTile({
+    required CollectionProvider provider,
+    required CatalogProduct product,
+    required List<_GroupBucket> allGroups,
+    bool showMoveIcon = true,
+  }) {
+    final p = product;
+    final liveStk = p.hasVariants
+        ? p.variants.fold<double>(
+            0.0,
+            (s, v) =>
+                s +
+                OrderCatalogService.getLiveStock(
+                  p.id,
+                  variantLabel: v.label,
+                ),
+          )
+        : OrderCatalogService.getLiveStock(p.id);
+    final stkLabel = liveStk == liveStk.roundToDouble()
+        ? '${liveStk.toInt()}'
+        : liveStk.toStringAsFixed(2);
+    final mrpPart = p.mrp > 0 ? 'MRP ${CurrencyFormatter.format(p.mrp)} • ' : '';
+    final packPart = (p.hasVariants && p.variants.length > 1)
+        ? '${p.variants.length} Packs • '
+        : '';
+    final subtitleText =
+        '$packPart${p.defaultUnit} (${p.unitsPerCase}/CS) • ${mrpPart}Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}';
+
+    final cardContent = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Row(
+        children: [
+          if (!p.hasVariants) ...[
+            const Icon(
+              Icons.drag_indicator_rounded,
+              size: 18,
+              color: Color(0xFF94A3B8),
+            ),
+            const SizedBox(width: 4),
+          ],
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              width: 36,
+              height: 36,
+              child: CatalogProductImage(
+                photoBase64: p.photoBase64,
+                photoUrl: p.photoUrl,
+                iconSize: 18,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  p.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                ),
+                Text(
+                  subtitleText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (showMoveIcon && !p.hasVariants)
+            IconButton(
+              key: ValueKey('hierarchy_move_product_${p.id}'),
+              tooltip: 'Move to Group',
+              icon: const Icon(
+                Icons.drive_file_move_outline,
+                size: 16,
+                color: Color(0xFF0F766E),
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _openMoveProductDialog(provider, p, allGroups),
+            ),
+          IconButton(
+            tooltip: 'Edit Product',
+            icon: const Icon(
+              Icons.edit_outlined,
+              size: 16,
+              color: Color(0xFF1D4ED8),
+            ),
+            visualDensity: VisualDensity.compact,
+            onPressed: () async {
+              await showDialog<CatalogProduct>(
+                context: context,
+                builder: (_) => AddProductDialog(
+                  existingProduct: p,
+                  enableSchemeAndStock: true,
+                ),
+              );
+              if (mounted) setState(() {});
+            },
+          ),
+          IconButton(
+            tooltip: 'Delete Product',
+            icon: const Icon(
+              Icons.delete_outline,
+              size: 16,
+              color: AppTheme.balanceDueColor,
+            ),
+            visualDensity: VisualDensity.compact,
+            onPressed: () async {
+              final ok = await _confirmDeleteDialog(
+                'Delete Product?',
+                'Remove "${p.name}" from catalog?',
+              );
+              if (ok) {
+                await provider.deleteCustomProduct(p.id);
+              }
+            },
+          ),
+        ],
+      ),
+    );
+
+    if (p.hasVariants) return cardContent;
+
+    return LongPressDraggable<CatalogProduct>(
+      key: ValueKey('hierarchy_product_drag_${p.id}'),
+      delay: const Duration(milliseconds: 50),
+      data: p,
+      onDragStarted: () => setState(() => _draggingProduct = p),
+      onDragEnd: (_) => setState(() => _draggingProduct = null),
+      onDraggableCanceled: (_, _) => setState(() => _draggingProduct = null),
+      feedback: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(8),
+        color: Colors.transparent,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 320),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.primary, width: 1.5),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.drag_indicator_rounded,
+                  size: 16,
+                  color: AppTheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    p.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF1E3A8A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.4, child: cardContent),
+      child: cardContent,
     );
   }
 }

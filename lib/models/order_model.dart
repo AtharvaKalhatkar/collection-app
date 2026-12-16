@@ -342,6 +342,7 @@ class CatalogProduct {
   final String reportingUom;
   final String rateOfDuty;
   final bool maintainInBatches;
+  final String? orderGroup;
 
   const CatalogProduct({
     required this.id,
@@ -381,6 +382,7 @@ class CatalogProduct {
     this.reportingUom = '',
     this.rateOfDuty = '',
     this.maintainInBatches = false,
+    this.orderGroup,
   });
 
   bool get hasVariants => variants.isNotEmpty;
@@ -561,6 +563,8 @@ class CatalogProduct {
     String? reportingUom,
     String? rateOfDuty,
     bool? maintainInBatches,
+    String? orderGroup,
+    bool clearOrderGroup = false,
   }) => CatalogProduct(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -605,6 +609,7 @@ class CatalogProduct {
     reportingUom: reportingUom ?? this.reportingUom,
     rateOfDuty: rateOfDuty ?? this.rateOfDuty,
     maintainInBatches: maintainInBatches ?? this.maintainInBatches,
+    orderGroup: clearOrderGroup ? null : (orderGroup ?? this.orderGroup),
   );
 
   Map<String, dynamic> toJson() => {
@@ -649,6 +654,8 @@ class CatalogProduct {
     if (reportingUom.isNotEmpty) 'reportingUom': reportingUom,
     if (rateOfDuty.isNotEmpty) 'rateOfDuty': rateOfDuty,
     if (maintainInBatches) 'maintainInBatches': maintainInBatches,
+    if (orderGroup != null && orderGroup!.trim().isNotEmpty)
+      'orderGroup': orderGroup!.trim(),
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -695,6 +702,7 @@ class CatalogProduct {
     reportingUom: json['reportingUom'] as String? ?? '',
     rateOfDuty: json['rateOfDuty'] as String? ?? '',
     maintainInBatches: json['maintainInBatches'] as bool? ?? false,
+    orderGroup: (json['orderGroup'] as String?)?.trim(),
   );
 }
 

@@ -248,11 +248,15 @@ class OrderCatalogService {
     _invalidateCatalogSearchData();
   }
 
+  static const String ungroupedOrderGroupMarker = '__UNGROUPED__';
+
   static void addCustomProduct(CatalogProduct product) {
     final tracked = _batchTrackingDisabledFor(product)
         ? product.withoutBatchTracking()
         : product;
-    final normalized = applyPurvaTaxDefaults(tracked);
+    final normalized = _applyManasBuiltInPhotoFallback(
+      applyPurvaTaxDefaults(tracked),
+    );
     _hiddenProductIds.remove(normalized.id);
     final key = skuKey(normalized);
     _customProducts.removeWhere(
@@ -708,6 +712,10 @@ class OrderCatalogService {
       p.hsnCode,
       p.firm,
       if (p.code != null && p.code!.isNotEmpty) p.code!,
+      if (p.orderGroup != null &&
+          p.orderGroup!.trim().isNotEmpty &&
+          p.orderGroup != ungroupedOrderGroupMarker)
+        p.orderGroup!,
     ];
 
     if (variant != null) {
@@ -2529,23 +2537,42 @@ class OrderCatalogService {
     return val;
   }
 
-  /// Groups flat Manas SKUs by product family for Order Booking dropdowns while
-  /// keeping variant-native Purva products untouched.
+  /// Returns the effective Order Booking group title for a product:
+  /// - Explicit [CatalogProduct.orderGroup] == [ungroupedOrderGroupMarker] -> `null` (standalone)
+  /// - Explicit non-empty [CatalogProduct.orderGroup] (on flat SKUs) -> that custom group name
+  /// - Default Manas flat SKUs -> auto-detected [manasFamilyKeyFor]
+  /// - Variant-native Purva products & ungrouped Purva SKUs -> `null` (standalone)
+  static String? effectiveOrderGroupTitle(CatalogProduct product) {
+    if (product.hasVariants) return null;
+    final custom = product.orderGroup?.trim() ?? '';
+    if (custom == ungroupedOrderGroupMarker) return null;
+    if (custom.isNotEmpty) return custom;
+    if (product.firm == manas) {
+      return manasFamilyKeyFor(product);
+    }
+    return null;
+  }
+
+  /// Groups flat SKUs by their custom or auto-detected product family for
+  /// Order Booking dropdowns and ERP group-wise organization, while keeping
+  /// variant-native Purva products untouched.
   static List<OrderProductGroup> groupProductsForOrderBooking(
     List<CatalogProduct> products,
   ) {
     final groupsByKey = <String, List<CatalogProduct>>{};
     final groupTitles = <String, String>{};
+    final hasCustomTitle = <String>{};
     final orderedKeys = <String>[];
 
     for (final p in products) {
-      final bool isFlatManas = !p.hasVariants && p.firm == manas;
+      final groupTitle = effectiveOrderGroupTitle(p);
       final String key;
       final String title;
-      if (isFlatManas) {
-        final fam = manasFamilyKeyFor(p);
-        key = 'manas::${p.company.trim().toLowerCase()}::$fam';
-        title = fam;
+      if (groupTitle != null && groupTitle.isNotEmpty) {
+        final normName = groupTitle.trim().toUpperCase();
+        key =
+            'grp::${p.firm.trim().toLowerCase()}::${p.company.trim().toLowerCase()}::$normName';
+        title = groupTitle;
       } else {
         key = 'sku::${p.id}';
         title = p.name;
@@ -2555,6 +2582,13 @@ class OrderCatalogService {
         groupsByKey[key] = <CatalogProduct>[];
         groupTitles[key] = title;
       }
+      final custom = p.orderGroup?.trim() ?? '';
+      if (custom.isNotEmpty &&
+          custom != ungroupedOrderGroupMarker &&
+          !hasCustomTitle.contains(key)) {
+        groupTitles[key] = custom;
+        hasCustomTitle.add(key);
+      }
       groupsByKey[key]!.add(p);
     }
 
@@ -2563,7 +2597,7 @@ class OrderCatalogService {
       if (list.length > 1) {
         list.sort(_compareGroupedManasSkus);
       }
-      final title = list.length == 1
+      final title = list.length == 1 && !hasCustomTitle.contains(key)
           ? list.first.name
           : (groupTitles[key] ?? list.first.name);
       return OrderProductGroup(
