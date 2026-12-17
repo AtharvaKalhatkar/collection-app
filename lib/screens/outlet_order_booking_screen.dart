@@ -60,8 +60,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   final Map<String, String> _selectedVariantLabelByProduct = {};
   final Map<String, String> _selectedSkuIdByGroup = {};
   final Map<String, TextEditingController> _csControllers = {};
-  final Map<String, TextEditingController> _outerControllers = {};
-  final Map<String, TextEditingController> _pattiControllers = {};
+  final Map<String, TextEditingController> _tierQtyControllers = {};
+  final Map<String, String> _selectedOrderUnitByKey = {};
+  final Map<String, Map<String, int>> _lockedTiersByKey = {};
   final Map<String, TextEditingController> _utControllers = {};
   final Map<String, TextEditingController> _schemeControllers = {};
   final Map<String, TextEditingController> _kgControllers = {};
@@ -197,6 +198,23 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         }
         if (item.gheeMarginPerKg > 0) {
           _marginByKey[cartItem.cartKey] = item.gheeMarginPerKg;
+        }
+        if (cartItem.hasMultiTierPacking &&
+            !GowardhanGheeHelper.isGowardhanGhee(
+              productName: cartItem.productName,
+              company: cartItem.company,
+              productId: cartItem.productId,
+              variantLabel: cartItem.variantLabel,
+            )) {
+          _seedTierUiState(
+            cartItem.cartKey,
+            cartItem.totalUnits,
+            unitsPerCase: cartItem.unitsPerCase,
+            pcsPerPatti: cartItem.pcsPerPatti,
+            pattiPerOuter: cartItem.pattiPerOuter,
+            pcsPerOuter: cartItem.pcsPerOuter,
+            setQtyControllerText: false,
+          );
         }
         if (item.variantLabel != null && item.variantLabel!.isNotEmpty) {
           _selectedVariantLabelByProduct.putIfAbsent(
@@ -449,26 +467,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   : 0.0;
               final isMultiTierNext =
                   upk <= 0 && selectedSku.hasMultiTierPacking;
-              final nextDecomp = isMultiTierNext && existing != null
-                  ? PackHierarchyHelper.decomposeTotalUnits(
-                      totalUnits: existing.totalUnits,
-                      unitsPerCase: selectedSku.unitsPerCase,
-                      pcsPerPatti: selectedSku.pcsPerPatti,
-                      pattiPerOuter: selectedSku.pattiPerOuter,
-                      pcsPerOuter: selectedSku.pcsPerOuter,
-                    )
-                  : (
-                      cases: existing?.cases ?? 0,
-                      outers: 0,
-                      pattis: 0,
-                      units: existing?.units ?? 0,
-                    );
+              if (isMultiTierNext) {
+                _seedTierUiState(
+                  nextKey,
+                  existing?.totalUnits ?? 0,
+                  unitsPerCase: selectedSku.unitsPerCase,
+                  pcsPerPatti: selectedSku.pcsPerPatti,
+                  pattiPerOuter: selectedSku.pattiPerOuter,
+                  pcsPerOuter: selectedSku.pcsPerOuter,
+                );
+              }
               _syncControllersForProduct(
                 nextKey,
-                nextDecomp.cases,
-                nextDecomp.units,
-                outers: nextDecomp.outers,
-                pattis: nextDecomp.pattis,
+                existing?.cases ?? 0,
+                existing?.units ?? 0,
                 discountPercent:
                     existing?.discountPercent ?? _schemeByKey[nextKey] ?? 0.0,
                 schemePerCase:
@@ -512,19 +524,157 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return ctrl;
   }
 
-  TextEditingController _getOuterController(String productId, int val) {
-    final existing = _outerControllers[productId];
-    if (existing != null) return existing;
-    final ctrl = TextEditingController(text: val > 0 ? '$val' : '');
-    _outerControllers[productId] = ctrl;
-    return ctrl;
+  List<({String code, String label, String shortLabel, int pcsPerUnit})>
+  _orderUnitOptionsFor(CatalogProduct product) {
+    final upc = product.unitsPerCase > 0 ? product.unitsPerCase : 1;
+    final outerPcs = product.effectivePcsPerOuter;
+    final pattiPcs = product.pcsPerPatti;
+    final unitUpper = product.defaultUnit.trim().isEmpty
+        ? 'PCS'
+        : product.defaultUnit.trim().toUpperCase();
+    return [
+      if (upc > 1)
+        (
+          code: 'CS',
+          label: 'CV ($upc PCS)',
+          shortLabel: 'CV',
+          pcsPerUnit: upc,
+        ),
+      if (outerPcs > 0)
+        (
+          code: 'OT',
+          label: 'Outer ($outerPcs PCS)',
+          shortLabel: 'Ot',
+          pcsPerUnit: outerPcs,
+        ),
+      if (pattiPcs > 0)
+        (
+          code: 'PT',
+          label: 'Patti ($pattiPcs PCS)',
+          shortLabel: 'Pt',
+          pcsPerUnit: pattiPcs,
+        ),
+      (
+        code: 'UT',
+        label: '$unitUpper (1 PCS)',
+        shortLabel: unitUpper,
+        pcsPerUnit: 1,
+      ),
+    ];
   }
 
-  TextEditingController _getPattiController(String productId, int val) {
-    final existing = _pattiControllers[productId];
+  String _defaultOrderUnitCode({
+    required int pcsPerPatti,
+    required int pcsPerOuter,
+  }) {
+    if (pcsPerPatti > 0) return 'PT';
+    if (pcsPerOuter > 0) return 'OT';
+    return 'UT';
+  }
+
+  void _seedTierUiState(
+    String cartKey,
+    int totalUnits, {
+    required int unitsPerCase,
+    required int pcsPerPatti,
+    required int pattiPerOuter,
+    required int pcsPerOuter,
+    bool setQtyControllerText = true,
+  }) {
+    final effOuter = PackHierarchyHelper.effectivePcsPerOuter(
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
+    );
+    if (totalUnits <= 0) {
+      _lockedTiersByKey.remove(cartKey);
+      _selectedOrderUnitByKey[cartKey] ??= _defaultOrderUnitCode(
+        pcsPerPatti: pcsPerPatti,
+        pcsPerOuter: effOuter,
+      );
+      if (setQtyControllerText) {
+        _setControllerText(_tierQtyControllers[cartKey], '');
+      }
+      return;
+    }
+    final d = PackHierarchyHelper.decomposeTotalUnits(
+      totalUnits: totalUnits,
+      unitsPerCase: unitsPerCase,
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
+    );
+    final entries = <({String code, int qty})>[
+      if (d.cases > 0) (code: 'CS', qty: d.cases),
+      if (d.outers > 0) (code: 'OT', qty: d.outers),
+      if (d.pattis > 0) (code: 'PT', qty: d.pattis),
+      if (d.units > 0) (code: 'UT', qty: d.units),
+    ];
+    if (entries.isEmpty) {
+      _lockedTiersByKey.remove(cartKey);
+      if (setQtyControllerText) {
+        _setControllerText(_tierQtyControllers[cartKey], '');
+      }
+      return;
+    }
+    final locked = <String, int>{};
+    for (int i = 0; i < entries.length - 1; i++) {
+      locked[entries[i].code] = entries[i].qty;
+    }
+    if (locked.isEmpty) {
+      _lockedTiersByKey.remove(cartKey);
+    } else {
+      _lockedTiersByKey[cartKey] = locked;
+    }
+    _selectedOrderUnitByKey[cartKey] = entries.last.code;
+    if (setQtyControllerText) {
+      _setControllerText(_tierQtyControllers[cartKey], '${entries.last.qty}');
+    }
+  }
+
+  TextEditingController _getTierQtyController(
+    String cartKey,
+    CatalogProduct product,
+    int totalUnits,
+  ) {
+    final existing = _tierQtyControllers[cartKey];
     if (existing != null) return existing;
-    final ctrl = TextEditingController(text: val > 0 ? '$val' : '');
-    _pattiControllers[productId] = ctrl;
+    if (!_selectedOrderUnitByKey.containsKey(cartKey)) {
+      _seedTierUiState(
+        cartKey,
+        totalUnits,
+        unitsPerCase: product.unitsPerCase,
+        pcsPerPatti: product.pcsPerPatti,
+        pattiPerOuter: product.pattiPerOuter,
+        pcsPerOuter: product.pcsPerOuter,
+        setQtyControllerText: false,
+      );
+    }
+    String initText = '';
+    if (totalUnits > 0) {
+      final d = PackHierarchyHelper.decomposeTotalUnits(
+        totalUnits: totalUnits,
+        unitsPerCase: product.unitsPerCase,
+        pcsPerPatti: product.pcsPerPatti,
+        pattiPerOuter: product.pattiPerOuter,
+        pcsPerOuter: product.pcsPerOuter,
+      );
+      final code =
+          _selectedOrderUnitByKey[cartKey] ??
+          _defaultOrderUnitCode(
+            pcsPerPatti: product.pcsPerPatti,
+            pcsPerOuter: product.effectivePcsPerOuter,
+          );
+      final val = switch (code) {
+        'CS' => d.cases,
+        'OT' => d.outers,
+        'PT' => d.pattis,
+        _ => d.units,
+      };
+      if (val > 0) initText = '$val';
+    }
+    final ctrl = TextEditingController(text: initText);
+    _tierQtyControllers[cartKey] = ctrl;
     return ctrl;
   }
 
@@ -580,8 +730,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     String productId,
     int cases,
     int units, {
-    int? outers,
-    int? pattis,
     double? discountPercent,
     double? schemePerCase,
     double? marginPercent,
@@ -591,18 +739,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     bool syncKgText = false,
   }) {
     _setControllerText(_csControllers[productId], cases > 0 ? '$cases' : '');
-    if (outers != null) {
-      _setControllerText(
-        _outerControllers[productId],
-        outers > 0 ? '$outers' : '',
-      );
-    }
-    if (pattis != null) {
-      _setControllerText(
-        _pattiControllers[productId],
-        pattis > 0 ? '$pattis' : '',
-      );
-    }
     _setControllerText(_utControllers[productId], units > 0 ? '$units' : '');
     if (syncSchemeText) {
       final schCtrl = _schemeControllers[productId];
@@ -784,10 +920,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     for (final c in _csControllers.values) {
       c.dispose();
     }
-    for (final c in _outerControllers.values) {
-      c.dispose();
-    }
-    for (final c in _pattiControllers.values) {
+    for (final c in _tierQtyControllers.values) {
       c.dispose();
     }
     for (final c in _utControllers.values) {
@@ -818,9 +951,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     CatalogProduct product, {
     ProductPackVariant? variant,
     int? cases,
-    int? outers,
-    int? pattis,
     int? units,
+    int? totalUnitsOverride,
     double? kg,
     double? discountPercent,
     double? schemePerCase,
@@ -858,20 +990,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         );
         rawCases = conv.cases;
         rawUnits = conv.units;
-      } else if (isMultiTier && (outers != null || pattis != null)) {
-        final tot = PackHierarchyHelper.totalUnitsFromTiers(
-          cases: cases ?? 0,
-          outers: outers ?? 0,
-          pattis: pattis ?? 0,
-          units: units ?? 0,
-          unitsPerCase: effective.unitsPerCase,
-          pcsPerPatti: effective.pcsPerPatti,
-          pattiPerOuter: effective.pattiPerOuter,
-          pcsPerOuter: effective.pcsPerOuter,
-        );
+      } else if (totalUnitsOverride != null) {
+        final tot = totalUnitsOverride < 0 ? 0 : totalUnitsOverride;
         final upc = effective.unitsPerCase > 0 ? effective.unitsPerCase : 1;
-        rawCases = tot ~/ upc;
-        rawUnits = tot % upc;
+        rawCases = upc > 1 ? tot ~/ upc : 0;
+        rawUnits = upc > 1 ? tot % upc : tot;
       } else {
         rawCases = cases ?? existing?.cases ?? 0;
         rawUnits = units ?? existing?.units ?? 0;
@@ -1010,20 +1133,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               unitsPerKg: unitsPerKg,
             )
           : 0.0;
-      final tierSync = isMultiTier
-          ? PackHierarchyHelper.decomposeTotalUnits(
-              totalUnits: norm.totalUnits,
-              unitsPerCase: effective.unitsPerCase,
-              pcsPerPatti: effective.pcsPerPatti,
-              pattiPerOuter: effective.pattiPerOuter,
-              pcsPerOuter: effective.pcsPerOuter,
-            )
-          : (
-              cases: norm.cases,
-              outers: 0,
-              pattis: 0,
-              units: norm.units,
-            );
       if (syncInputs ||
           syncSchemeText ||
           syncMarginText ||
@@ -1032,10 +1141,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           (!isMultiTier && (norm.cases != rawCases || norm.units != rawUnits))) {
         _syncControllersForProduct(
           cartKey,
-          tierSync.cases,
-          tierSync.units,
-          outers: isMultiTier ? tierSync.outers : null,
-          pattis: isMultiTier ? tierSync.pattis : null,
+          norm.cases,
+          norm.units,
           discountPercent: resolvedScheme,
           schemePerCase: resolvedCaseAmt,
           marginPercent: resolvedMargin,
@@ -1278,11 +1385,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             child: Text(
               [
                 if (prod.pcsPerPatti > 0)
-                  '1 Pt=${prod.pcsPerPatti} ${prod.defaultUnit}',
+                  '1 Pt=${prod.pcsPerPatti} PCS',
                 if (prod.effectivePcsPerOuter > 0)
-                  prod.pcsPerPatti > 0 && prod.pattiPerOuter > 0
-                      ? '1 Ot=${prod.pattiPerOuter} Pt (${prod.effectivePcsPerOuter})'
-                      : '1 Ot=${prod.effectivePcsPerOuter} ${prod.defaultUnit}',
+                  '1 Ot=${prod.effectivePcsPerOuter} PCS',
               ].join(' • '),
               style: TextStyle(
                 fontSize: smallFont,
@@ -1427,31 +1532,31 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       variantLabel: initVariant?.label,
     );
     final initIsMultiTier = !initIsGhee && initProdResolved.hasMultiTierPacking;
-    final initDecomp = initIsMultiTier && (_cart[initKey]?.totalUnits ?? 0) > 0
-        ? PackHierarchyHelper.decomposeTotalUnits(
-            totalUnits: _cart[initKey]!.totalUnits,
-            unitsPerCase: initProdResolved.unitsPerCase,
-            pcsPerPatti: initProdResolved.pcsPerPatti,
-            pattiPerOuter: initProdResolved.pattiPerOuter,
-            pcsPerOuter: initProdResolved.pcsPerOuter,
-          )
-        : (
-            cases: _cart[initKey]?.cases ?? 0,
-            outers: 0,
-            pattis: 0,
-            units: _cart[initKey]?.units ?? 0,
-          );
+    if (initIsMultiTier && !_selectedOrderUnitByKey.containsKey(initKey)) {
+      _seedTierUiState(
+        initKey,
+        _cart[initKey]?.totalUnits ?? 0,
+        unitsPerCase: initProdResolved.unitsPerCase,
+        pcsPerPatti: initProdResolved.pcsPerPatti,
+        pattiPerOuter: initProdResolved.pattiPerOuter,
+        pcsPerOuter: initProdResolved.pcsPerOuter,
+        setQtyControllerText: false,
+      );
+    }
     final csModalCtrl = TextEditingController(
-      text: initDecomp.cases > 0 ? '${initDecomp.cases}' : '',
-    );
-    final outerModalCtrl = TextEditingController(
-      text: initDecomp.outers > 0 ? '${initDecomp.outers}' : '',
-    );
-    final pattiModalCtrl = TextEditingController(
-      text: initDecomp.pattis > 0 ? '${initDecomp.pattis}' : '',
+      text: (_cart[initKey]?.cases ?? 0) > 0 ? '${_cart[initKey]!.cases}' : '',
     );
     final utModalCtrl = TextEditingController(
-      text: initDecomp.units > 0 ? '${initDecomp.units}' : '',
+      text: (_cart[initKey]?.units ?? 0) > 0 ? '${_cart[initKey]!.units}' : '',
+    );
+    final tierQtyModalCtrl = TextEditingController(
+      text: initIsMultiTier
+          ? (_getTierQtyController(
+              initKey,
+              initProdResolved,
+              _cart[initKey]?.totalUnits ?? 0,
+            ).text)
+          : '',
     );
     final initScheme =
         _cart[initKey]?.discountPercent ?? _schemeByKey[initKey] ?? 0.0;
@@ -1494,24 +1599,29 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ? _gheeUnitsPerKgFor(eff, variantLabel: av?.label)
           : 0.0;
       final isMulti = upk <= 0 && eff.hasMultiTierPacking;
-      final decomp = isMulti && (existing?.totalUnits ?? 0) > 0
-          ? PackHierarchyHelper.decomposeTotalUnits(
-              totalUnits: existing!.totalUnits,
-              unitsPerCase: eff.unitsPerCase,
-              pcsPerPatti: eff.pcsPerPatti,
-              pattiPerOuter: eff.pattiPerOuter,
-              pcsPerOuter: eff.pcsPerOuter,
-            )
-          : (
-              cases: existing?.cases ?? 0,
-              outers: 0,
-              pattis: 0,
-              units: existing?.units ?? 0,
-            );
-      csModalCtrl.text = decomp.cases > 0 ? '${decomp.cases}' : '';
-      outerModalCtrl.text = decomp.outers > 0 ? '${decomp.outers}' : '';
-      pattiModalCtrl.text = decomp.pattis > 0 ? '${decomp.pattis}' : '';
-      utModalCtrl.text = decomp.units > 0 ? '${decomp.units}' : '';
+      csModalCtrl.text = (existing?.cases ?? 0) > 0
+          ? '${existing!.cases}'
+          : '';
+      utModalCtrl.text = (existing?.units ?? 0) > 0
+          ? '${existing!.units}'
+          : '';
+      if (isMulti) {
+        if (!_selectedOrderUnitByKey.containsKey(k)) {
+          _seedTierUiState(
+            k,
+            existing?.totalUnits ?? 0,
+            unitsPerCase: eff.unitsPerCase,
+            pcsPerPatti: eff.pcsPerPatti,
+            pattiPerOuter: eff.pattiPerOuter,
+            pcsPerOuter: eff.pcsPerOuter,
+            setQtyControllerText: false,
+          );
+        }
+        tierQtyModalCtrl.text =
+            _getTierQtyController(k, eff, existing?.totalUnits ?? 0).text;
+      } else {
+        tierQtyModalCtrl.text = '';
+      }
       final isAmt = _schemeAmtModeKeys.contains(k);
       schemeModalCtrl.text = _formatNumInput(
         isAmt
@@ -1696,7 +1806,46 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ),
                     const SizedBox(height: 14),
 
-                    // Finger-friendly CS, UT & Scheme (% or ₹/CS) Inputs
+                    // Finger-friendly Qty Inputs (Unit Dropdown when Patti/Outer configured, else CS | UT)
+                    if (!_isGowardhanGheeProduct(
+                          prod,
+                          variantLabel: activeVariant?.label,
+                        ) &&
+                        prod.hasMultiTierPacking)
+                      _buildMultiTierOrderInputs(
+                        keyPrefix: 'modal',
+                        cartKey: modalCartKey,
+                        product: prod,
+                        qtyCtrl: tierQtyModalCtrl,
+                        onTotalUnitsChanged: (nextTotalUnits) {
+                          final isAmt = _schemeAmtModeKeys.contains(
+                            modalCartKey,
+                          );
+                          setModalState(() {
+                            _setControllerText(
+                              _getTierQtyController(
+                                modalCartKey,
+                                prod,
+                                nextTotalUnits,
+                              ),
+                              tierQtyModalCtrl.text,
+                            );
+                            _updateCartItem(
+                              baseProd,
+                              variant: activeVariant,
+                              totalUnitsOverride: nextTotalUnits,
+                              discountPercent: isAmt
+                                  ? null
+                                  : _parsePercentInput(schemeModalCtrl.text),
+                              schemePerCase: isAmt
+                                  ? _parseCaseAmountInput(schemeModalCtrl.text)
+                                  : null,
+                              syncInputs: true,
+                            );
+                          });
+                        },
+                      )
+                    else
                     Row(
                       children: [
                         Expanded(
@@ -1740,22 +1889,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     prod,
                                     variantLabel: activeVariant?.label,
                                   );
-                                  final modalMulti =
-                                      !modalIsGhee && prod.hasMultiTierPacking;
-                                  final curOut = modalMulti
-                                      ? (int.tryParse(
-                                                  outerModalCtrl.text.trim(),
-                                                ) ??
-                                                0)
-                                            .clamp(0, 99999)
-                                      : null;
-                                  final curPat = modalMulti
-                                      ? (int.tryParse(
-                                                  pattiModalCtrl.text.trim(),
-                                                ) ??
-                                                0)
-                                            .clamp(0, 99999)
-                                      : null;
                                   final isAmt = _schemeAmtModeKeys.contains(
                                     modalCartKey,
                                   );
@@ -1764,8 +1897,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       baseProd,
                                       variant: activeVariant,
                                       cases: newCs,
-                                      outers: curOut,
-                                      pattis: curPat,
                                       units: curUt,
                                       discountPercent: isAmt
                                           ? null
@@ -1781,16 +1912,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     );
                                   });
                                   final updated = _cart[modalCartKey];
-                                  if (!modalMulti) {
-                                    final normCsStr = (updated?.cases ?? 0) > 0
-                                        ? '${updated!.cases}'
-                                        : '';
-                                    final normUtStr = (updated?.units ?? 0) > 0
-                                        ? '${updated!.units}'
-                                        : '';
-                                    _setControllerText(csModalCtrl, normCsStr);
-                                    _setControllerText(utModalCtrl, normUtStr);
-                                  }
+                                  final normCsStr = (updated?.cases ?? 0) > 0
+                                      ? '${updated!.cases}'
+                                      : '';
+                                  final normUtStr = (updated?.units ?? 0) > 0
+                                      ? '${updated!.units}'
+                                      : '';
+                                  _setControllerText(csModalCtrl, normCsStr);
+                                  _setControllerText(utModalCtrl, normUtStr);
                                   final modalUpk = modalIsGhee
                                       ? _gheeUnitsPerKgFor(
                                           prod,
@@ -1853,22 +1982,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     prod,
                                     variantLabel: activeVariant?.label,
                                   );
-                                  final modalMulti =
-                                      !modalIsGhee && prod.hasMultiTierPacking;
-                                  final curOut = modalMulti
-                                      ? (int.tryParse(
-                                                  outerModalCtrl.text.trim(),
-                                                ) ??
-                                                0)
-                                            .clamp(0, 99999)
-                                      : null;
-                                  final curPat = modalMulti
-                                      ? (int.tryParse(
-                                                  pattiModalCtrl.text.trim(),
-                                                ) ??
-                                                0)
-                                            .clamp(0, 99999)
-                                      : null;
                                   final isAmt = _schemeAmtModeKeys.contains(
                                     modalCartKey,
                                   );
@@ -1877,8 +1990,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       baseProd,
                                       variant: activeVariant,
                                       cases: curCs,
-                                      outers: curOut,
-                                      pattis: curPat,
                                       units: newUt,
                                       discountPercent: isAmt
                                           ? null
@@ -1894,16 +2005,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     );
                                   });
                                   final updated = _cart[modalCartKey];
-                                  if (!modalMulti) {
-                                    final normCsStr = (updated?.cases ?? 0) > 0
-                                        ? '${updated!.cases}'
-                                        : '';
-                                    final normUtStr = (updated?.units ?? 0) > 0
-                                        ? '${updated!.units}'
-                                        : '';
-                                    _setControllerText(csModalCtrl, normCsStr);
-                                    _setControllerText(utModalCtrl, normUtStr);
-                                  }
+                                  final normCsStr = (updated?.cases ?? 0) > 0
+                                      ? '${updated!.cases}'
+                                      : '';
+                                  final normUtStr = (updated?.units ?? 0) > 0
+                                      ? '${updated!.units}'
+                                      : '';
+                                  _setControllerText(csModalCtrl, normCsStr);
+                                  _setControllerText(utModalCtrl, normUtStr);
                                   final modalUpk = modalIsGhee
                                       ? _gheeUnitsPerKgFor(
                                           prod,
@@ -1926,49 +2035,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         ),
                       ],
                     ),
-                    if (!_isGowardhanGheeProduct(
-                          prod,
-                          variantLabel: activeVariant?.label,
-                        ) &&
-                        prod.hasMultiTierPacking) ...[
-                      const SizedBox(height: 10),
-                      _buildMultiTierOrderInputs(
-                        keyPrefix: 'modal',
-                        cartKey: modalCartKey,
-                        product: prod,
-                        csCtrl: csModalCtrl,
-                        utCtrl: utModalCtrl,
-                        outerCtrl: prod.effectivePcsPerOuter > 0
-                            ? outerModalCtrl
-                            : null,
-                        pattiCtrl: prod.pcsPerPatti > 0 ? pattiModalCtrl : null,
-                        onTierChanged: ({
-                          required cases,
-                          required outers,
-                          required pattis,
-                          required looseUnits,
-                        }) {
-                          final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
-                          setModalState(() {
-                            _updateCartItem(
-                              baseProd,
-                              variant: activeVariant,
-                              cases: cases,
-                              outers: outers,
-                              pattis: pattis,
-                              units: looseUnits,
-                              discountPercent: isAmt
-                                  ? null
-                                  : _parsePercentInput(schemeModalCtrl.text),
-                              schemePerCase: isAmt
-                                  ? _parseCaseAmountInput(schemeModalCtrl.text)
-                                  : null,
-                              syncInputs: true,
-                            );
-                          });
-                        },
-                      ),
-                    ],
                     const SizedBox(height: 10),
                     if (_isGowardhanGheeProduct(
                       prod,
@@ -2120,8 +2186,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       ),
     ).then((_) {
       csModalCtrl.dispose();
-      outerModalCtrl.dispose();
-      pattiModalCtrl.dispose();
+      tierQtyModalCtrl.dispose();
       utModalCtrl.dispose();
       schemeModalCtrl.dispose();
       kgModalCtrl.dispose();
@@ -3353,37 +3418,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       variantLabel: activeVariant?.label,
                     );
                     final isMultiTier = !isGhee && product.hasMultiTierPacking;
-                    final tierDecomp =
-                        isMultiTier && (cartItem?.totalUnits ?? 0) > 0
-                        ? PackHierarchyHelper.decomposeTotalUnits(
-                            totalUnits: cartItem!.totalUnits,
-                            unitsPerCase: product.unitsPerCase,
-                            pcsPerPatti: product.pcsPerPatti,
-                            pattiPerOuter: product.pattiPerOuter,
-                            pcsPerOuter: product.pcsPerOuter,
+                    final csCtrl = _getCsController(cartKey, casesVal);
+                    final utCtrl = _getUtController(cartKey, unitsVal);
+                    final tierQtyCtrl = isMultiTier
+                        ? _getTierQtyController(
+                            cartKey,
+                            product,
+                            cartItem?.totalUnits ?? 0,
                           )
-                        : (
-                            cases: casesVal,
-                            outers: 0,
-                            pattis: 0,
-                            units: unitsVal,
-                          );
-
-                    final csCtrl = _getCsController(
-                      cartKey,
-                      isMultiTier ? tierDecomp.cases : casesVal,
-                    );
-                    final outerCtrl =
-                        isMultiTier && product.effectivePcsPerOuter > 0
-                        ? _getOuterController(cartKey, tierDecomp.outers)
                         : null;
-                    final pattiCtrl = isMultiTier && product.pcsPerPatti > 0
-                        ? _getPattiController(cartKey, tierDecomp.pattis)
-                        : null;
-                    final utCtrl = _getUtController(
-                      cartKey,
-                      isMultiTier ? tierDecomp.units : unitsVal,
-                    );
                     final schemeCtrl = _getSchemeController(cartKey, schemeVal);
                     final gheeUnitsPerKg = isGhee
                         ? _gheeUnitsPerKgFor(
@@ -3569,14 +3612,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     ),
                                     const SizedBox(height: 8),
 
-                                    // Direct Numeric Input Boxes: CS | UT (+ Outer/Patti if configured) | Scheme / Ghee
+                                    // Direct Numeric Input Boxes: Unit Dropdown (for Patti/Outer) or CS | UT + Scheme / Ghee
                                     LayoutBuilder(
                                       builder: (context, inputBox) {
-                                        int readInt(TextEditingController? c) =>
-                                            c == null
-                                            ? 0
-                                            : (int.tryParse(c.text.trim()) ?? 0)
-                                                  .clamp(0, 99999);
                                         final csInput = _buildCompactOrderInput(
                                           key: ValueKey(
                                             'order_cs_input_$cartKey',
@@ -3584,9 +3622,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           label:
                                               'CS (${product.unitsPerCase} UT)',
                                           controller: csCtrl,
-                                          isActive: isMultiTier
-                                              ? readInt(csCtrl) > 0
-                                              : casesVal > 0,
+                                          isActive: casesVal > 0,
                                           onChanged: (val) {
                                             final parsedCs =
                                                 (int.tryParse(val.trim()) ?? 0)
@@ -3595,15 +3631,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                               baseProduct,
                                               variant: activeVariant,
                                               cases: parsedCs,
-                                              outers: isMultiTier
-                                                  ? readInt(outerCtrl)
-                                                  : null,
-                                              pattis: isMultiTier
-                                                  ? readInt(pattiCtrl)
-                                                  : null,
-                                              units: isMultiTier
-                                                  ? readInt(utCtrl)
-                                                  : null,
                                             );
                                           },
                                         );
@@ -3614,9 +3641,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           label:
                                               'UT (1 ${product.defaultUnit})',
                                           controller: utCtrl,
-                                          isActive: isMultiTier
-                                              ? readInt(utCtrl) > 0
-                                              : unitsVal > 0,
+                                          isActive: unitsVal > 0,
                                           onChanged: (val) {
                                             final parsedUt =
                                                 (int.tryParse(val.trim()) ?? 0)
@@ -3624,15 +3649,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             _updateCartItem(
                                               baseProduct,
                                               variant: activeVariant,
-                                              cases: isMultiTier
-                                                  ? readInt(csCtrl)
-                                                  : null,
-                                              outers: isMultiTier
-                                                  ? readInt(outerCtrl)
-                                                  : null,
-                                              pattis: isMultiTier
-                                                  ? readInt(pattiCtrl)
-                                                  : null,
                                               units: parsedUt,
                                             );
                                           },
@@ -3766,6 +3782,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           crossAxisAlignment:
                                               CrossAxisAlignment.stretch,
                                           children: [
+                                            if (isMultiTier && tierQtyCtrl != null)
+                                              _buildMultiTierOrderInputs(
+                                                keyPrefix: 'order',
+                                                cartKey: cartKey,
+                                                product: product,
+                                                qtyCtrl: tierQtyCtrl,
+                                                onTotalUnitsChanged: (
+                                                  nextTotalUnits,
+                                                ) {
+                                                  _updateCartItem(
+                                                    baseProduct,
+                                                    variant: activeVariant,
+                                                    totalUnitsOverride:
+                                                        nextTotalUnits,
+                                                  );
+                                                },
+                                              )
+                                            else
                                             Row(
                                               children: [
                                                 csInput,
@@ -3773,33 +3807,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                 utInput,
                                               ],
                                             ),
-                                            if (isMultiTier) ...[
-                                              const SizedBox(height: 8),
-                                              _buildMultiTierOrderInputs(
-                                                keyPrefix: 'order',
-                                                cartKey: cartKey,
-                                                product: product,
-                                                csCtrl: csCtrl,
-                                                utCtrl: utCtrl,
-                                                outerCtrl: outerCtrl,
-                                                pattiCtrl: pattiCtrl,
-                                                onTierChanged: ({
-                                                  required cases,
-                                                  required outers,
-                                                  required pattis,
-                                                  required looseUnits,
-                                                }) {
-                                                  _updateCartItem(
-                                                    baseProduct,
-                                                    variant: activeVariant,
-                                                    cases: cases,
-                                                    outers: outers,
-                                                    pattis: pattis,
-                                                    units: looseUnits,
-                                                  );
-                                                },
-                                              ),
-                                            ],
                                             const SizedBox(height: 8),
                                             if (isGhee &&
                                                 kgCtrl != null &&
@@ -3895,37 +3902,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                   final isMultiNext =
                                                       upk <= 0 &&
                                                       nextSku.hasMultiTierPacking;
-                                                  final decompNext =
-                                                      isMultiNext &&
-                                                          existing != null
-                                                      ? PackHierarchyHelper.decomposeTotalUnits(
-                                                          totalUnits:
-                                                              existing.totalUnits,
-                                                          unitsPerCase:
-                                                              nextSku.unitsPerCase,
-                                                          pcsPerPatti:
-                                                              nextSku.pcsPerPatti,
-                                                          pattiPerOuter:
-                                                              nextSku.pattiPerOuter,
-                                                          pcsPerOuter:
-                                                              nextSku.pcsPerOuter,
-                                                        )
-                                                      : (
-                                                          cases:
-                                                              existing?.cases ??
-                                                              0,
-                                                          outers: 0,
-                                                          pattis: 0,
-                                                          units:
-                                                              existing?.units ??
-                                                              0,
-                                                        );
+                                                  if (isMultiNext) {
+                                                    _seedTierUiState(
+                                                      nextKey,
+                                                      existing?.totalUnits ?? 0,
+                                                      unitsPerCase:
+                                                          nextSku.unitsPerCase,
+                                                      pcsPerPatti:
+                                                          nextSku.pcsPerPatti,
+                                                      pattiPerOuter:
+                                                          nextSku.pattiPerOuter,
+                                                      pcsPerOuter:
+                                                          nextSku.pcsPerOuter,
+                                                    );
+                                                  }
                                                   _syncControllersForProduct(
                                                     nextKey,
-                                                    decompNext.cases,
-                                                    decompNext.units,
-                                                    outers: decompNext.outers,
-                                                    pattis: decompNext.pattis,
+                                                    existing?.cases ?? 0,
+                                                    existing?.units ?? 0,
                                                     discountPercent:
                                                         existing
                                                             ?.discountPercent ??
@@ -4145,38 +4139,39 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     required String keyPrefix,
     required String cartKey,
     required CatalogProduct product,
-    required TextEditingController csCtrl,
-    required TextEditingController utCtrl,
-    TextEditingController? outerCtrl,
-    TextEditingController? pattiCtrl,
-    required void Function({
-      required int cases,
-      required int outers,
-      required int pattis,
-      required int looseUnits,
-    })
-    onTierChanged,
+    required TextEditingController qtyCtrl,
+    required ValueChanged<int> onTotalUnitsChanged,
   }) {
-    if (outerCtrl == null && pattiCtrl == null) {
-      return const SizedBox.shrink();
-    }
-    int readCtrl(TextEditingController? c) =>
-        c == null ? 0 : (int.tryParse(c.text.trim()) ?? 0).clamp(0, 99999);
-
-    final curCases = readCtrl(csCtrl);
-    final curOuters = readCtrl(outerCtrl);
-    final curPattis = readCtrl(pattiCtrl);
-    final curUnits = readCtrl(utCtrl);
-    final totalUnits = PackHierarchyHelper.totalUnitsFromTiers(
-      cases: curCases,
-      outers: curOuters,
-      pattis: curPattis,
-      units: curUnits,
-      unitsPerCase: product.unitsPerCase,
+    final options = _orderUnitOptionsFor(product);
+    final defaultCode = _defaultOrderUnitCode(
       pcsPerPatti: product.pcsPerPatti,
-      pattiPerOuter: product.pattiPerOuter,
-      pcsPerOuter: product.pcsPerOuter,
+      pcsPerOuter: product.effectivePcsPerOuter,
     );
+    final rawCode = _selectedOrderUnitByKey[cartKey] ?? defaultCode;
+    final activeOpt = options.firstWhere(
+      (o) => o.code == rawCode,
+      orElse: () => options.firstWhere(
+        (o) => o.code == defaultCode,
+        orElse: () => options.last,
+      ),
+    );
+    final curQty = (int.tryParse(qtyCtrl.text.trim()) ?? 0).clamp(0, 99999);
+    final locked = _lockedTiersByKey[cartKey] ?? const <String, int>{};
+
+    int totalUnitsFor(
+      String code,
+      int qty,
+      Map<String, int> extraLocked,
+    ) {
+      var sum = 0;
+      for (final opt in options) {
+        final count = opt.code == code ? qty : (extraLocked[opt.code] ?? 0);
+        if (count > 0) sum += count * opt.pcsPerUnit;
+      }
+      return sum;
+    }
+
+    final totalUnits = totalUnitsFor(activeOpt.code, curQty, locked);
     final breakdown = totalUnits > 0
         ? PackHierarchyHelper.formatBreakdown(
             totalUnits: totalUnits,
@@ -4191,53 +4186,259 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (outerCtrl != null)
-              _buildCompactOrderInput(
-                key: ValueKey('${keyPrefix}_outer_input_$cartKey'),
-                label: 'Outer (${product.effectivePcsPerOuter} UT)',
-                controller: outerCtrl,
-                isActive: curOuters > 0,
-                activeFillColor: const Color(0xFFEEF2FF),
-                activeBorderColor: const Color(0xFF4F46E5),
-                onChanged: (val) {
-                  final nextOuters = (int.tryParse(val.trim()) ?? 0).clamp(
-                    0,
-                    99999,
-                  );
-                  onTierChanged(
-                    cases: curCases,
-                    outers: nextOuters,
-                    pattis: curPattis,
-                    looseUnits: curUnits,
-                  );
-                },
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Qty',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Color(0xFF64748B),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  SizedBox(
+                    height: 38,
+                    child: TextField(
+                      key: ValueKey('${keyPrefix}_tier_qty_input_$cartKey'),
+                      controller: qtyCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: Color(0xFF0F172A),
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '0',
+                        hintStyle: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF94A3B8),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        filled: true,
+                        fillColor: curQty > 0
+                            ? const Color(0xFFF0FDFA)
+                            : Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFCBD5E1),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(
+                            color: curQty > 0
+                                ? const Color(0xFF0F766E)
+                                : const Color(0xFFCBD5E1),
+                            width: curQty > 0 ? 1.4 : 1.0,
+                          ),
+                        ),
+                      ),
+                      onChanged: (val) {
+                        final nextQty = (int.tryParse(val.trim()) ?? 0).clamp(
+                          0,
+                          99999,
+                        );
+                        _selectedOrderUnitByKey[cartKey] = activeOpt.code;
+                        onTotalUnitsChanged(
+                          totalUnitsFor(activeOpt.code, nextQty, locked),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
-            if (outerCtrl != null && pattiCtrl != null)
-              const SizedBox(width: 8),
-            if (pattiCtrl != null)
-              _buildCompactOrderInput(
-                key: ValueKey('${keyPrefix}_patti_input_$cartKey'),
-                label: 'Patti (${product.pcsPerPatti} UT)',
-                controller: pattiCtrl,
-                isActive: curPattis > 0,
-                activeFillColor: const Color(0xFFF0FDFA),
-                activeBorderColor: const Color(0xFF0F766E),
-                onChanged: (val) {
-                  final nextPattis = (int.tryParse(val.trim()) ?? 0).clamp(
-                    0,
-                    99999,
-                  );
-                  onTierChanged(
-                    cases: curCases,
-                    outers: curOuters,
-                    pattis: nextPattis,
-                    looseUnits: curUnits,
-                  );
-                },
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 3,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Order Unit',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Color(0xFF64748B),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  SizedBox(
+                    height: 38,
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey(
+                        '${keyPrefix}_tier_unit_dropdown_${cartKey}_${activeOpt.code}',
+                      ),
+                      initialValue: activeOpt.code,
+                      isDense: true,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 8,
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFCBD5E1),
+                          ),
+                        ),
+                      ),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                      items: [
+                        for (final opt in options)
+                          DropdownMenuItem<String>(
+                            value: opt.code,
+                            child: Text(
+                              opt.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (nextCode) {
+                        if (nextCode == null || nextCode == activeOpt.code) {
+                          return;
+                        }
+                        final updatedLocked = Map<String, int>.from(locked);
+                        final pulledFromLocked = updatedLocked.remove(nextCode);
+                        int nextQty = curQty;
+                        if (curQty == 0 &&
+                            pulledFromLocked != null &&
+                            pulledFromLocked > 0) {
+                          nextQty = pulledFromLocked;
+                          _setControllerText(qtyCtrl, '$pulledFromLocked');
+                        }
+                        if (updatedLocked.isEmpty) {
+                          _lockedTiersByKey.remove(cartKey);
+                        } else {
+                          _lockedTiersByKey[cartKey] = updatedLocked;
+                        }
+                        _selectedOrderUnitByKey[cartKey] = nextCode;
+                        onTotalUnitsChanged(
+                          totalUnitsFor(nextCode, nextQty, updatedLocked),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
+            ),
+            if (curQty > 0 && options.length > 1) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Add another unit (e.g. Outer + Patti)',
+                child: InkWell(
+                  key: ValueKey('${keyPrefix}_tier_add_btn_$cartKey'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () {
+                    final updatedLocked = Map<String, int>.from(locked);
+                    updatedLocked[activeOpt.code] =
+                        (updatedLocked[activeOpt.code] ?? 0) + curQty;
+                    _lockedTiersByKey[cartKey] = updatedLocked;
+                    final idx = options.indexWhere(
+                      (o) => o.code == activeOpt.code,
+                    );
+                    final nextOpt = options[(idx + 1) % options.length];
+                    _selectedOrderUnitByKey[cartKey] = nextOpt.code;
+                    _setControllerText(qtyCtrl, '');
+                    onTotalUnitsChanged(
+                      totalUnitsFor(nextOpt.code, 0, updatedLocked),
+                    );
+                  },
+                  child: Container(
+                    height: 38,
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFF4F46E5)),
+                    ),
+                    child: const Icon(
+                      Icons.add_rounded,
+                      size: 18,
+                      color: Color(0xFF3730A3),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
+        if (locked.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final opt in options)
+                if ((locked[opt.code] ?? 0) > 0)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () {
+                      final updatedLocked = Map<String, int>.from(locked)
+                        ..remove(opt.code);
+                      if (updatedLocked.isEmpty) {
+                        _lockedTiersByKey.remove(cartKey);
+                      } else {
+                        _lockedTiersByKey[cartKey] = updatedLocked;
+                      }
+                      onTotalUnitsChanged(
+                        totalUnitsFor(activeOpt.code, curQty, updatedLocked),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFC7D2FE)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${locked[opt.code]} ${opt.shortLabel} (${locked[opt.code]! * opt.pcsPerUnit} PCS)',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF3730A3),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.close_rounded,
+                            size: 12,
+                            color: Color(0xFF4338CA),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ],
         if (totalUnits > 0) ...[
           const SizedBox(height: 5),
           Container(
@@ -5043,12 +5244,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                 _schemeByKey.remove(item.cartKey);
                                 _schemeCaseAmtByKey.remove(item.cartKey);
                                 _marginByKey.remove(item.cartKey);
+                                _lockedTiersByKey.remove(item.cartKey);
+                                _setControllerText(
+                                  _tierQtyControllers[item.cartKey],
+                                  '',
+                                );
                                 _syncControllersForProduct(
                                   item.cartKey,
                                   0,
                                   0,
-                                  outers: 0,
-                                  pattis: 0,
                                   discountPercent: 0.0,
                                   schemePerCase: 0.0,
                                   marginPercent: 0.0,
@@ -5830,12 +6034,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   _schemeByKey.remove(item.cartKey);
                   _schemeCaseAmtByKey.remove(item.cartKey);
                   _marginByKey.remove(item.cartKey);
+                  _lockedTiersByKey.remove(item.cartKey);
+                  _setControllerText(_tierQtyControllers[item.cartKey], '');
                   _syncControllersForProduct(
                     item.cartKey,
                     0,
                     0,
-                    outers: 0,
-                    pattis: 0,
                     discountPercent: 0.0,
                     schemePerCase: 0.0,
                     marginPercent: 0.0,
@@ -5981,12 +6185,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       gheeMarginPerKg: newMargin,
                     );
                   }
+                  if (isMultiTier) {
+                    _seedTierUiState(
+                      item.cartKey,
+                      norm.totalUnits,
+                      unitsPerCase: item.unitsPerCase,
+                      pcsPerPatti: item.pcsPerPatti,
+                      pattiPerOuter: item.pattiPerOuter,
+                      pcsPerOuter: item.pcsPerOuter,
+                    );
+                  }
                   _syncControllersForProduct(
                     item.cartKey,
                     saveDecomp.cases,
                     saveDecomp.units,
-                    outers: isMultiTier ? saveDecomp.outers : null,
-                    pattis: isMultiTier ? saveDecomp.pattis : null,
                     discountPercent: newSch,
                     schemePerCase: newCaseAmt,
                     marginPercent: newMargin,

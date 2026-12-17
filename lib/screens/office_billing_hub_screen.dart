@@ -13,7 +13,6 @@ import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
-import '../utils/pack_hierarchy_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_party_dialog.dart';
 import '../widgets/add_product_dialog.dart';
@@ -5389,11 +5388,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                       .resolveVariant(item.variant);
                                   final packParts = <String>[
                                     if (resolvedPack.pcsPerPatti > 0)
-                                      '1 Pt=${resolvedPack.pcsPerPatti} UT',
+                                      '1 Pt=${resolvedPack.pcsPerPatti} PCS',
                                     if (resolvedPack.effectivePcsPerOuter > 0)
-                                      resolvedPack.pattiPerOuter > 0
-                                          ? '1 Ot=${resolvedPack.pattiPerOuter} Pt (${resolvedPack.effectivePcsPerOuter} UT)'
-                                          : '1 Ot=${resolvedPack.effectivePcsPerOuter} UT',
+                                      '1 Ot=${resolvedPack.effectivePcsPerOuter} PCS',
                                   ];
                                   final packSuffix = packParts.isNotEmpty
                                       ? ' • ${packParts.join(' • ')}'
@@ -5577,15 +5574,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         : product.scheme);
     final schCtrl = TextEditingController(text: initialScheme);
     final resolvedProd = product.resolveVariant(variant);
+    final initOuterPcs = resolvedProd.effectivePcsPerOuter;
+    bool showPatti = resolvedProd.pcsPerPatti > 0;
+    bool showOuter = initOuterPcs > 0;
     final pattiPcsCtrl = TextEditingController(
       text: resolvedProd.pcsPerPatti > 0 ? '${resolvedProd.pcsPerPatti}' : '',
     );
     final outerValCtrl = TextEditingController(
-      text: resolvedProd.pcsPerPatti > 0 && resolvedProd.pattiPerOuter > 0
-          ? '${resolvedProd.pattiPerOuter}'
-          : (resolvedProd.effectivePcsPerOuter > 0
-                ? '${resolvedProd.effectivePcsPerOuter}'
-                : ''),
+      text: initOuterPcs > 0 ? '$initOuterPcs' : '',
     );
     final pFocus = FocusNode();
     final sFocus = FocusNode();
@@ -5599,17 +5595,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
-          final parsedPattiPcs = int.tryParse(pattiPcsCtrl.text.trim()) ?? 0;
-          final parsedOuterVal = int.tryParse(outerValCtrl.text.trim()) ?? 0;
-          final resolvedPattiPerOuter =
-              (parsedPattiPcs > 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
-          final resolvedPcsPerOuter =
-              (parsedPattiPcs == 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
-          final effOuterPcs = PackHierarchyHelper.effectivePcsPerOuter(
-            pcsPerPatti: parsedPattiPcs,
-            pattiPerOuter: resolvedPattiPerOuter,
-            pcsPerOuter: resolvedPcsPerOuter,
-          );
+          final parsedPattiPcs = showPatti
+              ? (int.tryParse(pattiPcsCtrl.text.trim()) ?? 0).clamp(0, 99999)
+              : 0;
+          final parsedOuterPcs = showOuter
+              ? (int.tryParse(outerValCtrl.text.trim()) ?? 0).clamp(0, 99999)
+              : 0;
 
           Future<void> saveQuickEdit() async {
             await provider.adjustProductVariantStock(
@@ -5621,9 +5612,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               mrp: double.tryParse(mCtrl.text.trim()),
               gstPercent: selectedGst,
               scheme: schCtrl.text.trim(),
-              pcsPerPatti: parsedPattiPcs < 0 ? 0 : parsedPattiPcs,
-              pattiPerOuter: resolvedPattiPerOuter,
-              pcsPerOuter: resolvedPcsPerOuter,
+              pcsPerPatti: parsedPattiPcs,
+              pattiPerOuter: 0,
+              pcsPerOuter: parsedOuterPcs,
               preserveExistingBatchPrices: true,
             );
             if (dlgCtx.mounted) Navigator.pop(dlgCtx);
@@ -5735,53 +5726,91 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: pattiPcsCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          onChanged: (_) => setDlgState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: '1 Patti = Pcs',
-                            hintText: 'e.g. 16',
-                            border: OutlineInputBorder(),
+                  if (showPatti || showOuter) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        if (showPatti)
+                          Expanded(
+                            child: TextField(
+                              controller: pattiPcsCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              onChanged: (_) => setDlgState(() {}),
+                              decoration: InputDecoration(
+                                labelText: '1 Patti = PCS',
+                                hintText: 'e.g. 24',
+                                border: const OutlineInputBorder(),
+                                suffixIcon: IconButton(
+                                  tooltip: 'Remove Patti',
+                                  icon: const Icon(Icons.close, size: 16),
+                                  onPressed: () => setDlgState(() {
+                                    showPatti = false;
+                                    pattiPcsCtrl.clear();
+                                  }),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: outerValCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          onChanged: (_) => setDlgState(() {}),
-                          decoration: InputDecoration(
-                            labelText: parsedPattiPcs > 0
-                                ? '1 Outer = Patti'
-                                : '1 Outer = Pcs',
-                            hintText: parsedPattiPcs > 0 ? 'e.g. 5' : 'e.g. 80',
-                            border: const OutlineInputBorder(),
+                        if (showPatti && showOuter) const SizedBox(width: 8),
+                        if (showOuter)
+                          Expanded(
+                            child: TextField(
+                              controller: outerValCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              onChanged: (_) => setDlgState(() {}),
+                              decoration: InputDecoration(
+                                labelText: '1 Outer = PCS',
+                                hintText: 'e.g. 192',
+                                border: const OutlineInputBorder(),
+                                suffixIcon: IconButton(
+                                  tooltip: 'Remove Outer',
+                                  icon: const Icon(Icons.close, size: 16),
+                                  onPressed: () => setDlgState(() {
+                                    showOuter = false;
+                                    outerValCtrl.clear();
+                                  }),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (parsedPattiPcs > 0 || effOuterPcs > 0) ...[
+                      ],
+                    ),
+                  ],
+                  if (!showPatti || !showOuter) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        if (!showPatti)
+                          ActionChip(
+                            avatar: const Icon(Icons.add, size: 15),
+                            label: const Text('Add 1 Patti (PCS)'),
+                            onPressed: () =>
+                                setDlgState(() => showPatti = true),
+                          ),
+                        if (!showOuter)
+                          ActionChip(
+                            avatar: const Icon(Icons.add, size: 15),
+                            label: const Text('Add 1 Outer (PCS)'),
+                            onPressed: () =>
+                                setDlgState(() => showOuter = true),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (parsedPattiPcs > 0 || parsedOuterPcs > 0) ...[
                     const SizedBox(height: 6),
                     Text(
                       [
-                        if (parsedPattiPcs > 0) '1 Patti = $parsedPattiPcs Pcs',
-                        if (effOuterPcs > 0)
-                          resolvedPattiPerOuter > 0
-                              ? '1 Outer = $resolvedPattiPerOuter Patti ($effOuterPcs Pcs)'
-                              : '1 Outer = $effOuterPcs Pcs',
-                        '1 CV = ${resolvedProd.unitsPerCase} Pcs',
+                        if (parsedPattiPcs > 0) '1 Patti = $parsedPattiPcs PCS',
+                        if (parsedOuterPcs > 0) '1 Outer = $parsedOuterPcs PCS',
+                        '1 CV = ${resolvedProd.unitsPerCase} PCS',
                       ].join(' • '),
                       style: const TextStyle(
                         fontSize: 11,

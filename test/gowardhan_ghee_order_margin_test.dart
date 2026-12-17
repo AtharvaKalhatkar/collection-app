@@ -708,24 +708,44 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('1 Pt=16'), findsOneWidget);
-        expect(find.textContaining('1 Ot=5 Pt (80)'), findsOneWidget);
+        expect(find.textContaining('1 Pt=16 PCS'), findsOneWidget);
+        expect(find.textContaining('1 Ot=80 PCS'), findsOneWidget);
 
-        final outerInput = find.byKey(
-          const ValueKey('order_outer_input_$keshKingCartKey'),
+        // Select Outer (80 PCS) in dropdown, enter 1, tap +, then enter 2 Patti (16 PCS) = 112 Pcs
+        final tierQty = find.byKey(
+          const ValueKey('order_tier_qty_input_$keshKingCartKey'),
         );
-        final pattiInput = find.byKey(
-          const ValueKey('order_patti_input_$keshKingCartKey'),
+        final ptDropdown = find.byKey(
+          const ValueKey('order_tier_unit_dropdown_${keshKingCartKey}_PT'),
         );
-        expect(outerInput, findsOneWidget);
-        expect(pattiInput, findsOneWidget);
+        expect(tierQty, findsOneWidget);
+        expect(ptDropdown, findsOneWidget);
 
-        await tester.enterText(outerInput, '1');
+        await tester.tap(ptDropdown);
         await tester.pumpAndSettle();
-        await tester.enterText(pattiInput, '2');
+        await tester.tap(find.text('Outer (80 PCS)').last);
         await tester.pumpAndSettle();
 
+        await tester.enterText(tierQty, '1');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('= 80'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('order_tier_add_btn_$keshKingCartKey')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(tierQty, '2');
+        await tester.pumpAndSettle();
         expect(find.textContaining('= 112'), findsOneWidget);
+
+        // Normal product without Patti/Outer does NOT show Order Unit dropdown
+        await tester.enterText(
+          find.byKey(const ValueKey('order_catalog_search_input')),
+          'BOROPLUS ANTISEPTIC',
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Order Unit'), findsNothing);
 
         await tester.tap(find.text('Submit Order'));
         await tester.pumpAndSettle();
@@ -889,12 +909,23 @@ void main() {
             )
             .controller!;
         expect(nameCtrl.text, 'NAVRATNA OIL 180ML Rs.155CL60');
-        final pattiCtrl = tester
-            .widget<TextFormField>(
-              find.byKey(const ValueKey('add_prod_patti_pcs_field')),
-            )
-            .controller!;
-        expect(pattiCtrl.text, isEmpty);
+        // Unconfigured SKU does NOT show Patti/Outer fields unless user clicks + Add Alt. Unit
+        expect(
+          find.byKey(const ValueKey('add_prod_patti_pcs_field')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('add_prod_outer_units_field')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('add_prod_enable_patti_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('add_prod_enable_outer_btn')),
+          findsOneWidget,
+        );
 
         // Edit Sale Rate only -> stays isolated on ₹155 • 180 ml, does not alter ₹1
         await tester.enterText(

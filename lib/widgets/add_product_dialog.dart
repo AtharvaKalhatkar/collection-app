@@ -7,6 +7,7 @@ import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/image_compress_helper.dart';
+import '../utils/pack_hierarchy_helper.dart';
 import '../utils/theme.dart';
 import 'clean_ui.dart';
 import 'tally_creation_chrome.dart';
@@ -209,6 +210,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
   bool _isNewSubcategory = false;
   bool _showUrlField = false;
   bool _manualPhotoOverride = false;
+  bool _hasPattiUnit = false;
+  bool _hasOuterUnit = false;
   bool _isSaving = false;
   String? _photoBase64;
   List<ProductPackVariant> _variants = [];
@@ -272,16 +275,18 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _aliasController.text = existing.code ?? '';
       _unitsPerCaseController.text = '${existing.unitsPerCase}';
       final isolateVariants = existing.variants.length > 1;
-      _pcsPerPattiController.text = !isolateVariants && existing.pcsPerPatti > 0
-          ? '${existing.pcsPerPatti}'
-          : '';
-      _outerUnitsController.text = isolateVariants
-          ? ''
-          : ((existing.pcsPerPatti > 0 && existing.pattiPerOuter > 0)
-                ? '${existing.pattiPerOuter}'
-                : (existing.effectivePcsPerOuter > 0
-                      ? '${existing.effectivePcsPerOuter}'
-                      : ''));
+      final initPatti = !isolateVariants ? existing.pcsPerPatti : 0;
+      final initOuterPcs = !isolateVariants
+          ? PackHierarchyHelper.effectivePcsPerOuter(
+              pcsPerPatti: existing.pcsPerPatti,
+              pattiPerOuter: existing.pattiPerOuter,
+              pcsPerOuter: existing.pcsPerOuter,
+            )
+          : 0;
+      _hasPattiUnit = initPatti > 0;
+      _hasOuterUnit = initOuterPcs > 0;
+      _pcsPerPattiController.text = initPatti > 0 ? '$initPatti' : '';
+      _outerUnitsController.text = initOuterPcs > 0 ? '$initOuterPcs' : '';
       _selectedUnit =
           OrderCatalogService.availableUnits.contains(existing.defaultUnit)
           ? existing.defaultUnit
@@ -374,10 +379,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
     final effPcsPerOuter = isolateVariants
         ? v.pcsPerOuter
         : (v.pcsPerOuter > 0 ? v.pcsPerOuter : parent.pcsPerOuter);
+    final resolvedOuterPcs = PackHierarchyHelper.effectivePcsPerOuter(
+      pcsPerPatti: effPatti,
+      pattiPerOuter: effPattiPerOuter,
+      pcsPerOuter: effPcsPerOuter,
+    );
+    _hasPattiUnit = effPatti > 0;
+    _hasOuterUnit = resolvedOuterPcs > 0;
     _pcsPerPattiController.text = effPatti > 0 ? '$effPatti' : '';
-    _outerUnitsController.text = (effPatti > 0 && effPattiPerOuter > 0)
-        ? '$effPattiPerOuter'
-        : (effPcsPerOuter > 0 ? '$effPcsPerOuter' : '');
+    _outerUnitsController.text = resolvedOuterPcs > 0 ? '$resolvedOuterPcs' : '';
     _schemeController.text = v.scheme.isNotEmpty ? v.scheme : parent.scheme;
     _marginController.text = v.margin.isNotEmpty ? v.margin : parent.margin;
     if (v.freeProductId != null && v.freeProductId!.isNotEmpty) {
@@ -423,14 +433,20 @@ class _AddProductDialogState extends State<AddProductDialog> {
     final cur = _variants[_selectedVariantIndex];
     final parsedUpc =
         int.tryParse(_unitsPerCaseController.text.trim()) ?? cur.unitsPerCase;
-    final parsedPattiPcs =
-        int.tryParse(_pcsPerPattiController.text.trim()) ?? 0;
-    final parsedOuterVal =
-        int.tryParse(_outerUnitsController.text.trim()) ?? 0;
-    final resolvedPattiPerOuter =
-        (parsedPattiPcs > 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
-    final resolvedPcsPerOuter =
-        (parsedPattiPcs == 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
+    final parsedPattiPcs = _hasPattiUnit
+        ? (int.tryParse(_pcsPerPattiController.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          )
+        : 0;
+    final parsedOuterPcs = _hasOuterUnit
+        ? (int.tryParse(_outerUnitsController.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          )
+        : 0;
+    final resolvedPattiPerOuter = 0;
+    final resolvedPcsPerOuter = parsedOuterPcs;
     final parsedSale =
         double.tryParse(_saleRateController.text.trim()) ?? cur.rate;
     final parsedPur =
@@ -1088,16 +1104,20 @@ class _AddProductDialogState extends State<AddProductDialog> {
       final name = _productNameController.text.trim();
       final parsedUpc = int.tryParse(_unitsPerCaseController.text.trim()) ?? 24;
       final unitsPerCase = parsedUpc > 0 ? parsedUpc : 24;
-      final parsedPattiPcs =
-          (int.tryParse(_pcsPerPattiController.text.trim()) ?? 0)
-              .clamp(0, 99999);
-      final parsedOuterVal =
-          (int.tryParse(_outerUnitsController.text.trim()) ?? 0)
-              .clamp(0, 99999);
-      final resolvedPattiPerOuter =
-          (parsedPattiPcs > 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
-      final resolvedPcsPerOuter =
-          (parsedPattiPcs == 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
+      final parsedPattiPcs = _hasPattiUnit
+          ? (int.tryParse(_pcsPerPattiController.text.trim()) ?? 0).clamp(
+              0,
+              99999,
+            )
+          : 0;
+      final parsedOuterPcs = _hasOuterUnit
+          ? (int.tryParse(_outerUnitsController.text.trim()) ?? 0).clamp(
+              0,
+              99999,
+            )
+          : 0;
+      final resolvedPattiPerOuter = 0;
+      final resolvedPcsPerOuter = parsedOuterPcs;
       final photoUrl = _photoUrlController.text.trim().isNotEmpty
           ? _photoUrlController.text.trim()
           : null;
@@ -1724,59 +1744,144 @@ class _AddProductDialogState extends State<AddProductDialog> {
               ],
             ),
           ),
-        TallyFieldRow(
-          label: 'Patti / Outer',
-          labelWidth: 120,
-          italicSubLabel: true,
-          valueWidget: Row(
-            children: [
-              const Text(
-                '1Pt=',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  color: TallyPalette.textDark,
-                ),
-              ),
-              const SizedBox(width: 2),
-              Expanded(
-                child: TallyInlineTextField(
-                  fieldKey: const ValueKey('add_prod_patti_pcs_field'),
-                  controller: _pcsPerPattiController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Tooltip(
-                message: (int.tryParse(_pcsPerPattiController.text.trim()) ?? 0) > 0
-                    ? 'Patti per 1 Outer'
-                    : 'Pieces per 1 Outer',
-                child: Text(
-                  (int.tryParse(_pcsPerPattiController.text.trim()) ?? 0) > 0
-                      ? 'Ot(Pt)='
-                      : '1Ot=',
-                  style: const TextStyle(
-                    fontSize: 10.5,
+        if (_hasPattiUnit)
+          TallyFieldRow(
+            label: 'where',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: Row(
+              children: [
+                const Text(
+                  '1 Patti =',
+                  style: TextStyle(
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: TallyPalette.textDark,
                   ),
                 ),
-              ),
-              const SizedBox(width: 2),
-              Expanded(
-                child: TallyInlineTextField(
-                  fieldKey: const ValueKey('add_prod_outer_units_field'),
-                  controller: _outerUnitsController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (_) => setState(() {}),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_patti_pcs_field'),
+                    controller: _pcsPerPattiController,
+                    hintText: 'pcs',
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) => setState(() {}),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 4),
+                Text(
+                  _selectedUnit.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: TallyPalette.textDark,
+                  ),
+                ),
+                ExcludeFocus(
+                  child: InkWell(
+                    key: const ValueKey('add_prod_remove_patti_btn'),
+                    onTap: () => setState(() {
+                      _hasPattiUnit = false;
+                      _pcsPerPattiController.clear();
+                    }),
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 4),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 14,
+                        color: TallyPalette.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        if (_hasOuterUnit)
+          TallyFieldRow(
+            label: 'where',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: Row(
+              children: [
+                const Text(
+                  '1 Outer =',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: TallyPalette.textDark,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: TallyInlineTextField(
+                    fieldKey: const ValueKey('add_prod_outer_units_field'),
+                    controller: _outerUnitsController,
+                    hintText: 'pcs',
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    onChanged: (_) => setState(() {}),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  _selectedUnit.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: TallyPalette.textDark,
+                  ),
+                ),
+                ExcludeFocus(
+                  child: InkWell(
+                    key: const ValueKey('add_prod_remove_outer_btn'),
+                    onTap: () => setState(() {
+                      _hasOuterUnit = false;
+                      _outerUnitsController.clear();
+                    }),
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 4),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 14,
+                        color: TallyPalette.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (!_hasPattiUnit || !_hasOuterUnit)
+          TallyFieldRow(
+            label: 'Add Alt. Unit',
+            labelWidth: 120,
+            italicSubLabel: true,
+            valueWidget: ExcludeFocus(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  if (!_hasPattiUnit)
+                    _MiniTallyChip(
+                      chipKey: const ValueKey('add_prod_enable_patti_btn'),
+                      icon: Icons.add_rounded,
+                      label: 'Patti',
+                      onTap: () => setState(() => _hasPattiUnit = true),
+                    ),
+                  if (!_hasOuterUnit)
+                    _MiniTallyChip(
+                      chipKey: const ValueKey('add_prod_enable_outer_btn'),
+                      icon: Icons.add_rounded,
+                      label: 'Outer',
+                      onTap: () => setState(() => _hasOuterUnit = true),
+                    ),
+                ],
+              ),
+            ),
+          ),
         const TallySectionTitle('Additional Details'),
         if (_showSchemeAndStock) ...[
           if (_variants.length > 1 && !_isSingleVariantFocus)
@@ -2447,12 +2552,16 @@ class _MiniTallyChip extends StatelessWidget {
           children: [
             Icon(icon, size: 12, color: TallyPalette.navyHeader),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: TallyPalette.navyHeader,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: TallyPalette.navyHeader,
+                ),
               ),
             ),
           ],
