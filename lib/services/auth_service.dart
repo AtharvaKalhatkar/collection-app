@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_model.dart';
+import 'desktop_offline_store.dart';
 import 'supabase_service.dart';
 
 class AuthService {
@@ -40,6 +41,7 @@ class AuthService {
   Future<void> _saveIdSet(String key, Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(key, ids.toList());
+    desktopOfflineStore.scheduleMirror();
   }
 
   ({List<UserModel> users, bool hadStaleNonStaff}) _loadCachedUsersSyncWithFlag(
@@ -79,6 +81,7 @@ class AuthService {
       _loadCachedUsersSyncWithFlag(prefs).users;
 
   Future<List<UserModel>> loadUsers() async {
+    await desktopOfflineStore.ensureRestoredToPrefs();
     final prefs = await SharedPreferences.getInstance();
     final cachedRes = _loadCachedUsersSyncWithFlag(prefs);
     List<UserModel> users = cachedRes.users;
@@ -129,8 +132,13 @@ class AuthService {
             ..addAll(remainingDirty);
         }
 
-        // C) Fetch authoritative cloud users
-        final result = await _supabase.fetchUsersWithStatus();
+        // C) Fetch authoritative cloud users (bounded timeout so offline opens fast)
+        final result = await _supabase
+            .fetchUsersWithStatus()
+            .timeout(
+              Duration(seconds: users.isNotEmpty ? 4 : 7),
+              onTimeout: () => const CloudFetchResult(success: false, items: []),
+            );
         if (result.success) {
           final cloudUsers = result.items
               .where((u) => _isValidStaff(u) && !deletedIds.contains(u.id))
@@ -198,6 +206,7 @@ class AuthService {
     final prefs = await SharedPreferences.getInstance();
     final jsonStr = jsonEncode(users.map((u) => u.toJson()).toList());
     await prefs.setString(_keyUsers, jsonStr);
+    desktopOfflineStore.scheduleMirror();
   }
 
   Future<UserModel?> getFreshUserById(String userId) async {
@@ -272,16 +281,20 @@ class AuthService {
 
     if (user.id.isNotEmpty && user.isActive) {
       final updatedUser = user.copyWith(lastLoginAt: DateTime.now());
-      await saveUser(updatedUser);
       await saveSession(updatedUser.id);
+      await saveUser(updatedUser, syncWaitTimeout: const Duration(seconds: 3));
       return updatedUser;
     }
 
     return null;
   }
 
-  Future<void> saveUser(UserModel user) async {
+  Future<void> saveUser(
+    UserModel user, {
+    Duration syncWaitTimeout = const Duration(seconds: 8),
+  }) async {
     if (!_isValidStaff(user)) return;
+    await desktopOfflineStore.ensureRestoredToPrefs();
     final prefs = await SharedPreferences.getInstance();
     final users = _loadCachedUsersSync(prefs);
     final index = users.indexWhere((u) => u.id == user.id);
@@ -301,10 +314,15 @@ class AuthService {
     await _saveIdSet(_keyDirtyUserIds, dirtyIds);
 
     if (!_supabase.isInitialized) {
-      await _supabase.init();
+      await _supabase.init().timeout(
+        syncWaitTimeout,
+        onTimeout: () {},
+      );
     }
     if (_supabase.isInitialized) {
-      final ok = await _supabase.saveUser(user);
+      final ok = await _supabase
+          .saveUser(user)
+          .timeout(syncWaitTimeout, onTimeout: () => false);
       if (ok) {
         dirtyIds.remove(user.id);
         await _saveIdSet(_keyDirtyUserIds, dirtyIds);
@@ -341,9 +359,11 @@ class AuthService {
   Future<void> saveSession(String userId) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyCurrentUserId, userId);
+    desktopOfflineStore.scheduleMirror();
   }
 
   Future<String?> getSavedSessionId() async {
+    await desktopOfflineStore.ensureRestoredToPrefs();
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_keyCurrentUserId);
   }
@@ -351,5 +371,6 @@ class AuthService {
   Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyCurrentUserId);
+    desktopOfflineStore.scheduleMirror();
   }
 }

@@ -14,6 +14,7 @@ import '../screens/admin_products_screen.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/quick_alert.dart';
+import 'offline_storage_backup_dialog.dart';
 
 class TallySyncDialog extends StatefulWidget {
   final int initialTabIndex; // 0 for Export, 1 for Import
@@ -786,6 +787,16 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
           title: 'Outlets Ledgers XML (${provider.allShops.length})',
           buttonText: 'Export Masters',
           onTap: () => _exportOutletsXml(provider),
+        ),
+        const SizedBox(height: 10),
+
+        // Card 5: Offline PC Storage & Backup (.json)
+        _buildActionTile(
+          icon: Icons.storage_rounded,
+          iconColor: const Color(0xFF0F766E),
+          title: 'Offline Storage & Backup (.json)',
+          buttonText: 'Backup / Restore',
+          onTap: () => OfflineStorageBackupDialog.show(context),
         ),
       ],
     );

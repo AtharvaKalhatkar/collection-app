@@ -10,6 +10,7 @@ import '../providers/collection_provider.dart';
 import '../services/load_sheet_pdf_service.dart';
 import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
+import '../services/supabase_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
@@ -30,6 +31,7 @@ import '../widgets/erp_receipt_collection_panel.dart';
 import '../widgets/erp_sales_invoice_builder.dart';
 import '../widgets/erp_sales_invoice_editor_dialog.dart';
 import '../widgets/firm_info_dialog.dart';
+import '../widgets/offline_storage_backup_dialog.dart';
 import '../widgets/tally_creation_chrome.dart';
 import '../widgets/tally_cancel_sales_bill_dialog.dart';
 import '../widgets/tally_day_book_panel.dart';
@@ -962,6 +964,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Widget _buildTallyGatewayBar() {
+    final provider = context.watch<CollectionProvider>();
+    final pendingSyncs = provider.pendingCloudWriteCount;
     final activeIdx = _tabController.index;
     Widget key(
       String code,
@@ -1131,6 +1135,49 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                   ),
                 ),
+                InkWell(
+                  key: const ValueKey('erp_offline_status_chip'),
+                  onTap: () => OfflineStorageBackupDialog.show(context),
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: SupabaseService().cloudOnlineNotifier,
+                    builder: (context, isOnline, _) {
+                      final dotColor = (isOnline && pendingSyncs == 0)
+                          ? const Color(0xFF4ADE80)
+                          : const Color(0xFFFBBF24);
+                      final statusText = pendingSyncs > 0
+                          ? 'Saved Offline ($pendingSyncs pending)'
+                          : (isOnline
+                                ? 'Saved Offline • Online'
+                                : 'Offline • Saved Locally');
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: dotColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              statusText,
+                              style: const TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFE2E8F0),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Text(
                   DateFormat('EEE, d MMM yyyy').format(DateTime.now()),
                   style: const TextStyle(

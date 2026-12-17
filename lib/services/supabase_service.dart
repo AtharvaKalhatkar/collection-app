@@ -11,6 +11,7 @@ import '../models/location_timeline_entry.dart';
 import '../models/attendance_record.dart';
 import '../models/order_model.dart';
 import '../models/erp_billing_models.dart';
+import '../models/debit_credit_note.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../utils/image_compress_helper.dart';
@@ -209,7 +210,8 @@ using (bucket_id = 'product-images');
         }
         final List<dynamic> batch = await query
             .order(orderColumn, ascending: ascending)
-            .range(offset, offset + pageSize - 1);
+            .range(offset, offset + pageSize - 1)
+            .timeout(const Duration(seconds: 12));
         for (final row in batch) {
           allRows.add(Map<String, dynamic>.from(row as Map));
         }
@@ -239,7 +241,10 @@ using (bucket_id = 'product-images');
     try {
       for (int i = 0; i < rows.length; i += chunkSize) {
         final end = (i + chunkSize < rows.length) ? i + chunkSize : rows.length;
-        await client.from(table).upsert(rows.sublist(i, end));
+        await client
+            .from(table)
+            .upsert(rows.sublist(i, end))
+            .timeout(const Duration(seconds: 12));
       }
       _setCloudOnline(true);
       return true;
@@ -267,7 +272,11 @@ using (bucket_id = 'product-images');
     try {
       for (int i = 0; i < ids.length; i += chunkSize) {
         final end = (i + chunkSize < ids.length) ? i + chunkSize : ids.length;
-        await client.from(table).delete().inFilter(column, ids.sublist(i, end));
+        await client
+            .from(table)
+            .delete()
+            .inFilter(column, ids.sublist(i, end))
+            .timeout(const Duration(seconds: 12));
       }
       _setCloudOnline(true);
       return true;
@@ -1147,7 +1156,11 @@ using (bucket_id = 'product-images');
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('app_users').upsert(user.toJson());
+      await client
+          .from('app_users')
+          .upsert(user.toJson())
+          .timeout(const Duration(seconds: 8));
+      _setCloudOnline(true);
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -2293,6 +2306,29 @@ using (bucket_id = 'product-images');
       'app_users',
       pendingBillIds.map((id) => 'disp_$id').toList(),
       errorLabel: 'delivery dispatches',
+    );
+  }
+
+  Future<CloudFetchResult<DebitCreditNoteModel>> fetchCreditNotesWithStatus() =>
+      _fetchAppUsersJsonEntities(
+        prefix: 'cnote_',
+        fromJson: DebitCreditNoteModel.fromJson,
+        errorLabel: 'credit notes',
+      );
+
+  Future<CloudFetchResult<DebitCreditNoteModel>> fetchDebitNotesWithStatus() =>
+      _fetchAppUsersJsonEntities(
+        prefix: 'dnote_',
+        fromJson: DebitCreditNoteModel.fromJson,
+        errorLabel: 'debit notes',
+      );
+
+  Future<bool> saveDebitCreditNotesBulk(List<DebitCreditNoteModel> notes) {
+    if (_isTestEnvironment) return Future.value(false);
+    return _upsertChunked(
+      'app_users',
+      notes.map((n) => n.toSupabaseRow()).toList(),
+      errorLabel: 'debit/credit notes',
     );
   }
 }

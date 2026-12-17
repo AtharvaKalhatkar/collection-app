@@ -30,6 +30,7 @@ import '../services/auth_service.dart';
 import '../services/location_tracking_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/file_download/file_download.dart';
 import '../utils/firm_details.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/marathi_search_helper.dart';
@@ -375,6 +376,8 @@ class CollectionProvider extends ChangeNotifier {
       _dirtyPurchaseBillIds.isNotEmpty ||
       _dirtySalesBillIds.isNotEmpty ||
       _dirtyDispatchIds.isNotEmpty ||
+      _dirtyCreditNoteIds.isNotEmpty ||
+      _dirtyDebitNoteIds.isNotEmpty ||
       _dirtyVehiclesFlag ||
       _dirtyEmployeesFlag ||
       _dirtyPurchasePartiesFlag ||
@@ -392,6 +395,115 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedPurchaseBillIds.isNotEmpty ||
       _locallyDeletedSalesBillIds.isNotEmpty ||
       _locallyDeletedDispatchIds.isNotEmpty;
+
+  int get pendingCloudWriteCount =>
+      _dirtyRouteIds.length +
+      _dirtyShopIds.length +
+      _dirtyBillIds.length +
+      _dirtyCollectionIds.length +
+      _dirtyOrderIds.length +
+      _dirtyProductIds.length +
+      _dirtyHandoverIds.length +
+      _dirtyVehicleCollectionIds.length +
+      _dirtyRouteOrderIds.length +
+      _dirtyPurchaseBillIds.length +
+      _dirtySalesBillIds.length +
+      _dirtyDispatchIds.length +
+      _dirtyCreditNoteIds.length +
+      _dirtyDebitNoteIds.length +
+      (_dirtyVehiclesFlag ? 1 : 0) +
+      (_dirtyEmployeesFlag ? 1 : 0) +
+      (_dirtyPurchasePartiesFlag ? 1 : 0) +
+      (_dirtyTallyLedgersFlag ? 1 : 0) +
+      (_dirtyEnglishNameAliasesFlag ? 1 : 0) +
+      (_dirtyHiddenProductsFlag ? 1 : 0) +
+      _locallyDeletedRouteIds.length +
+      _locallyDeletedShopIds.length +
+      _locallyDeletedBillIds.length +
+      _locallyDeletedCollectionIds.length +
+      _locallyDeletedOrderIds.length +
+      _locallyDeletedProductIds.length +
+      _locallyDeletedHandoverIds.length +
+      _locallyDeletedVehicleCollectionIds.length +
+      _locallyDeletedPurchaseBillIds.length +
+      _locallyDeletedSalesBillIds.length +
+      _locallyDeletedDispatchIds.length;
+
+  bool get isDesktopVaultActive => _storage.isDesktopVaultActive;
+  String? get desktopVaultFilePath => _storage.desktopVaultFilePath;
+  DateTime? get lastDesktopVaultSavedAt => _storage.lastDesktopVaultSavedAt;
+
+  Future<void> flushDesktopOfflineVaultNow() =>
+      _storage.flushDesktopVaultNow();
+
+  Future<Uint8List> buildOfflineDatabaseBackupBytes() async {
+    await _storage.flushDesktopVaultNow();
+    return _storage.exportOfflineVaultJsonBytes();
+  }
+
+  Future<void> exportOfflineDatabaseBackup() async {
+    final bytes = await buildOfflineDatabaseBackupBytes();
+    final stamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+    await downloadFile(
+      bytes: bytes,
+      fileName: 'PurvaERP_OfflineBackup_$stamp.json',
+      mimeType: 'application/json',
+    );
+  }
+
+  Future<({
+    int restoredKeys,
+    int salesBills,
+    int purchaseBills,
+    int orders,
+    int collections,
+    int pendingBills,
+    int products,
+  })> restoreOfflineDatabaseBackup(Uint8List bytes) async {
+    final summary = await _storage.restoreOfflineVaultJsonBytes(bytes);
+    await _reloadAllLocalStateFromStorage();
+    _invalidateCaches();
+    notifyListeners();
+    return summary;
+  }
+
+  Future<void> _reloadAllLocalStateFromStorage() async {
+    _routes = await _storage.loadRoutes();
+    _shops = await _storage.loadShops();
+    _collections = await _storage.loadCollections();
+    _pendingBills = await _storage.loadPendingBills();
+    _cashHandovers = await _storage.loadCashHandovers();
+    _vehicleCollections = await _storage.loadVehicleCollections();
+    _vehicles = await _storage.loadVehicles();
+    _employees = await _storage.loadEmployees();
+    _purchaseParties = await _storage.loadPurchaseParties();
+    _tallyLedgers = await _storage.loadTallyLedgers();
+    _businesses = await _storage.loadBusinesses();
+    _salesmanName = await _storage.loadSalesmanName();
+    _salesmanPhone = await _storage.loadSalesmanPhone();
+    _salesmanRole = await _storage.loadSalesmanRole();
+    await _loadErpSettings();
+    _salesOrders = await _storage.loadSalesOrders();
+    _purchaseBills = await _storage.loadPurchaseBills();
+    _salesBills = await _storage.loadSalesBills();
+    _deliveryDispatches = await _storage.loadDeliveryDispatches();
+    _creditNotes = await _storage.loadCreditNotes();
+    _debitNotes = await _storage.loadDebitNotes();
+    _purchaseOrders = await _storage.loadPurchaseOrders();
+    _poThresholds = await _storage.loadPoThresholds();
+    _customProducts = await _storage.loadCustomProducts();
+    _locallyDeletedBillIds = await _storage.loadDeletedBillIds();
+    _locallyDeletedCollectionIds = await _storage.loadDeletedCollectionIds();
+    _locallyDeletedShopIds = await _storage.loadDeletedShopIds();
+    _locallyDeletedRouteIds = await _storage.loadDeletedRouteIds();
+    _dirtyCreditNoteIds = await _storage.loadDirtyCreditNoteIds();
+    _dirtyDebitNoteIds = await _storage.loadDirtyDebitNoteIds();
+    await _loadSyncOutboxes();
+    OrderCatalogService.setCustomProducts(_customProducts);
+    OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+    _applyStoredRouteOrdersToShops();
+    _syncOpenOrderStockReservations();
+  }
   List<RouteModel> _routes = [];
   List<ShopModel> _shops = [];
   List<CollectionModel> _collections = [];
@@ -813,17 +925,26 @@ class CollectionProvider extends ChangeNotifier {
       _creditNotes[creditIdx] = cancelled;
       _dirtyCreditNoteIds.add(cancelled.id);
       await _storage.saveCreditNotes(_creditNotes);
+      await _storage.saveIdSet(_keyDirtyCreditNotes, _dirtyCreditNoteIds);
     } else {
       _debitNotes[creditIdx] = cancelled;
       _dirtyDebitNoteIds.add(cancelled.id);
       await _storage.saveDebitNotes(_debitNotes);
+      await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
     }
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     try {
-      await _supabase.client
-          .from('app_users')
-          .upsert(cancelled.toSupabaseRow());
+      if (await _supabase.saveDebitCreditNotesBulk([cancelled])) {
+        if (isCredit) {
+          _dirtyCreditNoteIds.remove(cancelled.id);
+          await _storage.saveIdSet(_keyDirtyCreditNotes, _dirtyCreditNoteIds);
+        } else {
+          _dirtyDebitNoteIds.remove(cancelled.id);
+          await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
+        }
+      }
     } catch (e) {
       debugPrint('Note cancel cloud upsert notice: $e');
     }
@@ -1047,6 +1168,10 @@ class CollectionProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
+    // Restore crash-safe desktop vault or migrate legacy Windows AppData store
+    // before reading any SharedPreferences keys on first launch.
+    await _storage.ensureDesktopVaultRestored();
+
     // 1. Initialize local cache first for instant UI availability
     final isFirst = await _storage.isFirstLaunch();
     if (isFirst) {
@@ -1063,6 +1188,8 @@ class CollectionProvider extends ChangeNotifier {
       await _storage.saveSalesmanName(_salesmanName);
       await _storage.saveVehicles(_vehicles);
       await _storage.saveEmployees(_employees);
+      await _loadErpSettings();
+      _poThresholds = await _storage.loadPoThresholds();
       await _storage.markInitialized();
     } else {
       _routes = await _storage.loadRoutes();
@@ -1505,13 +1632,24 @@ class CollectionProvider extends ChangeNotifier {
     }
 
     // Fast check: if local storage has no routes or shops yet (e.g. fresh launch or new device),
-    // pre-fetch routes and shops from Supabase before unlocking UI
+    // pre-fetch routes and shops from Supabase before unlocking UI (bounded timeout so offline opens fast).
     var prefetchedRoutesAndShops = false;
     try {
-      await _supabase.init();
-      await LocationTrackingService().flushPendingTimelineToCloud();
+      await _supabase.init().timeout(
+        const Duration(seconds: 4),
+        onTimeout: () {},
+      );
+      await LocationTrackingService().flushPendingTimelineToCloud().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () {},
+      );
       if (_supabase.isInitialized && (_routes.isEmpty || _shops.isEmpty)) {
-        final routesRes = await _supabase.fetchRoutesWithStatus();
+        final routesRes = await _supabase
+            .fetchRoutesWithStatus()
+            .timeout(
+              const Duration(seconds: 6),
+              onTimeout: () => const CloudFetchResult(success: false, items: []),
+            );
         if (routesRes.success && routesRes.items.isNotEmpty) {
           _routes =
               routesRes.items
@@ -1520,7 +1658,12 @@ class CollectionProvider extends ChangeNotifier {
                 ..sort((a, b) => a.priority.compareTo(b.priority));
           await _storage.saveRoutes(_routes);
         }
-        final shopsRes = await _supabase.fetchShopsWithStatus();
+        final shopsRes = await _supabase
+            .fetchShopsWithStatus()
+            .timeout(
+              const Duration(seconds: 6),
+              onTimeout: () => const CloudFetchResult(success: false, items: []),
+            );
         if (shopsRes.success && shopsRes.items.isNotEmpty) {
           final clean = shopsRes.items
               .where(
@@ -1671,6 +1814,9 @@ class CollectionProvider extends ChangeNotifier {
       jsonEncode(a.toJson()) != jsonEncode(b.toJson());
 
   bool _dispatchesDiffer(DeliveryDispatchModel a, DeliveryDispatchModel b) =>
+      jsonEncode(a.toJson()) != jsonEncode(b.toJson());
+
+  bool _notesDiffer(DebitCreditNoteModel a, DebitCreditNoteModel b) =>
       jsonEncode(a.toJson()) != jsonEncode(b.toJson());
 
   void _cascadeShopUpdates() {
@@ -2740,6 +2886,66 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      // 8c. Synchronize Debit & Credit Notes (Push offline dirty -> Pull cloud)
+      if (_dirtyCreditNoteIds.isNotEmpty) {
+        final pushedIds = _dirtyCreditNoteIds.toList();
+        final dirty = _creditNotes
+            .where((n) => pushedIds.contains(n.id))
+            .toList();
+        if (dirty.isEmpty || await _supabase.saveDebitCreditNotesBulk(dirty)) {
+          _dirtyCreditNoteIds.removeAll(pushedIds);
+          await _storage.saveIdSet(_keyDirtyCreditNotes, _dirtyCreditNoteIds);
+        }
+      }
+      if (_dirtyDebitNoteIds.isNotEmpty) {
+        final pushedIds = _dirtyDebitNoteIds.toList();
+        final dirty = _debitNotes
+            .where((n) => pushedIds.contains(n.id))
+            .toList();
+        if (dirty.isEmpty || await _supabase.saveDebitCreditNotesBulk(dirty)) {
+          _dirtyDebitNoteIds.removeAll(pushedIds);
+          await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
+        }
+      }
+      if (wantScope(syncScopeSalesBills)) {
+        final cNotesRes = await _supabase.fetchCreditNotesWithStatus();
+        if (cNotesRes.success) {
+          final merged = _mergeCloudEntity<DebitCreditNoteModel>(
+            localItems: _creditNotes,
+            cloudItems: cNotesRes.items,
+            dirtyIds: _dirtyCreditNoteIds,
+            deletedIds: const {},
+            idOf: (n) => n.id,
+            differs: _notesDiffer,
+            pruneMissingSynced: false,
+          );
+          if (merged != null) {
+            merged.sort((a, b) => b.noteDate.compareTo(a.noteDate));
+            _creditNotes = merged;
+            await _storage.saveCreditNotes(_creditNotes);
+            hasDataChanged = true;
+          }
+        }
+        final dNotesRes = await _supabase.fetchDebitNotesWithStatus();
+        if (dNotesRes.success) {
+          final merged = _mergeCloudEntity<DebitCreditNoteModel>(
+            localItems: _debitNotes,
+            cloudItems: dNotesRes.items,
+            dirtyIds: _dirtyDebitNoteIds,
+            deletedIds: const {},
+            idOf: (n) => n.id,
+            differs: _notesDiffer,
+            pruneMissingSynced: false,
+          );
+          if (merged != null) {
+            merged.sort((a, b) => b.noteDate.compareTo(a.noteDate));
+            _debitNotes = merged;
+            await _storage.saveDebitNotes(_debitNotes);
+            hasDataChanged = true;
+          }
+        }
+      }
+
       // 9. Synchronize Managed Vehicles, Employees, Purchase Parties & Tally Ledgers
       final shouldPullConfigs =
           wantScope(syncScopeConfigs) &&
@@ -2903,6 +3109,7 @@ class CollectionProvider extends ChangeNotifier {
 
       _lastSyncCompletedAt = DateTime.now();
       _isSyncing = false;
+      await _storage.flushDesktopVaultNow();
       if (hasDataChanged || notify) {
         notifyListeners();
       }
@@ -5803,6 +6010,7 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
     await _storage.saveIdSet(_keyCloudDeletedOrders, _cloudDeletedOrderIds);
     await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     if (await _supabase.saveSalesOrder(savedOrder)) {
@@ -6133,6 +6341,7 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveCustomProducts(_customProducts);
     await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
+    await _storage.flushDesktopVaultNow();
     _syncOpenOrderStockReservations();
     notifyListeners();
 
@@ -7065,6 +7274,7 @@ _Daily Collection Pro Cash Verification_
       _locallyDeletedPurchaseBillIds,
     );
     await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     await _flushDirtyCustomProducts(touchedProductIds);
@@ -7169,6 +7379,7 @@ _Daily Collection Pro Cash Verification_
       _locallyDeletedPurchaseBillIds,
     );
     await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     await _flushDirtyCustomProducts(touchedProductIds);
@@ -7383,11 +7594,20 @@ _Daily Collection Pro Cash Verification_
       await _storage.saveDebitNotes(_debitNotes);
       await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
     }
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     // Push to Supabase (best-effort; dirty ids keep it retry-safe offline).
     try {
-      await _supabase.client.from('app_users').upsert(note.toSupabaseRow());
+      if (await _supabase.saveDebitCreditNotesBulk([note])) {
+        if (type == 'credit') {
+          _dirtyCreditNoteIds.remove(note.id);
+          await _storage.saveIdSet(_keyDirtyCreditNotes, _dirtyCreditNoteIds);
+        } else {
+          _dirtyDebitNoteIds.remove(note.id);
+          await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
+        }
+      }
     } catch (e) {
       debugPrint('Note cloud upsert notice: $e');
     }
@@ -7682,6 +7902,7 @@ _Daily Collection Pro Cash Verification_
     _erpSettings = settings;
     _applyErpLetterheads();
     await _storage.saveErpSettings(settings);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
   }
 
@@ -7816,6 +8037,7 @@ _Daily Collection Pro Cash Verification_
     await _storage.savePendingBills(_pendingBills);
     await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
     await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+    await _storage.flushDesktopVaultNow();
 
     notifyListeners();
     await _flushDirtyCustomProducts(touchedProductIds);

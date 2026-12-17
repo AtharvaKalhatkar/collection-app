@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'desktop_offline_store.dart';
 import '../models/route_model.dart';
 import '../models/shop_model.dart';
 import '../models/collection_model.dart';
@@ -51,6 +52,222 @@ class StorageService {
   static const String _keyEnglishNameAliases =
       'app_english_name_aliases_v1';
   static const String _keyErpSettings = 'erp_settings_v1';
+  static const String offlineVaultFormat = 'purva_erp_offline_vault_v1';
+
+  bool get isDesktopVaultActive => desktopOfflineStore.isSupported;
+  String? get desktopVaultFilePath => desktopOfflineStore.vaultFilePath;
+  DateTime? get lastDesktopVaultSavedAt => desktopOfflineStore.lastSavedAt;
+
+  Future<void> ensureDesktopVaultRestored() =>
+      desktopOfflineStore.ensureRestoredToPrefs();
+
+  Future<void> flushDesktopVaultNow() => desktopOfflineStore.flushNow();
+
+  void _afterLocalWrite() {
+    desktopOfflineStore.scheduleMirror();
+  }
+
+  /// Encodes all persisted [SharedPreferences] keys using typed wrappers so
+  /// strings, string lists, bools, ints, and doubles round-trip losslessly.
+  static String encodeTypedVaultFromPrefs(SharedPreferences prefs) {
+    final entries = <String, dynamic>{};
+    final keys = prefs.getKeys().toList()..sort();
+    for (final key in keys) {
+      if (key == 'latest_backup_snapshot_v1') continue;
+      final val = prefs.get(key);
+      if (val is String) {
+        entries[key] = {'t': 's', 'v': val};
+      } else if (val is List) {
+        entries[key] = {'t': 'l', 'v': val.map((e) => e.toString()).toList()};
+      } else if (val is bool) {
+        entries[key] = {'t': 'b', 'v': val};
+      } else if (val is int) {
+        entries[key] = {'t': 'i', 'v': val};
+      } else if (val is double) {
+        entries[key] = {'t': 'd', 'v': val};
+      }
+    }
+    return jsonEncode({
+      'format': offlineVaultFormat,
+      'updatedAt': DateTime.now().toIso8601String(),
+      'entryCount': entries.length,
+      'entries': entries,
+    });
+  }
+
+  /// Restores a [offlineVaultFormat] JSON payload into [prefs].
+  static Future<int> restoreTypedEntriesFromJsonString(
+    String rawJson,
+    SharedPreferences prefs,
+  ) async {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map) {
+      throw const FormatException('Backup file does not contain a JSON object.');
+    }
+    final rawEntries = decoded['entries'];
+    if (rawEntries is! Map) {
+      throw const FormatException('Backup file is missing "entries" data.');
+    }
+    var restored = 0;
+    for (final item in rawEntries.entries) {
+      final key = item.key.toString().trim();
+      final payload = item.value;
+      if (key.isEmpty || payload is! Map) continue;
+      final type = payload['t']?.toString();
+      final val = payload['v'];
+      bool ok = false;
+      switch (type) {
+        case 's':
+          if (val is String) ok = await prefs.setString(key, val);
+          break;
+        case 'l':
+          if (val is List) {
+            ok = await prefs.setStringList(
+              key,
+              val.map((e) => e.toString()).toList(),
+            );
+          }
+          break;
+        case 'b':
+          if (val is bool) ok = await prefs.setBool(key, val);
+          break;
+        case 'i':
+          if (val is num) ok = await prefs.setInt(key, val.toInt());
+          break;
+        case 'd':
+          if (val is num) ok = await prefs.setDouble(key, val.toDouble());
+          break;
+      }
+      if (ok) restored++;
+    }
+    return restored;
+  }
+
+  /// Migrates an existing `shared_preferences.json` JSON map (including keys
+  /// prefixed with `flutter.`) into [prefs].
+  static Future<int> restoreLegacySharedPrefsMapJson(
+    String rawJson,
+    SharedPreferences prefs,
+  ) async {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map) return 0;
+    var restored = 0;
+    for (final entry in decoded.entries) {
+      final rawKey = entry.key.toString();
+      final key = rawKey.startsWith('flutter.')
+          ? rawKey.substring('flutter.'.length)
+          : rawKey;
+      final val = entry.value;
+      if (key.trim().isEmpty) continue;
+      var ok = false;
+      if (val is String) {
+        ok = await prefs.setString(key, val);
+      } else if (val is bool) {
+        ok = await prefs.setBool(key, val);
+      } else if (val is int) {
+        ok = await prefs.setInt(key, val);
+      } else if (val is double) {
+        ok = await prefs.setDouble(key, val);
+      } else if (val is List) {
+        ok = await prefs.setStringList(
+          key,
+          val.map((e) => e.toString()).toList(),
+        );
+      }
+      if (ok) restored++;
+    }
+    return restored;
+  }
+
+  Future<Uint8List> exportOfflineVaultJsonBytes() async {
+    final prefs = await SharedPreferences.getInstance();
+    await flushDesktopVaultNow();
+    final jsonStr = encodeTypedVaultFromPrefs(prefs);
+    return Uint8List.fromList(utf8.encode(jsonStr));
+  }
+
+  Future<({
+    int restoredKeys,
+    int salesBills,
+    int purchaseBills,
+    int orders,
+    int collections,
+    int pendingBills,
+    int products,
+  })> restoreOfflineVaultJsonBytes(Uint8List bytes) async {
+    final raw = utf8.decode(bytes);
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('Selected file is not a valid JSON backup.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    var restored = 0;
+    if (decoded['entries'] is Map) {
+      // Validate all entries before mutating prefs so malformed files abort cleanly.
+      final entries = decoded['entries'] as Map;
+      if (entries.isEmpty) {
+        throw const FormatException('Backup file contains zero records.');
+      }
+      await prefs.clear();
+      restored = await restoreTypedEntriesFromJsonString(raw, prefs);
+      await prefs.setBool(_keyInitialized, true);
+    } else if (decoded['routes'] is List ||
+        decoded['shops'] is List ||
+        decoded['collections'] is List ||
+        decoded['pendingBills'] is List) {
+      await prefs.clear();
+      Future<void> saveRawList(String key, Object? list) async {
+        if (list is! List) return;
+        await prefs.setStringList(
+          key,
+          list.map((e) => jsonEncode(e)).toList(),
+        );
+        restored++;
+      }
+
+      await saveRawList(_keyRoutes, decoded['routes']);
+      await saveRawList(_keyShops, decoded['shops']);
+      await saveRawList(_keyCollections, decoded['collections']);
+      await saveRawList(_keyPendingBills, decoded['pendingBills']);
+      await saveRawList(_keySalesBills, decoded['salesBills']);
+      await saveRawList(_keyPurchaseBills, decoded['purchaseBills']);
+      await saveRawList(_keySalesOrders, decoded['salesOrders']);
+      await saveRawList(_keyCustomProducts, decoded['customProducts']);
+      await saveRawList(_keyDeliveryDispatches, decoded['deliveryDispatches']);
+      await saveRawList(_keyCreditNotes, decoded['creditNotes']);
+      await saveRawList(_keyDebitNotes, decoded['debitNotes']);
+      await saveRawList(_keyPurchaseOrders, decoded['purchaseOrders']);
+      await saveRawList(_keyPurchaseParties, decoded['purchaseParties']);
+      await saveRawList(_keyTallyLedgers, decoded['tallyLedgers']);
+      if (decoded['erpSettings'] is Map) {
+        await prefs.setString(_keyErpSettings, jsonEncode(decoded['erpSettings']));
+        restored++;
+      }
+      if (decoded['users'] is List) {
+        await prefs.setString(
+          'app_users_cache_v1',
+          jsonEncode(decoded['users']),
+        );
+        restored++;
+      }
+      await prefs.setBool(_keyInitialized, true);
+    } else {
+      throw const FormatException(
+        'Unrecognized backup format. Please pick a Purva ERP Offline Backup (.json) file.',
+      );
+    }
+
+    await flushDesktopVaultNow();
+    return (
+      restoredKeys: restored,
+      salesBills: (prefs.getStringList(_keySalesBills) ?? const []).length,
+      purchaseBills: (prefs.getStringList(_keyPurchaseBills) ?? const []).length,
+      orders: (prefs.getStringList(_keySalesOrders) ?? const []).length,
+      collections: (prefs.getStringList(_keyCollections) ?? const []).length,
+      pendingBills: (prefs.getStringList(_keyPendingBills) ?? const []).length,
+      products: (prefs.getStringList(_keyCustomProducts) ?? const []).length,
+    );
+  }
 
   Future<ErpSettings> loadErpSettings() async {
     try {
@@ -70,6 +287,7 @@ class StorageService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_keyErpSettings, jsonEncode(settings.toJson()));
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage ERP settings save notice: $e');
     }
@@ -99,6 +317,7 @@ class StorageService {
     if (!saved) {
       throw StateError('Failed to save English name aliases locally.');
     }
+    _afterLocalWrite();
   }
 
   Future<bool> isFirstLaunch() async {
@@ -109,6 +328,7 @@ class StorageService {
   Future<void> markInitialized() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyInitialized, true);
+    _afterLocalWrite();
   }
 
   // --- Businesses ---
@@ -124,6 +344,7 @@ class StorageService {
   Future<void> saveBusinesses(List<String> businesses) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyBusinesses, businesses);
+    _afterLocalWrite();
   }
 
   // --- Salesman ---
@@ -135,6 +356,7 @@ class StorageService {
   Future<void> saveSalesmanName(String name) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keySalesman, name);
+    _afterLocalWrite();
   }
 
   Future<String> loadSalesmanPhone() async {
@@ -145,6 +367,7 @@ class StorageService {
   Future<void> saveSalesmanPhone(String phone) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keySalesmanPhone, phone);
+    _afterLocalWrite();
   }
 
   Future<String> loadSalesmanRole() async {
@@ -155,6 +378,7 @@ class StorageService {
   Future<void> saveSalesmanRole(String role) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keySalesmanRole, role);
+    _afterLocalWrite();
   }
 
   // --- Routes ---
@@ -170,6 +394,7 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = routes.map((r) => jsonEncode(r.toJson())).toList();
     await prefs.setStringList(_keyRoutes, rawList);
+    _afterLocalWrite();
   }
 
   // --- Shops ---
@@ -185,6 +410,7 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = shops.map((s) => jsonEncode(s.toJson())).toList();
     await prefs.setStringList(_keyShops, rawList);
+    _afterLocalWrite();
   }
 
   // --- Collections ---
@@ -201,6 +427,7 @@ class StorageService {
     try {
       final rawList = collections.map((c) => jsonEncode(c.toJson())).toList();
       await prefs.setStringList(_keyCollections, rawList);
+      _afterLocalWrite();
     } catch (e) {
       try {
         await prefs.remove(_keyCollections);
@@ -215,6 +442,7 @@ class StorageService {
         }
         final rawList = trimmed.map((c) => jsonEncode(c.toJson())).toList();
         await prefs.setStringList(_keyCollections, rawList);
+        _afterLocalWrite();
       } catch (inner) {
         // Safe failover: in-memory state is preserved even if localStorage is completely locked
         // ignore: avoid_print
@@ -237,6 +465,7 @@ class StorageService {
     try {
       final rawList = bills.map((b) => jsonEncode(b.toJson())).toList();
       await prefs.setStringList(_keyPendingBills, rawList);
+      _afterLocalWrite();
     } catch (e) {
       try {
         // Fallback 1: Keep photos for recent 5 bills, strip older photos to stay within localStorage quota
@@ -250,6 +479,7 @@ class StorageService {
         }
         final rawList = trimmed.map((b) => jsonEncode(b.toJson())).toList();
         await prefs.setStringList(_keyPendingBills, rawList);
+        _afterLocalWrite();
       } catch (inner) {
         try {
           // Fallback 2: Strip ALL photos so bill records, bill numbers, amounts are NEVER lost
@@ -258,6 +488,7 @@ class StorageService {
               .map((b) => jsonEncode(b.toJson()))
               .toList();
           await prefs.setStringList(_keyPendingBills, noPhotos);
+          _afterLocalWrite();
         } catch (inner2) {
           // ignore: avoid_print
           debugPrint('LocalStorage pending bills save notice: $inner2');
@@ -276,6 +507,7 @@ class StorageService {
   Future<void> saveDeletedBillIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDeletedBillIds, ids.toList());
+    _afterLocalWrite();
   }
 
   // --- Deleted Collection IDs Tracking ---
@@ -288,6 +520,7 @@ class StorageService {
   Future<void> saveDeletedCollectionIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDeletedCollectionIds, ids.toList());
+    _afterLocalWrite();
   }
 
   // --- Deleted Shop IDs Tracking ---
@@ -300,6 +533,7 @@ class StorageService {
   Future<void> saveDeletedShopIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDeletedShopIds, ids.toList());
+    _afterLocalWrite();
   }
 
   // --- Deleted Route IDs Tracking ---
@@ -312,6 +546,7 @@ class StorageService {
   Future<void> saveDeletedRouteIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDeletedRouteIds, ids.toList());
+    _afterLocalWrite();
   }
 
   // --- Sales Orders ---
@@ -328,6 +563,7 @@ class StorageService {
     try {
       final rawList = orders.map((o) => jsonEncode(o.toJson())).toList();
       await prefs.setStringList(_keySalesOrders, rawList);
+      _afterLocalWrite();
     } catch (e) {
       // ignore: avoid_print
       debugPrint('LocalStorage sales orders save notice: $e');
@@ -361,6 +597,7 @@ class StorageService {
         key,
         items.map((item) => jsonEncode(toJson(item))).toList(),
       );
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage $key save notice: $e');
     }
@@ -420,6 +657,7 @@ class StorageService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_keyPoThresholds, jsonEncode(thresholds));
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage PO thresholds save notice: $e');
     }
@@ -434,6 +672,7 @@ class StorageService {
   Future<void> saveDeletedCreditNoteIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDeletedCreditNoteIds, ids.toList());
+    _afterLocalWrite();
   }
 
   Future<Set<String>> loadDeletedDebitNoteIds() async {
@@ -445,6 +684,7 @@ class StorageService {
   Future<void> saveDeletedDebitNoteIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDeletedDebitNoteIds, ids.toList());
+    _afterLocalWrite();
   }
 
   Future<Set<String>> loadDirtyCreditNoteIds() async {
@@ -456,6 +696,7 @@ class StorageService {
   Future<void> saveDirtyCreditNoteIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDirtyCreditNotes, ids.toList());
+    _afterLocalWrite();
   }
 
   Future<Set<String>> loadDirtyDebitNoteIds() async {
@@ -467,6 +708,7 @@ class StorageService {
   Future<void> saveDirtyDebitNoteIds(Set<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyDirtyDebitNotes, ids.toList());
+    _afterLocalWrite();
   }
 
   Future<List<DeliveryDispatchModel>> loadDeliveryDispatches() =>
@@ -495,6 +737,7 @@ class StorageService {
     try {
       final rawList = urlCompact.map((p) => jsonEncode(p.toJson())).toList();
       await prefs.setStringList(_keyCustomProducts, rawList);
+      _afterLocalWrite();
     } catch (_) {
       try {
         // Quota fallback 1: Keep inline base64 for the latest 25 unsynced photos only, keep all metadata & photoUrls
@@ -514,6 +757,7 @@ class StorageService {
           _keyCustomProducts,
           ordered.map((p) => jsonEncode(p.toJson())).toList(),
         );
+        _afterLocalWrite();
       } catch (_) {
         try {
           // Quota fallback 2: Strip all inline base64 so 700+ SKU names, stock, schemes, margins, and URLs are NEVER dropped
@@ -522,6 +766,7 @@ class StorageService {
               .map((p) => jsonEncode(p.toJson()))
               .toList();
           await prefs.setStringList(_keyCustomProducts, lightweight);
+          _afterLocalWrite();
         } catch (inner2) {
           debugPrint('LocalStorage custom products save notice: $inner2');
         }
@@ -543,6 +788,7 @@ class StorageService {
     try {
       final rawList = handovers.map((h) => jsonEncode(h.toJson())).toList();
       await prefs.setStringList(_keyCashHandovers, rawList);
+      _afterLocalWrite();
     } catch (e) {
       // ignore: avoid_print
       debugPrint('LocalStorage cash handovers save notice: $e');
@@ -563,6 +809,7 @@ class StorageService {
     try {
       final rawList = list.map((v) => jsonEncode(v.toJson())).toList();
       await prefs.setStringList(_keyVehicleCollections, rawList);
+      _afterLocalWrite();
     } catch (e) {
       // ignore: avoid_print
       debugPrint('LocalStorage vehicle collections save notice: $e');
@@ -582,6 +829,7 @@ class StorageService {
   Future<void> saveVehicles(List<String> list) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyVehicles, list);
+    _afterLocalWrite();
   }
 
   // --- Managed Employees ---
@@ -597,6 +845,7 @@ class StorageService {
   Future<void> saveEmployees(List<String> list) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyEmployees, list);
+    _afterLocalWrite();
   }
 
   // --- Purchase Suppliers / Creditors Master ---
@@ -624,6 +873,7 @@ class StorageService {
         _keyPurchaseParties,
         list.map((p) => jsonEncode(p.toJson())).toList(),
       );
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage purchase parties save notice: $e');
     }
@@ -654,6 +904,7 @@ class StorageService {
         _keyTallyLedgers,
         list.map((l) => jsonEncode(l.toJson())).toList(),
       );
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage tally ledgers save notice: $e');
     }
@@ -693,6 +944,7 @@ class StorageService {
       final boundedList = todayOnly.length > 500 ? todayOnly.sublist(0, 500) : todayOnly;
       final rawList = boundedList.map((e) => jsonEncode(e.toJson())).toList();
       await prefs.setStringList(_keyLocationTimeline, rawList);
+      _afterLocalWrite();
     } catch (e) {
       // ignore: avoid_print
       debugPrint('LocalStorage location timeline save notice: $e');
@@ -744,6 +996,7 @@ class StorageService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(key, ids.toList());
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage saveIdSet($key) notice: $e');
     }
@@ -762,6 +1015,7 @@ class StorageService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(key, value);
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage saveBoolFlag($key) notice: $e');
     }
@@ -786,6 +1040,7 @@ class StorageService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_keyRouteOutletOrders, jsonEncode(orders));
+      _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage route orders save notice: $e');
     }
@@ -794,5 +1049,6 @@ class StorageService {
   Future<void> clearAll() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.clear();
+    _afterLocalWrite();
   }
 }

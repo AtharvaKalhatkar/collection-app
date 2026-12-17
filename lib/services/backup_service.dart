@@ -7,6 +7,7 @@ import '../models/shop_model.dart';
 import '../models/collection_model.dart';
 import '../models/pending_bill_model.dart';
 import '../models/user_model.dart';
+import 'desktop_offline_store.dart';
 
 class BackupService {
   static const String _keyLastBackupTime = 'last_auto_backup_timestamp_v1';
@@ -94,10 +95,11 @@ class BackupService {
         'users': users.map((u) => u.toJson()).toList(),
       };
 
-      // Save locally to SharedPreferences
+      // Save locally to SharedPreferences & mirror to desktop vault
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_keyLatestBackupJson, jsonEncode(backupData));
       await _setLastBackupTime(now);
+      desktopOfflineStore.scheduleMirror();
 
       debugPrint('Backup completed successfully: $backupId (trigger: $trigger)');
       return true;
