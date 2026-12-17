@@ -515,6 +515,7 @@ class CatalogProduct {
 
   CatalogProduct resolveVariant(ProductPackVariant? variant) {
     if (variant == null) return this;
+    final isolateMultiVariantPacking = variants.length > 1;
     final useVariantFree =
         variant.scheme.isNotEmpty &&
         variant.freeProductId != null &&
@@ -524,10 +525,15 @@ class CatalogProduct {
       unitsPerCase: variant.unitsPerCase > 0
           ? variant.unitsPerCase
           : unitsPerCase,
-      pcsPerPatti: variant.pcsPerPatti > 0 ? variant.pcsPerPatti : pcsPerPatti,
-      pattiPerOuter:
-          variant.pattiPerOuter > 0 ? variant.pattiPerOuter : pattiPerOuter,
-      pcsPerOuter: variant.pcsPerOuter > 0 ? variant.pcsPerOuter : pcsPerOuter,
+      pcsPerPatti: isolateMultiVariantPacking
+          ? variant.pcsPerPatti
+          : (variant.pcsPerPatti > 0 ? variant.pcsPerPatti : pcsPerPatti),
+      pattiPerOuter: isolateMultiVariantPacking
+          ? variant.pattiPerOuter
+          : (variant.pattiPerOuter > 0 ? variant.pattiPerOuter : pattiPerOuter),
+      pcsPerOuter: isolateMultiVariantPacking
+          ? variant.pcsPerOuter
+          : (variant.pcsPerOuter > 0 ? variant.pcsPerOuter : pcsPerOuter),
       margin: variant.margin.isNotEmpty ? variant.margin : margin,
       defaultUnit: variant.defaultUnit.isNotEmpty
           ? variant.defaultUnit

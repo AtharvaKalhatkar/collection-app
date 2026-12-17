@@ -1975,6 +1975,9 @@ class OrderCatalogService {
           nextVariants.isNotEmpty &&
           (nextVariants.first.label.trim().toLowerCase() == targetLabel ||
               (!matched && targetLabel.isEmpty));
+      final clearParentMultiTierLeak = nextVariants.length > 1;
+      final syncSingleVarPackToParent =
+          editingFirstVar && nextVariants.length == 1;
       updated = base.copyWith(
         variants: nextVariants,
         stock: totalVariantStock,
@@ -1990,18 +1993,27 @@ class OrderCatalogService {
             ? gstPercent
             : base.gstPercent,
         scheme: editingFirstVar && scheme != null ? scheme : base.scheme,
-        pcsPerPatti:
-            editingFirstVar && pcsPerPatti != null && pcsPerPatti >= 0
-            ? pcsPerPatti
-            : base.pcsPerPatti,
-        pattiPerOuter:
-            editingFirstVar && pattiPerOuter != null && pattiPerOuter >= 0
-            ? pattiPerOuter
-            : base.pattiPerOuter,
-        pcsPerOuter:
-            editingFirstVar && pcsPerOuter != null && pcsPerOuter >= 0
-            ? pcsPerOuter
-            : base.pcsPerOuter,
+        pcsPerPatti: clearParentMultiTierLeak
+            ? 0
+            : (syncSingleVarPackToParent &&
+                      pcsPerPatti != null &&
+                      pcsPerPatti >= 0
+                  ? pcsPerPatti
+                  : base.pcsPerPatti),
+        pattiPerOuter: clearParentMultiTierLeak
+            ? 0
+            : (syncSingleVarPackToParent &&
+                      pattiPerOuter != null &&
+                      pattiPerOuter >= 0
+                  ? pattiPerOuter
+                  : base.pattiPerOuter),
+        pcsPerOuter: clearParentMultiTierLeak
+            ? 0
+            : (syncSingleVarPackToParent &&
+                      pcsPerOuter != null &&
+                      pcsPerOuter >= 0
+                  ? pcsPerOuter
+                  : base.pcsPerOuter),
         availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     } else {

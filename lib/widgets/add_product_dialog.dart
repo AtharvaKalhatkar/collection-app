@@ -22,6 +22,7 @@ class AddProductDialog extends StatefulWidget {
   final String? initialCategory;
   final String? initialSubcategory;
   final CatalogProduct? existingProduct;
+  final String? focusedVariantLabel;
   final bool enableSchemeAndStock;
 
   const AddProductDialog({
@@ -31,6 +32,7 @@ class AddProductDialog extends StatefulWidget {
     this.initialCategory,
     this.initialSubcategory,
     this.existingProduct,
+    this.focusedVariantLabel,
     this.enableSchemeAndStock = false,
   });
 
@@ -211,6 +213,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
   String? _photoBase64;
   List<ProductPackVariant> _variants = [];
   int _selectedVariantIndex = 0;
+  bool _isSingleVariantFocus = false;
+  String? _focusedOriginalName;
   double _initialVariantGst = 0.0;
   bool _initialGstApplicable = true;
   String _initialVariantHsn = '';
@@ -267,14 +271,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _productNameController.text = existing.name;
       _aliasController.text = existing.code ?? '';
       _unitsPerCaseController.text = '${existing.unitsPerCase}';
-      _pcsPerPattiController.text =
-          existing.pcsPerPatti > 0 ? '${existing.pcsPerPatti}' : '';
-      _outerUnitsController.text =
-          (existing.pcsPerPatti > 0 && existing.pattiPerOuter > 0)
-          ? '${existing.pattiPerOuter}'
-          : (existing.effectivePcsPerOuter > 0
-                ? '${existing.effectivePcsPerOuter}'
-                : '');
+      final isolateVariants = existing.variants.length > 1;
+      _pcsPerPattiController.text = !isolateVariants && existing.pcsPerPatti > 0
+          ? '${existing.pcsPerPatti}'
+          : '';
+      _outerUnitsController.text = isolateVariants
+          ? ''
+          : ((existing.pcsPerPatti > 0 && existing.pattiPerOuter > 0)
+                ? '${existing.pattiPerOuter}'
+                : (existing.effectivePcsPerOuter > 0
+                      ? '${existing.effectivePcsPerOuter}'
+                      : ''));
       _selectedUnit =
           OrderCatalogService.availableUnits.contains(existing.defaultUnit)
           ? existing.defaultUnit
@@ -320,8 +327,26 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _initialVariantHsn = existing.hsnCode;
       if (existing.variants.isNotEmpty) {
         _variants = List<ProductPackVariant>.from(existing.variants);
-        _selectedVariantIndex = 0;
-        _loadVariantIntoForm(_variants.first, existing);
+        var startIdx = 0;
+        final focusRaw = widget.focusedVariantLabel?.trim().toLowerCase() ?? '';
+        if (focusRaw.isNotEmpty) {
+          final matchIdx = _variants.indexWhere(
+            (v) => v.label.trim().toLowerCase() == focusRaw,
+          );
+          if (matchIdx >= 0) {
+            startIdx = matchIdx;
+            if (_variants.length > 1) {
+              _isSingleVariantFocus = true;
+            }
+          }
+        }
+        _selectedVariantIndex = startIdx;
+        final startVar = _variants[startIdx];
+        _loadVariantIntoForm(startVar, existing);
+        if (_isSingleVariantFocus) {
+          _focusedOriginalName = existing.tallyDisplayName(startVar);
+          _productNameController.text = _focusedOriginalName!;
+        }
       } else {
         _freeProductId = existing.freeProductId;
         _freeVariantLabel = existing.freeVariantLabel;
@@ -338,13 +363,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
   void _loadVariantIntoForm(ProductPackVariant v, CatalogProduct parent) {
     _unitsPerCaseController.text =
         '${v.unitsPerCase > 0 ? v.unitsPerCase : parent.unitsPerCase}';
-    final effPatti = v.pcsPerPatti > 0 ? v.pcsPerPatti : parent.pcsPerPatti;
-    final effPattiPerOuter = v.pattiPerOuter > 0
+    final isolateVariants =
+        _variants.length > 1 || parent.variants.length > 1;
+    final effPatti = isolateVariants
+        ? v.pcsPerPatti
+        : (v.pcsPerPatti > 0 ? v.pcsPerPatti : parent.pcsPerPatti);
+    final effPattiPerOuter = isolateVariants
         ? v.pattiPerOuter
-        : parent.pattiPerOuter;
-    final effPcsPerOuter = v.pcsPerOuter > 0
+        : (v.pattiPerOuter > 0 ? v.pattiPerOuter : parent.pattiPerOuter);
+    final effPcsPerOuter = isolateVariants
         ? v.pcsPerOuter
-        : parent.pcsPerOuter;
+        : (v.pcsPerOuter > 0 ? v.pcsPerOuter : parent.pcsPerOuter);
     _pcsPerPattiController.text = effPatti > 0 ? '$effPatti' : '';
     _outerUnitsController.text = (effPatti > 0 && effPattiPerOuter > 0)
         ? '$effPattiPerOuter'
@@ -996,11 +1025,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
   Future<void> _deleteProduct() async {
     final existing = widget.existingProduct;
     if (existing == null) return;
+    final focusedVar = _isSingleVariantFocus && _variants.isNotEmpty
+        ? _variants[_selectedVariantIndex]
+        : null;
+    final deleteTitle = focusedVar != null
+        ? existing.tallyDisplayName(focusedVar)
+        : existing.name;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Stock Item?'),
-        content: Text('Remove "${existing.name}" from $_firm catalog?'),
+        content: Text('Remove "$deleteTitle" from $_firm catalog?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -1018,7 +1053,10 @@ class _AddProductDialogState extends State<AddProductDialog> {
     setState(() => _isSaving = true);
     try {
       final provider = Provider.of<CollectionProvider>(context, listen: false);
-      await provider.deleteCustomProduct(existing.id);
+      await provider.deleteProductOrVariant(
+        product: existing,
+        variant: focusedVar,
+      );
       if (mounted) Navigator.of(context).pop();
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -1104,23 +1142,128 @@ class _AddProductDialogState extends State<AddProductDialog> {
           hsnEdited != _initialVariantHsn;
 
       final List<ProductPackVariant> resolvedVariants = _variants.isNotEmpty
-          ? _variants
-                .map(
-                  (v) => v.copyWith(
-                    gstPercent: gstModifiedForAll ? resolvedGst : v.gstPercent,
-                    hsnCode: hsnModifiedForAll ? hsnEdited : v.hsnCode,
-                  ),
-                )
-                .toList()
+          ? (_isSingleVariantFocus
+                ? List<ProductPackVariant>.from(_variants)
+                : _variants
+                      .map(
+                        (v) => v.copyWith(
+                          gstPercent: gstModifiedForAll
+                              ? resolvedGst
+                              : v.gstPercent,
+                          hsnCode: hsnModifiedForAll ? hsnEdited : v.hsnCode,
+                        ),
+                      )
+                      .toList())
           : const <ProductPackVariant>[];
+
+      final provider = Provider.of<CollectionProvider>(context, listen: false);
+
+      if (_isSingleVariantFocus && existing != null) {
+        final originalVariant = existing.variants[_selectedVariantIndex];
+        final committedVariant = resolvedVariants[_selectedVariantIndex];
+        final expectedFocusedName =
+            _focusedOriginalName ?? existing.tallyDisplayName(originalVariant);
+        final productLevelChanged =
+            name != expectedFocusedName ||
+            company != existing.company ||
+            category != existing.category ||
+            subcategory != existing.subcategory ||
+            (photoUrl ?? '') != (existing.photoUrl ?? '') ||
+            (_photoBase64 ?? '') != (existing.photoBase64 ?? '') ||
+            _alternateUnit != existing.alternateUnit ||
+            aliasText != (existing.code ?? '');
+
+        if (productLevelChanged) {
+          final standalone = CatalogProduct(
+            id: _draftId,
+            name: name,
+            category: category,
+            subcategory: subcategory,
+            company: company,
+            firm: _firm,
+            packing: committedVariant.label.isNotEmpty
+                ? committedVariant.label
+                : _selectedUnit,
+            rate: committedVariant.rate,
+            purchaseRate: committedVariant.purchaseRate,
+            mrp: committedVariant.mrp,
+            gstPercent: _gstApplicable ? committedVariant.gstPercent : 0.0,
+            hsnCode: committedVariant.hsnCode,
+            defaultUnit: _selectedUnit,
+            code: aliasText.isNotEmpty ? aliasText : null,
+            unitsPerCase: committedVariant.unitsPerCase > 0
+                ? committedVariant.unitsPerCase
+                : unitsPerCase,
+            pcsPerPatti: committedVariant.pcsPerPatti,
+            pattiPerOuter: committedVariant.pattiPerOuter,
+            pcsPerOuter: committedVariant.pcsPerOuter,
+            weightKg: existing.weightKg,
+            photoUrl: photoUrl,
+            photoBase64: _photoBase64,
+            availability: committedVariant.stock > 0
+                ? 'In Stock'
+                : 'Out of Stock',
+            stock: committedVariant.stock,
+            scheme: committedVariant.scheme,
+            freeProductId: committedVariant.freeProductId,
+            freeVariantLabel: committedVariant.freeVariantLabel,
+            freeProductName: committedVariant.freeProductName,
+            margin: committedVariant.margin,
+            variants: const <ProductPackVariant>[],
+            alternateUnit: _alternateUnit,
+            gstApplicable: _gstApplicable,
+            hsnSource: _hsnSource,
+            hsnDescription: _hsnDescController.text.trim(),
+            gstRateSource: _gstRateSource,
+            taxabilityType: _taxabilityType,
+            typeOfSupply: _typeOfSupply,
+            reportingUom: _reportingUomController.text.trim(),
+            rateOfDuty: _rateOfDutyController.text.trim(),
+            maintainInBatches: false,
+            orderGroup: existing.orderGroup ?? existing.name,
+          );
+          await provider.detachVariantAsStandalone(
+            parent: existing,
+            oldVariant: originalVariant,
+            standaloneProduct: standalone,
+          );
+          if (mounted) {
+            popped = true;
+            Navigator.of(context).pop(standalone);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Row(
+                  children: [
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text('Stock Item "$name" saved separately!'),
+                    ),
+                  ],
+                ),
+                backgroundColor: AppTheme.success,
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+          return;
+        }
+      }
 
       final ProductPackVariant? primaryVar = resolvedVariants.isNotEmpty
           ? resolvedVariants.first
           : null;
+      final double resolvedTotalStock = resolvedVariants.isNotEmpty
+          ? resolvedVariants.fold<double>(0.0, (s, v) => s + v.stock)
+          : (_showSchemeAndStock ? stock : (existing?.stock ?? 0.0));
 
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
-        name: name,
+        name: (_isSingleVariantFocus && existing != null) ? existing.name : name,
         category: category,
         subcategory: subcategory,
         company: company,
@@ -1148,22 +1291,28 @@ class _AddProductDialogState extends State<AddProductDialog> {
         unitsPerCase: primaryVar != null && primaryVar.unitsPerCase > 0
             ? primaryVar.unitsPerCase
             : unitsPerCase,
-        pcsPerPatti: primaryVar != null ? primaryVar.pcsPerPatti : parsedPattiPcs,
-        pattiPerOuter: primaryVar != null
-            ? primaryVar.pattiPerOuter
-            : resolvedPattiPerOuter,
-        pcsPerOuter: primaryVar != null
-            ? primaryVar.pcsPerOuter
-            : resolvedPcsPerOuter,
+        pcsPerPatti: _variants.length > 1
+            ? 0
+            : (primaryVar != null ? primaryVar.pcsPerPatti : parsedPattiPcs),
+        pattiPerOuter: _variants.length > 1
+            ? 0
+            : (primaryVar != null
+                  ? primaryVar.pattiPerOuter
+                  : resolvedPattiPerOuter),
+        pcsPerOuter: _variants.length > 1
+            ? 0
+            : (primaryVar != null
+                  ? primaryVar.pcsPerOuter
+                  : resolvedPcsPerOuter),
         weightKg: existing?.weightKg ?? 0.0,
         photoUrl: photoUrl,
         photoBase64: _photoBase64,
-        availability: stock > 0
+        availability: resolvedTotalStock > 0
             ? 'In Stock'
             : (existing?.availability ?? 'Out of Stock'),
-        stock: primaryVar != null
-            ? primaryVar.stock
-            : (_showSchemeAndStock ? stock : (existing?.stock ?? 0.0)),
+        stock: primaryVar != null && _variants.length > 1
+            ? resolvedTotalStock
+            : (primaryVar != null ? primaryVar.stock : resolvedTotalStock),
         scheme: primaryVar != null ? primaryVar.scheme : scheme,
         freeProductId: primaryVar != null
             ? primaryVar.freeProductId
@@ -1189,12 +1338,15 @@ class _AddProductDialogState extends State<AddProductDialog> {
         orderGroup: existing?.orderGroup,
       );
 
-      final provider = Provider.of<CollectionProvider>(context, listen: false);
       await provider.addCustomProduct(newProduct);
 
       if (mounted) {
         popped = true;
         Navigator.of(context).pop(newProduct);
+        final snackLabel =
+            (_isSingleVariantFocus && _focusedOriginalName != null)
+            ? _focusedOriginalName!
+            : name;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
@@ -1208,8 +1360,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
                 Expanded(
                   child: Text(
                     _isEditing
-                        ? 'Stock Item "$name" altered!'
-                        : 'Stock Item "$name" created!',
+                        ? 'Stock Item "$snackLabel" altered!'
+                        : 'Stock Item "$snackLabel" created!',
                   ),
                 ),
               ],
@@ -1627,7 +1779,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         ),
         const TallySectionTitle('Additional Details'),
         if (_showSchemeAndStock) ...[
-          if (_variants.length > 1)
+          if (_variants.length > 1 && !_isSingleVariantFocus)
             TallyFieldRow(
               label: 'Pack Variant',
               labelWidth: 120,

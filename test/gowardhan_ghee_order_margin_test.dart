@@ -11,6 +11,7 @@ import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/utils/gowardhan_ghee_helper.dart';
 import 'package:daily_collection_app/utils/pack_hierarchy_helper.dart';
+import 'package:daily_collection_app/widgets/add_product_dialog.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -746,6 +747,216 @@ void main() {
         expect(savedItem.pattiPerOuter, 5);
         expect(savedItem.pcsPerOuter, 80);
         expect(savedItem.tierBreakdownLabel, '1 Ot 2 Pt');
+      },
+    );
+
+    test(
+      'isolates Patti & Outer strictly to the edited variant (Navratna Rs.1 does not leak to 100ML/180ML/270ML)',
+      () async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        const navratnaId =
+            'purva_imami_hair_oil_shampoo_navratna_cool_hair_oil';
+        await provider.adjustProductVariantStock(
+          productId: navratnaId,
+          variantLabel: '₹1 • 2.7 ml New',
+          newStockUnits: 100,
+          pcsPerPatti: 24,
+          pattiPerOuter: 8,
+          pcsPerOuter: 0,
+        );
+
+        final updated = OrderCatalogService.findProductById(navratnaId)!;
+        expect(updated.pcsPerPatti, 0);
+        expect(updated.pattiPerOuter, 0);
+        expect(updated.pcsPerOuter, 0);
+
+        final v1 = updated.resolveVariant(
+          updated.variantByLabel('₹1 • 2.7 ml New'),
+        );
+        expect(v1.pcsPerPatti, 24);
+        expect(v1.pattiPerOuter, 8);
+        expect(v1.effectivePcsPerOuter, 192);
+
+        for (final otherLabel in [
+          '₹47 • 45 ml',
+          '₹89 • 100 ml New',
+          '₹155 • 180 ml',
+          '₹230 • 270 ml',
+        ]) {
+          final sibling = updated.resolveVariant(
+            updated.variantByLabel(otherLabel),
+          );
+          expect(sibling.pcsPerPatti, 0, reason: otherLabel);
+          expect(sibling.pattiPerOuter, 0, reason: otherLabel);
+          expect(sibling.hasMultiTierPacking, isFalse, reason: otherLabel);
+        }
+
+        // Legacy polluted cloud JSON where parent also carried 24/8 must still
+        // isolate sibling variants because variants.length > 1.
+        final pollutedLegacy = updated.copyWith(
+          pcsPerPatti: 24,
+          pattiPerOuter: 8,
+          pcsPerOuter: 192,
+        );
+        final legacy180 = pollutedLegacy.resolveVariant(
+          pollutedLegacy.variantByLabel('₹155 • 180 ml'),
+        );
+        expect(legacy180.pcsPerPatti, 0);
+        expect(legacy180.pattiPerOuter, 0);
+        expect(legacy180.hasMultiTierPacking, isFalse);
+      },
+    );
+
+    testWidgets(
+      'AddProductDialog with focusedVariantLabel edits & detaches ONLY that one SKU and deletes only one variant',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        const navratnaId =
+            'purva_imami_hair_oil_shampoo_navratna_cool_hair_oil';
+        await provider.adjustProductVariantStock(
+          productId: navratnaId,
+          variantLabel: '₹1 • 2.7 ml New',
+          newStockUnits: 100,
+          pcsPerPatti: 24,
+          pattiPerOuter: 8,
+        );
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<CollectionProvider>.value(
+            value: provider,
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => Center(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        final cur = OrderCatalogService.findProductById(
+                          navratnaId,
+                        )!;
+                        showDialog<void>(
+                          context: ctx,
+                          builder: (_) => AddProductDialog(
+                            existingProduct: cur,
+                            focusedVariantLabel: '₹155 • 180 ml',
+                            enableSchemeAndStock: true,
+                          ),
+                        );
+                      },
+                      child: const Text('OpenEdit'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('OpenEdit'));
+        await tester.pumpAndSettle();
+
+        // Pack Variant dropdown must NOT appear when opening one single row!
+        expect(
+          find.byKey(const ValueKey('add_prod_variant_selector')),
+          findsNothing,
+        );
+        final nameCtrl = tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('add_prod_name_field')),
+            )
+            .controller!;
+        expect(nameCtrl.text, 'NAVRATNA OIL 180ML Rs.155CL60');
+        final pattiCtrl = tester
+            .widget<TextFormField>(
+              find.byKey(const ValueKey('add_prod_patti_pcs_field')),
+            )
+            .controller!;
+        expect(pattiCtrl.text, isEmpty);
+
+        // Edit Sale Rate only -> stays isolated on ₹155 • 180 ml, does not alter ₹1
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_sale_rate')),
+          '131.25',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+        await tester.pumpAndSettle();
+
+        final afterRateEdit = OrderCatalogService.findProductById(navratnaId)!;
+        expect(
+          afterRateEdit.variantByLabel('₹155 • 180 ml')!.rate,
+          equals(131.25),
+        );
+        expect(afterRateEdit.name, 'Navratna Cool Hair Oil');
+        expect(
+          afterRateEdit.variantByLabel('₹1 • 2.7 ml New')!.pcsPerPatti,
+          24,
+        );
+
+        // Renaming focused SKU separates it into its own standalone CatalogProduct
+        await tester.tap(find.text('OpenEdit'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_name_field')),
+          'NAVRATNA 180ML SPECIAL PACK',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+        await tester.pumpAndSettle();
+
+        final parentAfterDetach =
+            OrderCatalogService.findProductById(navratnaId)!;
+        expect(
+          parentAfterDetach.variants.any((v) => v.label == '₹155 • 180 ml'),
+          isFalse,
+        );
+        expect(
+          parentAfterDetach.variants.any((v) => v.label == '₹1 • 2.7 ml New'),
+          isTrue,
+        );
+        final detached = OrderCatalogService.allProducts.firstWhere(
+          (p) => p.name == 'NAVRATNA 180ML SPECIAL PACK',
+        );
+        expect(detached.variants, isEmpty);
+        expect(detached.rate, equals(131.25));
+
+        // deleteProductOrVariant removes ONLY the selected sibling variant
+        await provider.deleteProductOrVariant(
+          product: parentAfterDetach,
+          variant: parentAfterDetach.variantByLabel('₹89 • 100 ml New'),
+        );
+        final afterSingleDelete =
+            OrderCatalogService.findProductById(navratnaId)!;
+        expect(
+          afterSingleDelete.variants.any((v) => v.label == '₹89 • 100 ml New'),
+          isFalse,
+        );
+        expect(
+          afterSingleDelete.variants.any((v) => v.label == '₹1 • 2.7 ml New'),
+          isTrue,
+        );
       },
     );
   });

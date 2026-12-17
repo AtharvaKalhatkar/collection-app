@@ -6201,6 +6201,67 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
+  /// Deletes either an entire single-pack [product] or only the specified
+  /// [variant] when [product] has multiple pack variants.
+  Future<void> deleteProductOrVariant({
+    required CatalogProduct product,
+    ProductPackVariant? variant,
+  }) async {
+    if (variant == null || product.variants.length <= 1) {
+      await deleteCustomProduct(product.id);
+      return;
+    }
+    final targetLabel = variant.label.trim().toLowerCase();
+    final remaining = product.variants
+        .where((v) => v.label.trim().toLowerCase() != targetLabel)
+        .toList();
+    if (remaining.length == product.variants.length) {
+      return;
+    }
+    if (remaining.isEmpty) {
+      await deleteCustomProduct(product.id);
+      return;
+    }
+    final primaryVar = remaining.first;
+    final sumStock = remaining.fold<double>(0.0, (s, v) => s + v.stock);
+    final multiLeft = remaining.length > 1;
+    final updated = product.copyWith(
+      variants: remaining,
+      stock: sumStock,
+      packing: primaryVar.label,
+      rate: primaryVar.rate > 0 ? primaryVar.rate : product.rate,
+      purchaseRate: primaryVar.purchaseRate > 0
+          ? primaryVar.purchaseRate
+          : product.purchaseRate,
+      mrp: primaryVar.mrp > 0 ? primaryVar.mrp : product.mrp,
+      gstPercent: primaryVar.gstPercent > 0
+          ? primaryVar.gstPercent
+          : product.gstPercent,
+      hsnCode: primaryVar.hsnCode.isNotEmpty
+          ? primaryVar.hsnCode
+          : product.hsnCode,
+      unitsPerCase: primaryVar.unitsPerCase > 0
+          ? primaryVar.unitsPerCase
+          : product.unitsPerCase,
+      pcsPerPatti: multiLeft ? 0 : primaryVar.pcsPerPatti,
+      pattiPerOuter: multiLeft ? 0 : primaryVar.pattiPerOuter,
+      pcsPerOuter: multiLeft ? 0 : primaryVar.pcsPerOuter,
+      scheme: primaryVar.scheme.isNotEmpty ? primaryVar.scheme : product.scheme,
+      availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
+    );
+    await addCustomProduct(updated);
+  }
+
+  /// Splits [oldVariant] out of [parent] into an independent [standaloneProduct].
+  Future<void> detachVariantAsStandalone({
+    required CatalogProduct parent,
+    required ProductPackVariant oldVariant,
+    required CatalogProduct standaloneProduct,
+  }) async {
+    await addCustomProduct(standaloneProduct);
+    await deleteProductOrVariant(product: parent, variant: oldVariant);
+  }
+
   Future<void> _saveTaxonomySets() async {
     OrderCatalogService.setTaxonomyOverrides(
       extraCompanies: _extraCompanies,

@@ -1499,6 +1499,129 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     bool showMoveIcon = true,
   }) {
     final p = product;
+    if (p.hasVariants && p.variants.length > 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int vi = 0; vi < p.variants.length; vi++) ...[
+            if (vi > 0) const SizedBox(height: 5),
+            Builder(
+              builder: (ctx) {
+                final v = p.variants[vi];
+                final resolved = p.resolveVariant(v);
+                final skuTitle = p.tallyDisplayName(v);
+                final liveStk = OrderCatalogService.getLiveStock(
+                  p.id,
+                  variantLabel: v.label,
+                );
+                final stkLabel = liveStk == liveStk.roundToDouble()
+                    ? '${liveStk.toInt()}'
+                    : liveStk.toStringAsFixed(2);
+                final mrpPart = resolved.mrp > 0
+                    ? 'MRP ${CurrencyFormatter.format(resolved.mrp)} • '
+                    : '';
+                final subtitleText =
+                    '${resolved.defaultUnit} (${resolved.unitsPerCase}/CS) • ${mrpPart}Stk $stkLabel • Sale ${CurrencyFormatter.format(resolved.rate)}';
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.border),
+                  ),
+                  child: Row(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: CatalogProductImage(
+                            photoBase64: p.photoBase64,
+                            photoUrl: p.photoUrl,
+                            iconSize: 18,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              skuTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                              ),
+                            ),
+                            Text(
+                              subtitleText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Edit Product',
+                        icon: const Icon(
+                          Icons.edit_outlined,
+                          size: 16,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          await showDialog<CatalogProduct>(
+                            context: context,
+                            builder: (_) => AddProductDialog(
+                              existingProduct: p,
+                              focusedVariantLabel: v.label,
+                              enableSchemeAndStock: true,
+                            ),
+                          );
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Delete Product',
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          size: 16,
+                          color: AppTheme.balanceDueColor,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          final ok = await _confirmDeleteDialog(
+                            'Delete Product?',
+                            'Remove "$skuTitle" from catalog?',
+                          );
+                          if (ok) {
+                            await provider.deleteProductOrVariant(
+                              product: p,
+                              variant: v,
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      );
+    }
     final liveStk = p.hasVariants
         ? p.variants.fold<double>(
             0.0,

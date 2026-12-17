@@ -5477,6 +5477,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   context: context,
                                   builder: (_) => AddProductDialog(
                                     existingProduct: item.product,
+                                    focusedVariantLabel: item.variant?.label,
                                     enableSchemeAndStock: true,
                                   ),
                                 );
@@ -5500,7 +5501,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   builder: (dlgCtx) => AlertDialog(
                                     title: const Text('Delete Item?'),
                                     content: Text(
-                                      'Remove "${item.product.name}" from catalog across all logins & devices?',
+                                      'Remove "$label" from catalog across all logins & devices?',
                                     ),
                                     actions: [
                                       TextButton(
@@ -5521,14 +5522,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   ),
                                 );
                                 if (confirm == true) {
-                                  await provider.deleteCustomProduct(
-                                    item.product.id,
+                                  await provider.deleteProductOrVariant(
+                                    product: item.product,
+                                    variant: item.variant,
                                   );
                                   if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(
-                                          'Item "${item.product.name}" deleted & synced.',
+                                          'Item "$label" deleted & synced.',
                                         ),
                                       ),
                                     );
