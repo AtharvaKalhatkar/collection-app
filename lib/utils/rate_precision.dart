@@ -34,7 +34,7 @@ class RatePrecision {
     var text = round(value).toStringAsFixed(decimals);
     text = text.replaceFirst(RegExp(r'0+$'), '');
     final dot = text.indexOf('.');
-    if (dot < 0) return '${text}.00';
+    if (dot < 0) return '$text.00';
     final fraction = text.length - dot - 1;
     if (fraction < 2) text = text.padRight(dot + 3, '0');
     return text;

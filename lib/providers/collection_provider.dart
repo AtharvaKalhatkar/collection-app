@@ -7178,6 +7178,9 @@ _Daily Collection Pro Cash Verification_
     double? mrp,
     double? gstPercent,
     String? scheme,
+    int? pcsPerPatti,
+    int? pattiPerOuter,
+    int? pcsPerOuter,
     bool preserveExistingBatchPrices = true,
   }) async {
     final updated = OrderCatalogService.applyStockAndRates(
@@ -7191,6 +7194,9 @@ _Daily Collection Pro Cash Verification_
       mrp: mrp,
       gstPercent: gstPercent,
       scheme: scheme,
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
       preserveExistingBatchPrices:
           preserveExistingBatchPrices && (batchId == null && batchNo == null),
     );

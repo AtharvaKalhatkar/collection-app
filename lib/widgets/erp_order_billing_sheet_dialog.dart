@@ -139,7 +139,7 @@ class _MutableLineState {
     required this.unit,
   }) : qtyCtrl = TextEditingController(text: '$toBeBilledQty'),
        mrpCtrl = TextEditingController(text: _fmtNum(mrp)),
-       rateCtrl = TextEditingController(text: _fmtNum(rate)),
+       rateCtrl = TextEditingController(text: _fmtRate(rate)),
        dmgCtrl = TextEditingController(text: '$damage'),
        retCtrl = TextEditingController(text: '$returns'),
        discCtrl = TextEditingController(text: _fmtNum(discPercent));
@@ -149,6 +149,15 @@ class _MutableLineState {
     final r = (v * 100).round() / 100.0;
     if ((r - r.roundToDouble()).abs() < 0.005) return '${r.round()}';
     return r.toStringAsFixed(2);
+  }
+
+  static String _fmtRate(double v) {
+    if (v <= 0) return '0';
+    final r4 = (v * 10000).round() / 10000.0;
+    if ((r4 - r4.roundToDouble()).abs() < 0.0001) return '${r4.round()}';
+    final r2 = (v * 100).round() / 100.0;
+    if ((r4 - r2).abs() < 0.0001) return r2.toStringAsFixed(2);
+    return r4.toStringAsFixed(4).replaceFirst(RegExp(r'0+$'), '');
   }
 
   void dispose() {

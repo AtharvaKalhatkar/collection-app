@@ -1364,6 +1364,9 @@ class OrderCatalogService {
     String? batchSupplier,
     DateTime? batchDate,
     String? batchNotes,
+    int? pcsPerPatti,
+    int? pattiPerOuter,
+    int? pcsPerOuter,
   }) {
     final base = findProductById(productId);
     if (base == null) {
@@ -1924,6 +1927,15 @@ class OrderCatalogService {
               ? gstPercent
               : v.gstPercent,
           scheme: scheme ?? v.scheme,
+          pcsPerPatti: pcsPerPatti != null && pcsPerPatti >= 0
+              ? pcsPerPatti
+              : v.pcsPerPatti,
+          pattiPerOuter: pattiPerOuter != null && pattiPerOuter >= 0
+              ? pattiPerOuter
+              : v.pattiPerOuter,
+          pcsPerOuter: pcsPerOuter != null && pcsPerOuter >= 0
+              ? pcsPerOuter
+              : v.pcsPerOuter,
         );
       }).toList();
 
@@ -1943,6 +1955,15 @@ class OrderCatalogService {
               ? gstPercent
               : v.gstPercent,
           scheme: scheme ?? v.scheme,
+          pcsPerPatti: pcsPerPatti != null && pcsPerPatti >= 0
+              ? pcsPerPatti
+              : v.pcsPerPatti,
+          pattiPerOuter: pattiPerOuter != null && pattiPerOuter >= 0
+              ? pattiPerOuter
+              : v.pattiPerOuter,
+          pcsPerOuter: pcsPerOuter != null && pcsPerOuter >= 0
+              ? pcsPerOuter
+              : v.pcsPerOuter,
         );
       }
 
@@ -1952,7 +1973,8 @@ class OrderCatalogService {
       );
       final editingFirstVar =
           nextVariants.isNotEmpty &&
-          nextVariants.first.label.trim().toLowerCase() == targetLabel;
+          (nextVariants.first.label.trim().toLowerCase() == targetLabel ||
+              (!matched && targetLabel.isEmpty));
       updated = base.copyWith(
         variants: nextVariants,
         stock: totalVariantStock,
@@ -1968,6 +1990,18 @@ class OrderCatalogService {
             ? gstPercent
             : base.gstPercent,
         scheme: editingFirstVar && scheme != null ? scheme : base.scheme,
+        pcsPerPatti:
+            editingFirstVar && pcsPerPatti != null && pcsPerPatti >= 0
+            ? pcsPerPatti
+            : base.pcsPerPatti,
+        pattiPerOuter:
+            editingFirstVar && pattiPerOuter != null && pattiPerOuter >= 0
+            ? pattiPerOuter
+            : base.pattiPerOuter,
+        pcsPerOuter:
+            editingFirstVar && pcsPerOuter != null && pcsPerOuter >= 0
+            ? pcsPerOuter
+            : base.pcsPerOuter,
         availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     } else {
@@ -1985,6 +2019,15 @@ class OrderCatalogService {
             ? gstPercent
             : base.gstPercent,
         scheme: scheme ?? base.scheme,
+        pcsPerPatti: pcsPerPatti != null && pcsPerPatti >= 0
+            ? pcsPerPatti
+            : base.pcsPerPatti,
+        pattiPerOuter: pattiPerOuter != null && pattiPerOuter >= 0
+            ? pattiPerOuter
+            : base.pattiPerOuter,
+        pcsPerOuter: pcsPerOuter != null && pcsPerOuter >= 0
+            ? pcsPerOuter
+            : base.pcsPerOuter,
         availability: nextStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     }
@@ -2013,6 +2056,9 @@ class OrderCatalogService {
     String? batchSupplier,
     DateTime? batchDate,
     String? batchNotes,
+    int? pcsPerPatti,
+    int? pattiPerOuter,
+    int? pcsPerOuter,
   }) {
     if (findProductById(productId) == null) return null;
     return applyStockAndRatesDetailed(
@@ -2032,6 +2078,9 @@ class OrderCatalogService {
       batchSupplier: batchSupplier,
       batchDate: batchDate,
       batchNotes: batchNotes,
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
     ).product;
   }
 

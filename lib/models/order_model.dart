@@ -1,4 +1,6 @@
 import '../data/tally_stock_names_data.dart';
+import '../utils/gowardhan_ghee_helper.dart';
+import '../utils/pack_hierarchy_helper.dart';
 
 class ProductBatch {
   final String id;
@@ -138,6 +140,9 @@ class ProductBatch {
 class ProductPackVariant {
   final String label;
   final int unitsPerCase;
+  final int pcsPerPatti;
+  final int pattiPerOuter;
+  final int pcsPerOuter;
   final String margin;
   final String defaultUnit;
   final double rate;
@@ -155,6 +160,9 @@ class ProductPackVariant {
   const ProductPackVariant({
     required this.label,
     required this.unitsPerCase,
+    this.pcsPerPatti = 0,
+    this.pattiPerOuter = 0,
+    this.pcsPerOuter = 0,
     this.margin = '',
     this.defaultUnit = 'Pcs',
     this.rate = 0.0,
@@ -180,9 +188,20 @@ class ProductPackVariant {
   double get saleRateWithGst =>
       rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
 
+  int get effectivePcsPerOuter => PackHierarchyHelper.effectivePcsPerOuter(
+    pcsPerPatti: pcsPerPatti,
+    pattiPerOuter: pattiPerOuter,
+    pcsPerOuter: pcsPerOuter,
+  );
+
+  bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
+
   ProductPackVariant copyWith({
     String? label,
     int? unitsPerCase,
+    int? pcsPerPatti,
+    int? pattiPerOuter,
+    int? pcsPerOuter,
     String? margin,
     String? defaultUnit,
     double? rate,
@@ -200,6 +219,9 @@ class ProductPackVariant {
   }) => ProductPackVariant(
     label: label ?? this.label,
     unitsPerCase: unitsPerCase ?? this.unitsPerCase,
+    pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
+    pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
+    pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
     margin: margin ?? this.margin,
     defaultUnit: defaultUnit ?? this.defaultUnit,
     rate: rate ?? this.rate,
@@ -224,6 +246,9 @@ class ProductPackVariant {
   Map<String, dynamic> toJson() => {
     'label': label,
     'unitsPerCase': unitsPerCase,
+    if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
+    if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
+    if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
     if (margin.isNotEmpty) 'margin': margin,
     if (defaultUnit != 'Pcs') 'defaultUnit': defaultUnit,
     if (rate > 0) 'rate': rate,
@@ -246,6 +271,9 @@ class ProductPackVariant {
       ProductPackVariant(
         label: json['label'] as String? ?? '',
         unitsPerCase: (json['unitsPerCase'] as num?)?.toInt() ?? 24,
+        pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
+        pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
+        pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
         margin: json['margin'] as String? ?? '',
         defaultUnit: json['defaultUnit'] as String? ?? 'Pcs',
         rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
@@ -343,6 +371,9 @@ class CatalogProduct {
   final String rateOfDuty;
   final bool maintainInBatches;
   final String? orderGroup;
+  final int pcsPerPatti;
+  final int pattiPerOuter;
+  final int pcsPerOuter;
 
   const CatalogProduct({
     required this.id,
@@ -383,7 +414,18 @@ class CatalogProduct {
     this.rateOfDuty = '',
     this.maintainInBatches = false,
     this.orderGroup,
+    this.pcsPerPatti = 0,
+    this.pattiPerOuter = 0,
+    this.pcsPerOuter = 0,
   });
+
+  int get effectivePcsPerOuter => PackHierarchyHelper.effectivePcsPerOuter(
+    pcsPerPatti: pcsPerPatti,
+    pattiPerOuter: pattiPerOuter,
+    pcsPerOuter: pcsPerOuter,
+  );
+
+  bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
 
   bool get hasVariants => variants.isNotEmpty;
   bool get hasBatches => batches.isNotEmpty;
@@ -482,6 +524,10 @@ class CatalogProduct {
       unitsPerCase: variant.unitsPerCase > 0
           ? variant.unitsPerCase
           : unitsPerCase,
+      pcsPerPatti: variant.pcsPerPatti > 0 ? variant.pcsPerPatti : pcsPerPatti,
+      pattiPerOuter:
+          variant.pattiPerOuter > 0 ? variant.pattiPerOuter : pattiPerOuter,
+      pcsPerOuter: variant.pcsPerOuter > 0 ? variant.pcsPerOuter : pcsPerOuter,
       margin: variant.margin.isNotEmpty ? variant.margin : margin,
       defaultUnit: variant.defaultUnit.isNotEmpty
           ? variant.defaultUnit
@@ -565,6 +611,9 @@ class CatalogProduct {
     bool? maintainInBatches,
     String? orderGroup,
     bool clearOrderGroup = false,
+    int? pcsPerPatti,
+    int? pattiPerOuter,
+    int? pcsPerOuter,
   }) => CatalogProduct(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -610,6 +659,9 @@ class CatalogProduct {
     rateOfDuty: rateOfDuty ?? this.rateOfDuty,
     maintainInBatches: maintainInBatches ?? this.maintainInBatches,
     orderGroup: clearOrderGroup ? null : (orderGroup ?? this.orderGroup),
+    pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
+    pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
+    pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
   );
 
   Map<String, dynamic> toJson() => {
@@ -656,6 +708,9 @@ class CatalogProduct {
     if (maintainInBatches) 'maintainInBatches': maintainInBatches,
     if (orderGroup != null && orderGroup!.trim().isNotEmpty)
       'orderGroup': orderGroup!.trim(),
+    if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
+    if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
+    if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -703,6 +758,9 @@ class CatalogProduct {
     rateOfDuty: json['rateOfDuty'] as String? ?? '',
     maintainInBatches: json['maintainInBatches'] as bool? ?? false,
     orderGroup: (json['orderGroup'] as String?)?.trim(),
+    pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
+    pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
+    pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -788,6 +846,10 @@ class OrderItem {
   final double gstPercent;
   final double discountPercent;
   final double schemePerCase;
+  final double gheeMarginPerKg;
+  final int pcsPerPatti;
+  final int pattiPerOuter;
+  final int pcsPerOuter;
   int quantity;
   String unit; // 'Pcs', 'Outer', 'Box', 'Nodes'
   int cases;
@@ -809,6 +871,10 @@ class OrderItem {
     this.gstPercent = 0.0,
     this.discountPercent = 0.0,
     this.schemePerCase = 0.0,
+    this.gheeMarginPerKg = 0.0,
+    this.pcsPerPatti = 0,
+    this.pattiPerOuter = 0,
+    this.pcsPerOuter = 0,
     required this.quantity,
     this.unit = 'Pcs',
     this.cases = 0,
@@ -855,6 +921,10 @@ class OrderItem {
           gstPercent: gstPercent,
           discountPercent: discountPercent,
           schemePerCase: schemePerCase,
+          gheeMarginPerKg: gheeMarginPerKg,
+          pcsPerPatti: pcsPerPatti,
+          pattiPerOuter: pattiPerOuter,
+          pcsPerOuter: pcsPerOuter,
           quantity: quantity,
           unit: unit,
           cases: cases,
@@ -870,6 +940,44 @@ class OrderItem {
 
   double get saleRateWithGst =>
       rate > 0 ? rate * (1.0 + (gstPercent.clamp(0.0, 100.0) / 100.0)) : 0.0;
+
+  bool get isGowardhanGhee => GowardhanGheeHelper.isGowardhanGhee(
+    productName: productName,
+    company: company,
+    productId: productId,
+    variantLabel: variantLabel,
+  );
+
+  double get gheeUnitsPerKg => isGowardhanGhee
+      ? GowardhanGheeHelper.unitsPerKg(
+          productName: productName,
+          packing: packing,
+          variantLabel: variantLabel,
+        )
+      : 0.0;
+
+  double get orderedKg => isGowardhanGhee && gheeUnitsPerKg > 0
+      ? GowardhanGheeHelper.kgFromUnits(
+          totalUnits: totalUnits,
+          unitsPerKg: gheeUnitsPerKg,
+        )
+      : totalWeightKg;
+
+  int get effectivePcsPerOuter => PackHierarchyHelper.effectivePcsPerOuter(
+    pcsPerPatti: pcsPerPatti,
+    pattiPerOuter: pattiPerOuter,
+    pcsPerOuter: pcsPerOuter,
+  );
+
+  bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
+
+  String get tierBreakdownLabel => PackHierarchyHelper.formatBreakdown(
+    totalUnits: totalUnits,
+    unitsPerCase: unitsPerCase,
+    pcsPerPatti: pcsPerPatti,
+    pattiPerOuter: pattiPerOuter,
+    pcsPerOuter: pcsPerOuter,
+  );
 
   double get effectiveSchemePerCase => schemePerCase > 0
       ? schemePerCase
@@ -923,6 +1031,10 @@ class OrderItem {
     if (gstPercent > 0) 'gstPercent': gstPercent,
     if (discountPercent > 0) 'discountPercent': discountPercent,
     if (schemePerCase > 0) 'schemePerCase': schemePerCase,
+    if (gheeMarginPerKg > 0) 'gheeMarginPerKg': gheeMarginPerKg,
+    if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
+    if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
+    if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
     'quantity': totalUnits,
     'unit': unit,
     'cases': cases,
@@ -956,6 +1068,15 @@ class OrderItem {
     schemePerCase: ((json['schemePerCase'] as num?)?.toDouble() ?? 0.0)
         .clamp(0.0, 999999.0)
         .toDouble(),
+    gheeMarginPerKg:
+        ((json['gheeMarginPerKg'] as num?)?.toDouble() ??
+                (json['marginPercent'] as num?)?.toDouble() ??
+                0.0)
+            .clamp(0.0, 99999.0)
+            .toDouble(),
+    pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
+    pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
+    pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
     quantity: (json['quantity'] as num?)?.toInt() ?? 0,
     unit: json['unit'] as String? ?? 'Pcs',
     cases: (json['cases'] as num?)?.toInt() ?? 0,
@@ -972,6 +1093,10 @@ class OrderItem {
     double? gstPercent,
     double? discountPercent,
     double? schemePerCase,
+    double? gheeMarginPerKg,
+    int? pcsPerPatti,
+    int? pattiPerOuter,
+    int? pcsPerOuter,
     int? quantity,
     String? unit,
     int? cases,
@@ -992,6 +1117,10 @@ class OrderItem {
     gstPercent: gstPercent ?? this.gstPercent,
     discountPercent: discountPercent ?? this.discountPercent,
     schemePerCase: schemePerCase ?? this.schemePerCase,
+    gheeMarginPerKg: gheeMarginPerKg ?? this.gheeMarginPerKg,
+    pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
+    pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
+    pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
     quantity: quantity ?? this.quantity,
     unit: unit ?? this.unit,
     cases: cases ?? this.cases,
@@ -1367,24 +1496,18 @@ class SalesOrderModel {
     final dateStr =
         '${orderDate.day.toString().padLeft(2, '0')} ${months[orderDate.month - 1]} ${orderDate.year}';
 
-    final Map<String, List<OrderItem>> byFirm = {};
-    for (final it in items) {
-      final f = resolveItemFirm(
-        it,
-        resolveCatalogFirm: resolveCatalogFirm,
-        fallbackFirm: firm,
-      );
-      byFirm.putIfAbsent(f, () => <OrderItem>[]).add(it);
-    }
-
     String formatLine(int idx, OrderItem it) {
-      final qtyParts = <String>[
-        if (it.cases > 0) '${it.cases} CS',
-        if (it.units > 0) '${it.units} UT',
-      ];
-      final qtyStr = qtyParts.isNotEmpty
-          ? qtyParts.join(' ')
-          : '${it.quantity} ${it.unit}';
+      final qtyStr = it.hasMultiTierPacking
+          ? '${it.tierBreakdownLabel} (${it.totalUnits} UT)'
+          : () {
+              final qtyParts = <String>[
+                if (it.cases > 0) '${it.cases} CS',
+                if (it.units > 0) '${it.units} UT',
+              ];
+              return qtyParts.isNotEmpty
+                  ? qtyParts.join(' ')
+                  : '${it.quantity} ${it.unit}';
+            }();
       return '${idx + 1}. ${it.displayName} - $qtyStr';
     }
 
@@ -1398,27 +1521,12 @@ class SalesOrderModel {
       return buffer.toString().trim();
     }
 
-    if (byFirm.length > 1) {
-      final orderedFirms = <String>[
-        if (byFirm.containsKey('Purva Enterprises')) 'Purva Enterprises',
-        if (byFirm.containsKey('Manas Sales')) 'Manas Sales',
-        ...byFirm.keys.where(
-          (k) => k != 'Purva Enterprises' && k != 'Manas Sales',
-        ),
-      ];
-      for (final fName in orderedFirms) {
-        final firmItems = byFirm[fName]!;
-        buffer.writeln();
-        buffer.writeln('$fName Order:');
-        for (var i = 0; i < firmItems.length; i++) {
-          buffer.writeln(formatLine(i, firmItems[i]));
-        }
-      }
-    } else {
-      buffer.writeln('Order:');
-      for (var i = 0; i < items.length; i++) {
-        buffer.writeln(formatLine(i, items[i]));
-      }
+    buffer.writeln('Order:');
+
+    // One combined numbered list regardless of which firm each line belongs
+    // to — the WhatsApp message goes to the distributor's joint order chat.
+    for (var i = 0; i < items.length; i++) {
+      buffer.writeln(formatLine(i, items[i]));
     }
     return buffer.toString().trim();
   }

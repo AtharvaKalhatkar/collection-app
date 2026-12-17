@@ -1,0 +1,91 @@
+/// Multi-tier packaging conversions for sachets / strips:
+/// `CV (Case) -> Outer -> Patti -> Pcs (UT)`.
+class PackHierarchyHelper {
+  const PackHierarchyHelper._();
+
+  /// Resolves how many pieces (UT) make 1 Outer. When both [pcsPerPatti] and
+  /// [pattiPerOuter] are set (`> 0`), computes `pcsPerPatti * pattiPerOuter`.
+  /// Otherwise uses direct [pcsPerOuter] if provided.
+  static int effectivePcsPerOuter({
+    required int pcsPerPatti,
+    required int pattiPerOuter,
+    int pcsPerOuter = 0,
+  }) {
+    if (pcsPerPatti > 0 && pattiPerOuter > 0) {
+      return pcsPerPatti * pattiPerOuter;
+    }
+    return pcsPerOuter > 0 ? pcsPerOuter : 0;
+  }
+
+  static int totalUnitsFromTiers({
+    int cases = 0,
+    int outers = 0,
+    int pattis = 0,
+    int units = 0,
+    required int unitsPerCase,
+    int pcsPerPatti = 0,
+    int pattiPerOuter = 0,
+    int pcsPerOuter = 0,
+  }) {
+    final safeUpc = unitsPerCase > 0 ? unitsPerCase : 1;
+    final effOuter = effectivePcsPerOuter(
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
+    );
+    return (cases.clamp(0, 999999) * safeUpc) +
+        (effOuter > 0 ? outers.clamp(0, 999999) * effOuter : 0) +
+        (pcsPerPatti > 0 ? pattis.clamp(0, 999999) * pcsPerPatti : 0) +
+        units.clamp(0, 9999999);
+  }
+
+  static ({int cases, int outers, int pattis, int units}) decomposeTotalUnits({
+    required int totalUnits,
+    required int unitsPerCase,
+    int pcsPerPatti = 0,
+    int pattiPerOuter = 0,
+    int pcsPerOuter = 0,
+  }) {
+    var rem = totalUnits < 0 ? 0 : totalUnits;
+    final safeUpc = unitsPerCase > 0 ? unitsPerCase : 1;
+    final cases = safeUpc > 1 ? rem ~/ safeUpc : rem;
+    rem = safeUpc > 1 ? rem % safeUpc : 0;
+
+    final effOuter = effectivePcsPerOuter(
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
+    );
+    final outers = effOuter > 0 ? rem ~/ effOuter : 0;
+    if (effOuter > 0) rem = rem % effOuter;
+
+    final pattis = pcsPerPatti > 0 ? rem ~/ pcsPerPatti : 0;
+    if (pcsPerPatti > 0) rem = rem % pcsPerPatti;
+
+    return (cases: cases, outers: outers, pattis: pattis, units: rem);
+  }
+
+  static String formatBreakdown({
+    required int totalUnits,
+    required int unitsPerCase,
+    int pcsPerPatti = 0,
+    int pattiPerOuter = 0,
+    int pcsPerOuter = 0,
+  }) {
+    if (totalUnits <= 0) return '0 UT';
+    final d = decomposeTotalUnits(
+      totalUnits: totalUnits,
+      unitsPerCase: unitsPerCase,
+      pcsPerPatti: pcsPerPatti,
+      pattiPerOuter: pattiPerOuter,
+      pcsPerOuter: pcsPerOuter,
+    );
+    final parts = <String>[
+      if (d.cases > 0) '${d.cases} CS',
+      if (d.outers > 0) '${d.outers} Ot',
+      if (d.pattis > 0) '${d.pattis} Pt',
+      if (d.units > 0) '${d.units} UT',
+    ];
+    return parts.isEmpty ? '0 UT' : parts.join(' ');
+  }
+}

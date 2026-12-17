@@ -13,6 +13,7 @@ import '../services/sales_invoice_pdf_service.dart';
 import '../services/tally_integration_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
+import '../utils/pack_hierarchy_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_party_dialog.dart';
 import '../widgets/add_product_dialog.dart';
@@ -5383,7 +5384,22 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                 ),
                               ),
                               Text(
-                                '${item.product.firm} • ${item.product.company} › ${item.product.category} › ${item.product.subcategory} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%',
+                                () {
+                                  final resolvedPack = item.product
+                                      .resolveVariant(item.variant);
+                                  final packParts = <String>[
+                                    if (resolvedPack.pcsPerPatti > 0)
+                                      '1 Pt=${resolvedPack.pcsPerPatti} UT',
+                                    if (resolvedPack.effectivePcsPerOuter > 0)
+                                      resolvedPack.pattiPerOuter > 0
+                                          ? '1 Ot=${resolvedPack.pattiPerOuter} Pt (${resolvedPack.effectivePcsPerOuter} UT)'
+                                          : '1 Ot=${resolvedPack.effectivePcsPerOuter} UT',
+                                  ];
+                                  final packSuffix = packParts.isNotEmpty
+                                      ? ' • ${packParts.join(' • ')}'
+                                      : '';
+                                  return '${item.product.firm} • ${item.product.company} › ${item.product.category} › ${item.product.subcategory} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%$packSuffix';
+                                }(),
                                 style: const TextStyle(
                                   fontSize: 11.5,
                                   color: Color(0xFF64748B),
@@ -5558,6 +5574,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ? variant!.scheme
         : product.scheme);
     final schCtrl = TextEditingController(text: initialScheme);
+    final resolvedProd = product.resolveVariant(variant);
+    final pattiPcsCtrl = TextEditingController(
+      text: resolvedProd.pcsPerPatti > 0 ? '${resolvedProd.pcsPerPatti}' : '',
+    );
+    final outerValCtrl = TextEditingController(
+      text: resolvedProd.pcsPerPatti > 0 && resolvedProd.pattiPerOuter > 0
+          ? '${resolvedProd.pattiPerOuter}'
+          : (resolvedProd.effectivePcsPerOuter > 0
+                ? '${resolvedProd.effectivePcsPerOuter}'
+                : ''),
+    );
     final pFocus = FocusNode();
     final sFocus = FocusNode();
     final mFocus = FocusNode();
@@ -5570,6 +5597,18 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
+          final parsedPattiPcs = int.tryParse(pattiPcsCtrl.text.trim()) ?? 0;
+          final parsedOuterVal = int.tryParse(outerValCtrl.text.trim()) ?? 0;
+          final resolvedPattiPerOuter =
+              (parsedPattiPcs > 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
+          final resolvedPcsPerOuter =
+              (parsedPattiPcs == 0 && parsedOuterVal > 0) ? parsedOuterVal : 0;
+          final effOuterPcs = PackHierarchyHelper.effectivePcsPerOuter(
+            pcsPerPatti: parsedPattiPcs,
+            pattiPerOuter: resolvedPattiPerOuter,
+            pcsPerOuter: resolvedPcsPerOuter,
+          );
+
           Future<void> saveQuickEdit() async {
             await provider.adjustProductVariantStock(
               productId: product.id,
@@ -5580,6 +5619,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               mrp: double.tryParse(mCtrl.text.trim()),
               gstPercent: selectedGst,
               scheme: schCtrl.text.trim(),
+              pcsPerPatti: parsedPattiPcs < 0 ? 0 : parsedPattiPcs,
+              pattiPerOuter: resolvedPattiPerOuter,
+              pcsPerOuter: resolvedPcsPerOuter,
               preserveExistingBatchPrices: true,
             );
             if (dlgCtx.mounted) Navigator.pop(dlgCtx);
@@ -5591,10 +5633,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
             ),
             content: SizedBox(
-              width: 380,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+              width: 390,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                   TextField(
                     controller: stkCtrl,
                     autofocus: true,
@@ -5689,7 +5732,64 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       border: OutlineInputBorder(),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: pattiPcsCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          onChanged: (_) => setDlgState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: '1 Patti = Pcs',
+                            hintText: 'e.g. 16',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: outerValCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          onChanged: (_) => setDlgState(() {}),
+                          decoration: InputDecoration(
+                            labelText: parsedPattiPcs > 0
+                                ? '1 Outer = Patti'
+                                : '1 Outer = Pcs',
+                            hintText: parsedPattiPcs > 0 ? 'e.g. 5' : 'e.g. 80',
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (parsedPattiPcs > 0 || effOuterPcs > 0) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      [
+                        if (parsedPattiPcs > 0) '1 Patti = $parsedPattiPcs Pcs',
+                        if (effOuterPcs > 0)
+                          resolvedPattiPerOuter > 0
+                              ? '1 Outer = $resolvedPattiPerOuter Patti ($effOuterPcs Pcs)'
+                              : '1 Outer = $effOuterPcs Pcs',
+                        '1 CV = ${resolvedProd.unitsPerCase} Pcs',
+                      ].join(' • '),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F766E),
+                      ),
+                    ),
+                  ],
                 ],
+                ),
               ),
             ),
             actions: [

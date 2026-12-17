@@ -10,6 +10,7 @@ import '../models/route_model.dart';
 import '../models/shop_model.dart';
 import '../providers/collection_provider.dart';
 import '../utils/theme.dart';
+import '../utils/currency_formatter.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../utils/image_compress_helper.dart';
 import 'add_shop_screen.dart';
@@ -55,7 +56,21 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
   DateTime? _deliveryDate;
 
   final _billNoController = TextEditingController();
-  final _amountController = TextEditingController();
+  final _billAmountController = TextEditingController();
+  final _chittiAmountController = TextEditingController();
+
+  double? _parseOptionalAmount(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 0.0;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+    return parsed;
+  }
+
+  double get _billAmountValue => _parseOptionalAmount(_billAmountController.text) ?? 0.0;
+  double get _chittiAmountValue => _parseOptionalAmount(_chittiAmountController.text) ?? 0.0;
+  double get _computedTotalAmount =>
+      ((_billAmountValue + _chittiAmountValue) * 100).round() / 100.0;
 
   final List<String> _photosBase64 = [];
   final Map<String, Uint8List> _photoBytesCache = {};
@@ -113,7 +128,8 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
   @override
   void dispose() {
     _billNoController.dispose();
-    _amountController.dispose();
+    _billAmountController.dispose();
+    _chittiAmountController.dispose();
     super.dispose();
   }
 
@@ -179,7 +195,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
 
             // Amount
             if (result.amount != null && result.amount! > 0) {
-              _amountController.text = result.amount!.toStringAsFixed(0);
+              _billAmountController.text = result.amount!.toStringAsFixed(0);
             }
 
             // Extracted English Party Name
@@ -581,9 +597,19 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
     }
 
     final billNo = _billNoController.text.trim();
-    final amount = double.tryParse(_amountController.text.trim()) ?? 0.0;
-    if (amount <= 0) {
+    final billAmount = _parseOptionalAmount(_billAmountController.text);
+    final chittiAmount = _parseOptionalAmount(_chittiAmountController.text);
+    if (billAmount == null) {
       QuickAlert.error(context, 'Please enter a valid bill amount');
+      return;
+    }
+    if (chittiAmount == null) {
+      QuickAlert.error(context, 'Please enter a valid chitti amount');
+      return;
+    }
+    final amount = ((billAmount + chittiAmount) * 100).round() / 100.0;
+    if (amount <= 0) {
+      QuickAlert.error(context, 'Please enter a valid bill or chitti amount');
       return;
     }
 
@@ -619,7 +645,11 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
       _persistDefaults(route.id, shop?.id ?? _selectedShopId!);
 
       if (mounted) {
-        QuickAlert.success(context, 'Bill No: $billNo (₹${amount.toStringAsFixed(0)}) saved!');
+        final formattedTotal = CurrencyFormatter.format(amount, showDecimals: true);
+        final chittiNote = chittiAmount > 0
+            ? ' (incl. Chitti ${CurrencyFormatter.format(chittiAmount, showDecimals: true)})'
+            : '';
+        QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal$chittiNote) saved!');
         Navigator.pop(context, newPendingBill);
       }
     } catch (e) {
@@ -1422,9 +1452,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 7. TOTAL BILL AMOUNT
+              // 7. BILL AMOUNT (Main Invoice)
               const Text(
-                '7. TOTAL BILL AMOUNT (₹)',
+                '7. BILL AMOUNT (₹)',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -1433,28 +1463,133 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              TextFormField(
-                controller: _amountController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
-                decoration: InputDecoration(
-                  prefixText: '₹ ',
-                  prefixStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.primary),
-                  hintText: '0.00',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
+              _buildAmountInputField(
+                fieldKey: const Key('add_bill_amount_field'),
+                controller: _billAmountController,
+                accentColor: firmPrimaryColor,
                 validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Please enter total bill amount';
+                  if (val != null && val.trim().isNotEmpty) {
+                    if (_parseOptionalAmount(val) == null) {
+                      return 'Please enter a valid bill amount';
+                    }
                   }
-                  final parsed = double.tryParse(val.trim());
-                  if (parsed == null || parsed <= 0) {
-                    return 'Amount must be greater than zero';
+                  if (_computedTotalAmount <= 0) {
+                    return 'Please enter bill amount or chitti amount';
                   }
                   return null;
                 },
+              ),
+              const SizedBox(height: 18),
+
+              // 8. CHITTI AMOUNT (Rough Bill - added automatically to Total)
+              Row(
+                children: [
+                  const Text(
+                    '8. CHITTI AMOUNT (₹)',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                      color: Colors.blueGrey,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.amber.shade50,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.amber.shade300),
+                    ),
+                    child: const Text(
+                      'Rough Bill • Optional',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _buildAmountInputField(
+                fieldKey: const Key('add_bill_chitti_field'),
+                controller: _chittiAmountController,
+                accentColor: const Color(0xFFB45309),
+                validator: (val) {
+                  if (val != null && val.trim().isNotEmpty && _parseOptionalAmount(val) == null) {
+                    return 'Please enter a valid chitti amount';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 18),
+
+              // 9. TOTAL BILL AMOUNT (Bill Amount + Chitti Amount)
+              const Text(
+                '9. TOTAL BILL AMOUNT (₹)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: Colors.blueGrey,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                key: const Key('add_bill_total_display'),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                decoration: BoxDecoration(
+                  color: firmPrimaryColor.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: firmPrimaryColor.withValues(alpha: 0.35),
+                    width: 1.2,
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Total Bill Amount',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _chittiAmountValue > 0
+                                ? 'Bill ${CurrencyFormatter.format(_billAmountValue, showDecimals: true)} + Chitti ${CurrencyFormatter.format(_chittiAmountValue, showDecimals: true)}'
+                                : 'Bill Amount + Chitti Amount',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _chittiAmountValue > 0
+                                  ? firmPrimaryColor
+                                  : Colors.blueGrey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      CurrencyFormatter.format(_computedTotalAmount, showDecimals: true),
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        color: firmPrimaryColor,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 28),
 
@@ -1481,6 +1616,38 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildAmountInputField({
+    required Key fieldKey,
+    required TextEditingController controller,
+    required Color accentColor,
+    required String? Function(String?) validator,
+  }) {
+    return TextFormField(
+      key: fieldKey,
+      controller: controller,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      style: const TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w800,
+        color: Color(0xFF0F172A),
+      ),
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        prefixText: '₹ ',
+        prefixStyle: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          color: accentColor,
+        ),
+        hintText: '0.00',
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      validator: validator,
     );
   }
 }

@@ -12,7 +12,10 @@ import '../providers/collection_provider.dart';
 import '../services/location_tracking_service.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/gowardhan_ghee_helper.dart';
 import '../utils/order_share_helper.dart';
+import '../utils/pack_hierarchy_helper.dart';
+import '../utils/rate_precision.dart';
 import '../utils/shop_proximity_helper.dart';
 import '../utils/theme.dart';
 import '../widgets/add_product_dialog.dart';
@@ -53,11 +56,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   final Map<String, double> _schemeByKey = {};
   final Map<String, double> _schemeCaseAmtByKey = {};
   final Set<String> _schemeAmtModeKeys = {};
+  final Map<String, double> _marginByKey = {};
   final Map<String, String> _selectedVariantLabelByProduct = {};
   final Map<String, String> _selectedSkuIdByGroup = {};
   final Map<String, TextEditingController> _csControllers = {};
+  final Map<String, TextEditingController> _outerControllers = {};
+  final Map<String, TextEditingController> _pattiControllers = {};
   final Map<String, TextEditingController> _utControllers = {};
   final Map<String, TextEditingController> _schemeControllers = {};
+  final Map<String, TextEditingController> _kgControllers = {};
+  final Map<String, TextEditingController> _marginControllers = {};
 
   final TextEditingController _notesController = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
@@ -93,6 +101,31 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   static double _parseCaseAmountInput(String raw) =>
       (double.tryParse(raw.trim()) ?? 0.0).clamp(0.0, 999999.0).toDouble();
+
+  static double _parseMarginInput(String raw) =>
+      (double.tryParse(raw.trim()) ?? 0.0).clamp(0.0, 99999.0).toDouble();
+
+  static double _parseKgInput(String raw) =>
+      (double.tryParse(raw.trim()) ?? 0.0).clamp(0.0, 99999.0).toDouble();
+
+  static bool _isGowardhanGheeProduct(
+    CatalogProduct prod, {
+    String? variantLabel,
+  }) => GowardhanGheeHelper.isGowardhanGhee(
+    productName: prod.name,
+    company: prod.company,
+    productId: prod.id,
+    variantLabel: variantLabel,
+  );
+
+  static double _gheeUnitsPerKgFor(
+    CatalogProduct prod, {
+    String? variantLabel,
+  }) => GowardhanGheeHelper.unitsPerKg(
+    productName: prod.name,
+    packing: prod.packing,
+    variantLabel: variantLabel,
+  );
 
   static double _caseSaleValueFor(CatalogProduct effective) {
     final effectiveRate = effective.rate > 0
@@ -140,11 +173,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           gstPercent: item.gstPercent,
           discountPercent: item.discountPercent,
           schemePerCase: item.schemePerCase,
+          gheeMarginPerKg: item.gheeMarginPerKg,
           quantity: norm.totalUnits,
           unit: item.unit,
           cases: norm.cases,
           units: norm.units,
           unitsPerCase: item.unitsPerCase,
+          pcsPerPatti: item.pcsPerPatti,
+          pattiPerOuter: item.pattiPerOuter,
+          pcsPerOuter: item.pcsPerOuter,
           weightKg: item.weightKg,
           photoUrl: item.photoUrl,
           photoBase64: item.photoBase64,
@@ -157,6 +194,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         }
         if (item.discountPercent > 0) {
           _schemeByKey[cartItem.cartKey] = item.discountPercent;
+        }
+        if (item.gheeMarginPerKg > 0) {
+          _marginByKey[cartItem.cartKey] = item.gheeMarginPerKg;
         }
         if (item.variantLabel != null && item.variantLabel!.isNotEmpty) {
           _selectedVariantLabelByProduct.putIfAbsent(
@@ -392,17 +432,55 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 nextKey = OrderItem.cartKeyFor(baseProduct.id, val);
               }
               final existing = _cart[nextKey];
+              final selectedSku = isGroupedManas
+                  ? group.skus.firstWhere(
+                      (s) => s.id == val,
+                      orElse: () => baseProduct,
+                    )
+                  : baseProduct.resolveVariant(baseProduct.variantByLabel(val));
+              final upk = _isGowardhanGheeProduct(selectedSku)
+                  ? _gheeUnitsPerKgFor(selectedSku)
+                  : 0.0;
+              final nextKg = (upk > 0 && (existing?.totalUnits ?? 0) > 0)
+                  ? GowardhanGheeHelper.kgFromUnits(
+                      totalUnits: existing!.totalUnits,
+                      unitsPerKg: upk,
+                    )
+                  : 0.0;
+              final isMultiTierNext =
+                  upk <= 0 && selectedSku.hasMultiTierPacking;
+              final nextDecomp = isMultiTierNext && existing != null
+                  ? PackHierarchyHelper.decomposeTotalUnits(
+                      totalUnits: existing.totalUnits,
+                      unitsPerCase: selectedSku.unitsPerCase,
+                      pcsPerPatti: selectedSku.pcsPerPatti,
+                      pattiPerOuter: selectedSku.pattiPerOuter,
+                      pcsPerOuter: selectedSku.pcsPerOuter,
+                    )
+                  : (
+                      cases: existing?.cases ?? 0,
+                      outers: 0,
+                      pattis: 0,
+                      units: existing?.units ?? 0,
+                    );
               _syncControllersForProduct(
                 nextKey,
-                existing?.cases ?? 0,
-                existing?.units ?? 0,
+                nextDecomp.cases,
+                nextDecomp.units,
+                outers: nextDecomp.outers,
+                pattis: nextDecomp.pattis,
                 discountPercent:
                     existing?.discountPercent ?? _schemeByKey[nextKey] ?? 0.0,
                 schemePerCase:
                     existing?.schemePerCase ??
                     _schemeCaseAmtByKey[nextKey] ??
                     0.0,
+                marginPercent:
+                    existing?.gheeMarginPerKg ?? _marginByKey[nextKey] ?? 0.0,
+                kg: nextKg,
                 syncSchemeText: true,
+                syncMarginText: true,
+                syncKgText: true,
               );
             });
             onAfterSelect?.call();
@@ -434,12 +512,36 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return ctrl;
   }
 
+  TextEditingController _getOuterController(String productId, int val) {
+    final existing = _outerControllers[productId];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController(text: val > 0 ? '$val' : '');
+    _outerControllers[productId] = ctrl;
+    return ctrl;
+  }
+
+  TextEditingController _getPattiController(String productId, int val) {
+    final existing = _pattiControllers[productId];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController(text: val > 0 ? '$val' : '');
+    _pattiControllers[productId] = ctrl;
+    return ctrl;
+  }
+
   TextEditingController _getUtController(String productId, int val) {
     final existing = _utControllers[productId];
     if (existing != null) return existing;
     final ctrl = TextEditingController(text: val > 0 ? '$val' : '');
     _utControllers[productId] = ctrl;
     return ctrl;
+  }
+
+  static void _setControllerText(TextEditingController? ctrl, String next) {
+    if (ctrl == null || ctrl.text == next) return;
+    ctrl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
   }
 
   TextEditingController _getSchemeController(String cartKey, double pct) {
@@ -453,42 +555,70 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return ctrl;
   }
 
+  TextEditingController _getKgController(String cartKey, double kgVal) {
+    final existing = _kgControllers[cartKey];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController(
+      text: GowardhanGheeHelper.formatKg(kgVal),
+    );
+    _kgControllers[cartKey] = ctrl;
+    return ctrl;
+  }
+
+  TextEditingController _getMarginController(
+    String cartKey,
+    double marginPct,
+  ) {
+    final existing = _marginControllers[cartKey];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController(text: _formatNumInput(marginPct));
+    _marginControllers[cartKey] = ctrl;
+    return ctrl;
+  }
+
   void _syncControllersForProduct(
     String productId,
     int cases,
     int units, {
+    int? outers,
+    int? pattis,
     double? discountPercent,
     double? schemePerCase,
+    double? marginPercent,
+    double? kg,
     bool syncSchemeText = false,
+    bool syncMarginText = false,
+    bool syncKgText = false,
   }) {
-    final csCtrl = _csControllers[productId];
-    final csStr = cases > 0 ? '$cases' : '';
-    if (csCtrl != null && csCtrl.text != csStr) {
-      csCtrl.value = TextEditingValue(
-        text: csStr,
-        selection: TextSelection.collapsed(offset: csStr.length),
+    _setControllerText(_csControllers[productId], cases > 0 ? '$cases' : '');
+    if (outers != null) {
+      _setControllerText(
+        _outerControllers[productId],
+        outers > 0 ? '$outers' : '',
       );
     }
-    final utCtrl = _utControllers[productId];
-    final utStr = units > 0 ? '$units' : '';
-    if (utCtrl != null && utCtrl.text != utStr) {
-      utCtrl.value = TextEditingValue(
-        text: utStr,
-        selection: TextSelection.collapsed(offset: utStr.length),
+    if (pattis != null) {
+      _setControllerText(
+        _pattiControllers[productId],
+        pattis > 0 ? '$pattis' : '',
       );
     }
+    _setControllerText(_utControllers[productId], units > 0 ? '$units' : '');
     if (syncSchemeText) {
       final schCtrl = _schemeControllers[productId];
       final val = _schemeAmtModeKeys.contains(productId)
           ? (schemePerCase ?? _schemeCaseAmtByKey[productId] ?? 0.0)
           : (discountPercent ?? _schemeByKey[productId] ?? 0.0);
-      final schStr = _formatNumInput(val);
-      if (schCtrl != null && schCtrl.text != schStr) {
-        schCtrl.value = TextEditingValue(
-          text: schStr,
-          selection: TextSelection.collapsed(offset: schStr.length),
-        );
-      }
+      _setControllerText(schCtrl, _formatNumInput(val));
+    }
+    if (syncMarginText) {
+      final marginCtrl = _marginControllers[productId];
+      final mVal = marginPercent ?? _marginByKey[productId] ?? 0.0;
+      _setControllerText(marginCtrl, _formatNumInput(mVal));
+    }
+    if (syncKgText) {
+      final kgCtrl = _kgControllers[productId];
+      _setControllerText(kgCtrl, GowardhanGheeHelper.formatKg(kg ?? 0.0));
     }
   }
 
@@ -654,10 +784,22 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     for (final c in _csControllers.values) {
       c.dispose();
     }
+    for (final c in _outerControllers.values) {
+      c.dispose();
+    }
+    for (final c in _pattiControllers.values) {
+      c.dispose();
+    }
     for (final c in _utControllers.values) {
       c.dispose();
     }
     for (final c in _schemeControllers.values) {
+      c.dispose();
+    }
+    for (final c in _kgControllers.values) {
+      c.dispose();
+    }
+    for (final c in _marginControllers.values) {
       c.dispose();
     }
     super.dispose();
@@ -676,11 +818,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     CatalogProduct product, {
     ProductPackVariant? variant,
     int? cases,
+    int? outers,
+    int? pattis,
     int? units,
+    double? kg,
     double? discountPercent,
     double? schemePerCase,
+    double? marginPercent,
     bool syncInputs = false,
     bool syncSchemeText = false,
+    bool syncKgText = true,
+    bool syncMarginText = false,
   }) {
     setState(() {
       final activeVariant = variant ?? _activeVariantFor(product);
@@ -690,21 +838,95 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ? '${product.name} (${activeVariant.label})'
           : product.name;
 
+      final isGhee = _isGowardhanGheeProduct(
+        effective,
+        variantLabel: activeVariant?.label,
+      );
+      final unitsPerKg = isGhee
+          ? _gheeUnitsPerKgFor(effective, variantLabel: activeVariant?.label)
+          : 0.0;
+      final isMultiTier = !isGhee && effective.hasMultiTierPacking;
+
       final existing = _cart[cartKey];
-      final rawCases = cases ?? existing?.cases ?? 0;
-      final rawUnits = units ?? existing?.units ?? 0;
+      late final int rawCases;
+      late final int rawUnits;
+      if (kg != null && unitsPerKg > 0) {
+        final conv = GowardhanGheeHelper.unitsFromKg(
+          kg: kg,
+          unitsPerKg: unitsPerKg,
+          unitsPerCase: effective.unitsPerCase,
+        );
+        rawCases = conv.cases;
+        rawUnits = conv.units;
+      } else if (isMultiTier && (outers != null || pattis != null)) {
+        final tot = PackHierarchyHelper.totalUnitsFromTiers(
+          cases: cases ?? 0,
+          outers: outers ?? 0,
+          pattis: pattis ?? 0,
+          units: units ?? 0,
+          unitsPerCase: effective.unitsPerCase,
+          pcsPerPatti: effective.pcsPerPatti,
+          pattiPerOuter: effective.pattiPerOuter,
+          pcsPerOuter: effective.pcsPerOuter,
+        );
+        final upc = effective.unitsPerCase > 0 ? effective.unitsPerCase : 1;
+        rawCases = tot ~/ upc;
+        rawUnits = tot % upc;
+      } else {
+        rawCases = cases ?? existing?.cases ?? 0;
+        rawUnits = units ?? existing?.units ?? 0;
+      }
       final norm = OrderItem.normalizeCaseAndUnits(
         cases: rawCases,
         units: rawUnits,
         unitsPerCase: effective.unitsPerCase,
       );
-      final effectiveOrderRate = effective.rate > 0
+
+      final double resolvedMargin;
+      if (isGhee && marginPercent != null) {
+        resolvedMargin = marginPercent.clamp(0.0, 99999.0).toDouble();
+        if (resolvedMargin > 0) {
+          _marginByKey[cartKey] = resolvedMargin;
+        } else {
+          _marginByKey.remove(cartKey);
+        }
+      } else if (isGhee) {
+        resolvedMargin =
+            _marginByKey[cartKey] ?? existing?.gheeMarginPerKg ?? 0.0;
+      } else {
+        resolvedMargin = 0.0;
+      }
+
+      final catalogOrderRate = effective.rate > 0
           ? effective.rate
           : effective.purchaseRate;
+      final gheeRev =
+          (isGhee && resolvedMargin > 0 && effective.mrp > 0 && unitsPerKg > 0)
+          ? GowardhanGheeHelper.reverseFromMarginPerKg(
+              mrp: effective.mrp,
+              catalogRate: catalogOrderRate,
+              gstPercent: effective.gstPercent,
+              unitsPerKg: unitsPerKg,
+              marginPerKg: resolvedMargin,
+            )
+          : null;
+      final double effectiveOrderRate = gheeRev != null
+          ? (gheeRev.rate > 0 ? gheeRev.rate : catalogOrderRate)
+          : catalogOrderRate;
 
       late final double resolvedScheme;
       late final double resolvedCaseAmt;
-      if (schemePerCase != null) {
+      if (gheeRev != null) {
+        resolvedCaseAmt = 0.0;
+        _schemeCaseAmtByKey.remove(cartKey);
+        _schemeAmtModeKeys.remove(cartKey);
+        resolvedScheme = gheeRev.discountPercent;
+      } else if (isGhee && marginPercent != null && resolvedMargin <= 0) {
+        resolvedCaseAmt = 0.0;
+        _schemeCaseAmtByKey.remove(cartKey);
+        _schemeAmtModeKeys.remove(cartKey);
+        resolvedScheme = 0.0;
+      } else if (schemePerCase != null) {
         resolvedCaseAmt = schemePerCase < 0 ? 0.0 : schemePerCase;
         if (resolvedCaseAmt > 0) {
           _schemeCaseAmtByKey[cartKey] = resolvedCaseAmt;
@@ -744,6 +966,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         _schemeByKey.remove(cartKey);
       }
 
+      final resolvedWeightKg = (isGhee && unitsPerKg > 0)
+          ? GowardhanGheeHelper.caseWeightKg(
+              productName: effective.name,
+              unitsPerCase: effective.unitsPerCase,
+              packing: activeVariant?.label ?? effective.packing,
+              variantLabel: activeVariant?.label,
+            )
+          : effective.weightKg;
+
       if (norm.cases <= 0 && norm.units <= 0) {
         _cart.remove(cartKey);
       } else {
@@ -758,28 +989,60 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           gstPercent: effective.gstPercent,
           discountPercent: resolvedScheme,
           schemePerCase: resolvedCaseAmt,
+          gheeMarginPerKg: resolvedMargin,
           quantity: norm.totalUnits,
           unit: effective.defaultUnit,
           cases: norm.cases,
           units: norm.units,
           unitsPerCase: effective.unitsPerCase,
-          weightKg: effective.weightKg,
+          pcsPerPatti: effective.pcsPerPatti,
+          pattiPerOuter: effective.pattiPerOuter,
+          pcsPerOuter: effective.effectivePcsPerOuter,
+          weightKg: resolvedWeightKg,
           photoUrl: effective.photoUrl,
           photoBase64: effective.photoBase64,
           variantLabel: activeVariant?.label,
         );
       }
+      final derivedKg = (isGhee && unitsPerKg > 0 && norm.totalUnits > 0)
+          ? GowardhanGheeHelper.kgFromUnits(
+              totalUnits: norm.totalUnits,
+              unitsPerKg: unitsPerKg,
+            )
+          : 0.0;
+      final tierSync = isMultiTier
+          ? PackHierarchyHelper.decomposeTotalUnits(
+              totalUnits: norm.totalUnits,
+              unitsPerCase: effective.unitsPerCase,
+              pcsPerPatti: effective.pcsPerPatti,
+              pattiPerOuter: effective.pattiPerOuter,
+              pcsPerOuter: effective.pcsPerOuter,
+            )
+          : (
+              cases: norm.cases,
+              outers: 0,
+              pattis: 0,
+              units: norm.units,
+            );
       if (syncInputs ||
           syncSchemeText ||
-          norm.cases != rawCases ||
-          norm.units != rawUnits) {
+          syncMarginText ||
+          syncKgText ||
+          kg != null ||
+          (!isMultiTier && (norm.cases != rawCases || norm.units != rawUnits))) {
         _syncControllersForProduct(
           cartKey,
-          norm.cases,
-          norm.units,
+          tierSync.cases,
+          tierSync.units,
+          outers: isMultiTier ? tierSync.outers : null,
+          pattis: isMultiTier ? tierSync.pattis : null,
           discountPercent: resolvedScheme,
           schemePerCase: resolvedCaseAmt,
+          marginPercent: resolvedMargin,
+          kg: derivedKg,
           syncSchemeText: syncSchemeText,
+          syncMarginText: syncMarginText,
+          syncKgText: syncKgText && kg == null,
         );
       }
     });
@@ -823,8 +1086,32 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     double activeSchemePct = 0.0,
     double activeSchemePerCase = 0.0,
     bool isCaseAmtMode = false,
+    double activeMarginPct = 0.0,
+    String? variantLabelOverride,
   }) {
-    final variantLabel = prod.hasVariants ? prod.packing : null;
+    final variantLabel = variantLabelOverride ?? (prod.hasVariants ? prod.packing : null);
+    final isGhee = _isGowardhanGheeProduct(prod, variantLabel: variantLabel);
+    final isMultiTier = !isGhee && prod.hasMultiTierPacking;
+    final gheeUpk = isGhee
+        ? _gheeUnitsPerKgFor(prod, variantLabel: variantLabel)
+        : 0.0;
+    final catalogRate = prod.rate > 0 ? prod.rate : prod.purchaseRate;
+    final hasGheeMargin =
+        isGhee && activeMarginPct > 0 && prod.mrp > 0 && gheeUpk > 0;
+    final gheeRev = hasGheeMargin
+        ? GowardhanGheeHelper.reverseFromMarginPerKg(
+            mrp: prod.mrp,
+            catalogRate: catalogRate,
+            gstPercent: prod.gstPercent,
+            unitsPerKg: gheeUpk,
+            marginPerKg: activeMarginPct,
+          )
+        : (
+            rate: 0.0,
+            discountPercent: 0.0,
+            netBottleWithGst: 0.0,
+            netPerKgWithGst: 0.0,
+          );
     final baseStock = OrderCatalogService.getBaseStock(
       prod.id,
       variantLabel: variantLabel,
@@ -850,11 +1137,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         ? effectiveCaseRate / prod.unitsPerCase
         : displaySaleRate * (1.0 - (effectiveDiscountPct / 100.0));
     final showNetRate =
+        !hasGheeMargin &&
         displaySaleRate > 0 &&
         effectiveDiscountPct > 0 &&
         netRate < displaySaleRate - 0.005;
     final showLiveScheme =
-        activeSchemePct > 0 || (isCaseAmtMode && activeSchemePerCase > 0);
+        !isGhee &&
+        (activeSchemePct > 0 || (isCaseAmtMode && activeSchemePerCase > 0));
     final showStock =
         baseStock > 0 ||
         liveStock > 0 ||
@@ -865,6 +1154,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final hasAny =
         prod.mrp > 0 ||
         displaySaleRate > 0 ||
+        hasGheeMargin ||
+        gheeUpk > 0 ||
+        isMultiTier ||
         prod.scheme.trim().isNotEmpty ||
         showLiveScheme ||
         showStock;
@@ -919,7 +1211,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               ),
             ),
           ),
-        if (displaySaleRate > 0)
+        if (!hasGheeMargin && displaySaleRate > 0)
           Container(
             padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
             decoration: BoxDecoration(
@@ -933,6 +1225,86 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 fontWeight: FontWeight.w800,
                 fontSize: fontSize,
                 color: const Color(0xFFC2410C),
+              ),
+            ),
+          ),
+        if (hasGheeMargin && gheeRev.netBottleWithGst > 0) ...[
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFF86EFAC)),
+            ),
+            child: Text(
+              'Net ₹${gheeRev.netBottleWithGst.toStringAsFixed(2)}/btl (${_formatRupeeCompact(gheeRev.netPerKgWithGst)}/KG)',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: fontSize,
+                color: const Color(0xFF15803D),
+              ),
+            ),
+          ),
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 6 : 9,
+              vertical: padV,
+            ),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFFFCD34D)),
+            ),
+            child: Text(
+              gheeRev.discountPercent > 0
+                  ? 'Margin ₹${_formatNumInput(activeMarginPct)}/kg • Disc ${_formatPercentLabel(gheeRev.discountPercent)}'
+                  : 'Margin ₹${_formatNumInput(activeMarginPct)}/kg • Ex-GST ₹${RatePrecision.format(gheeRev.rate)}',
+              style: TextStyle(
+                fontSize: smallFont,
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFFB45309),
+              ),
+            ),
+          ),
+        ],
+        if (isMultiTier)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFFC7D2FE)),
+            ),
+            child: Text(
+              [
+                if (prod.pcsPerPatti > 0)
+                  '1 Pt=${prod.pcsPerPatti} ${prod.defaultUnit}',
+                if (prod.effectivePcsPerOuter > 0)
+                  prod.pcsPerPatti > 0 && prod.pattiPerOuter > 0
+                      ? '1 Ot=${prod.pattiPerOuter} Pt (${prod.effectivePcsPerOuter})'
+                      : '1 Ot=${prod.effectivePcsPerOuter} ${prod.defaultUnit}',
+              ].join(' • '),
+              style: TextStyle(
+                fontSize: smallFont,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF3730A3),
+              ),
+            ),
+          ),
+        if (isGhee && gheeUpk > 0 && !hasGheeMargin)
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: padV),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDFA),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xFF99F6E4)),
+            ),
+            child: Text(
+              '1 KG = ${GowardhanGheeHelper.formatUnitsPerKg(gheeUpk)} ${prod.defaultUnit}',
+              style: TextStyle(
+                fontSize: smallFont,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF0F766E),
               ),
             ),
           ),
@@ -1049,11 +1421,37 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final currentProd = _activeSkuForGroup(currentGroup);
     final initVariant = _activeVariantFor(currentProd);
     final initKey = OrderItem.cartKeyFor(currentProd.id, initVariant?.label);
+    final initProdResolved = currentProd.resolveVariant(initVariant);
+    final initIsGhee = _isGowardhanGheeProduct(
+      initProdResolved,
+      variantLabel: initVariant?.label,
+    );
+    final initIsMultiTier = !initIsGhee && initProdResolved.hasMultiTierPacking;
+    final initDecomp = initIsMultiTier && (_cart[initKey]?.totalUnits ?? 0) > 0
+        ? PackHierarchyHelper.decomposeTotalUnits(
+            totalUnits: _cart[initKey]!.totalUnits,
+            unitsPerCase: initProdResolved.unitsPerCase,
+            pcsPerPatti: initProdResolved.pcsPerPatti,
+            pattiPerOuter: initProdResolved.pattiPerOuter,
+            pcsPerOuter: initProdResolved.pcsPerOuter,
+          )
+        : (
+            cases: _cart[initKey]?.cases ?? 0,
+            outers: 0,
+            pattis: 0,
+            units: _cart[initKey]?.units ?? 0,
+          );
     final csModalCtrl = TextEditingController(
-      text: (_cart[initKey]?.cases ?? 0) > 0 ? '${_cart[initKey]!.cases}' : '',
+      text: initDecomp.cases > 0 ? '${initDecomp.cases}' : '',
+    );
+    final outerModalCtrl = TextEditingController(
+      text: initDecomp.outers > 0 ? '${initDecomp.outers}' : '',
+    );
+    final pattiModalCtrl = TextEditingController(
+      text: initDecomp.pattis > 0 ? '${initDecomp.pattis}' : '',
     );
     final utModalCtrl = TextEditingController(
-      text: (_cart[initKey]?.units ?? 0) > 0 ? '${_cart[initKey]!.units}' : '',
+      text: initDecomp.units > 0 ? '${initDecomp.units}' : '',
     );
     final initScheme =
         _cart[initKey]?.discountPercent ?? _schemeByKey[initKey] ?? 0.0;
@@ -1068,19 +1466,69 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       ),
     );
 
+    final initMargin =
+        _cart[initKey]?.gheeMarginPerKg ?? _marginByKey[initKey] ?? 0.0;
+    final initUpk = initIsGhee
+        ? _gheeUnitsPerKgFor(initProdResolved, variantLabel: initVariant?.label)
+        : 0.0;
+    final initKg = initUpk > 0 && (_cart[initKey]?.totalUnits ?? 0) > 0
+        ? GowardhanGheeHelper.kgFromUnits(
+            totalUnits: _cart[initKey]!.totalUnits,
+            unitsPerKg: initUpk,
+          )
+        : 0.0;
+    final kgModalCtrl = TextEditingController(
+      text: GowardhanGheeHelper.formatKg(initKg),
+    );
+    final marginModalCtrl = TextEditingController(
+      text: _formatNumInput(initMargin),
+    );
+
     void loadGroup(OrderProductGroup g) {
       final p = _activeSkuForGroup(g);
       final av = _activeVariantFor(p);
+      final eff = p.resolveVariant(av);
       final k = OrderItem.cartKeyFor(p.id, av?.label);
       final existing = _cart[k];
-      csModalCtrl.text = (existing?.cases ?? 0) > 0 ? '${existing!.cases}' : '';
-      utModalCtrl.text = (existing?.units ?? 0) > 0 ? '${existing!.units}' : '';
+      final upk = _isGowardhanGheeProduct(eff, variantLabel: av?.label)
+          ? _gheeUnitsPerKgFor(eff, variantLabel: av?.label)
+          : 0.0;
+      final isMulti = upk <= 0 && eff.hasMultiTierPacking;
+      final decomp = isMulti && (existing?.totalUnits ?? 0) > 0
+          ? PackHierarchyHelper.decomposeTotalUnits(
+              totalUnits: existing!.totalUnits,
+              unitsPerCase: eff.unitsPerCase,
+              pcsPerPatti: eff.pcsPerPatti,
+              pattiPerOuter: eff.pattiPerOuter,
+              pcsPerOuter: eff.pcsPerOuter,
+            )
+          : (
+              cases: existing?.cases ?? 0,
+              outers: 0,
+              pattis: 0,
+              units: existing?.units ?? 0,
+            );
+      csModalCtrl.text = decomp.cases > 0 ? '${decomp.cases}' : '';
+      outerModalCtrl.text = decomp.outers > 0 ? '${decomp.outers}' : '';
+      pattiModalCtrl.text = decomp.pattis > 0 ? '${decomp.pattis}' : '';
+      utModalCtrl.text = decomp.units > 0 ? '${decomp.units}' : '';
       final isAmt = _schemeAmtModeKeys.contains(k);
       schemeModalCtrl.text = _formatNumInput(
         isAmt
             ? (_schemeCaseAmtByKey[k] ?? existing?.schemePerCase ?? 0.0)
             : (existing?.discountPercent ?? _schemeByKey[k] ?? 0.0),
       );
+      marginModalCtrl.text = _formatNumInput(
+        existing?.gheeMarginPerKg ?? _marginByKey[k] ?? 0.0,
+      );
+      kgModalCtrl.text = (upk > 0 && (existing?.totalUnits ?? 0) > 0)
+          ? GowardhanGheeHelper.formatKg(
+              GowardhanGheeHelper.kgFromUnits(
+                totalUnits: existing!.totalUnits,
+                unitsPerKg: upk,
+              ),
+            )
+          : '';
     }
 
     showModalBottomSheet(
@@ -1227,7 +1675,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     ],
                     const SizedBox(height: 12),
 
-                    // Optional MRP, Sale Rate, Net Rate, Active Scheme & Stock
+                    // Optional MRP, Sale Rate, Net Rate, Active Scheme / Margin & Stock
                     _buildOrderPriceBadges(
                       prod,
                       dense: false,
@@ -1240,6 +1688,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           _schemeCaseAmtByKey[modalCartKey] ??
                           0.0,
                       isCaseAmtMode: _schemeAmtModeKeys.contains(modalCartKey),
+                      activeMarginPct:
+                          _cart[modalCartKey]?.gheeMarginPerKg ??
+                          _marginByKey[modalCartKey] ??
+                          0.0,
+                      variantLabelOverride: activeVariant?.label,
                     ),
                     const SizedBox(height: 14),
 
@@ -1283,6 +1736,26 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   final curUt =
                                       int.tryParse(utModalCtrl.text.trim()) ??
                                       0;
+                                  final modalIsGhee = _isGowardhanGheeProduct(
+                                    prod,
+                                    variantLabel: activeVariant?.label,
+                                  );
+                                  final modalMulti =
+                                      !modalIsGhee && prod.hasMultiTierPacking;
+                                  final curOut = modalMulti
+                                      ? (int.tryParse(
+                                                  outerModalCtrl.text.trim(),
+                                                ) ??
+                                                0)
+                                            .clamp(0, 99999)
+                                      : null;
+                                  final curPat = modalMulti
+                                      ? (int.tryParse(
+                                                  pattiModalCtrl.text.trim(),
+                                                ) ??
+                                                0)
+                                            .clamp(0, 99999)
+                                      : null;
                                   final isAmt = _schemeAmtModeKeys.contains(
                                     modalCartKey,
                                   );
@@ -1291,6 +1764,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       baseProd,
                                       variant: activeVariant,
                                       cases: newCs,
+                                      outers: curOut,
+                                      pattis: curPat,
                                       units: curUt,
                                       discountPercent: isAmt
                                           ? null
@@ -1306,27 +1781,30 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     );
                                   });
                                   final updated = _cart[modalCartKey];
-                                  final normCsStr = (updated?.cases ?? 0) > 0
-                                      ? '${updated!.cases}'
-                                      : '';
-                                  final normUtStr = (updated?.units ?? 0) > 0
-                                      ? '${updated!.units}'
-                                      : '';
-                                  if (csModalCtrl.text != normCsStr) {
-                                    csModalCtrl.value = TextEditingValue(
-                                      text: normCsStr,
-                                      selection: TextSelection.collapsed(
-                                        offset: normCsStr.length,
-                                      ),
-                                    );
+                                  if (!modalMulti) {
+                                    final normCsStr = (updated?.cases ?? 0) > 0
+                                        ? '${updated!.cases}'
+                                        : '';
+                                    final normUtStr = (updated?.units ?? 0) > 0
+                                        ? '${updated!.units}'
+                                        : '';
+                                    _setControllerText(csModalCtrl, normCsStr);
+                                    _setControllerText(utModalCtrl, normUtStr);
                                   }
-                                  if (utModalCtrl.text != normUtStr) {
-                                    utModalCtrl.value = TextEditingValue(
-                                      text: normUtStr,
-                                      selection: TextSelection.collapsed(
-                                        offset: normUtStr.length,
+                                  final modalUpk = modalIsGhee
+                                      ? _gheeUnitsPerKgFor(
+                                          prod,
+                                          variantLabel: activeVariant?.label,
+                                        )
+                                      : 0.0;
+                                  if (modalUpk > 0) {
+                                    final kgStr = GowardhanGheeHelper.formatKg(
+                                      GowardhanGheeHelper.kgFromUnits(
+                                        totalUnits: updated?.totalUnits ?? 0,
+                                        unitsPerKg: modalUpk,
                                       ),
                                     );
+                                    _setControllerText(kgModalCtrl, kgStr);
                                   }
                                 },
                               ),
@@ -1371,6 +1849,26 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                   final curCs =
                                       int.tryParse(csModalCtrl.text.trim()) ??
                                       0;
+                                  final modalIsGhee = _isGowardhanGheeProduct(
+                                    prod,
+                                    variantLabel: activeVariant?.label,
+                                  );
+                                  final modalMulti =
+                                      !modalIsGhee && prod.hasMultiTierPacking;
+                                  final curOut = modalMulti
+                                      ? (int.tryParse(
+                                                  outerModalCtrl.text.trim(),
+                                                ) ??
+                                                0)
+                                            .clamp(0, 99999)
+                                      : null;
+                                  final curPat = modalMulti
+                                      ? (int.tryParse(
+                                                  pattiModalCtrl.text.trim(),
+                                                ) ??
+                                                0)
+                                            .clamp(0, 99999)
+                                      : null;
                                   final isAmt = _schemeAmtModeKeys.contains(
                                     modalCartKey,
                                   );
@@ -1379,6 +1877,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       baseProd,
                                       variant: activeVariant,
                                       cases: curCs,
+                                      outers: curOut,
+                                      pattis: curPat,
                                       units: newUt,
                                       discountPercent: isAmt
                                           ? null
@@ -1394,27 +1894,30 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     );
                                   });
                                   final updated = _cart[modalCartKey];
-                                  final normCsStr = (updated?.cases ?? 0) > 0
-                                      ? '${updated!.cases}'
-                                      : '';
-                                  final normUtStr = (updated?.units ?? 0) > 0
-                                      ? '${updated!.units}'
-                                      : '';
-                                  if (csModalCtrl.text != normCsStr) {
-                                    csModalCtrl.value = TextEditingValue(
-                                      text: normCsStr,
-                                      selection: TextSelection.collapsed(
-                                        offset: normCsStr.length,
-                                      ),
-                                    );
+                                  if (!modalMulti) {
+                                    final normCsStr = (updated?.cases ?? 0) > 0
+                                        ? '${updated!.cases}'
+                                        : '';
+                                    final normUtStr = (updated?.units ?? 0) > 0
+                                        ? '${updated!.units}'
+                                        : '';
+                                    _setControllerText(csModalCtrl, normCsStr);
+                                    _setControllerText(utModalCtrl, normUtStr);
                                   }
-                                  if (utModalCtrl.text != normUtStr) {
-                                    utModalCtrl.value = TextEditingValue(
-                                      text: normUtStr,
-                                      selection: TextSelection.collapsed(
-                                        offset: normUtStr.length,
+                                  final modalUpk = modalIsGhee
+                                      ? _gheeUnitsPerKgFor(
+                                          prod,
+                                          variantLabel: activeVariant?.label,
+                                        )
+                                      : 0.0;
+                                  if (modalUpk > 0) {
+                                    final kgStr = GowardhanGheeHelper.formatKg(
+                                      GowardhanGheeHelper.kgFromUnits(
+                                        totalUnits: updated?.totalUnits ?? 0,
+                                        unitsPerKg: modalUpk,
                                       ),
                                     );
+                                    _setControllerText(kgModalCtrl, kgStr);
                                   }
                                 },
                               ),
@@ -1423,7 +1926,86 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         ),
                       ],
                     ),
+                    if (!_isGowardhanGheeProduct(
+                          prod,
+                          variantLabel: activeVariant?.label,
+                        ) &&
+                        prod.hasMultiTierPacking) ...[
+                      const SizedBox(height: 10),
+                      _buildMultiTierOrderInputs(
+                        keyPrefix: 'modal',
+                        cartKey: modalCartKey,
+                        product: prod,
+                        csCtrl: csModalCtrl,
+                        utCtrl: utModalCtrl,
+                        outerCtrl: prod.effectivePcsPerOuter > 0
+                            ? outerModalCtrl
+                            : null,
+                        pattiCtrl: prod.pcsPerPatti > 0 ? pattiModalCtrl : null,
+                        onTierChanged: ({
+                          required cases,
+                          required outers,
+                          required pattis,
+                          required looseUnits,
+                        }) {
+                          final isAmt = _schemeAmtModeKeys.contains(modalCartKey);
+                          setModalState(() {
+                            _updateCartItem(
+                              baseProd,
+                              variant: activeVariant,
+                              cases: cases,
+                              outers: outers,
+                              pattis: pattis,
+                              units: looseUnits,
+                              discountPercent: isAmt
+                                  ? null
+                                  : _parsePercentInput(schemeModalCtrl.text),
+                              schemePerCase: isAmt
+                                  ? _parseCaseAmountInput(schemeModalCtrl.text)
+                                  : null,
+                              syncInputs: true,
+                            );
+                          });
+                        },
+                      ),
+                    ],
                     const SizedBox(height: 10),
+                    if (_isGowardhanGheeProduct(
+                      prod,
+                      variantLabel: activeVariant?.label,
+                    ))
+                      _buildGheeKgMarginRow(
+                        keyPrefix: 'modal',
+                        cartKey: modalCartKey,
+                        product: prod,
+                        baseProduct: baseProd,
+                        activeVariant: activeVariant,
+                        kgCtrl: kgModalCtrl,
+                        marginCtrl: marginModalCtrl,
+                        unitsPerKg: _gheeUnitsPerKgFor(
+                          prod,
+                          variantLabel: activeVariant?.label,
+                        ),
+                        casesVal: _cart[modalCartKey]?.cases ?? 0,
+                        unitsVal: _cart[modalCartKey]?.units ?? 0,
+                        marginVal:
+                            _cart[modalCartKey]?.gheeMarginPerKg ??
+                            _marginByKey[modalCartKey] ??
+                            0.0,
+                        onAfterChange: () {
+                          setModalState(() {});
+                          final updated = _cart[modalCartKey];
+                          _setControllerText(
+                            csModalCtrl,
+                            (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '',
+                          );
+                          _setControllerText(
+                            utModalCtrl,
+                            (updated?.units ?? 0) > 0 ? '${updated!.units}' : '',
+                          );
+                        },
+                      )
+                    else
                     Center(
                       child: SizedBox(
                         width: 156,
@@ -1538,8 +2120,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       ),
     ).then((_) {
       csModalCtrl.dispose();
+      outerModalCtrl.dispose();
+      pattiModalCtrl.dispose();
       utModalCtrl.dispose();
       schemeModalCtrl.dispose();
+      kgModalCtrl.dispose();
+      marginModalCtrl.dispose();
     });
   }
 
@@ -2762,9 +3348,65 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         _schemeCaseAmtByKey[cartKey] ??
                         0.0;
 
-                    final csCtrl = _getCsController(cartKey, casesVal);
-                    final utCtrl = _getUtController(cartKey, unitsVal);
+                    final isGhee = _isGowardhanGheeProduct(
+                      product,
+                      variantLabel: activeVariant?.label,
+                    );
+                    final isMultiTier = !isGhee && product.hasMultiTierPacking;
+                    final tierDecomp =
+                        isMultiTier && (cartItem?.totalUnits ?? 0) > 0
+                        ? PackHierarchyHelper.decomposeTotalUnits(
+                            totalUnits: cartItem!.totalUnits,
+                            unitsPerCase: product.unitsPerCase,
+                            pcsPerPatti: product.pcsPerPatti,
+                            pattiPerOuter: product.pattiPerOuter,
+                            pcsPerOuter: product.pcsPerOuter,
+                          )
+                        : (
+                            cases: casesVal,
+                            outers: 0,
+                            pattis: 0,
+                            units: unitsVal,
+                          );
+
+                    final csCtrl = _getCsController(
+                      cartKey,
+                      isMultiTier ? tierDecomp.cases : casesVal,
+                    );
+                    final outerCtrl =
+                        isMultiTier && product.effectivePcsPerOuter > 0
+                        ? _getOuterController(cartKey, tierDecomp.outers)
+                        : null;
+                    final pattiCtrl = isMultiTier && product.pcsPerPatti > 0
+                        ? _getPattiController(cartKey, tierDecomp.pattis)
+                        : null;
+                    final utCtrl = _getUtController(
+                      cartKey,
+                      isMultiTier ? tierDecomp.units : unitsVal,
+                    );
                     final schemeCtrl = _getSchemeController(cartKey, schemeVal);
+                    final gheeUnitsPerKg = isGhee
+                        ? _gheeUnitsPerKgFor(
+                            product,
+                            variantLabel: activeVariant?.label,
+                          )
+                        : 0.0;
+                    final marginVal =
+                        cartItem?.gheeMarginPerKg ??
+                        _marginByKey[cartKey] ??
+                        0.0;
+                    final kgVal = (isGhee && gheeUnitsPerKg > 0 && (cartItem?.totalUnits ?? 0) > 0)
+                        ? GowardhanGheeHelper.kgFromUnits(
+                            totalUnits: cartItem!.totalUnits,
+                            unitsPerKg: gheeUnitsPerKg,
+                          )
+                        : 0.0;
+                    final kgCtrl = isGhee
+                        ? _getKgController(cartKey, kgVal)
+                        : null;
+                    final marginCtrl = isGhee
+                        ? _getMarginController(cartKey, marginVal)
+                        : null;
 
                     final otherPackItems = group.hasGroupedSkus
                         ? group.skus
@@ -2921,12 +3563,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       activeSchemePct: schemeVal,
                                       activeSchemePerCase: schemeCaseAmtVal,
                                       isCaseAmtMode: isSchemeAmtMode,
+                                      activeMarginPct: marginVal,
+                                      variantLabelOverride:
+                                          activeVariant?.label,
                                     ),
                                     const SizedBox(height: 8),
 
-                                    // Direct Numeric Input Boxes: CS | UT | Scheme (responsive mobile-friendly toggle)
+                                    // Direct Numeric Input Boxes: CS | UT (+ Outer/Patti if configured) | Scheme / Ghee
                                     LayoutBuilder(
                                       builder: (context, inputBox) {
+                                        int readInt(TextEditingController? c) =>
+                                            c == null
+                                            ? 0
+                                            : (int.tryParse(c.text.trim()) ?? 0)
+                                                  .clamp(0, 99999);
                                         final csInput = _buildCompactOrderInput(
                                           key: ValueKey(
                                             'order_cs_input_$cartKey',
@@ -2934,7 +3584,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           label:
                                               'CS (${product.unitsPerCase} UT)',
                                           controller: csCtrl,
-                                          isActive: casesVal > 0,
+                                          isActive: isMultiTier
+                                              ? readInt(csCtrl) > 0
+                                              : casesVal > 0,
                                           onChanged: (val) {
                                             final parsedCs =
                                                 (int.tryParse(val.trim()) ?? 0)
@@ -2943,6 +3595,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                               baseProduct,
                                               variant: activeVariant,
                                               cases: parsedCs,
+                                              outers: isMultiTier
+                                                  ? readInt(outerCtrl)
+                                                  : null,
+                                              pattis: isMultiTier
+                                                  ? readInt(pattiCtrl)
+                                                  : null,
+                                              units: isMultiTier
+                                                  ? readInt(utCtrl)
+                                                  : null,
                                             );
                                           },
                                         );
@@ -2953,7 +3614,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           label:
                                               'UT (1 ${product.defaultUnit})',
                                           controller: utCtrl,
-                                          isActive: unitsVal > 0,
+                                          isActive: isMultiTier
+                                              ? readInt(utCtrl) > 0
+                                              : unitsVal > 0,
                                           onChanged: (val) {
                                             final parsedUt =
                                                 (int.tryParse(val.trim()) ?? 0)
@@ -2961,6 +3624,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                             _updateCartItem(
                                               baseProduct,
                                               variant: activeVariant,
+                                              cases: isMultiTier
+                                                  ? readInt(csCtrl)
+                                                  : null,
+                                              outers: isMultiTier
+                                                  ? readInt(outerCtrl)
+                                                  : null,
+                                              pattis: isMultiTier
+                                                  ? readInt(pattiCtrl)
+                                                  : null,
                                               units: parsedUt,
                                             );
                                           },
@@ -3101,7 +3773,51 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                 utInput,
                                               ],
                                             ),
+                                            if (isMultiTier) ...[
+                                              const SizedBox(height: 8),
+                                              _buildMultiTierOrderInputs(
+                                                keyPrefix: 'order',
+                                                cartKey: cartKey,
+                                                product: product,
+                                                csCtrl: csCtrl,
+                                                utCtrl: utCtrl,
+                                                outerCtrl: outerCtrl,
+                                                pattiCtrl: pattiCtrl,
+                                                onTierChanged: ({
+                                                  required cases,
+                                                  required outers,
+                                                  required pattis,
+                                                  required looseUnits,
+                                                }) {
+                                                  _updateCartItem(
+                                                    baseProduct,
+                                                    variant: activeVariant,
+                                                    cases: cases,
+                                                    outers: outers,
+                                                    pattis: pattis,
+                                                    units: looseUnits,
+                                                  );
+                                                },
+                                              ),
+                                            ],
                                             const SizedBox(height: 8),
+                                            if (isGhee &&
+                                                kgCtrl != null &&
+                                                marginCtrl != null)
+                                              _buildGheeKgMarginRow(
+                                                keyPrefix: 'order',
+                                                cartKey: cartKey,
+                                                product: product,
+                                                baseProduct: baseProduct,
+                                                activeVariant: activeVariant,
+                                                kgCtrl: kgCtrl,
+                                                marginCtrl: marginCtrl,
+                                                unitsPerKg: gheeUnitsPerKg,
+                                                casesVal: casesVal,
+                                                unitsVal: unitsVal,
+                                                marginVal: marginVal,
+                                              )
+                                            else
                                             Center(
                                               child: SizedBox(
                                                 width: 158,
@@ -3162,10 +3878,54 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                       );
                                                   final existing =
                                                       _cart[nextKey];
+                                                  final nextSku = group.skus
+                                                      .firstWhere(
+                                                        (s) => s.id == it.productId,
+                                                        orElse: () => baseProduct,
+                                                      );
+                                                  final upk = _isGowardhanGheeProduct(nextSku)
+                                                      ? _gheeUnitsPerKgFor(nextSku)
+                                                      : 0.0;
+                                                  final nextKg = (upk > 0 && (existing?.totalUnits ?? 0) > 0)
+                                                      ? GowardhanGheeHelper.kgFromUnits(
+                                                          totalUnits: existing!.totalUnits,
+                                                          unitsPerKg: upk,
+                                                        )
+                                                      : 0.0;
+                                                  final isMultiNext =
+                                                      upk <= 0 &&
+                                                      nextSku.hasMultiTierPacking;
+                                                  final decompNext =
+                                                      isMultiNext &&
+                                                          existing != null
+                                                      ? PackHierarchyHelper.decomposeTotalUnits(
+                                                          totalUnits:
+                                                              existing.totalUnits,
+                                                          unitsPerCase:
+                                                              nextSku.unitsPerCase,
+                                                          pcsPerPatti:
+                                                              nextSku.pcsPerPatti,
+                                                          pattiPerOuter:
+                                                              nextSku.pattiPerOuter,
+                                                          pcsPerOuter:
+                                                              nextSku.pcsPerOuter,
+                                                        )
+                                                      : (
+                                                          cases:
+                                                              existing?.cases ??
+                                                              0,
+                                                          outers: 0,
+                                                          pattis: 0,
+                                                          units:
+                                                              existing?.units ??
+                                                              0,
+                                                        );
                                                   _syncControllersForProduct(
                                                     nextKey,
-                                                    existing?.cases ?? 0,
-                                                    existing?.units ?? 0,
+                                                    decompNext.cases,
+                                                    decompNext.units,
+                                                    outers: decompNext.outers,
+                                                    pattis: decompNext.pattis,
                                                     discountPercent:
                                                         existing
                                                             ?.discountPercent ??
@@ -3176,7 +3936,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                             ?.schemePerCase ??
                                                         _schemeCaseAmtByKey[nextKey] ??
                                                         0.0,
+                                                    marginPercent:
+                                                        existing
+                                                            ?.gheeMarginPerKg ??
+                                                        _marginByKey[nextKey] ??
+                                                        0.0,
+                                                    kg: nextKg,
                                                     syncSchemeText: true,
+                                                    syncMarginText: true,
+                                                    syncKgText: true,
                                                   );
                                                 });
                                               } else if (it.variantLabel !=
@@ -3235,6 +4003,266 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
   }
 
+  Widget _buildGheeKgMarginRow({
+    required String keyPrefix,
+    required String cartKey,
+    required CatalogProduct product,
+    required CatalogProduct baseProduct,
+    required ProductPackVariant? activeVariant,
+    required TextEditingController kgCtrl,
+    required TextEditingController marginCtrl,
+    required double unitsPerKg,
+    required int casesVal,
+    required int unitsVal,
+    required double marginVal,
+    VoidCallback? onAfterChange,
+  }) {
+    final upkStr = GowardhanGheeHelper.formatUnitsPerKg(unitsPerKg);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            _buildCompactOrderInput(
+              key: ValueKey('${keyPrefix}_kg_input_$cartKey'),
+              label: upkStr.isNotEmpty ? 'KG ($upkStr UT/kg)' : 'KG',
+              controller: kgCtrl,
+              decimal: true,
+              maxDecimals: 3,
+              hintText: '0',
+              suffixText: 'kg',
+              isActive: casesVal > 0 || unitsVal > 0,
+              activeFillColor: const Color(0xFFF0FDFA),
+              activeBorderColor: const Color(0xFF0F766E),
+              onChanged: (val) {
+                final parsedKg = _parseKgInput(val);
+                _updateCartItem(
+                  baseProduct,
+                  variant: activeVariant,
+                  kg: parsedKg,
+                  syncKgText: false,
+                );
+                onAfterChange?.call();
+              },
+            ),
+            const SizedBox(width: 8),
+            _buildCompactOrderInput(
+              key: ValueKey('${keyPrefix}_margin_input_$cartKey'),
+              label: 'Margin (₹/kg)',
+              controller: marginCtrl,
+              decimal: true,
+              maxDecimals: 2,
+              hintText: '100',
+              prefixText: '₹',
+              suffixText: '/kg',
+              isActive: marginVal > 0,
+              activeFillColor: const Color(0xFFFEF3C7),
+              activeBorderColor: const Color(0xFFB45309),
+              onChanged: (val) {
+                final parsedMargin = _parseMarginInput(val);
+                _updateCartItem(
+                  baseProduct,
+                  variant: activeVariant,
+                  marginPercent: parsedMargin,
+                  syncKgText: false,
+                  syncMarginText: false,
+                );
+                onAfterChange?.call();
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text(
+              'Std ₹/kg:',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF64748B),
+              ),
+            ),
+            for (final preset in GowardhanGheeHelper.standardMarginsPerKg)
+              InkWell(
+                key: ValueKey(
+                  '${keyPrefix}_ghee_margin_chip_${preset.round()}_$cartKey',
+                ),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () {
+                  final isSelected = (marginVal - preset).abs() < 0.01;
+                  final nextVal = isSelected ? 0.0 : preset;
+                  final nextText = _formatNumInput(nextVal);
+                  _setControllerText(marginCtrl, nextText);
+                  _updateCartItem(
+                    baseProduct,
+                    variant: activeVariant,
+                    marginPercent: nextVal,
+                    syncKgText: false,
+                    syncMarginText: true,
+                  );
+                  onAfterChange?.call();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (marginVal - preset).abs() < 0.01
+                        ? const Color(0xFFFEF3C7)
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: (marginVal - preset).abs() < 0.01
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFFCBD5E1),
+                      width: (marginVal - preset).abs() < 0.01 ? 1.4 : 1.0,
+                    ),
+                  ),
+                  child: Text(
+                    '₹${preset.round()}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: (marginVal - preset).abs() < 0.01
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMultiTierOrderInputs({
+    required String keyPrefix,
+    required String cartKey,
+    required CatalogProduct product,
+    required TextEditingController csCtrl,
+    required TextEditingController utCtrl,
+    TextEditingController? outerCtrl,
+    TextEditingController? pattiCtrl,
+    required void Function({
+      required int cases,
+      required int outers,
+      required int pattis,
+      required int looseUnits,
+    })
+    onTierChanged,
+  }) {
+    if (outerCtrl == null && pattiCtrl == null) {
+      return const SizedBox.shrink();
+    }
+    int readCtrl(TextEditingController? c) =>
+        c == null ? 0 : (int.tryParse(c.text.trim()) ?? 0).clamp(0, 99999);
+
+    final curCases = readCtrl(csCtrl);
+    final curOuters = readCtrl(outerCtrl);
+    final curPattis = readCtrl(pattiCtrl);
+    final curUnits = readCtrl(utCtrl);
+    final totalUnits = PackHierarchyHelper.totalUnitsFromTiers(
+      cases: curCases,
+      outers: curOuters,
+      pattis: curPattis,
+      units: curUnits,
+      unitsPerCase: product.unitsPerCase,
+      pcsPerPatti: product.pcsPerPatti,
+      pattiPerOuter: product.pattiPerOuter,
+      pcsPerOuter: product.pcsPerOuter,
+    );
+    final breakdown = totalUnits > 0
+        ? PackHierarchyHelper.formatBreakdown(
+            totalUnits: totalUnits,
+            unitsPerCase: product.unitsPerCase,
+            pcsPerPatti: product.pcsPerPatti,
+            pattiPerOuter: product.pattiPerOuter,
+            pcsPerOuter: product.pcsPerOuter,
+          )
+        : '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            if (outerCtrl != null)
+              _buildCompactOrderInput(
+                key: ValueKey('${keyPrefix}_outer_input_$cartKey'),
+                label: 'Outer (${product.effectivePcsPerOuter} UT)',
+                controller: outerCtrl,
+                isActive: curOuters > 0,
+                activeFillColor: const Color(0xFFEEF2FF),
+                activeBorderColor: const Color(0xFF4F46E5),
+                onChanged: (val) {
+                  final nextOuters = (int.tryParse(val.trim()) ?? 0).clamp(
+                    0,
+                    99999,
+                  );
+                  onTierChanged(
+                    cases: curCases,
+                    outers: nextOuters,
+                    pattis: curPattis,
+                    looseUnits: curUnits,
+                  );
+                },
+              ),
+            if (outerCtrl != null && pattiCtrl != null)
+              const SizedBox(width: 8),
+            if (pattiCtrl != null)
+              _buildCompactOrderInput(
+                key: ValueKey('${keyPrefix}_patti_input_$cartKey'),
+                label: 'Patti (${product.pcsPerPatti} UT)',
+                controller: pattiCtrl,
+                isActive: curPattis > 0,
+                activeFillColor: const Color(0xFFF0FDFA),
+                activeBorderColor: const Color(0xFF0F766E),
+                onChanged: (val) {
+                  final nextPattis = (int.tryParse(val.trim()) ?? 0).clamp(
+                    0,
+                    99999,
+                  );
+                  onTierChanged(
+                    cases: curCases,
+                    outers: curOuters,
+                    pattis: nextPattis,
+                    looseUnits: curUnits,
+                  );
+                },
+              ),
+          ],
+        ),
+        if (totalUnits > 0) ...[
+          const SizedBox(height: 5),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FDFA),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: const Color(0xFF99F6E4)),
+            ),
+            child: Text(
+              breakdown.isNotEmpty
+                  ? '= $totalUnits ${product.defaultUnit} ($breakdown)'
+                  : '= $totalUnits ${product.defaultUnit}',
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF0F766E),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildCompactOrderInput({
     Key? key,
     required String label,
@@ -3243,6 +4271,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     required bool isActive,
     required ValueChanged<String> onChanged,
     bool decimal = false,
+    int maxDecimals = 2,
     String? hintText,
     String? prefixText,
     String? suffixText,
@@ -3274,7 +4303,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               inputFormatters: [
                 decimal
                     ? FilteringTextInputFormatter.allow(
-                        RegExp(r'^\d*\.?\d{0,2}'),
+                        RegExp('^\\d*\\.?\\d{0,$maxDecimals}'),
                       )
                     : FilteringTextInputFormatter.digitsOnly,
               ],
@@ -4012,18 +5041,52 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               setState(() {
                                 _cart.remove(item.cartKey);
                                 _schemeByKey.remove(item.cartKey);
+                                _schemeCaseAmtByKey.remove(item.cartKey);
+                                _marginByKey.remove(item.cartKey);
                                 _syncControllersForProduct(
                                   item.cartKey,
                                   0,
                                   0,
+                                  outers: 0,
+                                  pattis: 0,
                                   discountPercent: 0.0,
+                                  schemePerCase: 0.0,
+                                  marginPercent: 0.0,
+                                  kg: 0.0,
                                   syncSchemeText: true,
+                                  syncMarginText: true,
+                                  syncKgText: true,
                                 );
                               });
                             },
                           ),
                         ],
                       ),
+                      if (item.hasMultiTierPacking &&
+                          item.tierBreakdownLabel.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEEF2FF),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: const Color(0xFFC7D2FE),
+                            ),
+                          ),
+                          child: Text(
+                            'Pack: ${item.tierBreakdownLabel} (= ${item.totalUnits} ${item.unit})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF3730A3),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 8),
 
                       // Clean Aligned Table Grid
@@ -4068,22 +5131,32 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               isBoldVal: true,
                             ),
                           ),
+                          if (item.gheeMarginPerKg > 0)
+                            Expanded(
+                              flex: 2,
+                              child: _buildTableCell(
+                                'Margin',
+                                '₹${_formatNumInput(item.gheeMarginPerKg)}/kg',
+                                align: TextAlign.center,
+                                isBoldVal: true,
+                              ),
+                            ),
                           if (item.discountPercent > 0)
                             Expanded(
                               flex: 2,
                               child: _buildTableCell(
-                                'Scheme',
+                                item.gheeMarginPerKg > 0 ? 'Disc' : 'Scheme',
                                 _formatPercentLabel(item.discountPercent),
                                 align: TextAlign.center,
                                 isBoldVal: true,
                               ),
                             ),
-                          if (item.totalWeightKg > 0)
+                          if (item.orderedKg > 0)
                             Expanded(
                               flex: 2,
                               child: _buildTableCell(
                                 'Kg',
-                                item.totalWeightKg.toStringAsFixed(2),
+                                item.orderedKg.toStringAsFixed(2),
                                 align: TextAlign.right,
                               ),
                             )
@@ -4270,10 +5343,59 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   }
 
   void _showOrderItemEditDialog(OrderItem item) {
-    final csCtrl = TextEditingController(text: '${item.cases}');
-    final utCtrl = TextEditingController(text: '${item.units}');
+    final isGhee = item.isGowardhanGhee;
+    final isMultiTier = !isGhee && item.hasMultiTierPacking;
+    final initDecomp = isMultiTier && item.totalUnits > 0
+        ? PackHierarchyHelper.decomposeTotalUnits(
+            totalUnits: item.totalUnits,
+            unitsPerCase: item.unitsPerCase,
+            pcsPerPatti: item.pcsPerPatti,
+            pattiPerOuter: item.pattiPerOuter,
+            pcsPerOuter: item.pcsPerOuter,
+          )
+        : (cases: item.cases, outers: 0, pattis: 0, units: item.units);
+    final csCtrl = TextEditingController(text: '${initDecomp.cases}');
+    final outerCtrl = TextEditingController(
+      text: initDecomp.outers > 0 ? '${initDecomp.outers}' : '',
+    );
+    final pattiCtrl = TextEditingController(
+      text: initDecomp.pattis > 0 ? '${initDecomp.pattis}' : '',
+    );
+    final utCtrl = TextEditingController(text: '${initDecomp.units}');
+    final gheeUpk = item.gheeUnitsPerKg;
+    final gheeLivePricing = isGhee
+        ? OrderCatalogService.getLivePricing(
+            item.productId,
+            variantLabel: item.variantLabel,
+          )
+        : null;
+    final gheeCatalogProd = isGhee
+        ? OrderCatalogService.findProductById(item.productId)
+        : null;
+    final double resolvedMrp = (gheeLivePricing?.mrp ?? 0.0) > 0
+        ? gheeLivePricing!.mrp
+        : (gheeCatalogProd?.mrp ?? 0.0);
+    final double fallbackCatalogRate = (gheeLivePricing?.rate ?? 0.0) > 0
+        ? gheeLivePricing!.rate
+        : ((gheeCatalogProd?.rate ?? 0.0) > 0
+              ? gheeCatalogProd!.rate
+              : item.rate);
+    final kgCtrl = TextEditingController(
+      text: (isGhee && gheeUpk > 0 && item.totalUnits > 0)
+          ? GowardhanGheeHelper.formatKg(
+              GowardhanGheeHelper.kgFromUnits(
+                totalUnits: item.totalUnits,
+                unitsPerKg: gheeUpk,
+              ),
+            )
+          : '',
+    );
+    final marginCtrl = TextEditingController(
+      text: _formatNumInput(item.gheeMarginPerKg),
+    );
     bool editCaseAmt =
-        _schemeAmtModeKeys.contains(item.cartKey) || item.schemePerCase > 0;
+        !isGhee &&
+        (_schemeAmtModeKeys.contains(item.cartKey) || item.schemePerCase > 0);
     final double initCaseAmt = item.schemePerCase > 0
         ? item.schemePerCase
         : (_schemeCaseAmtByKey[item.cartKey] ??
@@ -4293,7 +5415,67 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     showDialog<void>(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
-        builder: (stCtx, setDlgState) => AlertDialog(
+        builder: (stCtx, setDlgState) {
+          final parsedEditMargin =
+              isGhee ? _parseMarginInput(marginCtrl.text) : 0.0;
+          final gheeEditRev =
+              (isGhee && parsedEditMargin > 0 && resolvedMrp > 0 && gheeUpk > 0)
+              ? GowardhanGheeHelper.reverseFromMarginPerKg(
+                  mrp: resolvedMrp,
+                  catalogRate: fallbackCatalogRate,
+                  gstPercent: item.gstPercent,
+                  unitsPerKg: gheeUpk,
+                  marginPerKg: parsedEditMargin,
+                )
+              : null;
+          final effectiveEditRate = gheeEditRev != null
+              ? gheeEditRev.rate
+              : (isGhee ? fallbackCatalogRate : item.rate);
+          final effectiveEditNetWithGst = gheeEditRev != null
+              ? gheeEditRev.netBottleWithGst
+              : (effectiveEditRate > 0
+                    ? effectiveEditRate *
+                          (1.0 + (item.gstPercent.clamp(0.0, 100.0) / 100.0))
+                    : 0.0);
+          final editCases = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          );
+          final editOuters = (int.tryParse(outerCtrl.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          );
+          final editPattis = (int.tryParse(pattiCtrl.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          );
+          final editLooseUnits = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          );
+          final editTotalUnits = isMultiTier
+              ? PackHierarchyHelper.totalUnitsFromTiers(
+                  cases: editCases,
+                  outers: editOuters,
+                  pattis: editPattis,
+                  units: editLooseUnits,
+                  unitsPerCase: item.unitsPerCase,
+                  pcsPerPatti: item.pcsPerPatti,
+                  pattiPerOuter: item.pattiPerOuter,
+                  pcsPerOuter: item.pcsPerOuter,
+                )
+              : ((editCases * (item.unitsPerCase > 0 ? item.unitsPerCase : 1)) +
+                    editLooseUnits);
+          final editBreakdown = isMultiTier && editTotalUnits > 0
+              ? PackHierarchyHelper.formatBreakdown(
+                  totalUnits: editTotalUnits,
+                  unitsPerCase: item.unitsPerCase,
+                  pcsPerPatti: item.pcsPerPatti,
+                  pattiPerOuter: item.pattiPerOuter,
+                  pcsPerOuter: item.pcsPerOuter,
+                )
+              : '';
+          return AlertDialog(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
@@ -4303,13 +5485,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
           ),
-          content: Column(
+          content: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                item.rate > 0
-                    ? 'Sale Rate ₹${(item.saleRateWithGst > 0 ? item.saleRateWithGst : item.rate).toStringAsFixed(2)}/${item.unit}  •  1 CS = ${item.unitsPerCase} UT'
-                    : '1 CS = ${item.unitsPerCase} ${item.unit}',
+                gheeEditRev != null
+                    ? 'Net ₹${gheeEditRev.netBottleWithGst.toStringAsFixed(2)}/${item.unit} • Disc ${_formatPercentLabel(gheeEditRev.discountPercent)}'
+                    : (effectiveEditRate > 0
+                          ? 'Net Rate ₹${(effectiveEditNetWithGst > 0 ? effectiveEditNetWithGst : effectiveEditRate).toStringAsFixed(2)}/${item.unit}  •  1 CS = ${item.unitsPerCase} UT'
+                          : '1 CS = ${item.unitsPerCase} ${item.unit}'),
                 style: const TextStyle(
                   fontSize: 12,
                   color: AppTheme.textSecondary,
@@ -4327,6 +5512,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       decoration: const InputDecoration(
                         labelText: 'Cases (CS)',
                       ),
+                      onChanged: isGhee && gheeUpk > 0
+                          ? (_) {
+                              final c = int.tryParse(csCtrl.text.trim()) ?? 0;
+                              final u = int.tryParse(utCtrl.text.trim()) ?? 0;
+                              final tot = (c * item.unitsPerCase) + u;
+                              kgCtrl.text = GowardhanGheeHelper.formatKg(
+                                GowardhanGheeHelper.kgFromUnits(
+                                  totalUnits: tot,
+                                  unitsPerKg: gheeUpk,
+                                ),
+                              );
+                            }
+                          : (isMultiTier ? (_) => setDlgState(() {}) : null),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -4338,11 +5536,184 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       decoration: const InputDecoration(
                         labelText: 'Units (UT)',
                       ),
+                      onChanged: isGhee && gheeUpk > 0
+                          ? (_) {
+                              final c = int.tryParse(csCtrl.text.trim()) ?? 0;
+                              final u = int.tryParse(utCtrl.text.trim()) ?? 0;
+                              final tot = (c * item.unitsPerCase) + u;
+                              kgCtrl.text = GowardhanGheeHelper.formatKg(
+                                GowardhanGheeHelper.kgFromUnits(
+                                  totalUnits: tot,
+                                  unitsPerKg: gheeUpk,
+                                ),
+                              );
+                            }
+                          : (isMultiTier ? (_) => setDlgState(() {}) : null),
                     ),
                   ),
                 ],
               ),
+              if (isMultiTier) ...[
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (item.effectivePcsPerOuter > 0)
+                      Expanded(
+                        child: TextField(
+                          controller: outerCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: InputDecoration(
+                            labelText:
+                                'Outer (${item.effectivePcsPerOuter} UT)',
+                          ),
+                          onChanged: (_) => setDlgState(() {}),
+                        ),
+                      ),
+                    if (item.effectivePcsPerOuter > 0 && item.pcsPerPatti > 0)
+                      const SizedBox(width: 8),
+                    if (item.pcsPerPatti > 0)
+                      Expanded(
+                        child: TextField(
+                          controller: pattiCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: InputDecoration(
+                            labelText: 'Patti (${item.pcsPerPatti} UT)',
+                          ),
+                          onChanged: (_) => setDlgState(() {}),
+                        ),
+                      ),
+                  ],
+                ),
+                if (editTotalUnits > 0) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    editBreakdown.isNotEmpty
+                        ? '= $editTotalUnits ${item.unit} ($editBreakdown)'
+                        : '= $editTotalUnits ${item.unit}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0F766E),
+                    ),
+                  ),
+                ],
+              ],
               const SizedBox(height: 10),
+              if (isGhee) ...[
+                Row(
+                  children: [
+                    if (gheeUpk > 0)
+                      Expanded(
+                        child: TextField(
+                          controller: kgCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'^\d*\.?\d{0,3}'),
+                            ),
+                          ],
+                          decoration: InputDecoration(
+                            labelText:
+                                'KG (${GowardhanGheeHelper.formatUnitsPerKg(gheeUpk)} UT/kg)',
+                            suffixText: 'kg',
+                          ),
+                          onChanged: (v) {
+                            final conv = GowardhanGheeHelper.unitsFromKg(
+                              kg: _parseKgInput(v),
+                              unitsPerKg: gheeUpk,
+                              unitsPerCase: item.unitsPerCase,
+                            );
+                            csCtrl.text = '${conv.cases}';
+                            utCtrl.text = '${conv.units}';
+                          },
+                        ),
+                      ),
+                    if (gheeUpk > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: marginCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        inputFormatters: [
+                          FilteringTextInputFormatter.allow(
+                            RegExp(r'^\d*\.?\d{0,2}'),
+                          ),
+                        ],
+                        decoration: const InputDecoration(
+                          labelText: 'Margin (₹/kg)',
+                          prefixText: '₹',
+                          suffixText: '/kg',
+                        ),
+                        onChanged: (_) => setDlgState(() {}),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      'Std ₹/kg:',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                    for (final preset in GowardhanGheeHelper.standardMarginsPerKg)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () {
+                          final active = (parsedEditMargin - preset).abs() < 0.01;
+                          final nextVal = active ? 0.0 : preset;
+                          setDlgState(() {
+                            marginCtrl.text = _formatNumInput(nextVal);
+                          });
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (parsedEditMargin - preset).abs() < 0.01
+                                ? const Color(0xFFFEF3C7)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: (parsedEditMargin - preset).abs() < 0.01
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFFCBD5E1),
+                            ),
+                          ),
+                          child: Text(
+                            '₹${preset.round()}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: (parsedEditMargin - preset).abs() < 0.01
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ] else
               Center(
                 child: SizedBox(
                   width: 156,
@@ -4449,6 +5820,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               ),
             ],
           ),
+          ),
           actions: [
             TextButton(
               onPressed: () {
@@ -4457,13 +5829,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   _cart.remove(item.cartKey);
                   _schemeByKey.remove(item.cartKey);
                   _schemeCaseAmtByKey.remove(item.cartKey);
+                  _marginByKey.remove(item.cartKey);
                   _syncControllersForProduct(
                     item.cartKey,
                     0,
                     0,
+                    outers: 0,
+                    pattis: 0,
                     discountPercent: 0.0,
                     schemePerCase: 0.0,
+                    marginPercent: 0.0,
+                    kg: 0.0,
                     syncSchemeText: true,
+                    syncMarginText: true,
+                    syncKgText: true,
                   );
                 });
               },
@@ -4482,29 +5861,98 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   0,
                   99999,
                 );
+                final newOuters = (int.tryParse(outerCtrl.text.trim()) ?? 0)
+                    .clamp(0, 99999);
+                final newPattis = (int.tryParse(pattiCtrl.text.trim()) ?? 0)
+                    .clamp(0, 99999);
                 final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(
                   0,
                   99999,
                 );
-                final double newCaseAmt = editCaseAmt
+                final double newMargin = isGhee
+                    ? _parseMarginInput(marginCtrl.text)
+                    : 0.0;
+                final newGheeRev =
+                    (isGhee && newMargin > 0 && resolvedMrp > 0 && gheeUpk > 0)
+                    ? GowardhanGheeHelper.reverseFromMarginPerKg(
+                        mrp: resolvedMrp,
+                        catalogRate: fallbackCatalogRate,
+                        gstPercent: item.gstPercent,
+                        unitsPerKg: gheeUpk,
+                        marginPerKg: newMargin,
+                      )
+                    : null;
+                final double newRate = isGhee
+                    ? (newGheeRev?.rate ?? fallbackCatalogRate)
+                    : item.rate;
+                final double newCaseAmt = !isGhee && editCaseAmt
                     ? _parseCaseAmountInput(schemeCtrl.text)
                     : 0.0;
-                final double newSch = editCaseAmt
-                    ? OrderItem.discountPercentForCaseScheme(
-                        schemePerCase: newCaseAmt,
-                        rate: item.rate,
-                        gstPercent: item.gstPercent,
-                        unitsPerCase: item.unitsPerCase,
-                      )
-                    : _parsePercentInput(schemeCtrl.text);
+                final double newSch = isGhee
+                    ? (newGheeRev?.discountPercent ?? 0.0)
+                    : (editCaseAmt
+                          ? OrderItem.discountPercentForCaseScheme(
+                              schemePerCase: newCaseAmt,
+                              rate: item.rate,
+                              gstPercent: item.gstPercent,
+                              unitsPerCase: item.unitsPerCase,
+                            )
+                          : _parsePercentInput(schemeCtrl.text));
+                final int rawNormCs;
+                final int rawNormUt;
+                if (isMultiTier) {
+                  final tot = PackHierarchyHelper.totalUnitsFromTiers(
+                    cases: newCs,
+                    outers: newOuters,
+                    pattis: newPattis,
+                    units: newUt,
+                    unitsPerCase: item.unitsPerCase,
+                    pcsPerPatti: item.pcsPerPatti,
+                    pattiPerOuter: item.pattiPerOuter,
+                    pcsPerOuter: item.pcsPerOuter,
+                  );
+                  final upc = item.unitsPerCase > 0 ? item.unitsPerCase : 1;
+                  rawNormCs = tot ~/ upc;
+                  rawNormUt = tot % upc;
+                } else {
+                  rawNormCs = newCs;
+                  rawNormUt = newUt;
+                }
                 final norm = OrderItem.normalizeCaseAndUnits(
-                  cases: newCs,
-                  units: newUt,
+                  cases: rawNormCs,
+                  units: rawNormUt,
                   unitsPerCase: item.unitsPerCase,
                 );
+                final updatedKg = (isGhee && gheeUpk > 0)
+                    ? GowardhanGheeHelper.kgFromUnits(
+                        totalUnits: norm.totalUnits,
+                        unitsPerKg: gheeUpk,
+                      )
+                    : 0.0;
+                final saveDecomp = isMultiTier
+                    ? PackHierarchyHelper.decomposeTotalUnits(
+                        totalUnits: norm.totalUnits,
+                        unitsPerCase: item.unitsPerCase,
+                        pcsPerPatti: item.pcsPerPatti,
+                        pattiPerOuter: item.pattiPerOuter,
+                        pcsPerOuter: item.pcsPerOuter,
+                      )
+                    : (
+                        cases: norm.cases,
+                        outers: 0,
+                        pattis: 0,
+                        units: norm.units,
+                      );
                 Navigator.pop(dlgCtx);
                 setState(() {
-                  if (editCaseAmt) {
+                  if (isGhee) {
+                    if (newMargin > 0) {
+                      _marginByKey[item.cartKey] = newMargin;
+                    } else {
+                      _marginByKey.remove(item.cartKey);
+                    }
+                  }
+                  if (editCaseAmt && !isGhee) {
                     _schemeAmtModeKeys.add(item.cartKey);
                     if (newCaseAmt > 0) {
                       _schemeCaseAmtByKey[item.cartKey] = newCaseAmt;
@@ -4524,32 +5972,45 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     _cart.remove(item.cartKey);
                   } else {
                     _cart[item.cartKey] = item.copyWith(
+                      rate: newRate > 0 ? newRate : item.rate,
                       cases: norm.cases,
                       units: norm.units,
                       quantity: norm.totalUnits,
                       discountPercent: newSch,
                       schemePerCase: newCaseAmt,
+                      gheeMarginPerKg: newMargin,
                     );
                   }
                   _syncControllersForProduct(
                     item.cartKey,
-                    norm.cases,
-                    norm.units,
+                    saveDecomp.cases,
+                    saveDecomp.units,
+                    outers: isMultiTier ? saveDecomp.outers : null,
+                    pattis: isMultiTier ? saveDecomp.pattis : null,
                     discountPercent: newSch,
                     schemePerCase: newCaseAmt,
+                    marginPercent: newMargin,
+                    kg: updatedKg,
                     syncSchemeText: true,
+                    syncMarginText: true,
+                    syncKgText: true,
                   );
                 });
               },
               child: const Text('Update'),
             ),
           ],
-        ),
+        );
+        },
       ),
     ).then((_) {
       csCtrl.dispose();
+      outerCtrl.dispose();
+      pattiCtrl.dispose();
       utCtrl.dispose();
       schemeCtrl.dispose();
+      kgCtrl.dispose();
+      marginCtrl.dispose();
     });
   }
 
