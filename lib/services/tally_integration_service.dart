@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:intl/intl.dart';
 import 'package:excel/excel.dart' as xl;
 import 'package:http/http.dart' as http;
@@ -1052,41 +1055,103 @@ class TallyIntegrationService {
   static Future<TallySalesSendResult> sendSalesBillsToLocalTally({
     required List<SalesBillModel> bills,
     required String companyName,
+    bool? isWebOverride,
+    bool? isDesktopOverride,
+    Uri? appUriOverride,
+    http.Client? client,
+    String tallyHost = '127.0.0.1',
+    int tallyPort = 9000,
   }) async {
-    final appUri = Uri.base;
-    if (appUri.scheme != 'http' ||
-        !{'localhost', '127.0.0.1'}.contains(appUri.host) ||
-        appUri.port != 5050) {
-      throw StateError(
-        'Open the app locally at http://localhost:5050 to send vouchers to Tally.',
-      );
-    }
+    final useWeb = isWebOverride ?? kIsWeb;
+    final isDesktop =
+        !useWeb &&
+        (isDesktopOverride ??
+            (defaultTargetPlatform == TargetPlatform.windows ||
+                defaultTargetPlatform == TargetPlatform.linux ||
+                defaultTargetPlatform == TargetPlatform.macOS));
+    final xmlBody = generateSalesBillsXml(bills: bills, companyName: companyName);
+    final ownClient = client == null;
+    final httpClient = client ?? http.Client();
 
-    final response = await http
-        .post(
-          appUri.resolve('/api/tally/import'),
-          headers: const {
-            'Content-Type': 'text/xml; charset=utf-8',
-            'Accept': 'text/xml',
-          },
-          body: generateSalesBillsXml(bills: bills, companyName: companyName),
-        )
-        .timeout(const Duration(seconds: 20));
-
-    if (response.statusCode != 200) {
-      var detail = 'Local Tally bridge returned HTTP ${response.statusCode}.';
-      try {
-        final payload = jsonDecode(response.body);
-        if (payload is Map && payload['error'] is String) {
-          detail = payload['error'] as String;
+    try {
+      if (isDesktop) {
+        final tallyUri = Uri.http('$tallyHost:$tallyPort', '/');
+        final http.Response response;
+        try {
+          response = await httpClient
+              .post(
+                tallyUri,
+                headers: const {
+                  'Content-Type': 'text/xml; charset=utf-8',
+                  'Accept': 'text/xml',
+                },
+                body: xmlBody,
+              )
+              .timeout(const Duration(seconds: 20));
+        } on TimeoutException {
+          throw StateError(
+            'Timed out waiting for TallyPrime at $tallyUri. '
+            'Make sure TallyPrime is open on this laptop with XML/ODBC port $tallyPort enabled, or use Export XML (E).',
+          );
+        } catch (error) {
+          throw StateError(
+            'Could not reach TallyPrime at $tallyUri ($error). '
+            'Check that TallyPrime is open on this laptop with port $tallyPort enabled, or use Export XML (E).',
+          );
         }
-      } on FormatException {
-        // Keep the HTTP status when the local server does not return JSON.
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw StateError(
+            'TallyPrime returned HTTP ${response.statusCode}: ${response.body}',
+          );
+        }
+        return parseTallyImportResponse(response.body);
       }
-      throw StateError(detail);
-    }
 
-    return parseTallyImportResponse(response.body);
+      if (!useWeb) {
+        throw StateError(
+          'Direct Tally send works on the Purva Enterprises Windows Desktop app or via http://localhost:5050 on this laptop. On mobile, use Export XML (E).',
+        );
+      }
+
+      final appUri = appUriOverride ?? Uri.base;
+      if (appUri.scheme != 'http' ||
+          !{'localhost', '127.0.0.1'}.contains(appUri.host) ||
+          appUri.port != 5050) {
+        throw StateError(
+          'Open the web app at http://localhost:5050 to send vouchers directly, use the Purva Enterprises Windows Desktop app, or click Export XML (E).',
+        );
+      }
+
+      final response = await httpClient
+          .post(
+            appUri.resolve('/api/tally/import'),
+            headers: const {
+              'Content-Type': 'text/xml; charset=utf-8',
+              'Accept': 'text/xml',
+            },
+            body: xmlBody,
+          )
+          .timeout(const Duration(seconds: 20));
+
+      if (response.statusCode != 200) {
+        var detail = 'Local Tally bridge returned HTTP ${response.statusCode}.';
+        try {
+          final payload = jsonDecode(response.body);
+          if (payload is Map && payload['error'] is String) {
+            detail = payload['error'] as String;
+          }
+        } on FormatException {
+          // Keep the HTTP status when the local server does not return JSON.
+        }
+        throw StateError(detail);
+      }
+
+      return parseTallyImportResponse(response.body);
+    } finally {
+      if (ownClient) {
+        httpClient.close();
+      }
+    }
   }
 
   /// Parses Tally Prime's Import Data response. When Tally rejects the

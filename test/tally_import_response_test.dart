@@ -2,6 +2,8 @@ import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/services/tally_integration_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 void main() {
   group('parseTallyImportResponse', () {
@@ -131,5 +133,83 @@ void main() {
 
     expect(xml, isNot(contains('किराणा')));
     expect(xml, contains('<PARTYLEDGERNAME>A T A Kirana</PARTYLEDGERNAME>'));
+  });
+
+  group('sendSalesBillsToLocalTally', () {
+    final sampleBill = SalesBillModel(
+      id: 'sb_local_1',
+      billNumber: 'PE-2612-009',
+      firm: 'Purva Enterprises',
+      routeId: 'r1',
+      routeName: 'Chakan',
+      shopId: 's1',
+      shopName: 'A T A Kirana',
+      billDate: DateTime(2026, 12, 17),
+      items: const [
+        ErpBillLineItem(
+          productId: 'p1',
+          productName: 'Navratna Cool Hair Oil',
+          unit: 'Pcs',
+          unitsPerCase: 24,
+          cases: 1,
+          rate: 10.0,
+          gstPercent: 5.0,
+        ),
+      ],
+      subtotal: 240.0,
+      totalGst: 12.0,
+      grandTotal: 252.0,
+      pendingBillId: 'pb_local_1',
+    );
+
+    test('posts directly to http://127.0.0.1:9000 on native desktop', () async {
+      Uri? capturedUri;
+      String? capturedBody;
+      final client = MockClient((request) async {
+        capturedUri = request.url;
+        capturedBody = request.body;
+        return http.Response(
+          '<ENVELOPE><BODY><DATA><CREATED>1</CREATED><ALTERED>0</ALTERED>'
+          '<IGNORED>0</IGNORED><ERRORS>0</ERRORS></DATA></BODY></ENVELOPE>',
+          200,
+        );
+      });
+
+      final res = await TallyIntegrationService.sendSalesBillsToLocalTally(
+        bills: [sampleBill],
+        companyName: 'Purva Enterprises',
+        isWebOverride: false,
+        isDesktopOverride: true,
+        client: client,
+      );
+
+      expect(capturedUri.toString(), 'http://127.0.0.1:9000/');
+      expect(capturedBody, contains('<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>'));
+      expect(res.created, 1);
+      expect(res.errors, 0);
+    });
+
+    test('posts to /api/tally/import when running on local localhost:5050 web bridge', () async {
+      Uri? capturedUri;
+      final client = MockClient((request) async {
+        capturedUri = request.url;
+        return http.Response(
+          '<ENVELOPE><BODY><DATA><CREATED>1</CREATED><ALTERED>0</ALTERED>'
+          '<IGNORED>0</IGNORED><ERRORS>0</ERRORS></DATA></BODY></ENVELOPE>',
+          200,
+        );
+      });
+
+      final res = await TallyIntegrationService.sendSalesBillsToLocalTally(
+        bills: [sampleBill],
+        companyName: 'Purva Enterprises',
+        isWebOverride: true,
+        appUriOverride: Uri.parse('http://localhost:5050/'),
+        client: client,
+      );
+
+      expect(capturedUri.toString(), 'http://localhost:5050/api/tally/import');
+      expect(res.created, 1);
+    });
   });
 }
