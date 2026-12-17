@@ -56,3 +56,6 @@ TallyLocalKit/build/
 TallyLocalKit/runtime/
 /dist/
 /PurvaERP-Desktop-Windows.zip
+/PurvaERP-Windows.zip
+/PurvaERP-Windows-Portable.zip
+windows/installer/output/

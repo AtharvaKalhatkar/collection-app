@@ -1,0 +1,13 @@
+Purva Enterprises - Accounting & Billing ERP (Windows Desktop)
+================================================================
+
+OPTION 1 (Recommended - Easy Setup Installer):
+1. Extract this ZIP file to any folder on your Windows laptop.
+2. Double-click "PurvaEnterprises_Setup.exe".
+3. Click Next -> Install -> Finish.
+4. Use the "Purva Enterprises ERP" shortcut on your Desktop / Start Menu.
+
+Notes:
+- Connects to the same live cloud database as the website (https://atharvakalhatkar.github.io/collection-app/) and Android app.
+- Sign in with Office Staff or Super Admin credentials for full Tally-style billing, stock, dispatch, receipts, and GST reports.
+- Also available on the GitHub Release page as "PurvaERP-Windows-Portable.zip" if you prefer running without installation.

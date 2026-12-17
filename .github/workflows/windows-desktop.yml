@@ -36,17 +36,73 @@ jobs:
       - name: Build Windows release
         run: flutter build windows --release
 
-      - name: Package Windows ZIP
+      - name: Bundle VC++ runtime DLLs for standalone laptops
         shell: pwsh
         run: |
-          if (Test-Path PurvaERP-Windows.zip) { Remove-Item PurvaERP-Windows.zip -Force }
-          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PurvaERP-Windows.zip" -Force
+          $releaseDir = "build\windows\x64\runner\Release"
+          if (-not (Test-Path "$releaseDir\PurvaEnterprises.exe")) {
+            throw "Expected $releaseDir\PurvaEnterprises.exe was not built"
+          }
+          $crtDirs = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -ErrorAction SilentlyContinue
+          if ($crtDirs) {
+            $latestCrt = $crtDirs | Sort-Object FullName -Descending | Select-Object -First 1
+            Copy-Item "$($latestCrt.FullName)\*.dll" -Destination $releaseDir -Force
+            Write-Host "Bundled CRT DLLs from $($latestCrt.FullName)"
+          } else {
+            foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll")) {
+              $sysDll = Join-Path "$env:SystemRoot\System32" $dll
+              if (Test-Path $sysDll) {
+                Copy-Item $sysDll -Destination $releaseDir -Force
+              }
+            }
+          }
+
+      - name: Build Windows Setup Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "Inno Setup ISCC.exe not found" }
+          & $iscc "windows\installer\purva_erp_setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+
+      - name: Package Windows ZIPs
+        shell: pwsh
+        run: |
+          foreach ($f in @("PurvaERP-Windows.zip", "PurvaERP-Windows-Portable.zip")) {
+            if (Test-Path $f) { Remove-Item $f -Force }
+          }
+          $setupStage = "build\windows\setup_stage"
+          if (Test-Path $setupStage) { Remove-Item $setupStage -Recurse -Force }
+          New-Item -ItemType Directory -Path $setupStage | Out-Null
+          Copy-Item "windows\installer\output\PurvaEnterprises_Setup.exe" -Destination $setupStage -Force
+          Copy-Item "windows\installer\HOW_TO_INSTALL.txt" -Destination $setupStage -Force
+          Compress-Archive -Path "$setupStage\*" -DestinationPath "PurvaERP-Windows.zip" -Force
+
+          Copy-Item "windows\installer\HOW_TO_INSTALL.txt" -Destination "build\windows\x64\runner\Release\" -Force
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "PurvaERP-Windows-Portable.zip" -Force
 
       - name: Upload Windows app artifact
         uses: actions/upload-artifact@v4
         with:
           name: purva-erp-windows
-          path: build/windows/x64/runner/Release
+          path: |
+            PurvaERP-Windows.zip
+            PurvaERP-Windows-Portable.zip
+            windows/installer/output/PurvaEnterprises_Setup.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -56,11 +112,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "windows-erp-latest"
-          $notes = "Latest Windows Desktop ERP build (unzip and run daily_collection_app.exe). Commit: ${{ github.sha }}"
+          $notes = "Latest Purva Enterprises ERP (Windows Desktop). Download PurvaERP-Windows.zip, extract, and run PurvaEnterprises_Setup.exe (or use PurvaERP-Windows-Portable.zip). Commit: ${{ github.sha }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag PurvaERP-Windows.zip --title "Purva & Manas ERP (Windows Desktop)" --notes $notes --target "${{ github.ref_name }}"
+            gh release create $tag PurvaERP-Windows.zip PurvaERP-Windows-Portable.zip windows\installer\output\PurvaEnterprises_Setup.exe --title "Purva Enterprises ERP (Windows Desktop)" --notes $notes --target "${{ github.ref_name }}"
           } else {
-            gh release upload $tag PurvaERP-Windows.zip --clobber
+            gh release upload $tag PurvaERP-Windows.zip PurvaERP-Windows-Portable.zip windows\installer\output\PurvaEnterprises_Setup.exe --clobber
             gh release edit $tag --notes $notes
           }
