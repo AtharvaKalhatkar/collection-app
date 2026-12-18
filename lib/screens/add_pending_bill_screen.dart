@@ -26,6 +26,7 @@ class AddPendingBillScreen extends StatefulWidget {
   final String? initialShopId;
   final DateTime? initialInvoiceDate;
   final String? initialBusiness;
+  final PendingBillModel? existingBill;
   final Future<BillOcrResult> Function(
     String base64Image,
     List<ShopModel> candidateShops,
@@ -39,6 +40,7 @@ class AddPendingBillScreen extends StatefulWidget {
     this.initialShopId,
     this.initialInvoiceDate,
     this.initialBusiness,
+    this.existingBill,
     this.ocrExtractorOverride,
     this.cameraPickerOverride,
     this.galleryPickerOverride,
@@ -92,15 +94,32 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
   bool _chittiAttachedWithoutAi = false;
   ShopMatchResult? _matchedShopResult;
 
+  bool get _isEditing => widget.existingBill != null;
+
   @override
   void initState() {
     super.initState();
-    _selectedBusiness = widget.initialBusiness ?? 'Purva Enterprises';
-    _selectedRouteId = widget.initialRouteId ?? lastUsedRouteId;
-    _selectedShopId = widget.initialShopId ?? lastUsedShopId;
-    _invoiceDate = widget.initialInvoiceDate;
-    _deliveryDate = null;
-    _loadPersistedDefaults();
+    final existing = widget.existingBill;
+    if (existing != null) {
+      _selectedBusiness = existing.businessName;
+      _selectedRouteId = existing.routeId.isNotEmpty ? existing.routeId : null;
+      _selectedShopId = existing.shopId.isNotEmpty ? existing.shopId : null;
+      _invoiceDate = existing.invoiceDate;
+      _deliveryDate = existing.deliveryDate;
+      _billNoController.text = existing.billNumber;
+      _billAmountController.text =
+          existing.totalAmount == existing.totalAmount.roundToDouble()
+              ? existing.totalAmount.toInt().toString()
+              : existing.totalAmount.toStringAsFixed(2);
+      _photosBase64.addAll(existing.allPhotos);
+    } else {
+      _selectedBusiness = widget.initialBusiness ?? 'Purva Enterprises';
+      _selectedRouteId = widget.initialRouteId ?? lastUsedRouteId;
+      _selectedShopId = widget.initialShopId ?? lastUsedShopId;
+      _invoiceDate = widget.initialInvoiceDate;
+      _deliveryDate = null;
+      _loadPersistedDefaults();
+    }
     BillOcrService.syncFromCloud().catchError((_) => null);
   }
 
@@ -254,9 +273,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
     final clean = newPhotos.where((p) => p.trim().isNotEmpty).toList();
     if (clean.isEmpty || !mounted) return;
     final hadExistingPhotos = _photosBase64.isNotEmpty;
-    // Only extract bill details from the initial main bill photo;
-    // subsequent Chitti or extra bill photos save as-is without overwriting via AI.
-    final shouldExtractAi = allowAi && !hadExistingPhotos;
+    // Only extract bill details from the initial main bill photo when creating a new bill;
+    // subsequent Chitti/extra photos and edit-mode attachments save as-is without AI overwrite.
+    final shouldExtractAi = allowAi && !hadExistingPhotos && !_isEditing;
 
     setState(() {
       _photosBase64.addAll(clean);
@@ -654,34 +673,64 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
         orElse: () => RouteModel(id: _selectedRouteId ?? 'general', name: 'General Route'),
       );
 
-      final newPendingBill = PendingBillModel(
-        id: _uuid.v4(),
-        businessName: _selectedBusiness,
-        routeId: route.id,
-        routeName: route.name,
-        shopId: shop?.id ?? _selectedShopId!,
-        shopName: shop?.name ?? 'Unknown Outlet',
-        invoiceDate: _invoiceDate!,
-        deliveryDate: _deliveryDate!,
-        billNumber: billNo,
-        totalAmount: amount,
-        collectedAmount: 0.0,
-        photoBase64: _photosBase64.isNotEmpty ? _photosBase64.first : null,
-        photosBase64: _photosBase64,
-        status: 'pending',
-        createdAt: DateTime.now(),
-      );
+      if (_isEditing) {
+        final existing = widget.existingBill!;
+        final nextStatus = existing.status == 'awaiting_delivery'
+            ? 'awaiting_delivery'
+            : (amount > 0 && (amount - existing.collectedAmount) <= 0.50
+                  ? 'paid'
+                  : (existing.collectedAmount > 0 ? 'partial' : 'pending'));
+        final updatedBill = existing.copyWith(
+          businessName: _selectedBusiness,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop?.id ?? _selectedShopId!,
+          shopName: shop?.name ?? existing.shopName,
+          invoiceDate: _invoiceDate!,
+          deliveryDate: _deliveryDate!,
+          billNumber: billNo,
+          totalAmount: amount,
+          photosBase64: List<String>.from(_photosBase64),
+          clearPhoto: _photosBase64.isEmpty,
+          status: nextStatus,
+        );
+        await provider.updatePendingBill(updatedBill);
 
-      await provider.addPendingBill(newPendingBill);
-      _persistDefaults(route.id, shop?.id ?? _selectedShopId!);
+        if (mounted) {
+          final formattedTotal = CurrencyFormatter.format(amount, showDecimals: true);
+          QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal) updated!');
+          Navigator.pop(context, updatedBill);
+        }
+      } else {
+        final newPendingBill = PendingBillModel(
+          id: _uuid.v4(),
+          businessName: _selectedBusiness,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop?.id ?? _selectedShopId!,
+          shopName: shop?.name ?? 'Unknown Outlet',
+          invoiceDate: _invoiceDate!,
+          deliveryDate: _deliveryDate!,
+          billNumber: billNo,
+          totalAmount: amount,
+          collectedAmount: 0.0,
+          photoBase64: _photosBase64.isNotEmpty ? _photosBase64.first : null,
+          photosBase64: _photosBase64,
+          status: 'pending',
+          createdAt: DateTime.now(),
+        );
 
-      if (mounted) {
-        final formattedTotal = CurrencyFormatter.format(amount, showDecimals: true);
-        final chittiNote = chittiAmount > 0
-            ? ' (incl. Chitti ${CurrencyFormatter.format(chittiAmount, showDecimals: true)})'
-            : '';
-        QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal$chittiNote) saved!');
-        Navigator.pop(context, newPendingBill);
+        await provider.addPendingBill(newPendingBill);
+        _persistDefaults(route.id, shop?.id ?? _selectedShopId!);
+
+        if (mounted) {
+          final formattedTotal = CurrencyFormatter.format(amount, showDecimals: true);
+          final chittiNote = chittiAmount > 0
+              ? ' (incl. Chitti ${CurrencyFormatter.format(chittiAmount, showDecimals: true)})'
+              : '';
+          QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal$chittiNote) saved!');
+          Navigator.pop(context, newPendingBill);
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -707,7 +756,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
     }
 
     final shopsInRoute = provider.getShopsForRoute(_selectedRouteId ?? '');
-    if (_selectedShopId == null && lastUsedShopId != null) {
+    if (!_isEditing && _selectedShopId == null && lastUsedShopId != null) {
       if (shopsInRoute.any((s) => s.id == lastUsedShopId)) {
         _selectedShopId = lastUsedShopId;
       }
@@ -723,7 +772,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add Bill'),
+        title: Text(_isEditing ? 'Edit Pending Bill' : 'Add Bill'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),
@@ -776,7 +825,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                             if (_selectedRouteId == null && lastUsedRouteId != null) {
                               _selectedRouteId = lastUsedRouteId;
                             }
-                            if (_selectedShopId == null && lastUsedShopId != null) {
+                            if (!_isEditing && _selectedShopId == null && lastUsedShopId != null) {
                               _selectedShopId = lastUsedShopId;
                             }
                           });
@@ -810,7 +859,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                             if (_selectedRouteId == null && lastUsedRouteId != null) {
                               _selectedRouteId = lastUsedRouteId;
                             }
-                            if (_selectedShopId == null && lastUsedShopId != null) {
+                            if (!_isEditing && _selectedShopId == null && lastUsedShopId != null) {
                               _selectedShopId = lastUsedShopId;
                             }
                           });
@@ -1137,16 +1186,44 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                                       child: Column(
                                         children: [
                                           Expanded(
-                                            child: bytes.isNotEmpty
-                                                ? Image.memory(
-                                                    bytes,
+                                            child: Builder(
+                                              builder: (_) {
+                                                final src = photo.trim();
+                                                if (src.startsWith('http://') ||
+                                                    src.startsWith('https://')) {
+                                                  return Image.network(
+                                                    src,
                                                     width: 85,
                                                     fit: BoxFit.cover,
-                                                  )
-                                                : Container(
-                                                    color: Colors.grey.shade200,
-                                                    child: const Icon(Icons.broken_image, size: 24),
-                                                  ),
+                                                    errorBuilder: (_, _, _) => Container(
+                                                      color: Colors.grey.shade200,
+                                                      child: const Icon(Icons.broken_image, size: 24),
+                                                    ),
+                                                  );
+                                                }
+                                                if (src.startsWith('asset:')) {
+                                                  return Image.asset(
+                                                    src.substring('asset:'.length),
+                                                    width: 85,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder: (_, _, _) => Container(
+                                                      color: Colors.grey.shade200,
+                                                      child: const Icon(Icons.broken_image, size: 24),
+                                                    ),
+                                                  );
+                                                }
+                                                return bytes.isNotEmpty
+                                                    ? Image.memory(
+                                                        bytes,
+                                                        width: 85,
+                                                        fit: BoxFit.cover,
+                                                      )
+                                                    : Container(
+                                                        color: Colors.grey.shade200,
+                                                        child: const Icon(Icons.broken_image, size: 24),
+                                                      );
+                                              },
+                                            ),
                                           ),
                                           Container(
                                             width: double.infinity,
@@ -1669,7 +1746,11 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : const Icon(Icons.check_circle_outline, size: 20),
                 label: Text(
-                  _isSaving ? 'Saving...' : 'Save Pending Bill',
+                  _isSaving
+                      ? 'Saving...'
+                      : (_isEditing
+                            ? 'Update Pending Bill'
+                            : 'Save Pending Bill'),
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
                 style: ElevatedButton.styleFrom(

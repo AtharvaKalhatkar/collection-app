@@ -116,6 +116,9 @@ class UserModel {
   /// Only Office Staff & Super Admin can access Laptop Purchase, Sales Billing & Dispatch ERP
   bool get canAccessBillingErp => isSuperAdmin || isOffice;
 
+  /// Only Super Admin, Office/Billing Staff, and Akash can edit already-uploaded Pending Bills.
+  bool get canEditPendingBills => isSuperAdmin || isOffice || isAkashUser;
+
   bool get hasLocation => latitude != null && longitude != null;
 
   String get mapsUrl =>

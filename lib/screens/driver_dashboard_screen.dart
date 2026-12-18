@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -14,12 +13,14 @@ import '../models/collection_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/image_compress_helper.dart';
 import '../utils/theme.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/shop_proximity_helper.dart';
 import '../widgets/payment_receipt_dialog.dart';
 import '../widgets/payment_qr_dialog.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/nearby_proximity_trigger.dart';
 import '../utils/firm_details.dart';
 import '../services/location_tracking_service.dart';
@@ -1009,6 +1010,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                       distanceMeters,
                     );
                     final salesBill = provider.getSalesBillForPendingBill(bill);
+                    final billPhotos = _collectPhotosForDriverBill(
+                      provider,
+                      bill,
+                    );
                     final dateStr = DateFormat(
                       'dd MMM yyyy',
                     ).format(bill.invoiceDate);
@@ -1040,9 +1045,92 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
+                                Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  if (billPhotos.isNotEmpty) ...[
+                                    InkWell(
+                                      key: ValueKey(
+                                        'driver_bill_photo_thumb_${bill.id}',
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () => _openDriverPhotoViewer(
+                                        context,
+                                        billPhotos,
+                                        bill: bill,
+                                        outletName: provider.formatOutletDisplay(
+                                          bill.shopName,
+                                        ),
+                                      ),
+                                      child: Stack(
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                            child: Container(
+                                              width: 52,
+                                              height: 52,
+                                              color: const Color(0xFFF1F5F9),
+                                              child: _buildDriverPhotoWidget(
+                                                billPhotos.first,
+                                                width: 52,
+                                                height: 52,
+                                                fit: BoxFit.cover,
+                                              ),
+                                            ),
+                                          ),
+                                          if (billPhotos.length > 1)
+                                            Positioned(
+                                              top: 2,
+                                              left: 2,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                      vertical: 1,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(
+                                                    0xFF0F172A,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  '${billPhotos.length}P',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 9,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          Positioned(
+                                            bottom: 2,
+                                            right: 2,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.65,
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              ),
+                                              child: const Icon(
+                                                Icons.zoom_in,
+                                                size: 11,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                  ],
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
@@ -1099,8 +1187,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                                 child: Text(
                                                   salesBill != null
                                                       ? '${salesBill.items.length} items • ${salesBill.totalUnits} UT'
-                                                      : (bill.hasPhoto
-                                                            ? 'Photo Bill'
+                                                      : (billPhotos.isNotEmpty
+                                                            ? (billPhotos.length > 1
+                                                                  ? '${billPhotos.length} Photos'
+                                                                  : 'Photo Bill')
                                                             : 'View Bill'),
                                                   maxLines: 1,
                                                   overflow:
@@ -2304,6 +2394,116 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     );
   }
 
+  List<String> _collectPhotosForDriverBill(
+    CollectionProvider provider,
+    PendingBillModel bill,
+  ) {
+    final seen = <String>{};
+    final out = <String>[];
+    void addAllUnique(Iterable<String> sources) {
+      for (final raw in sources) {
+        final clean = raw.trim();
+        if (clean.isEmpty) continue;
+        if (seen.add(clean)) {
+          out.add(clean);
+        }
+      }
+    }
+
+    addAllUnique(bill.allPhotos);
+    addAllUnique(
+      provider.getPhotosForBill(
+        bill.billNumber,
+        shopId: bill.shopId,
+        shopName: bill.shopName,
+      ),
+    );
+    return out;
+  }
+
+  void _openDriverPhotoViewer(
+    BuildContext context,
+    List<String> photos, {
+    required PendingBillModel bill,
+    required String outletName,
+    int initialIndex = 0,
+  }) {
+    if (photos.isEmpty) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => FullScreenImageViewer(
+          imagesBase64: photos,
+          initialIndex: initialIndex,
+          title: 'Bill No: ${bill.billNumber} - $outletName',
+          subtitle: photos.length > 1
+              ? '${photos.length} Photos Attached'
+              : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDriverPhotoWidget(
+    String rawPhoto, {
+    double? width,
+    double? height,
+    BoxFit fit = BoxFit.contain,
+  }) {
+    final src = rawPhoto.trim();
+    Widget fallback(String msg) => Container(
+      width: width,
+      height: height,
+      padding: const EdgeInsets.all(8),
+      color: const Color(0xFFF1F5F9),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.broken_image_outlined, size: 22, color: Colors.grey),
+          if (width == null || width >= 100) ...[
+            const SizedBox(height: 4),
+            Text(
+              msg,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 11.5, color: Colors.blueGrey),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    if (src.startsWith('http://') || src.startsWith('https://')) {
+      return Image.network(
+        src,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, _, _) => fallback('Unable to load image'),
+      );
+    }
+    if (src.startsWith('asset:')) {
+      return Image.asset(
+        src.substring('asset:'.length),
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, _, _) => fallback('Unable to load image'),
+      );
+    }
+    final bytes = ImageCompressHelper.safeBase64Decode(src);
+    if (bytes == null || bytes.isEmpty) {
+      return fallback('Unable to decode image');
+    }
+    return Image.memory(
+      bytes,
+      width: width,
+      height: height,
+      fit: fit,
+      errorBuilder: (_, _, _) => fallback('Unable to decode image'),
+    );
+  }
+
   /// Displays the complete bill details inline right inside the Driver screen
   /// (items, quantities, rates, GST, totals, notes or photo — no PDF viewer).
   void _showDriverBillDetailSheet(
@@ -2313,6 +2513,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   }) {
     final provider = context.read<CollectionProvider>();
     final SalesBillModel? salesBill = provider.getSalesBillForPendingBill(bill);
+    final billPhotos = _collectPhotosForDriverBill(provider, bill);
     final shop = provider.getShopById(bill.shopId);
     final dispatch = provider.getDispatchForBill(bill.id);
     final outletName = provider.formatOutletDisplay(bill.shopName);
@@ -2641,55 +2842,134 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           ),
                         ),
                       ],
-                      if (bill.hasPhoto) ...[
+                      if (billPhotos.isNotEmpty) ...[
                         const SizedBox(height: 12),
-                        const Text(
-                          'Bill Photo',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                billPhotos.length > 1
+                                    ? 'Bill & Chitti Photos (${billPhotos.length})'
+                                    : 'Bill Photo',
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFFBFDBFE),
+                                ),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.zoom_in,
+                                    size: 13,
+                                    color: Color(0xFF1D4ED8),
+                                  ),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Tap to zoom / rotate',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF1D4ED8),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 8),
-                        for (final img in bill.allPhotos)
+                        for (int i = 0; i < billPhotos.length; i++)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 10),
-                            child: ClipRRect(
+                            child: InkWell(
+                              key: ValueKey('driver_sheet_photo_${bill.id}_$i'),
                               borderRadius: BorderRadius.circular(10),
-                              child: img.startsWith('http')
-                                  ? Image.network(
-                                      img,
-                                      fit: BoxFit.contain,
-                                      errorBuilder: (_, _, _) =>
-                                          const Text('Unable to load image'),
-                                    )
-                                  : Builder(
-                                      builder: (_) {
-                                        try {
-                                          final bytes = base64Decode(
-                                            img.contains(',')
-                                                ? img.split(',').last
-                                                : img,
-                                          );
-                                          return Image.memory(
-                                            bytes,
-                                            fit: BoxFit.contain,
-                                            errorBuilder: (_, _, _) =>
-                                                const Text(
-                                                  'Unable to decode image',
-                                                ),
-                                          );
-                                        } catch (_) {
-                                          return const Text(
-                                            'Unable to decode image',
-                                          );
-                                        }
-                                      },
+                              onTap: () => _openDriverPhotoViewer(
+                                context,
+                                billPhotos,
+                                bill: bill,
+                                outletName: outletName,
+                                initialIndex: i,
+                              ),
+                              child: Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      width: double.infinity,
+                                      constraints: const BoxConstraints(
+                                        maxHeight: 360,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0F172A),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: const Color(0xFFCBD5E1),
+                                        ),
+                                      ),
+                                      child: _buildDriverPhotoWidget(
+                                        billPhotos[i],
+                                        fit: BoxFit.contain,
+                                      ),
                                     ),
+                                  ),
+                                  Positioned(
+                                    bottom: 8,
+                                    right: 8,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.72,
+                                        ),
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.fullscreen_rounded,
+                                            size: 14,
+                                            color: Colors.white,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            billPhotos.length > 1
+                                                ? '${i + 1}/${billPhotos.length} • Zoom'
+                                                : 'Tap to Zoom',
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                       ],
-                      if (salesBill == null && !bill.hasPhoto)
+                      if (salesBill == null && billPhotos.isEmpty)
                         Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(

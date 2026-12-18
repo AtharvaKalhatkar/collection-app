@@ -7,8 +7,14 @@ import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:daily_collection_app/models/collection_model.dart';
+import 'package:daily_collection_app/models/pending_bill_model.dart';
+import 'package:daily_collection_app/models/user_model.dart';
+import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/screens/add_pending_bill_screen.dart';
+import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
+import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/services/bill_ocr_service.dart';
 import 'package:daily_collection_app/widgets/fullscreen_image_viewer.dart';
 
@@ -351,6 +357,241 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('viewer_zoom_reset_btn')));
       await tester.pumpAndSettle();
       expect(find.text('100%'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Pending bill edit permission is strictly Super Admin, Akash, and Billing/Office only, and edits amount/no/photos in place',
+    (tester) async {
+      final users = UserModel.getInitialUsers();
+      final superAdmin = users.firstWhere((u) => u.isSuperAdmin);
+      final office = users.firstWhere((u) => u.isOffice);
+      final akash = users.firstWhere((u) => u.isAkashUser);
+      final atharva = users.firstWhere((u) => u.name == 'Atharva');
+      final driver = users.firstWhere((u) => u.isDriver);
+      final orderUser = users.firstWhere((u) => u.isOrder);
+      final collectionOnly = UserModel(
+        id: 'col_1',
+        phone: '9000000099',
+        name: 'Collector 1',
+        role: UserRole.collection,
+        password: 'p',
+      );
+
+      expect(superAdmin.canEditPendingBills, isTrue);
+      expect(office.canEditPendingBills, isTrue);
+      expect(akash.canEditPendingBills, isTrue);
+      expect(atharva.canEditPendingBills, isFalse);
+      expect(driver.canEditPendingBills, isFalse);
+      expect(orderUser.canEditPendingBills, isFalse);
+      expect(collectionOnly.canEditPendingBills, isFalse);
+
+      SharedPreferences.setMockInitialValues({
+        'forced_clean_transactions_v5': true,
+        'app_users_cache_v1': jsonEncode([
+          superAdmin.toJson(),
+          office.toJson(),
+          akash.toJson(),
+          atharva.toJson(),
+          driver.toJson(),
+        ]),
+        'current_logged_in_user_id_v1': atharva.id,
+      });
+
+      final auth = AuthProvider();
+      await auth.initialize();
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      addTearDown(auth.dispose);
+
+      final route = await provider.addRoute(name: 'Chakan');
+      final shop = await provider.addShop(
+        name: 'Samruddhi Mart',
+        routeId: route.id,
+        routeName: route.name,
+        mobileNumber: '9876543210',
+        address: 'Chakan',
+      );
+      final photo1 = samplePngBase64(24, 32);
+      final bill = PendingBillModel(
+        id: 'pb_edit_1',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime(2026, 12, 17),
+        deliveryDate: DateTime(2026, 12, 18),
+        billNumber: 'PE-101',
+        totalAmount: 1000,
+        photosBase64: [photo1],
+      );
+      await provider.addPendingBill(bill);
+
+      // 1. Atharva (non-Akash salesman) must NOT see Edit button or Edit menu option.
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+          ],
+          child: const MaterialApp(home: PendingBillsListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('edit_pending_bill_btn_pb_edit_1')),
+        findsNothing,
+      );
+
+      // 2. Switch to Akash -> Edit button IS visible & updates bill in place (no duplicate, clears photo when removed).
+      await auth.login(akash.phone, akash.password);
+      await tester.pumpAndSettle();
+      final editBtn = find.byKey(
+        const ValueKey('edit_pending_bill_btn_pb_edit_1'),
+      );
+      expect(editBtn, findsOneWidget);
+      await tester.tap(editBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit Pending Bill'), findsOneWidget);
+      expect(find.text('Update Pending Bill'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'PE-101'), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'PE-101'),
+        'PE-101-REV',
+      );
+      await tester.ensureVisible(find.byKey(const Key('add_bill_amount_field')));
+      await tester.enterText(
+        find.byKey(const Key('add_bill_amount_field')),
+        '1250',
+      );
+      await tester.enterText(
+        find.byKey(const Key('add_bill_chitti_field')),
+        '250',
+      );
+      await tester.ensureVisible(find.text('Clear'));
+      await tester.tap(find.text('Clear'));
+      await tester.pumpAndSettle();
+
+      final updateBtn = find.text('Update Pending Bill');
+      await tester.ensureVisible(updateBtn);
+      await tester.tap(updateBtn);
+      await tester.pumpAndSettle();
+
+      expect(provider.allPendingBills, hasLength(1));
+      final updated = provider.allPendingBills.first;
+      expect(updated.id, equals('pb_edit_1'));
+      expect(updated.billNumber, equals('PE-101-REV'));
+      expect(updated.totalAmount, equals(1500.0));
+      expect(updated.allPhotos, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DriverDashboardScreen shows all bill & collection photos, opens FullScreenImageViewer on tap, and allows zoom & rotate',
+    (tester) async {
+      final driver = UserModel.getInitialUsers().firstWhere((u) => u.isDriver);
+      final photoBill = samplePngBase64(60, 40);
+      final photoChitti = samplePngBase64(40, 60);
+
+      SharedPreferences.setMockInitialValues({
+        'forced_clean_transactions_v5': true,
+        'app_users_cache_v1': jsonEncode([driver.toJson()]),
+        'current_logged_in_user_id_v1': driver.id,
+      });
+
+      final auth = AuthProvider();
+      await auth.initialize();
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      addTearDown(auth.dispose);
+
+      final route = await provider.addRoute(name: 'Chakan');
+      final shop = await provider.addShop(
+        name: 'Shree Saraswati Traders',
+        routeId: route.id,
+        routeName: route.name,
+        mobileNumber: '9822001122',
+        address: 'Chakan',
+      );
+      final bill = PendingBillModel(
+        id: 'pb_drv_photo_1',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime(2026, 12, 18),
+        deliveryDate: DateTime(2026, 12, 18),
+        billNumber: 'P262706751',
+        totalAmount: 4816,
+        photosBase64: [photoBill],
+      );
+      await provider.addPendingBill(bill);
+      // Attach second Chitti photo on matching collection record to verify driver merges all unique photos.
+      await provider.addCollection(
+        CollectionModel(
+          id: 'col_drv_photo_1',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          billNumber: 'P262706751',
+          billAmount: 4816,
+          collectedAmount: 0,
+          balanceRemaining: 4816,
+          paymentMode: PaymentMode.cash,
+          salesmanName: 'Akash',
+          photosBase64: [photoChitti],
+        ),
+      );
+      await provider.dispatchBillsToDriver(bills: [bill], driver: driver);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+          ],
+          child: const MaterialApp(home: DriverDashboardScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Thumbnail badge shows combined 2P count directly on the Driver card.
+      final thumb = find.byKey(
+        const ValueKey('driver_bill_photo_thumb_pb_drv_photo_1'),
+      );
+      expect(thumb, findsOneWidget);
+      expect(find.text('2P'), findsOneWidget);
+
+      // Tapping card opens Driver detail sheet showing BOTH photos tappable.
+      await tester.tap(
+        find.byKey(const ValueKey('driver_bill_card_pb_drv_photo_1')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Bill & Chitti Photos (2)'), findsOneWidget);
+      final sheetPhoto2 = find.byKey(
+        const ValueKey('driver_sheet_photo_pb_drv_photo_1_1'),
+      );
+      await tester.ensureVisible(sheetPhoto2);
+      await tester.pumpAndSettle();
+
+      // Tapping Photo #2 opens FullScreenImageViewer at 2/2 with working zoom & rotate.
+      await tester.tap(sheetPhoto2);
+      await tester.pumpAndSettle();
+      expect(find.byType(FullScreenImageViewer), findsOneWidget);
+      expect(find.text('2/2'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('viewer_zoom_in_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('150%'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

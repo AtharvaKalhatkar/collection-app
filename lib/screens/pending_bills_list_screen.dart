@@ -93,6 +93,18 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
     }
   }
 
+  Future<void> _navigateToEditBill(PendingBillModel bill) async {
+    final updated = await Navigator.push<PendingBillModel>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddPendingBillScreen(existingBill: bill),
+      ),
+    );
+    if (updated != null && mounted) {
+      setState(() {});
+    }
+  }
+
   Future<void> _confirmDelete(PendingBillModel bill) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -131,6 +143,8 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
+    final canEditPendingBills =
+        context.watch<AuthProvider>().currentUser?.canEditPendingBills ?? false;
     final allBills = provider.pendingBills;
     final routes = provider.routes;
 
@@ -987,7 +1001,29 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                           ),
                                           const SizedBox(width: 4),
 
-                                          // Delete / Options
+                                          if (canEditPendingBills)
+                                            IconButton(
+                                              key: ValueKey(
+                                                'edit_pending_bill_btn_${bill.id}',
+                                              ),
+                                              icon: const Icon(
+                                                Icons.edit_outlined,
+                                                size: 18,
+                                                color: AppTheme.primary,
+                                              ),
+                                              tooltip: 'Edit Bill',
+                                              padding: const EdgeInsets.all(4),
+                                              constraints:
+                                                  const BoxConstraints(
+                                                    minWidth: 28,
+                                                    minHeight: 28,
+                                                  ),
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              onPressed: () =>
+                                                  _navigateToEditBill(bill),
+                                            ),
+                                          // Edit / Delete Options
                                           PopupMenuButton<String>(
                                             icon: const Icon(
                                               Icons.more_vert,
@@ -997,11 +1033,32 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                             padding: EdgeInsets.zero,
                                             tooltip: 'Options',
                                             onSelected: (val) {
-                                              if (val == 'delete') {
+                                              if (val == 'edit' &&
+                                                  canEditPendingBills) {
+                                                _navigateToEditBill(bill);
+                                              } else if (val == 'delete') {
                                                 _confirmDelete(bill);
                                               }
                                             },
                                             itemBuilder: (ctx) => [
+                                              if (canEditPendingBills)
+                                                PopupMenuItem(
+                                                  key: ValueKey(
+                                                    'edit_pending_bill_menu_${bill.id}',
+                                                  ),
+                                                  value: 'edit',
+                                                  child: const Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons.edit_outlined,
+                                                        color: AppTheme.primary,
+                                                        size: 18,
+                                                      ),
+                                                      SizedBox(width: 8),
+                                                      Text('Edit Bill'),
+                                                    ],
+                                                  ),
+                                                ),
                                               const PopupMenuItem(
                                                 value: 'delete',
                                                 child: Row(

@@ -5546,44 +5546,63 @@ class CollectionProvider extends ChangeNotifier {
     final cleanShopId = shopId?.trim().toLowerCase();
     final cleanShopName = shopName?.trim().toLowerCase();
 
-    // 1. Direct match in pending bills with shop match preferred
-    for (final b in _pendingBills) {
-      if (b.billNumber.trim().toLowerCase() == cleanBill && b.hasPhoto) {
-        if (cleanShopId != null &&
-            b.shopId.trim().toLowerCase() == cleanShopId) {
-          return b.allPhotos;
+    final seen = <String>{};
+    final merged = <String>[];
+    void addUnique(Iterable<String> sources) {
+      for (final raw in sources) {
+        final clean = raw.trim();
+        if (clean.isNotEmpty && seen.add(clean)) {
+          merged.add(clean);
         }
-        if (cleanShopName != null &&
-            b.shopName.trim().toLowerCase() == cleanShopName) {
-          return b.allPhotos;
-        }
-      }
-    }
-    // Any pending bill with same billNumber
-    for (final b in _pendingBills) {
-      if (b.billNumber.trim().toLowerCase() == cleanBill && b.hasPhoto) {
-        return b.allPhotos;
       }
     }
 
-    // 2. Direct match in collections
-    for (final c in _collections) {
-      if (c.billNumber.trim().toLowerCase() == cleanBill && c.hasPhoto) {
-        if (cleanShopId != null &&
-            c.shopId.trim().toLowerCase() == cleanShopId) {
-          return c.allPhotoSources;
+    bool matchesShop(String recordShopId, String recordShopName) {
+      if (cleanShopId != null &&
+          cleanShopId.isNotEmpty &&
+          recordShopId.trim().toLowerCase() == cleanShopId) {
+        return true;
+      }
+      if (cleanShopName != null &&
+          cleanShopName.isNotEmpty &&
+          recordShopName.trim().toLowerCase() == cleanShopName) {
+        return true;
+      }
+      return false;
+    }
+
+    // 1. Merge unique photos from direct (billNumber + shop) matches across pending bills & collections
+    if ((cleanShopId != null && cleanShopId.isNotEmpty) ||
+        (cleanShopName != null && cleanShopName.isNotEmpty)) {
+      for (final b in _pendingBills) {
+        if (b.billNumber.trim().toLowerCase() == cleanBill &&
+            b.hasPhoto &&
+            matchesShop(b.shopId, b.shopName)) {
+          addUnique(b.allPhotos);
         }
-        if (cleanShopName != null &&
-            c.shopName.trim().toLowerCase() == cleanShopName) {
-          return c.allPhotoSources;
+      }
+      for (final c in _collections) {
+        if (c.billNumber.trim().toLowerCase() == cleanBill &&
+            c.hasPhoto &&
+            matchesShop(c.shopId, c.shopName)) {
+          addUnique(c.allPhotoSources);
         }
+      }
+      if (merged.isNotEmpty) return merged;
+    }
+
+    // 2. Fallback: direct billNumber match across pending bills & collections
+    for (final b in _pendingBills) {
+      if (b.billNumber.trim().toLowerCase() == cleanBill && b.hasPhoto) {
+        addUnique(b.allPhotos);
       }
     }
     for (final c in _collections) {
       if (c.billNumber.trim().toLowerCase() == cleanBill && c.hasPhoto) {
-        return c.allPhotoSources;
+        addUnique(c.allPhotoSources);
       }
     }
+    if (merged.isNotEmpty) return merged;
 
     // 3. Digit-based fuzzy match
     final digits = cleanBill.replaceAll(RegExp(r'[^0-9]'), '');
@@ -5591,18 +5610,18 @@ class CollectionProvider extends ChangeNotifier {
       for (final b in _pendingBills) {
         final bDigits = b.billNumber.replaceAll(RegExp(r'[^0-9]'), '');
         if (bDigits == digits && b.hasPhoto) {
-          return b.allPhotos;
+          addUnique(b.allPhotos);
         }
       }
       for (final c in _collections) {
         final cDigits = c.billNumber.replaceAll(RegExp(r'[^0-9]'), '');
         if (cDigits == digits && c.hasPhoto) {
-          return c.allPhotoSources;
+          addUnique(c.allPhotoSources);
         }
       }
     }
 
-    return const [];
+    return merged;
   }
 
   String? getPhotoForBill(
