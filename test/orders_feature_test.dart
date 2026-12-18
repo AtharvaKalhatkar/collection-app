@@ -2000,6 +2000,75 @@ void main() {
           OrderCatalogService.effectiveOrderGroupTitle(ungroupedBlue),
           isNull,
         );
+
+        // 6. Single-variant Purva split SKUs (variants.length == 1, like production Wipro T SOAP!)
+        CatalogProduct singleVarPurva(String id, String name, double mrp, int upc) =>
+            CatalogProduct(
+              id: id,
+              name: name,
+              category: 'Personal Care',
+              subcategory: 'Soaps',
+              company: 'Wipro',
+              firm: OrderCatalogService.purva,
+              packing: 'CL$upc',
+              mrp: mrp,
+              rate: mrp * 0.8,
+              unitsPerCase: upc,
+              variants: [
+                ProductPackVariant(
+                  label: name,
+                  unitsPerCase: upc,
+                  rate: mrp * 0.8,
+                  mrp: mrp,
+                ),
+              ],
+            );
+
+        final tSoapItems = [
+          singleVarPurva('ts1', 'T SOAP WHITE 42gx4 Rs40 CL90 New', 40, 90),
+          singleVarPurva('ts2', 'T SOAP WHITE 100G B4G1 RS130 CL30', 150, 30),
+          singleVarPurva('ts3', 'T SOAP STR ORG 23g MRP 5 CL576', 5, 576),
+          singleVarPurva('ts4', 'T SOAP ORG 68G RS.20 CL 240', 20, 240),
+          singleVarPurva('ts5', 'T SOAP ORG 100G Rs.38 CL168', 130, 168),
+          singleVarPurva('ts6', 'T SOAP ORG 44gx4 Rs.40 CL90 NEW GST', 40, 90),
+          singleVarPurva('ts7', 'T SOAP ORG 68gx4 (4+1) Rs.100 CL50', 100, 50),
+          singleVarPurva('ts8', 'T SOAP STR ORG 75gx4 Rs.110 CL30', 110, 30),
+          singleVarPurva('ts9', 'T SOAP STR ORG 75gx4 Rs.115 CL30 New', 115, 30),
+        ];
+        final tSoapGroups = OrderCatalogService.groupProductsForOrderBooking(
+          tSoapItems,
+        );
+        expect(tSoapGroups.length, equals(3));
+        expect(
+          tSoapGroups.firstWhere((g) => g.title == 'T SOAP WHITE').skus.length,
+          equals(2),
+        );
+        expect(
+          tSoapGroups.firstWhere((g) => g.title == 'T SOAP ORIGINAL').skus.length,
+          equals(4),
+        );
+        expect(
+          tSoapGroups
+              .firstWhere((g) => g.title == 'T SOAP STR ORIGINAL')
+              .skus
+              .length,
+          equals(3),
+        );
+        expect(tSoapGroups.every((g) => g.hasGroupedSkus), isTrue);
+
+        // Assigning custom group on single-variant Purva SKUs works too
+        await provider.addCustomProduct(tSoapItems[0]);
+        await provider.addCustomProduct(tSoapItems[1]);
+        await provider.assignProductsToOrderGroup(
+          products: [tSoapItems[0], tSoapItems[1]],
+          targetGroupName: 'SANTOOR WHITE',
+        );
+        expect(
+          OrderCatalogService.effectiveOrderGroupTitle(
+            OrderCatalogService.findProductById('ts1')!,
+          ),
+          equals('SANTOOR WHITE'),
+        );
       },
     );
 

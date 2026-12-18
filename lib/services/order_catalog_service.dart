@@ -1199,7 +1199,7 @@ class OrderCatalogService {
   }
 
   static String? _customOrderGroupFor(CatalogProduct p) {
-    if (p.hasVariants) return null;
+    if (p.hasMultiVariants) return null;
     final custom = p.orderGroup?.trim() ?? '';
     if (custom.isEmpty || custom == ungroupedOrderGroupMarker) return null;
     return custom;
@@ -2591,7 +2591,7 @@ class OrderCatalogService {
     );
     s = s.replaceAll(
       RegExp(
-        r'\b(?:NEW\s+PACK|NEW\s+PK|NW\s+PRO|NEW|CP|PRC|SS|EMB|JAR|POUCH|BOTTLE|BLISTER|SACHET|SCHT|ENVL|FLOW\s+WRAP|SMALL|LARGE|BUY\s*\d+\s*GET\s*\d+|B\s*\d+\s*G\s*\d+|FREE|FRAG|SQUEZY|SQUEEZY|OINTMENT|OINT|FLAVORS|CONDOMS?|STD|PACK)\b',
+        r'\b(?:NEW\s+PACK|NEW\s+PK|NW\s+PRO|NEW|GST|CP|PRC|SS|EMB|JAR|POUCH|BOTTLE|BLISTER|SACHET|SCHT|ENVL|FLOW\s+WRAP|SMALL|LARGE|BUY\s*\d+\s*GET\s*\d+|B\s*\d+\s*G\s*\d+|FREE|FRAG|SQUEZY|SQUEEZY|OINTMENT|OINT|FLAVORS|CONDOMS?|STD|PACK)\b',
       ),
       ' ',
     );
@@ -2728,11 +2728,11 @@ class OrderCatalogService {
 
   /// Returns the effective Order Booking group title for a product:
   /// - Explicit [CatalogProduct.orderGroup] == [ungroupedOrderGroupMarker] -> `null` (standalone)
-  /// - Explicit non-empty [CatalogProduct.orderGroup] (on flat SKUs) -> that custom group name
-  /// - Default flat SKUs (both Manas and Purva) -> auto-detected [manasFamilyKeyFor]
-  /// - Variant-native Purva products -> `null` (already carry internal pack variants)
+  /// - Explicit non-empty [CatalogProduct.orderGroup] (on single-SKU items) -> that custom group name
+  /// - Default single-SKU items (both Manas and Purva, including 1-variant split SKUs) -> auto-detected [manasFamilyKeyFor]
+  /// - Multi-variant Purva products (2+ internal variants) -> `null` (already carry internal pack dropdown)
   static String? effectiveOrderGroupTitle(CatalogProduct product) {
-    if (product.hasVariants) return null;
+    if (product.hasMultiVariants) return null;
     final custom = product.orderGroup?.trim() ?? '';
     if (custom == ungroupedOrderGroupMarker) return null;
     if (custom.isNotEmpty) return custom;
@@ -2809,7 +2809,7 @@ class OrderProductGroup {
   });
 
   CatalogProduct get primarySku => skus.first;
-  bool get hasGroupedSkus => !primarySku.hasVariants && skus.length > 1;
+  bool get hasGroupedSkus => !primarySku.hasMultiVariants && skus.length > 1;
   bool get hasCustomOrderGroup => skus.any(
     (s) =>
         (s.orderGroup ?? '').trim().isNotEmpty &&

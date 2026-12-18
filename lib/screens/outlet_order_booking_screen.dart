@@ -332,7 +332,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 (sku) => (
                   value: sku.id,
                   label: sku.tallyDisplayName(),
-                  cartItem: _cart[OrderItem.cartKeyFor(sku.id, null)],
+                  cartItem:
+                      _cart[OrderItem.cartKeyFor(
+                        sku.id,
+                        sku.hasVariants ? _activeVariantFor(sku)?.label : null,
+                      )],
                 ),
               )
               .toList(growable: false)
@@ -3322,7 +3326,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     final otherPackItems = group.hasGroupedSkus
                         ? group.skus
                               .where((s) => s.id != baseProduct.id)
-                              .map((s) => _cart[OrderItem.cartKeyFor(s.id, null)])
+                              .map(
+                                (s) => _cart[OrderItem.cartKeyFor(
+                                  s.id,
+                                  s.hasVariants
+                                      ? _activeVariantFor(s)?.label
+                                      : null,
+                                )],
+                              )
                               .whereType<OrderItem>()
                               .toList()
                         : (baseProduct.hasVariants
@@ -3338,7 +3349,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         ? group.skus
                               .where(
                                 (s) => _cart.containsKey(
-                                  OrderItem.cartKeyFor(s.id, null),
+                                  OrderItem.cartKeyFor(
+                                    s.id,
+                                    s.hasVariants
+                                        ? _activeVariantFor(s)?.label
+                                        : null,
+                                  ),
                                 ),
                               )
                               .length

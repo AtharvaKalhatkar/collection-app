@@ -258,7 +258,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     CatalogProduct product,
     String? targetGroupName,
   ) async {
-    if (product.hasVariants) {
+    if (product.hasMultiVariants) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -299,7 +299,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     List<CatalogProduct> items, {
     String suggestedName = '',
   }) async {
-    final flatItems = items.where((p) => !p.hasVariants).toList();
+    final flatItems = items.where((p) => !p.hasMultiVariants).toList();
     if (flatItems.isEmpty) {
       if (mounted && items.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -850,7 +850,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                   DragTarget<CatalogProduct>(
                     key: ValueKey('hierarchy_sidebar_group_drop_${g.normKey}'),
                     onWillAcceptWithDetails: (details) {
-                      if (details.data.hasVariants) return false;
+                      if (details.data.hasMultiVariants) return false;
                       final currentGroup =
                           (OrderCatalogService.effectiveOrderGroupTitle(
                                     details.data,
@@ -1173,7 +1173,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                 const SizedBox(width: 8),
                 DragTarget<CatalogProduct>(
                   key: const ValueKey('hierarchy_drop_new_group_zone'),
-                  onWillAcceptWithDetails: (d) => !d.data.hasVariants,
+                  onWillAcceptWithDetails: (d) => !d.data.hasMultiVariants,
                   onAcceptWithDetails: (d) => _createNewGroupWithProducts(
                     provider,
                     [d.data],
@@ -1291,7 +1291,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     return DragTarget<CatalogProduct>(
       key: ValueKey('hierarchy_group_drop_${group.normKey}'),
       onWillAcceptWithDetails: (details) {
-        if (details.data.hasVariants) return false;
+        if (details.data.hasMultiVariants) return false;
         final currentGroup =
             (OrderCatalogService.effectiveOrderGroupTitle(details.data) ?? '')
                 .trim()
@@ -1492,7 +1492,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     return DragTarget<CatalogProduct>(
       key: const ValueKey('hierarchy_ungrouped_drop'),
       onWillAcceptWithDetails: (details) {
-        if (details.data.hasVariants) return false;
+        if (details.data.hasMultiVariants) return false;
         final currentGroup = OrderCatalogService.effectiveOrderGroupTitle(
           details.data,
         );
@@ -1603,8 +1603,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                               if (i > 0) const SizedBox(height: 5),
                               DragTarget<CatalogProduct>(
                                 onWillAcceptWithDetails: (d) =>
-                                    !d.data.hasVariants &&
-                                    !ungrouped[i].hasVariants &&
+                                    !d.data.hasMultiVariants &&
+                                    !ungrouped[i].hasMultiVariants &&
                                     d.data.id != ungrouped[i].id,
                                 onAcceptWithDetails: (d) =>
                                     _createNewGroupWithProducts(
@@ -1806,7 +1806,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       ),
       child: Row(
         children: [
-          if (!p.hasVariants) ...[
+          if (!p.hasMultiVariants) ...[
             const Icon(
               Icons.drag_indicator_rounded,
               size: 18,
@@ -1852,7 +1852,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
               ],
             ),
           ),
-          if (showMoveIcon && !p.hasVariants)
+          if (showMoveIcon && !p.hasMultiVariants)
             IconButton(
               key: ValueKey('hierarchy_move_product_${p.id}'),
               tooltip: 'Move to Group',
@@ -1905,7 +1905,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       ),
     );
 
-    if (p.hasVariants) return cardContent;
+    if (p.hasMultiVariants) return cardContent;
 
     return LongPressDraggable<CatalogProduct>(
       key: ValueKey('hierarchy_product_drag_${p.id}'),

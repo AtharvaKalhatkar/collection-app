@@ -7312,7 +7312,7 @@ _Daily Collection Pro Cash Verification_
     final cleanTarget = targetGroupName?.trim();
     final updated = <CatalogProduct>[];
     for (final p in products) {
-      if (p.hasVariants) continue;
+      if (p.hasMultiVariants) continue;
       final CatalogProduct next;
       if (resetToAutoGroup) {
         next = p.copyWith(clearOrderGroup: true);

@@ -428,6 +428,9 @@ class CatalogProduct {
   bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
 
   bool get hasVariants => variants.isNotEmpty;
+  /// True only when a product bundles 2+ internal pack variants.
+  /// Single-SKU records with 1 variant behave like flat SKUs for Order Grouping.
+  bool get hasMultiVariants => variants.length > 1;
   bool get hasBatches => batches.isNotEmpty;
 
   CatalogProduct withoutBatchTracking() {
