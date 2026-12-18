@@ -278,6 +278,9 @@
         navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
           .then(function(reg) {
             checkDeployedVersionAndUpdateSw(reg);
+            setInterval(function() {
+              checkDeployedVersionAndUpdateSw(reg);
+            }, 180000);
             document.addEventListener('visibilitychange', function() {
               if (document.visibilityState === 'visible') {
                 checkDeployedVersionAndUpdateSw(reg);
