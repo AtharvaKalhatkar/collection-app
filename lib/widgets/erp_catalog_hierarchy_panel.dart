@@ -10,9 +10,9 @@ import 'add_product_dialog.dart';
 import 'clean_ui.dart';
 
 /// Dedicated Catalog & Stock Hierarchy Explorer allowing Office Staff and Super
-/// Admin to browse, add, rename/edit, delete Companies -> Categories ->
-/// Subcategories -> Product Groups / Products, and drag-and-drop products into
-/// salesman Order Booking dropdown groups with full cloud sync.
+/// Admin to browse, add, rename/edit, and delete Companies -> Order Product
+/// Groups / Products, and drag-and-drop products into salesman Order Booking
+/// dropdown groups with full cloud sync (no Category/Subcategory filtering).
 class ErpCatalogHierarchyPanel extends StatefulWidget {
   final ValueNotifier<String>? firmNotifier;
 
@@ -42,8 +42,7 @@ class _GroupBucket {
 class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   String _firm = 'All';
   String? _selectedCompany;
-  String? _selectedCategory;
-  String? _selectedSubcategory;
+  String? _selectedGroupKey;
 
   final TextEditingController _productSearchCtrl = TextEditingController();
   String _productQuery = '';
@@ -53,7 +52,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   bool _ungroupedCollapsed = false;
   bool _allCollapsedMode = false;
 
-  // Newly created empty group names scoped by Firm|Company|Category|Subcategory.
+  // Newly created empty group names scoped by Firm|Company.
   final Map<String, List<String>> _pendingEmptyGroupsByScope = {};
   CatalogProduct? _draggingProduct;
 
@@ -63,7 +62,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       _effectiveActiveFirm == 'All' ? null : _effectiveActiveFirm;
 
   String get _currentScopeKey =>
-      '${_effectiveFirm ?? "All"}|${_selectedCompany ?? ""}|${_selectedCategory ?? ""}|${_selectedSubcategory ?? ""}';
+      '${_effectiveFirm ?? "All"}|${_selectedCompany ?? ""}';
 
   @override
   void initState() {
@@ -91,8 +90,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     if (!mounted) return;
     setState(() {
       _selectedCompany = null;
-      _selectedCategory = null;
-      _selectedSubcategory = null;
+      _selectedGroupKey = null;
       _collapsedGroupKeys.clear();
       _allCollapsedMode = false;
     });
@@ -190,8 +188,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       });
 
   ({List<_GroupBucket> groups, List<CatalogProduct> ungrouped})
-      _buildGroupViewData(List<CatalogProduct> products) {
-    final q = _productQuery.trim().toLowerCase();
+      _buildGroupViewData(
+        List<CatalogProduct> products, {
+        bool ignoreSearch = false,
+      }) {
+    final q = ignoreSearch ? '' : _productQuery.trim().toLowerCase();
     final filtered = q.isEmpty
         ? products
         : products.where((p) {
@@ -355,6 +356,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       setState(() {
         _removePendingEmptyGroup(group.title);
         _addPendingEmptyGroup(cleanNext);
+        if (_selectedGroupKey == group.normKey) {
+          _selectedGroupKey = cleanNext.toUpperCase();
+        }
       });
       return;
     }
@@ -365,6 +369,9 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     setState(() {
       _collapsedGroupKeys.remove(group.normKey);
       _collapsedGroupKeys.remove(cleanNext.toUpperCase());
+      if (_selectedGroupKey == group.normKey) {
+        _selectedGroupKey = cleanNext.toUpperCase();
+      }
     });
   }
 
@@ -373,13 +380,19 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     _GroupBucket group,
   ) async {
     if (group.isPendingEmpty) {
-      setState(() => _removePendingEmptyGroup(group.title));
+      setState(() {
+        _removePendingEmptyGroup(group.title);
+        if (_selectedGroupKey == group.normKey) _selectedGroupKey = null;
+      });
       return;
     }
     await provider.assignProductsToOrderGroup(
       products: group.skus,
       targetGroupName: null,
     );
+    setState(() {
+      if (_selectedGroupKey == group.normKey) _selectedGroupKey = null;
+    });
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -512,28 +525,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     final companies = OrderCatalogService.getCompanies(_effectiveFirm);
     if (_selectedCompany == null || !companies.contains(_selectedCompany)) {
       _selectedCompany = companies.isNotEmpty ? companies.first : null;
-    }
-
-    final categories = _selectedCompany == null
-        ? const <String>[]
-        : OrderCatalogService.getCategories(_effectiveFirm, _selectedCompany);
-    if (_selectedCategory == null || !categories.contains(_selectedCategory)) {
-      _selectedCategory = categories.isNotEmpty ? categories.first : null;
-    }
-
-    final subcategories =
-        (_selectedCompany == null || _selectedCategory == null)
-        ? const <String>[]
-        : OrderCatalogService.getSubcategories(
-            _effectiveFirm,
-            _selectedCompany,
-            _selectedCategory,
-          );
-    if (_selectedSubcategory == null ||
-        !subcategories.contains(_selectedSubcategory)) {
-      _selectedSubcategory = subcategories.isNotEmpty
-          ? subcategories.first
-          : null;
+      _selectedGroupKey = null;
     }
 
     final products = (_selectedCompany == null)
@@ -541,12 +533,26 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         : OrderCatalogService.getProducts(
             firm: _effectiveFirm,
             company: _selectedCompany,
-            category: _selectedCategory,
-            subcategory: _selectedSubcategory,
           );
+    final sidebarGroupData = _buildGroupViewData(products, ignoreSearch: true);
+    final allCompanyGroups = sidebarGroupData.groups;
+    if (_selectedGroupKey != null &&
+        !allCompanyGroups.any((g) => g.normKey == _selectedGroupKey)) {
+      _selectedGroupKey = null;
+    }
+
     final groupedData = _buildGroupViewData(products);
-    final groups = groupedData.groups;
-    final ungrouped = groupedData.ungrouped;
+    final groups = _selectedGroupKey == null
+        ? groupedData.groups
+        : groupedData.groups
+              .where((g) => g.normKey == _selectedGroupKey)
+              .toList();
+    final ungrouped = _selectedGroupKey == null
+        ? groupedData.ungrouped
+        : const <CatalogProduct>[];
+    final displayedProductCount = _selectedGroupKey == null
+        ? products.length
+        : groups.fold<int>(0, (s, g) => s + g.skus.length);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -570,7 +576,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                 color: AppTheme.primary,
               ),
               const Text(
-                'Company -> Category -> Subcategory -> Product Groups (Drag & Drop)',
+                'Company -> Order Product Groups (Rename & Drag-and-Drop)',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
               ),
               if (widget.firmNotifier == null) ...[
@@ -590,8 +596,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                     onSelected: (_) => setState(() {
                       _firm = f;
                       _selectedCompany = null;
-                      _selectedCategory = null;
-                      _selectedSubcategory = null;
+                      _selectedGroupKey = null;
                       _collapsedGroupKeys.clear();
                       _allCollapsedMode = false;
                     }),
@@ -606,215 +611,99 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final isWide = constraints.maxWidth >= 900;
-              final columns = [
-                _TaxonomyColumn(
-                  title: '1. Companies (${companies.length})',
-                  addKey: const ValueKey('hierarchy_add_company_btn'),
-                  addLabel: '+ Company',
-                  items: companies,
-                  selected: _selectedCompany,
-                  onSelect: (val) => setState(() {
-                    _selectedCompany = val;
-                    _selectedCategory = null;
-                    _selectedSubcategory = null;
-                    _collapsedGroupKeys.clear();
-                  }),
-                  onAdd: () async {
-                    final name = await _promptTextDialog(
-                      title: 'Add New Company',
-                      label: 'Company Name (e.g. Britannia)',
-                      confirmLabel: 'Add Company',
+              final companiesColumn = _TaxonomyColumn(
+                title: '1. Companies (${companies.length})',
+                addKey: const ValueKey('hierarchy_add_company_btn'),
+                addLabel: '+ Company',
+                items: companies,
+                selected: _selectedCompany,
+                onSelect: (val) => setState(() {
+                  _selectedCompany = val;
+                  _selectedGroupKey = null;
+                  _collapsedGroupKeys.clear();
+                }),
+                onAdd: () async {
+                  final name = await _promptTextDialog(
+                    title: 'Add New Company',
+                    label: 'Company Name (e.g. Britannia)',
+                    confirmLabel: 'Add Company',
+                  );
+                  if (name != null) {
+                    await provider.addCatalogCompany(
+                      name,
+                      firm: _firm == 'All' ? null : _firm,
                     );
-                    if (name != null) {
-                      await provider.addCatalogCompany(
-                        name,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedCompany = name);
-                    }
-                  },
-                  onEdit: (oldVal) async {
-                    final next = await _promptTextDialog(
-                      title: 'Rename Company',
-                      label: 'Company Name',
-                      initialValue: oldVal,
+                    setState(() {
+                      _selectedCompany = name;
+                      _selectedGroupKey = null;
+                    });
+                  }
+                },
+                onEdit: (oldVal) async {
+                  final next = await _promptTextDialog(
+                    title: 'Rename Company',
+                    label: 'Company Name',
+                    initialValue: oldVal,
+                  );
+                  if (next != null && next != oldVal) {
+                    await provider.renameCatalogCompany(
+                      oldVal,
+                      next,
+                      firm: _firm == 'All' ? null : _firm,
                     );
-                    if (next != null && next != oldVal) {
-                      await provider.renameCatalogCompany(
-                        oldVal,
-                        next,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedCompany = next);
-                    }
-                  },
-                  onDelete: (val) async {
-                    final ok = await _confirmDeleteDialog(
-                      'Delete Company "$val"?',
-                      'Removes "$val" and hides/deletes its products across the catalog.',
+                    setState(() => _selectedCompany = next);
+                  }
+                },
+                onDelete: (val) async {
+                  final ok = await _confirmDeleteDialog(
+                    'Delete Company "$val"?',
+                    'Removes "$val" and hides/deletes its products across the catalog.',
+                  );
+                  if (ok) {
+                    await provider.deleteCatalogCompany(
+                      val,
+                      firm: _firm == 'All' ? null : _firm,
                     );
-                    if (ok) {
-                      await provider.deleteCatalogCompany(
-                        val,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedCompany = null);
-                    }
-                  },
-                ),
-                _TaxonomyColumn(
-                  title: '2. Categories (${categories.length})',
-                  addKey: const ValueKey('hierarchy_add_category_btn'),
-                  addLabel: '+ Category',
-                  items: categories,
-                  selected: _selectedCategory,
-                  onSelect: (val) => setState(() {
-                    _selectedCategory = val;
-                    _selectedSubcategory = null;
-                  }),
-                  onAdd: _selectedCompany == null
-                      ? null
-                      : () async {
-                          final name = await _promptTextDialog(
-                            title: 'Add Category (${_selectedCompany!})',
-                            label: 'Category Name (e.g. Biscuits)',
-                            confirmLabel: 'Add Category',
-                          );
-                          if (name != null) {
-                            await provider.addCatalogCategory(
-                              name,
-                              firm: _firm == 'All' ? null : _firm,
-                              company: _selectedCompany,
-                            );
-                            setState(() => _selectedCategory = name);
-                          }
-                        },
-                  onEdit: (oldVal) async {
-                    final next = await _promptTextDialog(
-                      title: 'Rename Category',
-                      label: 'Category Name',
-                      initialValue: oldVal,
-                    );
-                    if (next != null &&
-                        next != oldVal &&
-                        _selectedCompany != null) {
-                      await provider.renameCatalogCategory(
-                        _selectedCompany!,
-                        oldVal,
-                        next,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedCategory = next);
-                    }
-                  },
-                  onDelete: (val) async {
-                    if (_selectedCompany == null) return;
-                    final ok = await _confirmDeleteDialog(
-                      'Delete Category "$val"?',
-                      'Deletes all products in ${_selectedCompany!} -> $val.',
-                    );
-                    if (ok) {
-                      await provider.deleteCatalogCategory(
-                        _selectedCompany!,
-                        val,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedCategory = null);
-                    }
-                  },
-                ),
-                _TaxonomyColumn(
-                  title: '3. Subcategories (${subcategories.length})',
-                  addKey: const ValueKey('hierarchy_add_subcategory_btn'),
-                  addLabel: '+ Subcat',
-                  items: subcategories,
-                  selected: _selectedSubcategory,
-                  onSelect: (val) => setState(() => _selectedSubcategory = val),
-                  onAdd: (_selectedCompany == null || _selectedCategory == null)
-                      ? null
-                      : () async {
-                          final name = await _promptTextDialog(
-                            title: 'Add Subcategory',
-                            label: 'Subcategory Name (e.g. Cream)',
-                            confirmLabel: 'Add Subcat',
-                          );
-                          if (name != null) {
-                            await provider.addCatalogSubcategory(
-                              name,
-                              firm: _firm == 'All' ? null : _firm,
-                              company: _selectedCompany,
-                            );
-                            setState(() => _selectedSubcategory = name);
-                          }
-                        },
-                  onEdit: (oldVal) async {
-                    final next = await _promptTextDialog(
-                      title: 'Rename Subcategory',
-                      label: 'Subcategory Name',
-                      initialValue: oldVal,
-                    );
-                    if (next != null &&
-                        next != oldVal &&
-                        _selectedCompany != null &&
-                        _selectedCategory != null) {
-                      await provider.renameCatalogSubcategory(
-                        _selectedCompany!,
-                        _selectedCategory!,
-                        oldVal,
-                        next,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedSubcategory = next);
-                    }
-                  },
-                  onDelete: (val) async {
-                    if (_selectedCompany == null || _selectedCategory == null) {
-                      return;
-                    }
-                    final ok = await _confirmDeleteDialog(
-                      'Delete Subcategory "$val"?',
-                      'Deletes products in ${_selectedCompany!} -> ${_selectedCategory!} -> $val.',
-                    );
-                    if (ok) {
-                      await provider.deleteCatalogSubcategory(
-                        _selectedCompany!,
-                        _selectedCategory!,
-                        val,
-                        firm: _firm == 'All' ? null : _firm,
-                      );
-                      setState(() => _selectedSubcategory = null);
-                    }
-                  },
-                ),
-              ];
+                    setState(() {
+                      _selectedCompany = null;
+                      _selectedGroupKey = null;
+                    });
+                  }
+                },
+              );
+
+              final groupsSidebar = _buildGroupsSidebarColumn(
+                provider: provider,
+                groups: allCompanyGroups,
+                totalProducts: products.length,
+              );
 
               final productsPane = _buildGroupedProductsPane(
                 provider: provider,
-                totalProducts: products.length,
+                totalProducts: displayedProductCount,
                 groups: groups,
                 ungrouped: ungrouped,
+                allGroups: allCompanyGroups,
               );
 
               if (isWide) {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (int i = 0; i < columns.length; i++) ...[
-                      Expanded(flex: 2, child: columns[i]),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(flex: 4, child: productsPane),
+                    Expanded(flex: 2, child: companiesColumn),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 3, child: groupsSidebar),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 5, child: productsPane),
                   ],
                 );
               }
 
               return ListView(
                 children: [
-                  SizedBox(height: 210, child: columns[0]),
+                  SizedBox(height: 200, child: companiesColumn),
                   const SizedBox(height: 8),
-                  SizedBox(height: 190, child: columns[1]),
-                  const SizedBox(height: 8),
-                  SizedBox(height: 190, child: columns[2]),
+                  SizedBox(height: 220, child: groupsSidebar),
                   const SizedBox(height: 8),
                   SizedBox(height: 460, child: productsPane),
                 ],
@@ -826,11 +715,277 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     );
   }
 
+  Widget _buildGroupsSidebarColumn({
+    required CollectionProvider provider,
+    required List<_GroupBucket> groups,
+    required int totalProducts,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+              border: Border(bottom: BorderSide(color: AppTheme.border)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '2. Groups (${groups.length})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('hierarchy_sidebar_add_group_btn'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _selectedCompany == null
+                      ? null
+                      : () async {
+                          final name = await _promptTextDialog(
+                            title: 'Add Product Dropdown Group',
+                            label: 'Group Name (e.g. HARPIC ORIGINAL)',
+                            confirmLabel: 'Create Group',
+                          );
+                          if (name != null) {
+                            setState(() {
+                              _addPendingEmptyGroup(name);
+                              _selectedGroupKey = name.trim().toUpperCase();
+                            });
+                          }
+                        },
+                  child: const Text(
+                    '+ Group',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(6),
+              children: [
+                InkWell(
+                  key: const ValueKey('hierarchy_group_filter_all'),
+                  onTap: () => setState(() => _selectedGroupKey = null),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _selectedGroupKey == null
+                          ? AppTheme.primary.withValues(alpha: 0.1)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: _selectedGroupKey == null
+                            ? AppTheme.primary
+                            : AppTheme.border,
+                        width: _selectedGroupKey == null ? 1.4 : 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.all_inclusive_rounded,
+                          size: 14,
+                          color: _selectedGroupKey == null
+                              ? AppTheme.primary
+                              : const Color(0xFF64748B),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'All Groups ($totalProducts)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: _selectedGroupKey == null
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: const Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (groups.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'No dropdown groups yet for this company.\nClick "+ Group" or drag a product to create one.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                for (final g in groups)
+                  DragTarget<CatalogProduct>(
+                    key: ValueKey('hierarchy_sidebar_group_drop_${g.normKey}'),
+                    onWillAcceptWithDetails: (details) {
+                      if (details.data.hasVariants) return false;
+                      final currentGroup =
+                          (OrderCatalogService.effectiveOrderGroupTitle(
+                                    details.data,
+                                  ) ??
+                                  '')
+                              .trim()
+                              .toUpperCase();
+                      return currentGroup != g.normKey;
+                    },
+                    onAcceptWithDetails: (details) =>
+                        _moveProductToGroup(provider, details.data, g.title),
+                    builder: (_, candidateData, _) {
+                      final isHovered = candidateData.isNotEmpty;
+                      final isSelected = _selectedGroupKey == g.normKey;
+                      return InkWell(
+                        key: ValueKey('hierarchy_sidebar_group_${g.normKey}'),
+                        onTap: () => setState(() {
+                          _selectedGroupKey = isSelected ? null : g.normKey;
+                          _collapsedGroupKeys.remove(g.normKey);
+                        }),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isHovered
+                                ? const Color(0xFFDBEAFE)
+                                : (isSelected
+                                      ? AppTheme.primary.withValues(alpha: 0.1)
+                                      : Colors.transparent),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: isHovered || isSelected
+                                  ? AppTheme.primary
+                                  : AppTheme.border,
+                              width: isHovered || isSelected ? 1.4 : 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.layers_outlined,
+                                size: 14,
+                                color: AppTheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  g.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.8,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: const Color(0xFF0F172A),
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '${g.skus.length}',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF1D4ED8),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Tooltip(
+                                message: 'Rename Group',
+                                child: InkWell(
+                                  key: ValueKey(
+                                    'hierarchy_sidebar_rename_group_${g.normKey}',
+                                  ),
+                                  onTap: () => _renameGroup(provider, g),
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(3),
+                                    child: Icon(
+                                      Icons.edit_outlined,
+                                      size: 14,
+                                      color: Color(0xFF334155),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Tooltip(
+                                message: 'Ungroup items (keeps products)',
+                                child: InkWell(
+                                  onTap: () => _dissolveGroup(provider, g),
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(3),
+                                    child: Icon(
+                                      Icons.link_off_rounded,
+                                      size: 14,
+                                      color: AppTheme.balanceDueColor,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildGroupedProductsPane({
     required CollectionProvider provider,
     required int totalProducts,
     required List<_GroupBucket> groups,
     required List<CatalogProduct> ungrouped,
+    required List<_GroupBucket> allGroups,
   }) {
     return Container(
       decoration: BoxDecoration(
@@ -853,7 +1008,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
               children: [
                 Expanded(
                   child: Text(
-                    '4. Products ($totalProducts)  •  ${groups.length} Groups',
+                    '3. Products ($totalProducts)  •  ${groups.length} Groups',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -947,8 +1102,6 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         initialFirm:
                             _effectiveFirm ?? OrderCatalogService.purva,
                         initialCompany: _selectedCompany,
-                        initialCategory: _selectedCategory,
-                        initialSubcategory: _selectedSubcategory,
                         enableSchemeAndStock: true,
                       ),
                     );
@@ -1093,7 +1246,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       child: Text(
                         _productQuery.trim().isNotEmpty
                             ? 'No groups or products matched "${_productQuery.trim()}".'
-                            : 'No products under ${_selectedCompany ?? "-"} -> ${_selectedCategory ?? "-"} -> ${_selectedSubcategory ?? "-"}.\nClick + Product to add.',
+                            : 'No products under ${_selectedCompany ?? "-"}.\nClick + Product to add.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Color(0xFF64748B),
@@ -1110,15 +1263,16 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         _buildGroupDropCard(
                           provider: provider,
                           group: grp,
-                          allGroups: groups,
+                          allGroups: allGroups,
                         ),
                         const SizedBox(height: 8),
                       ],
-                      _buildUngroupedDropSection(
-                        provider: provider,
-                        ungrouped: ungrouped,
-                        allGroups: groups,
-                      ),
+                      if (_selectedGroupKey == null)
+                        _buildUngroupedDropSection(
+                          provider: provider,
+                          ungrouped: ungrouped,
+                          allGroups: allGroups,
+                        ),
                     ],
                   ),
           ),

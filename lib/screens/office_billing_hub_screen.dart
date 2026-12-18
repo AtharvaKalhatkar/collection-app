@@ -5744,7 +5744,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 key: const ValueKey('stock_view_hierarchy_chip'),
                 avatar: const Icon(Icons.account_tree_outlined, size: 15),
                 label: const Text(
-                  'Companies & Categories',
+                  'Companies & Groups',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                 ),
                 selected: _stockMasterView == _StockMasterView.hierarchy,

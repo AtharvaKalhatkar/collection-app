@@ -1999,8 +1999,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Shows auto-detected Order Screen dropdown group
-        expect(find.text('HARPIC PWR ORIGINAL'), findsOneWidget);
+        // Category & Subcategory columns removed; Order dropdown groups appear in 2. Groups & 3. Products
+        expect(find.textContaining('2. Categories'), findsNothing);
+        expect(find.textContaining('3. Subcategories'), findsNothing);
+        expect(find.textContaining('2. Groups ('), findsOneWidget);
+        expect(find.text('HARPIC PWR ORIGINAL'), findsWidgets);
 
         // Expand HARPIC PWR ORIGINAL & drag 200ML onto pinned Drop-to-New-Group zone -> "HRP SPECIAL MIX"
         await tester.tap(
@@ -2067,7 +2070,43 @@ void main() {
         await g2.up();
         await tester.pumpAndSettle();
 
-        // Verify OutletOrderBookingScreen renders the newly organized dropdown group!
+        // Rename group directly from Column 2 ("2. Groups") sidebar pencil icon -> "HARPIC B"
+        final sidebarRenameBtn = find.byKey(
+          const ValueKey('hierarchy_sidebar_rename_group_HRP SPECIAL MIX'),
+        );
+        expect(sidebarRenameBtn, findsOneWidget);
+        await tester.tap(sidebarRenameBtn);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).last, 'HARPIC B');
+        await tester.tap(find.text('Rename'));
+        await tester.pumpAndSettle();
+        expect(find.text('HARPIC B'), findsWidgets);
+
+        // Verify exact custom group name ranks #1 on top for "hrp b", "har b", "hb", "hrpb", and "HARPIC B"
+        final hrpBResults = OrderCatalogService.groupProductsForOrderBooking(
+          OrderCatalogService.getProducts(
+            firm: OrderCatalogService.manas,
+            query: 'hrp b',
+          ),
+        );
+        expect(hrpBResults.first.title, 'HARPIC B');
+        expect(hrpBResults.first.skus.length, 2);
+
+        for (final q in ['har b', 'hb', 'hrpb', 'HARPIC B']) {
+          final res = OrderCatalogService.groupProductsForOrderBooking(
+            OrderCatalogService.getProducts(
+              firm: OrderCatalogService.manas,
+              query: q,
+            ),
+          );
+          expect(
+            res.first.title,
+            'HARPIC B',
+            reason: 'Expected HARPIC B on top for query "$q"',
+          );
+        }
+
+        // Verify OutletOrderBookingScreen shows "HARPIC B" prominently on top when typing "hrp b"
         tester.view.physicalSize = const Size(412, 915);
         await tester.pumpWidget(
           MultiProvider(
@@ -2088,11 +2127,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.search_rounded).first);
         await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byType(TextField).first,
-          'HRP SPECIAL MIX',
-        );
+        await tester.enterText(find.byType(TextField).first, 'hrp b');
         await tester.pumpAndSettle();
+
+        final topCardTitle = tester.widget<Text>(
+          find.byKey(const ValueKey('order_card_title_0')),
+        );
+        expect(topCardTitle.data, 'HARPIC B');
+        expect(find.text('Group • 2 Items'), findsOneWidget);
 
         // Dropdown shows lowest MRP SKU (Rs.46) with Rs.63 Lemon 250ml in its pack dropdown
         expect(find.textContaining('200ML'), findsWidgets);

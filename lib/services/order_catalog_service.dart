@@ -1107,6 +1107,11 @@ class OrderCatalogService {
       }
       if (cleanQ.isNotEmpty) {
         if (tokens.isEmpty) return true;
+        final customGroup = _customOrderGroupFor(p);
+        if (customGroup != null &&
+            _matchesCustomOrderGroupQuery(customGroup, tokens)) {
+          return true;
+        }
         final corpus = buildSearchCorpus(p);
         if (tokens.every((t) => tokenMatchesCorpus(corpus, t))) return true;
         // Also check individual variant corpora so one variant's MRP/pack matches cleanly
@@ -1181,12 +1186,135 @@ class OrderCatalogService {
           }
         }
         score -= nameTokenHits * 30;
+        final customGroup = _customOrderGroupFor(p);
+        if (customGroup != null) {
+          score += _customGroupQueryScore(customGroup, cleanQ, tokens);
+        }
         return score;
       }
 
       matched.sort((a, b) => productScore(a).compareTo(productScore(b)));
     }
     return matched;
+  }
+
+  static String? _customOrderGroupFor(CatalogProduct p) {
+    if (p.hasVariants) return null;
+    final custom = p.orderGroup?.trim() ?? '';
+    if (custom.isEmpty || custom == ungroupedOrderGroupMarker) return null;
+    return custom;
+  }
+
+  static bool _isSameStartSubsequence(String query, String target) {
+    if (query.length < 2 || query.length > target.length) return false;
+    if (query[0] != target[0]) return false;
+    var qi = 0;
+    for (var ti = 0; ti < target.length && qi < query.length; ti++) {
+      if (target[ti] == query[qi]) qi++;
+    }
+    return qi == query.length;
+  }
+
+  static int _customGroupTokenTier(
+    List<String> groupWords,
+    String compactGroup,
+    String initials,
+    String token,
+  ) {
+    if (token.isEmpty || groupWords.isEmpty) return 0;
+    if (groupWords.contains(token)) return 5;
+    final aliases = productSearchAliasesForToken(token);
+    for (final alt in aliases) {
+      if (alt == token) continue;
+      final altWords = alt
+          .split(RegExp(r'[^a-z0-9]+'))
+          .where((w) => w.isNotEmpty)
+          .toList(growable: false);
+      if (altWords.isNotEmpty && altWords.every(groupWords.contains)) {
+        return 4;
+      }
+    }
+    if (groupWords.any((w) => w.startsWith(token))) return 3;
+    for (final alt in aliases) {
+      if (alt != token && groupWords.any((w) => w.startsWith(alt))) return 3;
+    }
+    if (token.length >= 2 && initials == token) return 2;
+    if (token.length >= 2 &&
+        groupWords.any((w) => _isSameStartSubsequence(token, w))) {
+      return 2;
+    }
+    if (token.length >= 3 && _isSameStartSubsequence(token, compactGroup)) {
+      return 2;
+    }
+    if (token.length >= 2 && compactGroup.contains(token)) return 1;
+    return 0;
+  }
+
+  static bool _matchesCustomOrderGroupQuery(
+    String customGroup,
+    List<String> tokens,
+  ) {
+    if (tokens.isEmpty) return false;
+    final normGroup = customGroup
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    if (normGroup.isEmpty) return false;
+    final groupWords = normGroup
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .toList(growable: false);
+    final compactGroup = groupWords.join();
+    final initials = groupWords.map((w) => w[0]).join();
+    return tokens.every(
+      (t) => _customGroupTokenTier(groupWords, compactGroup, initials, t) > 0,
+    );
+  }
+
+  static int _customGroupQueryScore(
+    String customGroup,
+    String cleanQ,
+    List<String> tokens,
+  ) {
+    final normGroup = customGroup
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim();
+    if (normGroup.isEmpty) return 0;
+    final normQ = cleanQ.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    final groupWords = normGroup
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .toList(growable: false);
+    final compactGroup = groupWords.join();
+    final initials = groupWords.map((w) => w[0]).join();
+
+    var bonus = 0;
+    if (normQ.isNotEmpty && normGroup == normQ) {
+      bonus -= 2200;
+    } else if (normQ.isNotEmpty && normGroup.startsWith(normQ)) {
+      bonus -= 1600;
+    } else if (normQ.isNotEmpty && normGroup.contains(normQ)) {
+      bonus -= 1100;
+    }
+
+    var matchedTokens = 0;
+    var tierSum = 0;
+    for (final t in tokens) {
+      final tier = _customGroupTokenTier(groupWords, compactGroup, initials, t);
+      if (tier > 0) {
+        matchedTokens++;
+        tierSum += tier;
+      }
+    }
+    if (tokens.isNotEmpty && matchedTokens == tokens.length) {
+      bonus -= 1400;
+    }
+    bonus -= tierSum * 80;
+    if (matchedTokens > 0) {
+      bonus += normGroup.length.clamp(0, 60);
+    }
+    return bonus;
   }
 
   /// Looks up the active CatalogProduct (including custom overrides on built-in items).
@@ -2685,4 +2813,9 @@ class OrderProductGroup {
 
   CatalogProduct get primarySku => skus.first;
   bool get hasGroupedSkus => !primarySku.hasVariants && skus.length > 1;
+  bool get hasCustomOrderGroup => skus.any(
+    (s) =>
+        (s.orderGroup ?? '').trim().isNotEmpty &&
+        s.orderGroup!.trim() != OrderCatalogService.ungroupedOrderGroupMarker,
+  );
 }

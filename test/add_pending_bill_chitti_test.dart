@@ -214,13 +214,16 @@ void main() {
   }
 
   testWidgets(
-    'Uploading main bill extracts via AI once, and adding Chitti/extra photo skips AI and saves both photos',
+    'Stacked camera-only Upload Bill & Upload Chitti buttons remove file pickers, run AI only on first Bill photo, and save multiple Bill & Chitti photos',
     (tester) async {
       final (provider, routeId, shopId) = await createProviderWithShop();
-      final billPhoto = samplePngBase64(20, 30);
-      final chittiPhoto = samplePngBase64(30, 20);
+      final chitti1 = samplePngBase64(30, 20);
+      final bill1 = samplePngBase64(20, 30);
+      final bill2 = samplePngBase64(24, 30);
+      final chitti2 = samplePngBase64(30, 24);
       int ocrCalls = 0;
-      int pickStep = 0;
+      String? lastOcrImage;
+      int camStep = 0;
 
       await tester.pumpWidget(
         ChangeNotifierProvider<CollectionProvider>.value(
@@ -230,12 +233,18 @@ void main() {
               initialRouteId: routeId,
               initialShopId: shopId,
               initialInvoiceDate: DateTime(2026, 12, 18),
-              galleryPickerOverride: () async {
-                pickStep++;
-                return pickStep == 1 ? billPhoto : chittiPhoto;
+              cameraPickerOverride: () async {
+                camStep++;
+                return switch (camStep) {
+                  1 => [chitti1],
+                  2 => [bill1],
+                  3 => [bill2],
+                  _ => [chitti2],
+                };
               },
               ocrExtractorOverride: (b64, shops) async {
                 ocrCalls++;
+                lastOcrImage = b64;
                 return BillOcrResult(
                   success: true,
                   rawOcrText: 'Bill PE-881 Amt 2400',
@@ -250,22 +259,54 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. Upload initial main bill -> triggers AI extraction ONCE
-      await tester.tap(find.text('Upload File'));
+      // No file-upload buttons anywhere; Upload Bill sits above Upload Chitti.
+      expect(find.text('Upload File'), findsNothing);
+      expect(find.text('+ Chitti File'), findsNothing);
+      expect(find.byKey(const Key('add_chitti_file_btn')), findsNothing);
+      final uploadBillBtn = find.byKey(const Key('upload_bill_photo_btn'));
+      final uploadChittiBtn = find.byKey(const Key('upload_chitti_photo_btn'));
+      expect(uploadBillBtn, findsOneWidget);
+      expect(uploadChittiBtn, findsOneWidget);
+      expect(
+        tester.getTopLeft(uploadBillBtn).dy,
+        lessThan(tester.getTopLeft(uploadChittiBtn).dy),
+      );
+
+      // 1. Upload Chitti BEFORE any bill photo -> NO AI extraction
+      await tester.tap(uploadChittiBtn);
+      await tester.pumpAndSettle();
+      expect(ocrCalls, equals(0));
+      expect(find.text('Chitti (1)'), findsOneWidget);
+      expect(find.byKey(const Key('chitti_attached_notice')), findsOneWidget);
+
+      // 2. Upload FIRST Bill photo -> triggers AI extraction ONCE on bill1
+      await tester.tap(uploadBillBtn);
       await tester.pumpAndSettle();
       expect(ocrCalls, equals(1));
+      expect(lastOcrImage, equals(bill1));
       expect(find.text('Bill (1)'), findsOneWidget);
       expect(find.widgetWithText(TextFormField, 'PE-881'), findsOneWidget);
+      // Let the extraction success SnackBar auto-dismiss before tapping lower button
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
-      // 2. Upload 2nd photo (Chitti / extra bill) -> must NOT call AI again
-      await tester.tap(find.byKey(const Key('add_chitti_file_btn')));
+      // 3. Upload SECOND Bill photo -> NO AI extraction
+      await tester.tap(uploadBillBtn);
       await tester.pumpAndSettle();
       expect(ocrCalls, equals(1));
-      expect(find.byKey(const Key('chitti_attached_notice')), findsOneWidget);
-      expect(find.text('Chitti / 2'), findsOneWidget);
+      expect(find.text('Bill (2)'), findsOneWidget);
+
+      // 4. Upload SECOND Chitti photo -> NO AI extraction, still no file buttons
+      await tester.ensureVisible(uploadChittiBtn);
+      await tester.tap(uploadChittiBtn);
+      await tester.pumpAndSettle();
+      expect(ocrCalls, equals(1));
+      expect(find.text('Chitti (2)'), findsOneWidget);
+      expect(find.text('+ Chitti File'), findsNothing);
+      expect(find.text('Upload File'), findsNothing);
       expect(find.widgetWithText(TextFormField, 'PE-881'), findsOneWidget);
 
-      // 3. Save bill -> both Bill & Chitti photos preserved
+      // 5. Save bill -> all 4 Bill & Chitti photos preserved
       final deliveryDateBtn = find.text('Delivery Date *');
       await tester.ensureVisible(deliveryDateBtn);
       await tester.tap(deliveryDateBtn);
@@ -282,7 +323,7 @@ void main() {
           .where((b) => b.billNumber == 'PE-881')
           .toList();
       expect(saved, hasLength(1));
-      expect(saved.first.photosCount, equals(2));
+      expect(saved.first.photosCount, equals(4));
       expect(saved.first.totalAmount, equals(2400.0));
     },
   );

@@ -2205,13 +2205,61 @@ class _OrdersScreenState extends State<OrdersScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      baseProduct.tallyDisplayName(activeVariant),
+                      group.hasCustomOrderGroup
+                          ? group.title
+                          : baseProduct.tallyDisplayName(activeVariant),
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
                         color: Color(0xFF0F172A),
                       ),
                     ),
+                    if (group.hasCustomOrderGroup) ...[
+                      const SizedBox(height: 2),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE0F2FE),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: const Color(0xFF7DD3FC),
+                              ),
+                            ),
+                            child: Text(
+                              group.hasGroupedSkus
+                                  ? 'Group • ${group.skus.length} Items'
+                                  : 'Group',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0369A1),
+                              ),
+                            ),
+                          ),
+                          if (!group.hasGroupedSkus)
+                            Text(
+                              baseProduct.tallyDisplayName(activeVariant),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF475569),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 2),
                     Text(
                       '${product.subcategory} • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',

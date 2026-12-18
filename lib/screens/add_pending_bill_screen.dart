@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,6 +83,8 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
       ((_billAmountValue + _chittiAmountValue) * 100).round() / 100.0;
 
   final List<String> _photosBase64 = [];
+  // Tracks whether each entry in _photosBase64 is a Chitti (true) or Bill (false) photo.
+  final List<bool> _photoIsChitti = [];
   final Map<String, Uint8List> _photoBytesCache = {};
   bool _isSaving = false;
 
@@ -92,6 +93,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
   String? _ocrStatusText;
   String? _extractedPartyRawName;
   bool _chittiAttachedWithoutAi = false;
+  bool _hasExtractedFirstBill = false;
   ShopMatchResult? _matchedShopResult;
 
   bool get _isEditing => widget.existingBill != null;
@@ -111,7 +113,11 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
           existing.totalAmount == existing.totalAmount.roundToDouble()
               ? existing.totalAmount.toInt().toString()
               : existing.totalAmount.toStringAsFixed(2);
-      _photosBase64.addAll(existing.allPhotos);
+      final existingPhotos = existing.allPhotos;
+      _photosBase64.addAll(existingPhotos);
+      for (int i = 0; i < existingPhotos.length; i++) {
+        _photoIsChitti.add(i > 0);
+      }
     } else {
       _selectedBusiness = widget.initialBusiness ?? 'Purva Enterprises';
       _selectedRouteId = widget.initialRouteId ?? lastUsedRouteId;
@@ -268,18 +274,23 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
 
   Future<void> _attachPickedPhotos(
     List<String> newPhotos, {
-    bool allowAi = true,
+    required bool isChitti,
   }) async {
     final clean = newPhotos.where((p) => p.trim().isNotEmpty).toList();
     if (clean.isEmpty || !mounted) return;
-    final hadExistingPhotos = _photosBase64.isNotEmpty;
-    // Only extract bill details from the initial main bill photo when creating a new bill;
-    // subsequent Chitti/extra photos and edit-mode attachments save as-is without AI overwrite.
-    final shouldExtractAi = allowAi && !hadExistingPhotos && !_isEditing;
+    final hadBillPhoto = _photoIsChitti.any((c) => !c);
+    // Run AI text extraction ONLY for the very first Bill photo when creating a new bill.
+    // Extra Bill photos, all Chitti photos, and Edit-mode attachments save as-is without AI.
+    final shouldExtractAi =
+        !isChitti && !hadBillPhoto && !_hasExtractedFirstBill && !_isEditing;
 
     setState(() {
       _photosBase64.addAll(clean);
-      if (hadExistingPhotos || !allowAi) {
+      _photoIsChitti.addAll(List<bool>.filled(clean.length, isChitti));
+      if (shouldExtractAi) {
+        _hasExtractedFirstBill = true;
+      }
+      if (isChitti || hadBillPhoto || _isEditing) {
         _chittiAttachedWithoutAi = true;
       }
     });
@@ -289,7 +300,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
     }
   }
 
-  Future<void> _captureBillPhoto({bool allowAi = true}) async {
+  Future<void> _captureBillPhoto({required bool isChitti}) async {
     try {
       final dynamic result = widget.cameraPickerOverride != null
           ? await widget.cameraPickerOverride!()
@@ -305,7 +316,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
         final newPhotos = <String>[
           if (result is List<String>) ...result else if (result is String) result,
         ];
-        await _attachPickedPhotos(newPhotos, allowAi: allowAi);
+        await _attachPickedPhotos(newPhotos, isChitti: isChitti);
       }
     } catch (e) {
       debugPrint('Error capturing bill photo: $e');
@@ -315,30 +326,72 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
     }
   }
 
-  Future<void> _pickGalleryPhoto({bool allowAi = true}) async {
-    try {
-      String? b64;
-      if (widget.galleryPickerOverride != null) {
-        b64 = await widget.galleryPickerOverride!();
-      } else {
-        final picker = ImagePicker();
-        final XFile? picked = await picker.pickImage(
-          source: ImageSource.gallery,
-          maxWidth: 1600,
-          maxHeight: 1600,
-          imageQuality: 82,
-        );
-        if (picked != null) {
-          final bytes = await picked.readAsBytes();
-          b64 = ImageCompressHelper.compressToBase64(bytes);
-        }
-      }
-      if (b64 != null && b64.isNotEmpty && mounted) {
-        await _attachPickedPhotos([b64], allowAi: allowAi);
-      }
-    } catch (e) {
-      debugPrint('Gallery pick error: $e');
+  Widget _buildCameraPhotoButtons() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ElevatedButton.icon(
+          key: const Key('upload_bill_photo_btn'),
+          icon: const Icon(Icons.camera_alt_rounded, size: 18),
+          label: const Text(
+            'Upload Bill',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF0F172A),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          onPressed: () => _captureBillPhoto(isChitti: false),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const Key('upload_chitti_photo_btn'),
+          icon: const Icon(Icons.camera_alt_outlined, size: 18),
+          label: const Text(
+            'Upload Chitti',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+          ),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: const Color(0xFF1E3A8A),
+            side: const BorderSide(color: Color(0xFF93C5FD), width: 1.2),
+            backgroundColor: const Color(0xFFEFF6FF),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          onPressed: () => _captureBillPhoto(isChitti: true),
+        ),
+      ],
+    );
+  }
+
+  String _photoLabelAt(int idx) {
+    final isChitti = idx < _photoIsChitti.length ? _photoIsChitti[idx] : idx > 0;
+    int count = 0;
+    for (int i = 0; i <= idx && i < _photosBase64.length; i++) {
+      final entryIsChitti = i < _photoIsChitti.length ? _photoIsChitti[i] : i > 0;
+      if (entryIsChitti == isChitti) count++;
     }
+    return isChitti ? 'Chitti ($count)' : 'Bill ($count)';
+  }
+
+  bool _isChittiPhotoAt(int idx) =>
+      idx < _photoIsChitti.length ? _photoIsChitti[idx] : idx > 0;
+
+  int get _firstBillPhotoIndex {
+    for (int i = 0; i < _photosBase64.length; i++) {
+      if (!_isChittiPhotoAt(i)) return i;
+    }
+    return -1;
   }
 
   Future<void> _showOcrSettingsDialog() async {
@@ -1002,6 +1055,8 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                       label: const Text('Clear', style: TextStyle(color: AppTheme.error, fontSize: 12)),
                       onPressed: () => setState(() {
                         _photosBase64.clear();
+                        _photoIsChitti.clear();
+                        _hasExtractedFirstBill = false;
                         _extractedPartyRawName = null;
                         _matchedShopResult = null;
                         _chittiAttachedWithoutAi = false;
@@ -1013,55 +1068,21 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
 
               if (_photosBase64.isEmpty) ...[
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Colors.grey.shade300),
                   ),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              icon: const Icon(Icons.camera_alt_rounded, size: 18),
-                              label: const Text(
-                                'Take Photo',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                              onPressed: _captureBillPhoto,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              icon: const Icon(Icons.photo_library_outlined, size: 18),
-                              label: const Text(
-                                'Upload File',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFF0F172A),
-                                side: BorderSide(color: Colors.grey.shade400),
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              ),
-                              onPressed: _pickGalleryPhoto,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
+                      _buildCameraPhotoButtons(),
+                      const SizedBox(height: 8),
                       Text(
-                        'Auto-extracts bill details from photo',
-                        style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
+                        'Camera only • AI scans 1st bill photo only (Chitti skips AI)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
                       ),
                     ],
                   ),
@@ -1124,22 +1145,24 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                                   style: TextStyle(fontSize: 12, color: Color(0xFF065F46), fontWeight: FontWeight.w600),
                                 ),
                               ),
-                              TextButton(
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              if (_firstBillPhotoIndex >= 0)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () {
+                                    final idx = _firstBillPhotoIndex;
+                                    if (idx >= 0 && idx < _photosBase64.length) {
+                                      _extractDetailsFromPhoto(_photosBase64[idx]);
+                                    }
+                                  },
+                                  child: const Text(
+                                    'Re-scan',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                                  ),
                                 ),
-                                onPressed: () {
-                                  if (_photosBase64.isNotEmpty) {
-                                    _extractDetailsFromPhoto(_photosBase64.first);
-                                  }
-                                },
-                                child: const Text(
-                                  'Re-scan',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
-                                ),
-                              ),
                             ],
                           ),
                         ),
@@ -1228,12 +1251,12 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                                           Container(
                                             width: double.infinity,
                                             padding: const EdgeInsets.symmetric(vertical: 2),
-                                            color: idx == 0
-                                                ? const Color(0xFF0F172A)
-                                                : const Color(0xFF1E3A8A),
+                                            color: _isChittiPhotoAt(idx)
+                                                ? const Color(0xFF1E3A8A)
+                                                : const Color(0xFF0F172A),
                                             alignment: Alignment.center,
                                             child: Text(
-                                              idx == 0 ? 'Bill (1)' : 'Chitti / ${idx + 1}',
+                                              _photoLabelAt(idx),
                                               style: const TextStyle(
                                                 fontSize: 9.5,
                                                 color: Colors.white,
@@ -1252,6 +1275,12 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                                       onTap: () {
                                         setState(() {
                                           _photosBase64.removeAt(idx);
+                                          if (idx < _photoIsChitti.length) {
+                                            _photoIsChitti.removeAt(idx);
+                                          }
+                                          if (!_photoIsChitti.any((c) => !c)) {
+                                            _hasExtractedFirstBill = false;
+                                          }
                                         });
                                       },
                                       child: Container(
@@ -1274,47 +1303,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                           },
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              key: const Key('add_chitti_photo_btn'),
-                              icon: const Icon(Icons.camera_alt_outlined, size: 15),
-                              label: const Text(
-                                '+ Chitti Photo',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              onPressed: () => _captureBillPhoto(allowAi: false),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              key: const Key('add_chitti_file_btn'),
-                              icon: const Icon(Icons.photo_library_outlined, size: 15),
-                              label: const Text(
-                                '+ Chitti File',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              onPressed: () => _pickGalleryPhoto(allowAi: false),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
+                      const SizedBox(height: 10),
+                      _buildCameraPhotoButtons(),
+                      const SizedBox(height: 6),
                       if (_chittiAttachedWithoutAi)
                         Container(
                           key: const Key('chitti_attached_notice'),
@@ -1331,7 +1322,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                               SizedBox(width: 5),
                               Expanded(
                                 child: Text(
-                                  'Extra / Chitti photo saved as-is (AI skipped).',
+                                  'Extra bill / Chitti photo saved as-is (AI skipped).',
                                   style: TextStyle(fontSize: 10.5, color: Color(0xFF1E40AF), fontWeight: FontWeight.w600),
                                 ),
                               ),
@@ -1339,7 +1330,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                           ),
                         ),
                       Text(
-                        'Chitti / extra photos save as-is without AI extraction',
+                        'Camera only • AI scans 1st bill photo only (Chitti skips AI)',
                         style: TextStyle(fontSize: 10.5, color: Colors.blueGrey.shade600),
                       ),
                     ],
