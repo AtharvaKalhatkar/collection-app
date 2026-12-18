@@ -1537,9 +1537,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final orders = provider.salesOrders.where((o) {
       if (o.isNoOrder) return false;
       if (o.firm != _activeFirm) return false;
-      if (!_ordersAllDates && !_isSameDay(o.orderDate, _orderDate))
+      if (!_ordersAllDates && !_isSameDay(o.orderDate, _orderDate)) {
         return false;
-      if (_ordersStatus != 'ALL' && o.status != _ordersStatus) return false;
+      }
+      if (_ordersStatus == 'Cancelled') {
+        if (!o.isCancelled) return false;
+      } else if (_ordersStatus != 'ALL' && o.status != _ordersStatus) {
+        return false;
+      }
       return true;
     }).toList();
 
@@ -1548,9 +1553,84 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           (o) =>
               _selectedOrderIds.contains(o.id) &&
               o.status != 'Billed' &&
-              o.status != 'Cancelled',
+              !o.isCancelled,
         )
         .toList();
+
+    Future<void> confirmAndCancelOrders(List<SalesOrderModel> targets) async {
+      final cancellable = targets
+          .where((o) => o.status != 'Billed' && !o.isCancelled)
+          .toList();
+      if (cancellable.isEmpty) return;
+
+      final actor =
+          context.read<AuthProvider>().currentUser?.plainName ?? 'Office ERP';
+      final isSingle = cancellable.length == 1;
+      final single = cancellable.first;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          title: Text(
+            isSingle
+                ? 'Cancel Order #${single.orderNumber}?'
+                : 'Cancel ${cancellable.length} Selected Orders?',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+          ),
+          content: Text(
+            isSingle
+                ? 'Cancel order #${single.orderNumber} for "${provider.formatBillingDisplay(single.shopName)}"?\n\nReserved stock will be released and the order will immediately show as Cancelled on the salesman\'s Orders screen.'
+                : 'Cancel all ${cancellable.length} selected booked orders?\n\nReserved stock will be released and the salesman will see each order marked Cancelled.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dlgCtx, false),
+              child: const Text('Keep Order'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFB91C1C),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dlgCtx, true),
+              child: Text(isSingle ? 'Cancel Order' : 'Cancel Orders'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+
+      var cancelledCount = 0;
+      var paymentBlocked = 0;
+      for (final ord in cancellable) {
+        final res = await provider.cancelSalesOrder(
+          ord.id,
+          note: 'Cancelled by $actor',
+        );
+        if (res == SalesCancellationResult.cancelled ||
+            res == SalesCancellationResult.alreadyCancelled) {
+          cancelledCount++;
+          _selectedOrderIds.remove(ord.id);
+        } else if (res == SalesCancellationResult.paymentReceived) {
+          paymentBlocked++;
+        }
+      }
+      if (!mounted) return;
+      setState(() {});
+      final msg = paymentBlocked > 0
+          ? 'Cancelled $cancelledCount order(s); $paymentBlocked skipped (payment already received).'
+          : (isSingle
+                ? 'Order #${single.orderNumber} cancelled (salesman notified).'
+                : 'Cancelled $cancelledCount order(s) (salesman notified).');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: paymentBlocked > 0
+              ? const Color(0xFFD97706)
+              : const Color(0xFFB91C1C),
+        ),
+      );
+    }
 
     final demandMap = <String, double>{};
     final stockMap = <String, double>{};
@@ -1684,7 +1764,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   margin: const EdgeInsets.symmetric(horizontal: 2),
                   color: TallyPalette.borderSlate,
                 ),
-                for (final st in ['Booked', 'Billed', 'ALL'])
+                for (final st in ['Booked', 'Billed', 'Cancelled', 'ALL'])
                   _TallyFilterButton(
                     label: st,
                     isSelected: _ordersStatus == st,
@@ -1865,6 +1945,36 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               : (shortageSkuCount > 0
                                     ? 'Allocate Shortages ($shortageSkuCount) & Convert (${selectedOrders.length})'
                                     : 'Convert Selected to Bill (${selectedOrders.length})')),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('order_to_bill_cancel_selected_btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB91C1C),
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    disabledForegroundColor: const Color(0xFF94A3B8),
+                    side: BorderSide(
+                      color: selectedOrders.isEmpty
+                          ? const Color(0xFFCBD5E1)
+                          : const Color(0xFFDC2626),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  onPressed: selectedOrders.isEmpty
+                      ? null
+                      : () => confirmAndCancelOrders(selectedOrders),
+                  icon: const Icon(Icons.cancel_outlined, size: 16),
+                  label: Text(
+                    selectedOrders.isEmpty
+                        ? 'Cancel Order'
+                        : 'Cancel (${selectedOrders.length})',
                   ),
                 ),
               ],
@@ -2073,6 +2183,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   onToggle: toggleRowSelection,
                                   onRemoveZeros: () => provider
                                       .removeZeroStockItemsFromOrder(ord.id),
+                                  onCancelOrder: () =>
+                                      confirmAndCancelOrders([ord]),
                                 );
                               },
                             ),
@@ -2145,18 +2257,21 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     required bool isTabular,
     required VoidCallback onToggle,
     required VoidCallback onRemoveZeros,
+    required VoidCallback onCancelOrder,
   }) {
     final rowBg = isChecked
         ? const Color(0xFFFEF3C7)
-        : (index.isEven ? Colors.white : const Color(0xFFF7FAFD));
+        : (ord.isCancelled
+              ? const Color(0xFFFFF5F5)
+              : (index.isEven ? Colors.white : const Color(0xFFF7FAFD)));
     final qtyTags = <Widget>[
       _TallyTag(
         text:
             '${ord.items.length} SKUs • ${ord.totalCases}C ${ord.totalLooseUnits}U',
       ),
-      if (shortItems > 0)
+      if (shortItems > 0 && !ord.isCancelled)
         _TallyTag(text: '$shortItems Low Stk', tone: _TallyTagTone.warning),
-      if (zeroItems > 0)
+      if (zeroItems > 0 && !ord.isCancelled)
         _TallyTag(
           text: 'Remove $zeroItems Zeros',
           tone: _TallyTagTone.danger,
@@ -2164,10 +2279,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ),
     ];
     final statusTags = <Widget>[
-      if (ord.status == 'Booked')
+      if (ord.status == 'Booked') ...[
         const _TallyTag(text: 'Booked', tone: _TallyTagTone.info),
+        _TallyTag(
+          key: ValueKey('order_to_bill_cancel_${ord.id}'),
+          text: 'Cancel Order',
+          tone: _TallyTagTone.danger,
+          onTap: onCancelOrder,
+        ),
+      ],
       if (ord.status == 'Billed')
         const _TallyTag(text: 'Converted to Bill', tone: _TallyTagTone.success),
+      if (ord.isCancelled)
+        const _TallyTag(text: 'Cancelled', tone: _TallyTagTone.danger),
     ];
 
     return Material(
@@ -2198,10 +2322,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         onChanged: (_) => onToggle(),
                       )
-                    : const Icon(
-                        Icons.check_circle_outline_rounded,
+                    : Icon(
+                        ord.isCancelled
+                            ? Icons.cancel_outlined
+                            : Icons.check_circle_outline_rounded,
                         size: 15,
-                        color: Color(0xFF15803D),
+                        color: ord.isCancelled
+                            ? const Color(0xFFB91C1C)
+                            : const Color(0xFF15803D),
                       ),
               ),
               Expanded(
@@ -6175,6 +6303,7 @@ class _TallyTag extends StatelessWidget {
   final VoidCallback? onTap;
 
   const _TallyTag({
+    super.key,
     required this.text,
     this.tone = _TallyTagTone.neutral,
     this.onTap,

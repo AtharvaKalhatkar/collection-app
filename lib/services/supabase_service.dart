@@ -487,13 +487,23 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> deletePendingBill(String id) async {
-    if (!await _ensureReady()) return false;
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
 
     try {
-      await client.from('pending_bills').delete().eq('id', id);
+      await client
+          .from('pending_bills')
+          .delete()
+          .eq('id', id.trim())
+          .select('id')
+          .timeout(const Duration(seconds: 12));
+      _setCloudOnline(true);
       return true;
     } catch (e) {
       _lastError = e.toString();
+      _setCloudOnline(false);
       debugPrint('Error deleting pending bill from Supabase: $e');
       return false;
     }
@@ -501,6 +511,45 @@ using (bucket_id = 'product-images');
 
   Future<bool> deletePendingBillsBulk(List<String> ids) =>
       _deleteChunked('pending_bills', ids, errorLabel: 'pending bills');
+
+  /// Cross-device tombstone list so deleted pending bills cannot be
+  /// resurrected by another device or offline cache. Capped to recent 500 IDs.
+  Future<CloudFetchResult<String>>
+  fetchDeletedPendingBillTombstonesWithStatus() =>
+      fetchStringListConfigWithStatus('cfg_deleted_pending_bills');
+
+  Future<bool> saveDeletedPendingBillTombstones(List<String> billIds) {
+    final bounded = billIds.length > 500
+        ? billIds.sublist(billIds.length - 500)
+        : billIds;
+    return saveStringListConfig(
+      'cfg_deleted_pending_bills',
+      'Deleted Pending Bills Tombstones',
+      bounded,
+    );
+  }
+
+  Future<CloudFetchResult<DateTime?>> fetchTransactionResetEpochWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_tx_reset_epoch');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    if (res.items.isEmpty) {
+      return const CloudFetchResult(success: true, items: []);
+    }
+    final parsed = DateTime.tryParse(res.items.first.trim())?.toUtc();
+    return CloudFetchResult(
+      success: true,
+      items: parsed == null ? const [] : [parsed],
+    );
+  }
+
+  Future<bool> saveTransactionResetEpoch(DateTime epoch) =>
+      saveStringListConfig(
+        'cfg_tx_reset_epoch',
+        'Transaction Reset Epoch',
+        [epoch.toUtc().toIso8601String()],
+      );
 
   Stream<List<PendingBillModel>>? streamPendingBills() {
     if (!isInitialized) return null;
@@ -970,24 +1019,79 @@ using (bucket_id = 'product-images');
   );
 
   Future<bool> clearAllBillsAndCollections() async {
-    if (!await _ensureReady()) return false;
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
 
     try {
       await client
           .from('collections')
           .delete()
-          .neq('id', '00000000-0000-0000-0000-000000000000');
+          .neq('id', '00000000-0000-0000-0000-000000000000')
+          .timeout(const Duration(seconds: 15));
       await client
           .from('pending_bills')
           .delete()
-          .neq('id', '00000000-0000-0000-0000-000000000000');
+          .neq('id', '00000000-0000-0000-0000-000000000000')
+          .timeout(const Duration(seconds: 15));
+      _setCloudOnline(true);
       debugPrint(
         'Successfully wiped all collections and pending bills from Supabase',
       );
       return true;
     } catch (e) {
       _lastError = e.toString();
+      _setCloudOnline(false);
       debugPrint('Error clearing all bills and collections: $e');
+      return false;
+    }
+  }
+
+  /// Deletes all transactional records in Supabase (`collections`,
+  /// `pending_bills`, and transactional `app_users` documents) and publishes a
+  /// monotonic [resetEpoch] so stale devices clear old caches before pushing,
+  /// while leaving routes, outlets, catalog/stock, users, and settings intact.
+  Future<bool> clearAllTransactions({DateTime? resetEpoch}) async {
+    if (!await _ensureReady()) {
+      _setCloudOnline(false);
+      return false;
+    }
+
+    try {
+      await client
+          .from('collections')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000')
+          .timeout(const Duration(seconds: 15));
+      await client
+          .from('pending_bills')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000')
+          .timeout(const Duration(seconds: 15));
+      await client
+          .from('app_users')
+          .delete()
+          .or(
+            'id.like.so_%,id.like.sbill_%,id.like.pbill_%,'
+            'id.like.disp_%,id.like.ch_%,id.like.vc_%,'
+            'id.like.cnote_%,id.like.dnote_%,id.like.po_%',
+          )
+          .timeout(const Duration(seconds: 20));
+      await saveDeletedOrderTombstones(const []);
+      await saveDeletedPendingBillTombstones(const []);
+      await saveTransactionResetEpoch(
+        (resetEpoch ?? DateTime.now()).toUtc(),
+      );
+      _setCloudOnline(true);
+      debugPrint(
+        'Successfully cleared all cloud bills, orders, and transactions',
+      );
+      return true;
+    } catch (e) {
+      _lastError = e.toString();
+      _setCloudOnline(false);
+      debugPrint('Error clearing all cloud transactions: $e');
       return false;
     }
   }

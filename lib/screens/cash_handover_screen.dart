@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import '../models/cash_handover_model.dart';
+import '../models/user_model.dart';
+import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
@@ -24,8 +26,12 @@ class CashHandoverScreen extends StatefulWidget {
 }
 
 class _CashHandoverScreenState extends State<CashHandoverScreen> {
+  static const String _allStaffValue = '__all_staff__';
+
   late DateTime _selectedDate;
   String _selectedBusiness = 'All';
+  String _selectedStaffName = _allStaffValue;
+  bool _initializedDefaultStaff = false;
   final TextEditingController _receivedByController =
       TextEditingController(text: 'Office / Owner');
   final TextEditingController _remarksController = TextEditingController();
@@ -43,8 +49,8 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
   final Uuid _uuid = const Uuid();
   bool _isSaving = false;
 
-  /// Set when a handover for this date/firm already exists, so saving again
-  /// updates it instead of creating a duplicate.
+  /// Set when a handover for this date/firm/staff already exists, so saving
+  /// again updates it instead of creating a duplicate.
   String? _existingHandoverId;
 
   @override
@@ -55,16 +61,51 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
 
     // Check if an existing handover was already saved for this date
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadExistingHandoverIfAny();
+      _initDefaultStaffAndLoadHandover();
     });
   }
 
+  void _initDefaultStaffAndLoadHandover() {
+    if (!mounted) return;
+    if (!_initializedDefaultStaff) {
+      _initializedDefaultStaff = true;
+      AuthProvider? auth;
+      try {
+        auth = context.read<AuthProvider>();
+      } catch (_) {
+        auth = null;
+      }
+      final currentUser = auth?.currentUser;
+      final canSelectAny =
+          currentUser == null ||
+          currentUser.isSuperAdmin ||
+          currentUser.isOffice ||
+          currentUser.isAkashUser;
+      if (!canSelectAny) {
+        _selectedStaffName = currentUser.plainName;
+      } else {
+        _selectedStaffName = _allStaffValue;
+      }
+    }
+    _loadExistingHandoverIfAny();
+  }
+
+  String? get _effectiveStaffFilter =>
+      _selectedStaffName == _allStaffValue ? null : _selectedStaffName;
+
+  String get _effectiveStaffDisplay =>
+      _selectedStaffName == _allStaffValue ? 'All Staff' : _selectedStaffName;
+
   void _loadExistingHandoverIfAny() {
     final provider = context.read<CollectionProvider>();
-    final existing = provider.getLatestHandoverForDate(_selectedDate,
-        business: _selectedBusiness == 'All' ? null : _selectedBusiness);
-    if (existing != null) {
-      setState(() {
+    final existing = provider.getLatestHandoverForDate(
+      _selectedDate,
+      business: _selectedBusiness,
+      forSalesman: _effectiveStaffFilter,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (existing != null) {
         _existingHandoverId = existing.id;
         _noteControllers[500]?.text = existing.count500.toString();
         _noteControllers[200]?.text = existing.count200.toString();
@@ -75,8 +116,16 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         _coinsController.text = existing.coinsAmount.toStringAsFixed(0);
         _receivedByController.text = existing.receivedByName;
         _remarksController.text = existing.remarks ?? '';
-      });
-    }
+      } else {
+        _existingHandoverId = null;
+        for (final c in _noteControllers.values) {
+          c.text = '0';
+        }
+        _coinsController.text = '0';
+        _receivedByController.text = 'Office / Owner';
+        _remarksController.text = '';
+      }
+    });
   }
 
   @override
@@ -115,25 +164,22 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     return total;
   }
 
-  double _getExpectedCash(CollectionProvider provider) {
-    // Expected cash is what THIS collector is still holding: their own cash
-    // collections for the day, less whatever they have already handed over.
-    final staff = provider.salesmanName;
-    double cashFor(String firm) => provider.getCashForBusiness(
-      firm,
-      forDate: _selectedDate,
-      forSalesman: staff,
-      excludeHandoverId: _existingHandoverId,
-    );
-    if (_selectedBusiness == 'Purva Enterprises') {
-      return cashFor('Purva Enterprises');
-    } else if (_selectedBusiness == 'Manas Sales') {
-      return cashFor('Manas Sales');
-    } else {
-      // Both firms combined for that day
-      return cashFor('Purva Enterprises') + cashFor('Manas Sales');
-    }
-  }
+  ({
+    double collectedCash,
+    double handedOverCash,
+    double netCashInHand,
+    int receiptCount,
+  })
+  _getCashSummary(CollectionProvider provider) =>
+      provider.getCashCounterSummary(
+        forDate: _selectedDate,
+        business: _selectedBusiness,
+        forStaffName: _effectiveStaffFilter,
+        excludeHandoverId: _existingHandoverId,
+      );
+
+  double _getExpectedCash(CollectionProvider provider) =>
+      _getCashSummary(provider).netCashInHand;
 
   void _clearAllCounts() {
     setState(() {
@@ -166,7 +212,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
       id: _existingHandoverId ?? _uuid.v4(),
       date: _selectedDate,
       businessName: _selectedBusiness,
-      salesmanName: provider.salesmanName,
+      salesmanName: _effectiveStaffDisplay,
       receivedByName: _receivedByController.text.trim().isNotEmpty
           ? _receivedByController.text.trim()
           : 'Office / Owner',
@@ -191,7 +237,10 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     setState(() => _isSaving = true);
     await provider.saveCashHandover(handover);
     if (!mounted) return;
-    setState(() => _isSaving = false);
+    setState(() {
+      _existingHandoverId = handover.id;
+      _isSaving = false;
+    });
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -201,7 +250,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Cash Handover saved: ${CurrencyFormatter.format(handover.totalCounted)}',
+                'Cash Handover (${handover.salesmanName}) saved: ${CurrencyFormatter.format(handover.totalCounted)}',
               ),
             ),
           ],
@@ -349,7 +398,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                 subtitle: Padding(
                                   padding: const EdgeInsets.only(top: 4.0),
                                   child: Text(
-                                    '$dateStr • ${h.businessName}\nTo: ${h.receivedByName}',
+                                    '$dateStr • ${h.businessName}\nBrought By: ${h.salesmanName}  •  To: ${h.receivedByName}',
                                     style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
                                   ),
                                 ),
@@ -381,7 +430,32 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
-    final expectedCash = _getExpectedCash(provider);
+    AuthProvider? auth;
+    try {
+      auth = context.watch<AuthProvider>();
+    } catch (_) {
+      auth = null;
+    }
+    final currentUser = auth?.currentUser;
+    final staffUsers = auth?.users ?? UserModel.getInitialUsers();
+    final canSelectAnyStaff =
+        currentUser == null ||
+        currentUser.isSuperAdmin ||
+        currentUser.isOffice ||
+        currentUser.isAkashUser;
+    final staffBreakdown = provider.getCashCounterStaffBreakdown(
+      forDate: _selectedDate,
+      business: _selectedBusiness,
+      staffUsers: staffUsers,
+    );
+    final dropdownStaffValue =
+        (_selectedStaffName == _allStaffValue ||
+            staffBreakdown.any((s) => s.staffName == _selectedStaffName))
+        ? _selectedStaffName
+        : _allStaffValue;
+
+    final cashSummary = _getCashSummary(provider);
+    final expectedCash = cashSummary.netCashInHand;
     final totalCounted = _calculateTotalCounted();
     final variance = totalCounted - expectedCash;
     final isMatch = variance.abs() <= 0.01;
@@ -485,9 +559,172 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                       ),
                     ],
                   ),
+                  if (canSelectAnyStaff) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppTheme.border),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          key: const ValueKey('cash_counter_staff_dropdown'),
+                          isExpanded: true,
+                          value: dropdownStaffValue,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                          ),
+                          items: [
+                            DropdownMenuItem<String>(
+                              value: _allStaffValue,
+                              child: Text(
+                                'All Staff (Collection & Driver)',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            for (final entry in staffBreakdown)
+                              DropdownMenuItem<String>(
+                                value: entry.staffName,
+                                child: Text(
+                                  '${entry.staffName} (${entry.roleLabel}) • ${CurrencyFormatter.format(entry.cashCollected)}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (val) {
+                            if (val == null) return;
+                            setState(() => _selectedStaffName = val);
+                            _loadExistingHandoverIfAny();
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
+            if (canSelectAnyStaff && staffBreakdown.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const ValueKey('cash_counter_staff_breakdown'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Cash Brought By Staff (Collection / Driver)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        if (_selectedStaffName != _allStaffValue)
+                          InkWell(
+                            onTap: () {
+                              setState(
+                                () => _selectedStaffName = _allStaffValue,
+                              );
+                              _loadExistingHandoverIfAny();
+                            },
+                            child: const Text(
+                              'Show All',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final entry in staffBreakdown)
+                          InkWell(
+                            key: ValueKey(
+                              'cash_counter_staff_chip_${entry.staffName}',
+                            ),
+                            onTap: () {
+                              setState(
+                                () => _selectedStaffName = entry.staffName,
+                              );
+                              _loadExistingHandoverIfAny();
+                            },
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _selectedStaffName == entry.staffName
+                                    ? const Color(0xFFE0F2FE)
+                                    : (entry.cashCollected > 0.01
+                                          ? const Color(0xFFECFDF5)
+                                          : const Color(0xFFF8FAFC)),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: _selectedStaffName == entry.staffName
+                                      ? AppTheme.primary
+                                      : (entry.cashCollected > 0.01
+                                            ? const Color(0xFF6EE7B7)
+                                            : const Color(0xFFE2E8F0)),
+                                  width: _selectedStaffName == entry.staffName
+                                      ? 1.5
+                                      : 1.0,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${entry.staffName} (${entry.roleLabel})',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF334155),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 1),
+                                  Text(
+                                    entry.cashHandedOver > 0.01
+                                        ? '${CurrencyFormatter.format(entry.cashCollected)} • Bal ${CurrencyFormatter.format(entry.cashPending)}'
+                                        : '${CurrencyFormatter.format(entry.cashCollected)} (${entry.receiptCount})',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: entry.cashCollected > 0.01
+                                          ? const Color(0xFF047857)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
 
             // Live Reconciliation Matcher Card
@@ -584,7 +821,9 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Target (System Cash)',
+                              cashSummary.handedOverCash > 0.01
+                                  ? 'Target (${CurrencyFormatter.format(cashSummary.collectedCash)} - ${CurrencyFormatter.format(cashSummary.handedOverCash)} handed)'
+                                  : 'Target ($_effectiveStaffDisplay System Cash)',
                               style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
                             ),
                             Text(
@@ -685,21 +924,29 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
-                          readOnly: true,
+                        child: InputDecorator(
                           decoration: InputDecoration(
-                            labelText: 'Salesman',
+                            labelText: 'Brought By (Staff / Driver)',
                             labelStyle: const TextStyle(fontSize: 12),
                             filled: true,
                             fillColor: Colors.grey.shade50,
                             prefixIcon: const Icon(Icons.person_outline, size: 18),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(8),
                               borderSide: BorderSide(color: Colors.grey.shade300),
                             ),
                           ),
-                          controller: TextEditingController(text: provider.salesmanName),
+                          child: Text(
+                            _effectiveStaffDisplay,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),

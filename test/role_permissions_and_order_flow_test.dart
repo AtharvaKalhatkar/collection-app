@@ -2964,5 +2964,164 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'ERP List of Orders to Bill cancels booked order and notifies Salesman OrderDashboardScreen',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final route = RouteModel(id: 'r_erp_cancel', name: 'CHAKAN');
+        final shop = ShopModel(
+          id: 's_erp_cancel',
+          name: 'Javed Kirana',
+          address: 'Chakan',
+          mobileNumber: '9822001199',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final today = DateTime.now();
+        final salesmanUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOrder || u.isSalesman,
+        );
+        final officeUser = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+
+        final bookedOrder = SalesOrderModel(
+          id: 'ord_erp_cancel_1',
+          orderNumber: 'ORD-261218-9001',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: salesmanUser.plainName,
+          orderDate: today,
+          items: [
+            OrderItem(
+              productId: 'p_fena_erp_cancel',
+              productName: 'Fena Soap',
+              company: 'Fena',
+              category: 'Home Care',
+              packing: 'Rs.10',
+              rate: 10.0,
+              quantity: 5,
+              cases: 0,
+              units: 5,
+              unitsPerCase: 60,
+            ),
+          ],
+          totalAmount: 50.0,
+          totalQuantity: 5,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[jsonEncode(shop.toJson())],
+        });
+        final auth = AuthProvider();
+        await auth.initialize();
+        await auth.login(officeUser.phone, officeUser.password);
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        await provider.addSalesOrder(bookedOrder);
+
+        // 1. Office Staff cancels the order directly from ERP -> Order -> Bill
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final cancelTag = find.byKey(
+          ValueKey('order_to_bill_cancel_${bookedOrder.id}'),
+        );
+        expect(cancelTag, findsOneWidget);
+        await tester.tap(cancelTag);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Cancel Order #${bookedOrder.orderNumber}?'),
+          findsOneWidget,
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Cancel Order'));
+        await tester.pumpAndSettle();
+
+        final updated = provider.salesOrders.firstWhere(
+          (o) => o.id == bookedOrder.id,
+        );
+        expect(updated.status, equals('Cancelled'));
+        expect(updated.notes, contains('Cancelled by'));
+
+        // Cancelled filter chip shows the cancelled order in ERP List of Orders to Bill
+        await tester.tap(find.text('Cancelled'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('${shop.name} • #${bookedOrder.orderNumber}'),
+          findsOneWidget,
+        );
+
+        // 2. Salesman opens OrderDashboardScreen and sees Cancelled status on both Retailers and Transactions tabs
+        final assignedSalesman = salesmanUser.copyWith(
+          assignedRouteIds: [route.id],
+        );
+        await auth.saveUser(assignedSalesman);
+        await auth.login(assignedSalesman.phone, assignedSalesman.password);
+        provider.setCurrentUser(auth.currentUser);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OrderDashboardScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Pending outlet banner tells salesman the order was cancelled & can be re-booked
+        expect(
+          find.byKey(ValueKey('shop_cancelled_order_banner_${shop.id}')),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Order #${bookedOrder.orderNumber} Cancelled'),
+          findsOneWidget,
+        );
+
+        // Transactions / Orders tab displays the cancelled card and Cancelled filter chip
+        await tester.tap(find.text('Transactions (0)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('salesman_txn_order_${bookedOrder.id}')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Cancelled by'), findsOneWidget);
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SingleChildScrollView),
+            matching: find.text('Cancelled'),
+          ).last,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('salesman_txn_order_${bookedOrder.id}')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

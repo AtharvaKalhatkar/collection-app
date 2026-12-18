@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:daily_collection_app/models/cash_handover_model.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
+import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
 import 'package:daily_collection_app/models/route_model.dart';
@@ -23,12 +24,16 @@ class InMemoryCloudDatabase {
   final Map<String, PendingBillModel> bills = {};
   final Map<String, CollectionModel> collections = {};
   final Map<String, SalesOrderModel> orders = {};
+  final Map<String, SalesBillModel> salesBills = {};
+  final Map<String, DeliveryDispatchModel> dispatches = {};
   final Map<String, CatalogProduct> products = {};
   final Map<String, CashHandoverModel> handovers = {};
   final Map<String, VehicleCollectionModel> vehicleCollections = {};
   final Map<String, List<String>> routeOrders = {};
   List<String> managedVehicles = [];
   List<String> managedEmployees = [];
+  List<String> deletedPendingBillTombstones = [];
+  DateTime? txResetEpoch;
 }
 
 /// Device-specific cloud connector backed by [InMemoryCloudDatabase], with a
@@ -221,10 +226,104 @@ class FakeSupabaseService extends SupabaseService {
   }
 
   @override
+  Future<CloudFetchResult<String>>
+      fetchDeletedPendingBillTombstonesWithStatus() async => online
+          ? CloudFetchResult(
+              success: true,
+              items: List<String>.from(db.deletedPendingBillTombstones),
+            )
+          : const CloudFetchResult(success: false, items: []);
+
+  @override
+  Future<bool> saveDeletedPendingBillTombstones(List<String> billIds) async {
+    if (!online) return false;
+    db.deletedPendingBillTombstones = List<String>.from(billIds);
+    return true;
+  }
+
+  @override
+  Future<CloudFetchResult<DateTime?>>
+      fetchTransactionResetEpochWithStatus() async => online
+          ? CloudFetchResult(
+              success: true,
+              items: db.txResetEpoch == null ? const [] : [db.txResetEpoch],
+            )
+          : const CloudFetchResult(success: false, items: []);
+
+  @override
+  Future<bool> saveTransactionResetEpoch(DateTime epoch) async {
+    if (!online) return false;
+    db.txResetEpoch = epoch.toUtc();
+    return true;
+  }
+
+  @override
   Future<bool> clearAllBillsAndCollections() async {
     if (!online) return false;
     db.collections.clear();
     db.bills.clear();
+    return true;
+  }
+
+  @override
+  Future<bool> clearAllTransactions({DateTime? resetEpoch}) async {
+    if (!online) return false;
+    db.collections.clear();
+    db.bills.clear();
+    db.orders.clear();
+    db.salesBills.clear();
+    db.dispatches.clear();
+    db.handovers.clear();
+    db.vehicleCollections.clear();
+    db.deletedPendingBillTombstones.clear();
+    db.txResetEpoch = (resetEpoch ?? DateTime.now()).toUtc();
+    return true;
+  }
+
+  @override
+  Future<CloudFetchResult<SalesBillModel>> fetchSalesBillsWithStatus() async =>
+      _countAndReturn('sales_bills', db.salesBills.values.toList());
+
+  @override
+  Future<bool> saveSalesBillsBulk(List<SalesBillModel> bills) async {
+    if (!online) return false;
+    for (final b in bills) {
+      db.salesBills[b.id] = b;
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> deleteSalesBillsBulk(List<String> ids) async {
+    if (!online) return false;
+    for (final id in ids) {
+      db.salesBills.remove(id);
+    }
+    return true;
+  }
+
+  @override
+  Future<CloudFetchResult<DeliveryDispatchModel>>
+      fetchDeliveryDispatchesWithStatus() async =>
+          _countAndReturn('dispatches', db.dispatches.values.toList());
+
+  @override
+  Future<bool> saveDeliveryDispatchesBulk(
+    List<DeliveryDispatchModel> list,
+  ) async {
+    if (!online) return false;
+    for (final d in list) {
+      db.dispatches[d.pendingBillId] = d;
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> deleteDeliveryDispatchesBulk(List<String> pendingBillIds) async {
+    if (!online) return false;
+    for (final id in pendingBillIds) {
+      db.dispatches.remove(id);
+    }
     return true;
   }
 
@@ -912,6 +1011,223 @@ void main() {
       expect(backend.fetchCounts['products'], isNull);
       expect(backend.fetchCounts['routes'], isNull);
       expect(backend.fetchCounts['shops'], isNull);
+    });
+
+    test(
+        'Deleted pending bill (even with dispatch) never resurrects after refresh or across devices',
+        () async {
+      final db = InMemoryCloudDatabase();
+      final route = RouteModel(id: 'r_del', name: 'Pabal Road');
+      final shop = ShopModel(
+        id: 's_del',
+        name: 'Aditya Dairy',
+        address: 'Main',
+        mobileNumber: '9800000002',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      final bill = PendingBillModel(
+        id: 'pb_del_1',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime.utc(2026, 12, 11),
+        deliveryDate: DateTime.utc(2026, 12, 11),
+        billNumber: 'PE-2612-010',
+        totalAmount: 90,
+        status: 'pending',
+        createdAt: DateTime.utc(2026, 12, 11),
+      );
+      final dispatch = DeliveryDispatchModel(
+        pendingBillId: bill.id,
+        salesBillId: 'sb_del_1',
+        billNumber: bill.billNumber,
+        businessName: bill.businessName,
+        shopId: shop.id,
+        shopName: shop.name,
+        routeId: route.id,
+        routeName: route.name,
+        billDate: bill.invoiceDate,
+        dispatchDate: bill.deliveryDate,
+        driverId: 'drv_1',
+        driverName: 'Driver',
+        vehicleNo: 'MH-14',
+        status: 'assigned',
+        assignedBy: 'Office',
+        assignedAt: DateTime.utc(2026, 12, 11),
+      );
+      db.routes[route.id] = route;
+      db.shops[shop.id] = shop;
+      db.bills[bill.id] = bill;
+      db.dispatches[bill.id] = dispatch;
+
+      // Device A loads, goes offline/has dirty state on Device B, then Device A deletes
+      SharedPreferences.setMockInitialValues({});
+      final providerA = CollectionProvider(
+        supabase: FakeSupabaseService(db, online: true),
+        autoInitialize: false,
+      );
+      await providerA.initialize();
+      await providerA.syncAllWithCloud(notify: false);
+      expect(providerA.allPendingBills.map((b) => b.id), contains(bill.id));
+
+      // Device B also caches and dirties the bill offline before Device A deletes it
+      SharedPreferences.setMockInitialValues({});
+      final backendB = FakeSupabaseService(db, online: true);
+      final providerB = CollectionProvider(
+        supabase: backendB,
+        autoInitialize: false,
+      );
+      await providerB.initialize();
+      await providerB.syncAllWithCloud(notify: false);
+      backendB.online = false;
+      await providerB.updatePendingBill(bill.copyWith(totalAmount: 95));
+
+      // Device A deletes the pending bill cleanly (must also clear dispatch without re-saving bill)
+      await providerA.deletePendingBill(bill.id);
+      expect(providerA.allPendingBills.any((b) => b.id == bill.id), isFalse);
+      expect(db.bills.containsKey(bill.id), isFalse);
+      expect(db.deletedPendingBillTombstones, contains(bill.id));
+
+      // Simulate browser refresh on Device A
+      final snapshotAfterDelete = await StorageService().loadPendingBills();
+      expect(snapshotAfterDelete.any((b) => b.id == bill.id), isFalse);
+
+      // Device B comes back online and syncs: tombstone prevents Device B from resurrecting it
+      backendB.online = true;
+      await providerB.syncAllWithCloud(notify: false);
+      expect(providerB.allPendingBills.any((b) => b.id == bill.id), isFalse);
+      expect(db.bills.containsKey(bill.id), isFalse);
+
+      // Device A refreshes again: bill stays permanently deleted
+      await providerA.syncAllWithCloud(notify: false);
+      expect(providerA.allPendingBills.any((b) => b.id == bill.id), isFalse);
+    });
+
+    test(
+        'resetTransactions clears all bills/orders/salesBills across devices while keeping masters',
+        () async {
+      final db = InMemoryCloudDatabase();
+      final route = RouteModel(id: 'r_keep', name: 'Chakan');
+      final shop = ShopModel(
+        id: 's_keep',
+        name: 'Shree Mart',
+        address: 'Main',
+        mobileNumber: '9800000003',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      const product = CatalogProduct(
+        id: 'cp_keep_1',
+        name: 'Santoor 100g',
+        company: 'Wipro',
+        category: 'Soap',
+        subcategory: 'Bath',
+        packing: '100g',
+        mrp: 40,
+        rate: 32,
+        stock: 50,
+      );
+      final oldCreated = DateTime.now().toUtc().subtract(
+        const Duration(days: 2),
+      );
+      final oldBill = PendingBillModel(
+        id: 'pb_old_1',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: oldCreated,
+        deliveryDate: oldCreated,
+        billNumber: 'PE-2612-001',
+        totalAmount: 1560,
+        status: 'pending',
+        createdAt: oldCreated,
+      );
+      final oldSalesBill = SalesBillModel(
+        id: 'sb_old_1',
+        billNumber: 'PE-2612-001',
+        firm: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        billDate: oldCreated,
+        items: const [],
+        subtotal: 1560,
+        totalGst: 0,
+        roundOff: 0,
+        grandTotal: 1560,
+        pendingBillId: oldBill.id,
+        createdAt: oldCreated,
+      );
+      final oldOrder = SalesOrderModel(
+        id: 'ord_old_1',
+        orderNumber: 'ORD-1',
+        firm: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        shopMobile: shop.mobileNumber,
+        salesmanName: 'Akash',
+        orderDate: oldCreated,
+        items: const [],
+        totalAmount: 500,
+        totalQuantity: 10,
+      );
+      db.routes[route.id] = route;
+      db.shops[shop.id] = shop;
+      db.products[product.id] = product;
+      db.bills[oldBill.id] = oldBill;
+      db.salesBills[oldSalesBill.id] = oldSalesBill;
+      db.orders[oldOrder.id] = oldOrder;
+
+      // Device B holds stale dirty transactions offline before reset happens
+      SharedPreferences.setMockInitialValues({});
+      final backendB = FakeSupabaseService(db, online: true);
+      final providerB = CollectionProvider(
+        supabase: backendB,
+        autoInitialize: false,
+      );
+      await providerB.initialize();
+      await providerB.syncAllWithCloud(notify: false);
+      backendB.online = false;
+      await providerB.updatePendingBill(oldBill.copyWith(totalAmount: 1600));
+
+      // Device A resets all transactions
+      SharedPreferences.setMockInitialValues({});
+      final providerA = CollectionProvider(
+        supabase: FakeSupabaseService(db, online: true),
+        autoInitialize: false,
+      );
+      await providerA.initialize();
+      await providerA.syncAllWithCloud(notify: false);
+      await providerA.resetTransactions();
+
+      expect(providerA.allPendingBills, isEmpty);
+      expect(providerA.salesBills, isEmpty);
+      expect(providerA.salesOrders, isEmpty);
+      expect(db.bills, isEmpty);
+      expect(db.salesBills, isEmpty);
+      expect(db.orders, isEmpty);
+      expect(db.txResetEpoch, isNotNull);
+
+      // Device B reconnects: cloud reset epoch must wipe stale local cache WITHOUT re-uploading oldBill!
+      backendB.online = true;
+      await providerB.syncAllWithCloud(notify: false);
+      expect(providerB.allPendingBills, isEmpty);
+      expect(providerB.salesBills, isEmpty);
+      expect(providerB.salesOrders, isEmpty);
+      expect(db.bills, isEmpty);
+
+      // All master data & stock must remain completely untouched
+      expect(providerB.routes.length, equals(1));
+      expect(providerB.allShops.length, equals(1));
+      expect(db.products[product.id]?.stock, equals(50));
     });
   });
 }

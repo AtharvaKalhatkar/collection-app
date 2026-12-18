@@ -52,6 +52,7 @@ class StorageService {
   static const String _keyEnglishNameAliases =
       'app_english_name_aliases_v1';
   static const String _keyErpSettings = 'erp_settings_v1';
+  static const String _keyTxResetEpoch = 'tx_reset_epoch_v1';
   static const String offlineVaultFormat = 'purva_erp_offline_vault_v1';
 
   bool get isDesktopVaultActive => desktopOfflineStore.isSupported;
@@ -1043,6 +1044,32 @@ class StorageService {
       _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage route orders save notice: $e');
+    }
+  }
+
+  Future<DateTime?> loadTxResetEpoch() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_keyTxResetEpoch);
+      if (raw == null || raw.trim().isEmpty) return null;
+      return DateTime.tryParse(raw.trim())?.toUtc();
+    } catch (e) {
+      debugPrint('LocalStorage tx reset epoch load notice: $e');
+      return null;
+    }
+  }
+
+  Future<void> saveTxResetEpoch(DateTime? epoch) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (epoch == null) {
+        await prefs.remove(_keyTxResetEpoch);
+      } else {
+        await prefs.setString(_keyTxResetEpoch, epoch.toUtc().toIso8601String());
+      }
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage tx reset epoch save notice: $e');
     }
   }
 

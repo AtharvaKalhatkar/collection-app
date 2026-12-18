@@ -174,7 +174,7 @@ class ProfileScreen extends StatelessWidget {
           ],
         ),
         content: const Text(
-          'This will remove all collections, pending bills, and test orders to give you a clean slate.\n\nAll your Beat Routes and Registered Outlets will be KEPT completely safe.',
+          'This will remove all pending bills, sales bills, purchase bills, orders, collections, dispatches, cash handovers, and credit/debit notes to give you a clean slate across all synced devices.\n\nAll Beat Routes, Registered Outlets, Product Catalog/Stock, Staff Users, Ledgers, and Settings will be KEPT completely safe.',
         ),
         actions: [
           TextButton(

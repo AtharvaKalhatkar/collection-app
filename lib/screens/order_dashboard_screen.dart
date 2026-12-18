@@ -553,13 +553,23 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
 
     // Staff visibility: non-admin/office/Akash see own orders on Transactions tab
-    final userDateOrders = (user != null && !user.bypassRouteScoping)
-        ? allDateOrders.where((o) {
-            final staff = o.salesmanName.toLowerCase().trim();
-            return staff == user.plainName.toLowerCase().trim() ||
-                staff == user.name.toLowerCase().trim();
-          }).toList()
-        : allDateOrders;
+    final allDateOrdersIncludingCancelled =
+        provider.salesOrders
+            .where((o) => _isSameDay(o.orderDate, _selectedDate))
+            .toList()
+          ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
+
+    List<SalesOrderModel> scopeOrdersToUser(List<SalesOrderModel> source) =>
+        (user != null && !user.bypassRouteScoping)
+            ? source.where((o) {
+                final staff = o.salesmanName.toLowerCase().trim();
+                return staff == user.plainName.toLowerCase().trim() ||
+                    staff == user.name.toLowerCase().trim();
+              }).toList()
+            : source;
+
+    final userDateOrders = scopeOrdersToUser(allDateOrders);
+    final userDateAllOrders = scopeOrdersToUser(allDateOrdersIncludingCancelled);
 
     final bookedShopIds = allDateOrders.map((o) => o.shopId).toSet();
 
@@ -837,7 +847,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           _buildOrderMapTab(allRouteShops, completedShops, bookedShopIds),
           ResponsiveContent(
             maxWidth: 860,
-            child: _buildTransactionsTab(userDateOrders),
+            child: _buildTransactionsTab(userDateAllOrders),
           ),
         ],
       ),
@@ -1247,6 +1257,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
             final shopTodayOrders = dateOrders
                 .where((o) => o.shopId == shop.id)
                 .toList();
+            final cancelledTodayOrders = provider.salesOrders
+                .where(
+                  (o) =>
+                      _isCancelledOrder(o) &&
+                      !o.isNoOrder &&
+                      o.shopId == shop.id &&
+                      _isSameDay(o.orderDate, _selectedDate),
+                )
+                .toList()
+              ..sort((a, b) => b.orderDate.compareTo(a.orderDate));
+            final latestCancelledOrder = cancelledTodayOrders.firstOrNull;
             final bookedTodayOrders =
                 shopTodayOrders.where((o) => !o.isNoOrder).toList();
             final noOrderVisit =
@@ -1627,6 +1648,46 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               fontWeight: FontWeight.w800,
                               color: Color(0xFFB45309),
                             ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (latestCancelledOrder != null)
+                  Container(
+                    key: ValueKey('shop_cancelled_order_banner_${shop.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    color: const Color(0xFFFEF2F2),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.cancel_outlined,
+                          size: 15,
+                          color: Color(0xFFB91C1C),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Order #${latestCancelledOrder.orderNumber} Cancelled',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFB91C1C),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Tap to re-book',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFDC2626),
                           ),
                         ),
                       ],
@@ -2358,18 +2419,25 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
         case 'Manas':
           return !o.isNoOrder && o.firm == 'Manas Sales';
         case 'Booked':
-          return !o.isNoOrder && o.status == 'Booked';
+          return !o.isNoOrder && !_isCancelledOrder(o) && o.status == 'Booked';
         case 'Billed':
-          return !o.isNoOrder && o.status == 'Billed';
+          return !o.isNoOrder && !_isCancelledOrder(o) && o.status == 'Billed';
+        case 'Cancelled':
+          return !o.isNoOrder && _isCancelledOrder(o);
         case 'No Order':
-          return o.isNoOrder;
+          return o.isNoOrder && !_isCancelledOrder(o);
         default:
           return true;
       }
     }).toList();
 
-    final bookedTxnOrders = filteredOrders.where((o) => !o.isNoOrder).toList();
-    final noOrderTxnCount = filteredOrders.where((o) => o.isNoOrder).length;
+    final bookedTxnOrders = filteredOrders
+        .where((o) => !o.isNoOrder && !_isCancelledOrder(o))
+        .toList();
+    final cancelledTxnCount =
+        filteredOrders.where((o) => !o.isNoOrder && _isCancelledOrder(o)).length;
+    final noOrderTxnCount =
+        filteredOrders.where((o) => o.isNoOrder && !_isCancelledOrder(o)).length;
 
     final totalDayAmount = bookedTxnOrders.fold(
       0.0,
@@ -2393,7 +2461,15 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: ['All', 'Purva', 'Manas', 'Booked', 'Billed', 'No Order'].map((
+              children: [
+                'All',
+                'Purva',
+                'Manas',
+                'Booked',
+                'Billed',
+                'Cancelled',
+                'No Order',
+              ].map((
                 chip,
               ) {
                 final isSelected = _txnFilter == chip;
@@ -2444,6 +2520,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               _buildTransactionStat('Orders', '${bookedTxnOrders.length}'),
+              if (cancelledTxnCount > 0)
+                _buildTransactionStat('Cancelled', '$cancelledTxnCount'),
               if (noOrderTxnCount > 0)
                 _buildTransactionStat('No Order', '$noOrderTxnCount'),
               _buildTransactionStat('Total Cases', '$totalDayCases CS'),
@@ -2512,6 +2590,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
             separatorBuilder: (context, index) => const SizedBox(height: 10),
             itemBuilder: (ctx, index) {
               final order = filteredOrders[index];
+              final isCancelled = _isCancelledOrder(order);
               final showAmountCol = order.totalAmount > 0;
               final shop =
                   provider.allShops
@@ -2527,11 +2606,16 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                   );
 
               return Container(
+                key: ValueKey('salesman_txn_order_${order.id}'),
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: isCancelled ? const Color(0xFFFFF5F5) : Colors.white,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  border: Border.all(
+                    color: isCancelled
+                        ? const Color(0xFFFCA5A5)
+                        : const Color(0xFFE2E8F0),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2542,10 +2626,15 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         Expanded(
                           child: Text(
                             order.shopName,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 14.5,
-                              color: Color(0xFF0F172A),
+                              decoration: isCancelled
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                              color: isCancelled
+                                  ? const Color(0xFF991B1B)
+                                  : const Color(0xFF0F172A),
                             ),
                           ),
                         ),
@@ -2555,28 +2644,60 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             vertical: 2.5,
                           ),
                           decoration: BoxDecoration(
-                            color: order.isNoOrder
-                                ? const Color(0xFFFEF3C7)
-                                : const Color(0xFFF3E8FF),
+                            color: isCancelled
+                                ? const Color(0xFFFEE2E2)
+                                : (order.isNoOrder
+                                      ? const Color(0xFFFEF3C7)
+                                      : const Color(0xFFF3E8FF)),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            order.isNoOrder
-                                ? 'No Order'
-                                : (order.status == 'Booked'
-                                      ? 'Fulfilled'
-                                      : order.status),
+                            isCancelled
+                                ? 'Cancelled'
+                                : (order.isNoOrder
+                                      ? 'No Order'
+                                      : (order.status == 'Booked'
+                                            ? 'Fulfilled'
+                                            : order.status)),
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.bold,
-                              color: order.isNoOrder
-                                  ? const Color(0xFFB45309)
-                                  : const Color(0xFF6B21A8),
+                              color: isCancelled
+                                  ? const Color(0xFFB91C1C)
+                                  : (order.isNoOrder
+                                        ? const Color(0xFFB45309)
+                                        : const Color(0xFF6B21A8)),
                             ),
                           ),
                         ),
                       ],
                     ),
+                    if (isCancelled) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEE2E2),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFFCA5A5)),
+                        ),
+                        child: Text(
+                          (order.notes != null &&
+                                  order.notes!.toLowerCase().contains('cancel'))
+                              ? order.notes!
+                              : 'Order Cancelled${order.notes != null && order.notes!.trim().isNotEmpty ? " • ${order.notes!.trim()}" : ""}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 3),
                     Row(
                       children: [
@@ -2858,26 +2979,32 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             onPressed: () => _shareOrderWhatsApp(order),
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: order.isNoOrder ? 'Edit / Book Order' : 'Edit Order',
-                          icon: const Icon(
-                            Icons.edit_note_rounded,
-                            color: _bizomBlue,
-                            size: 22,
+                        if (!isCancelled) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: order.isNoOrder
+                                ? 'Edit / Book Order'
+                                : 'Edit Order',
+                            icon: const Icon(
+                              Icons.edit_note_rounded,
+                              color: _bizomBlue,
+                              size: 22,
+                            ),
+                            onPressed: () =>
+                                _openOutletOrder(shop, existingOrder: order),
                           ),
-                          onPressed: () =>
-                              _openOutletOrder(shop, existingOrder: order),
-                        ),
-                        IconButton(
-                          tooltip: order.isNoOrder ? 'Cancel Visit' : 'Cancel Order',
-                          icon: const Icon(
-                            Icons.cancel_outlined,
-                            color: Colors.red,
-                            size: 20,
+                          IconButton(
+                            tooltip: order.isNoOrder
+                                ? 'Cancel Visit'
+                                : 'Cancel Order',
+                            icon: const Icon(
+                              Icons.cancel_outlined,
+                              color: Colors.red,
+                              size: 20,
+                            ),
+                            onPressed: () => _confirmCancelOrder(order),
                           ),
-                          onPressed: () => _confirmCancelOrder(order),
-                        ),
+                        ],
                       ],
                     ),
                   ],

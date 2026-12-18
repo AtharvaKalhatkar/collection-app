@@ -99,6 +99,8 @@ class CollectionProvider extends ChangeNotifier {
 
   static const String _keyDeletedOrders = 'deleted_order_ids_v1';
   static const String _keyCloudDeletedOrders = 'cloud_deleted_order_ids_v1';
+  static const String _keyCloudDeletedBills = 'cloud_deleted_bill_ids_v1';
+  static const String _keyDirtyTxResetFlag = 'dirty_tx_reset_flag_v1';
   static const String _keyDeletedProducts = 'deleted_product_ids_v1';
   static const String _keyDeletedHandovers = 'deleted_handover_ids_v1';
   static const String _keyDeletedVehicleCollections = 'deleted_vc_ids_v1';
@@ -154,6 +156,10 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _locallyDeletedOrderIds = {};
   Set<String> _cloudDeletedOrderIds = {};
   final Set<String> _sessionDeletedOrderIds = {};
+  Set<String> _cloudDeletedBillIds = {};
+  final Set<String> _sessionDeletedBillIds = {};
+  DateTime? _lastTxResetEpoch;
+  bool _dirtyTxResetFlag = false;
   Set<String> _locallyDeletedProductIds = {};
   Set<String> _locallyDeletedHandoverIds = {};
   Set<String> _locallyDeletedVehicleCollectionIds = {};
@@ -243,6 +249,9 @@ class CollectionProvider extends ChangeNotifier {
 
     _locallyDeletedOrderIds = await _storage.loadIdSet(_keyDeletedOrders);
     _cloudDeletedOrderIds = await _storage.loadIdSet(_keyCloudDeletedOrders);
+    _cloudDeletedBillIds = await _storage.loadIdSet(_keyCloudDeletedBills);
+    _lastTxResetEpoch = await _storage.loadTxResetEpoch();
+    _dirtyTxResetFlag = await _storage.loadBoolFlag(_keyDirtyTxResetFlag);
     _locallyDeletedProductIds = await _storage.loadIdSet(_keyDeletedProducts);
     _locallyDeletedHandoverIds = await _storage.loadIdSet(_keyDeletedHandovers);
     _locallyDeletedVehicleCollectionIds = await _storage.loadIdSet(
@@ -384,6 +393,7 @@ class CollectionProvider extends ChangeNotifier {
       _dirtyTallyLedgersFlag ||
       _dirtyEnglishNameAliasesFlag ||
       _dirtyHiddenProductsFlag ||
+      _dirtyTxResetFlag ||
       _locallyDeletedRouteIds.isNotEmpty ||
       _locallyDeletedShopIds.isNotEmpty ||
       _locallyDeletedBillIds.isNotEmpty ||
@@ -417,6 +427,7 @@ class CollectionProvider extends ChangeNotifier {
       (_dirtyTallyLedgersFlag ? 1 : 0) +
       (_dirtyEnglishNameAliasesFlag ? 1 : 0) +
       (_dirtyHiddenProductsFlag ? 1 : 0) +
+      (_dirtyTxResetFlag ? 1 : 0) +
       _locallyDeletedRouteIds.length +
       _locallyDeletedShopIds.length +
       _locallyDeletedBillIds.length +
@@ -1212,8 +1223,14 @@ class CollectionProvider extends ChangeNotifier {
           (c) => _locallyDeletedCollectionIds.contains(c.id),
         );
       }
-      if (_locallyDeletedBillIds.isNotEmpty) {
-        _pendingBills.removeWhere((b) => _locallyDeletedBillIds.contains(b.id));
+      if (_locallyDeletedBillIds.isNotEmpty ||
+          _cloudDeletedBillIds.isNotEmpty) {
+        final tombstonedBills = {
+          ..._locallyDeletedBillIds,
+          ..._cloudDeletedBillIds,
+        };
+        _pendingBills.removeWhere((b) => tombstonedBills.contains(b.id));
+        _dirtyBillIds.removeAll(tombstonedBills);
       }
       if (_locallyDeletedShopIds.isNotEmpty) {
         _shops.removeWhere((s) => _locallyDeletedShopIds.contains(s.id));
@@ -1307,6 +1324,15 @@ class CollectionProvider extends ChangeNotifier {
       final tombstoned = {..._locallyDeletedOrderIds, ..._cloudDeletedOrderIds};
       _salesOrders.removeWhere((o) => tombstoned.contains(o.id));
       _dirtyOrderIds.removeAll(tombstoned);
+    }
+    if (_locallyDeletedBillIds.isNotEmpty ||
+        _cloudDeletedBillIds.isNotEmpty) {
+      final tombstonedBills = {
+        ..._locallyDeletedBillIds,
+        ..._cloudDeletedBillIds,
+      };
+      _pendingBills.removeWhere((b) => tombstonedBills.contains(b.id));
+      _dirtyBillIds.removeAll(tombstonedBills);
     }
     if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
       _purchaseBills.removeWhere(
@@ -2023,7 +2049,11 @@ class CollectionProvider extends ChangeNotifier {
               localItems: _pendingBills,
               cloudItems: cloudBills,
               dirtyIds: _dirtyBillIds,
-              deletedIds: _locallyDeletedBillIds,
+              deletedIds: {
+                ..._locallyDeletedBillIds,
+                ..._cloudDeletedBillIds,
+                ..._sessionDeletedBillIds,
+              },
               idOf: (b) => b.id,
               differs: _billsDiffer,
               pruneMissingSynced: true,
@@ -2226,7 +2256,30 @@ class CollectionProvider extends ChangeNotifier {
 
       bool hasDataChanged = false;
 
-      // 0. Flush any pending offline GPS/action timeline events first
+      // 0. Flush any pending full transaction reset, or apply a newer cloud
+      // reset epoch BEFORE pushing stale local outboxes back up to Supabase.
+      if (_dirtyTxResetFlag) {
+        if (await _supabase.clearAllTransactions(
+          resetEpoch: _lastTxResetEpoch,
+        )) {
+          _dirtyTxResetFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyTxResetFlag, false);
+        }
+      } else {
+        final resetRes = await _supabase.fetchTransactionResetEpochWithStatus();
+        if (resetRes.success && resetRes.items.isNotEmpty) {
+          final cloudEpoch = resetRes.items.first?.toUtc();
+          if (cloudEpoch != null &&
+              (_lastTxResetEpoch == null ||
+                  cloudEpoch.isAfter(_lastTxResetEpoch!))) {
+            if (await _applyTransactionResetEpoch(cloudEpoch)) {
+              hasDataChanged = true;
+            }
+          }
+        }
+      }
+
+      // 0b. Flush any pending offline GPS/action timeline events first
       await LocationTrackingService().flushPendingTimelineToCloud();
 
       // 1. Synchronize Routes & Route Outlet Ordering (Flush deletes -> Push dirty -> Pull)
@@ -2391,13 +2444,71 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
-      // 4. Synchronize Pending Bills (Flush deletes -> Push dirty -> Pull)
+      // 4. Synchronize Pending Bills (Sync tombstones -> Flush deletes -> Push dirty -> Pull)
+      final pullPendingBills = wantScope(syncScopePendingBills);
+      final billTombstoneRes = pullPendingBills
+          ? await _supabase.fetchDeletedPendingBillTombstonesWithStatus()
+          : const CloudFetchResult<String>(success: false, items: []);
+      bool billTombstonesDirty = false;
+      if (billTombstoneRes.success) {
+        final mergedBillTombstones = {
+          ..._cloudDeletedBillIds,
+          ...billTombstoneRes.items,
+          ..._locallyDeletedBillIds,
+          ..._sessionDeletedBillIds,
+        };
+        if (mergedBillTombstones.length != _cloudDeletedBillIds.length ||
+            !_cloudDeletedBillIds.containsAll(mergedBillTombstones)) {
+          _cloudDeletedBillIds = mergedBillTombstones;
+          await _storage.saveIdSet(
+            _keyCloudDeletedBills,
+            _cloudDeletedBillIds,
+          );
+        }
+        if (billTombstoneRes.items.length != _cloudDeletedBillIds.length ||
+            !billTombstoneRes.items.toSet().containsAll(_cloudDeletedBillIds)) {
+          billTombstonesDirty = true;
+        }
+      } else {
+        _cloudDeletedBillIds = {
+          ..._cloudDeletedBillIds,
+          ..._locallyDeletedBillIds,
+          ..._sessionDeletedBillIds,
+        };
+      }
+
+      final allBillTombstones = {
+        ..._locallyDeletedBillIds,
+        ..._cloudDeletedBillIds,
+        ..._sessionDeletedBillIds,
+      };
+      if (allBillTombstones.isNotEmpty) {
+        final removedLocalBill = _pendingBills.any(
+          (b) => allBillTombstones.contains(b.id),
+        );
+        _pendingBills.removeWhere((b) => allBillTombstones.contains(b.id));
+        if (_dirtyBillIds.any(allBillTombstones.contains)) {
+          _dirtyBillIds.removeAll(allBillTombstones);
+          await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+        }
+        if (removedLocalBill) {
+          await _storage.savePendingBills(_pendingBills);
+          hasDataChanged = true;
+        }
+      }
+
       if (_locallyDeletedBillIds.isNotEmpty) {
         final ids = _locallyDeletedBillIds.toList();
         if (await _supabase.deletePendingBillsBulk(ids)) {
           _locallyDeletedBillIds.removeAll(ids);
           await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+          billTombstonesDirty = true;
         }
+      }
+      if (billTombstonesDirty && _cloudDeletedBillIds.isNotEmpty) {
+        await _supabase.saveDeletedPendingBillTombstones(
+          _cloudDeletedBillIds.toList(),
+        );
       }
       if (_dirtyBillIds.isNotEmpty) {
         final pushedIds = _dirtyBillIds.toList();
@@ -2410,18 +2521,30 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
       CloudFetchResult<PendingBillModel>? billsRes;
-      if (wantScope(syncScopePendingBills)) {
+      if (pullPendingBills) {
         final cachedBills = {for (final b in _pendingBills) b.id: b};
         final res = await _supabase.fetchPendingBillsIncremental(
           cachedById: cachedBills,
         );
         billsRes = res;
         if (res.success) {
+          final effectiveBillTombstones = {
+            ..._locallyDeletedBillIds,
+            ..._cloudDeletedBillIds,
+            ..._sessionDeletedBillIds,
+          };
+          final zombieBillCloudIds = res.items
+              .where((b) => effectiveBillTombstones.contains(b.id))
+              .map((b) => b.id)
+              .toList();
+          if (zombieBillCloudIds.isNotEmpty) {
+            await _supabase.deletePendingBillsBulk(zombieBillCloudIds);
+          }
           final merged = _mergeCloudEntity<PendingBillModel>(
             localItems: _pendingBills,
             cloudItems: res.items,
             dirtyIds: _dirtyBillIds,
-            deletedIds: _locallyDeletedBillIds,
+            deletedIds: effectiveBillTombstones,
             idOf: (b) => b.id,
             differs: _billsDiffer,
             pruneMissingSynced: true,
@@ -2917,7 +3040,7 @@ class CollectionProvider extends ChangeNotifier {
             deletedIds: const {},
             idOf: (n) => n.id,
             differs: _notesDiffer,
-            pruneMissingSynced: false,
+            pruneMissingSynced: true,
           );
           if (merged != null) {
             merged.sort((a, b) => b.noteDate.compareTo(a.noteDate));
@@ -2935,7 +3058,7 @@ class CollectionProvider extends ChangeNotifier {
             deletedIds: const {},
             idOf: (n) => n.id,
             differs: _notesDiffer,
-            pruneMissingSynced: false,
+            pruneMissingSynced: true,
           );
           if (merged != null) {
             merged.sort((a, b) => b.noteDate.compareTo(a.noteDate));
@@ -3251,6 +3374,11 @@ class CollectionProvider extends ChangeNotifier {
     final r = recordedSalesman.trim().toLowerCase();
     final t = targetStaff.trim().toLowerCase();
     if (r == t) return true;
+    final cleanR = UserModel.cleanPlainName(recordedSalesman)
+        .trim()
+        .toLowerCase();
+    final cleanT = UserModel.cleanPlainName(targetStaff).trim().toLowerCase();
+    if (cleanR.isNotEmpty && cleanR == cleanT) return true;
     if (r.contains(t) || t.contains(r)) return true;
     if ((t.contains('user1') || t.contains('driver')) &&
         (r.contains('user1') || r.contains('driver'))) {
@@ -3764,33 +3892,185 @@ class CollectionProvider extends ChangeNotifier {
     String? forSalesman,
     String? excludeHandoverId,
   }) {
-    final staff = forSalesman?.trim().toLowerCase() ?? '';
-    final collected = getFilteredCollections(forDate: forDate)
-        .where(
-          (c) =>
-              c.businessName == business &&
-              c.paymentMode == PaymentMode.cash &&
-              (staff.isEmpty || c.salesmanName.trim().toLowerCase() == staff),
-        )
-        .fold(0.0, (s, c) => s + c.collectedAmount);
-    if (staff.isEmpty) return collected;
+    final staff = forSalesman?.trim() ?? '';
+    if (staff.isEmpty) {
+      return getFilteredCollections(forDate: forDate)
+          .where(
+            (c) =>
+                c.businessName == business && c.paymentMode == PaymentMode.cash,
+          )
+          .fold(0.0, (s, c) => s + c.collectedAmount);
+    }
+    return getCashCounterSummary(
+      forDate: forDate ?? _selectedDate,
+      business: business,
+      forStaffName: staff,
+      excludeHandoverId: excludeHandoverId,
+    ).netCashInHand;
+  }
 
-    // Cash this collector has already handed over for the same day and firm is
-    // no longer in their hands, so it must not be expected again.
-    final day = forDate ?? DateTime.now();
-    final handedOver = _cashHandovers
-        .where(
-          (h) =>
-              h.id != excludeHandoverId &&
-              h.businessName == business &&
-              h.salesmanName.trim().toLowerCase() == staff &&
-              h.date.year == day.year &&
-              h.date.month == day.month &&
-              h.date.day == day.day,
-        )
-        .fold(0.0, (s, h) => s + h.totalCounted);
-    final inHand = collected - handedOver;
-    return inHand < 0 ? 0.0 : inHand;
+  ({
+    double collectedCash,
+    double handedOverCash,
+    double netCashInHand,
+    int receiptCount,
+  })
+  getCashCounterSummary({
+    required DateTime forDate,
+    required String business,
+    String? forStaffName,
+    String? excludeHandoverId,
+  }) {
+    final cleanStaff = forStaffName?.trim() ?? '';
+    final isAllStaff =
+        cleanStaff.isEmpty || cleanStaff.toLowerCase() == 'all';
+    final isAllBusiness =
+        business.trim().isEmpty || business.trim() == 'All';
+
+    double collectedCash = 0.0;
+    int receiptCount = 0;
+    for (final c in _collections) {
+      if (c.paymentMode != PaymentMode.cash) continue;
+      if (c.collectedAt.year != forDate.year ||
+          c.collectedAt.month != forDate.month ||
+          c.collectedAt.day != forDate.day) {
+        continue;
+      }
+      if (_requiresAssignedRouteScope && !_canViewRoute(c.routeId)) {
+        continue;
+      }
+      if (!isAllBusiness && c.businessName != business) continue;
+      if (!isAllStaff && !_matchesStaff(c.salesmanName, cleanStaff)) {
+        continue;
+      }
+      collectedCash += c.collectedAmount;
+      receiptCount++;
+    }
+
+    double handedOverCash = 0.0;
+    for (final h in _cashHandovers) {
+      if (excludeHandoverId != null && h.id == excludeHandoverId) continue;
+      if (h.date.year != forDate.year ||
+          h.date.month != forDate.month ||
+          h.date.day != forDate.day) {
+        continue;
+      }
+      if (!isAllBusiness &&
+          h.businessName != business &&
+          h.businessName != 'All') {
+        continue;
+      }
+      if (!isAllStaff) {
+        if (!_matchesStaff(h.salesmanName, cleanStaff)) continue;
+      }
+      handedOverCash += h.totalCounted;
+    }
+
+    final netCashInHand = (collectedCash - handedOverCash).clamp(
+      0.0,
+      double.infinity,
+    );
+    return (
+      collectedCash: collectedCash,
+      handedOverCash: handedOverCash,
+      netCashInHand: netCashInHand.toDouble(),
+      receiptCount: receiptCount,
+    );
+  }
+
+  List<
+    ({
+      String staffName,
+      String roleLabel,
+      double cashCollected,
+      double cashHandedOver,
+      double cashPending,
+      int receiptCount,
+    })
+  >
+  getCashCounterStaffBreakdown({
+    required DateTime forDate,
+    required String business,
+    required List<UserModel> staffUsers,
+  }) {
+    final candidates = <({String name, String roleLabel, int roleRank})>[];
+
+    void addCandidate(String rawName, String roleLabel, int roleRank) {
+      final clean = UserModel.cleanPlainName(rawName).trim();
+      if (clean.isEmpty) return;
+      final already = candidates.any(
+        (existing) => _matchesStaff(existing.name, clean),
+      );
+      if (!already) {
+        candidates.add((name: clean, roleLabel: roleLabel, roleRank: roleRank));
+      }
+    }
+
+    // Show Collection & Driver logins first, followed by Sales & Collection.
+    for (final u in staffUsers) {
+      if (!u.isActive) continue;
+      if (u.isCollection) {
+        addCandidate(u.plainName, 'Collection', 0);
+      } else if (u.isDriver) {
+        addCandidate(u.plainName, 'Driver', 1);
+      } else if (u.isSalesman) {
+        addCandidate(u.plainName, 'Sales & Coll', 2);
+      }
+    }
+
+    // Include any collector found in selected-day cash receipts even if not in user cache.
+    final isAllBusiness =
+        business.trim().isEmpty || business.trim() == 'All';
+    for (final c in _collections) {
+      if (c.paymentMode != PaymentMode.cash) continue;
+      if (c.collectedAt.year != forDate.year ||
+          c.collectedAt.month != forDate.month ||
+          c.collectedAt.day != forDate.day) {
+        continue;
+      }
+      if (!isAllBusiness && c.businessName != business) continue;
+      addCandidate(c.salesmanName, 'Staff', 3);
+    }
+
+    final result = [
+      for (final cand in candidates)
+        (() {
+          final s = getCashCounterSummary(
+            forDate: forDate,
+            business: business,
+            forStaffName: cand.name,
+          );
+          return (
+            staffName: cand.name,
+            roleLabel: cand.roleLabel,
+            cashCollected: s.collectedCash,
+            cashHandedOver: s.handedOverCash,
+            cashPending: s.netCashInHand,
+            receiptCount: s.receiptCount,
+            roleRank: cand.roleRank,
+          );
+        })(),
+    ];
+
+    result.sort((a, b) {
+      final hasCashA = a.cashCollected > 0.01 ? 0 : 1;
+      final hasCashB = b.cashCollected > 0.01 ? 0 : 1;
+      if (hasCashA != hasCashB) return hasCashA.compareTo(hasCashB);
+      if (a.roleRank != b.roleRank) return a.roleRank.compareTo(b.roleRank);
+      return a.staffName.toLowerCase().compareTo(b.staffName.toLowerCase());
+    });
+
+    return [
+      for (final r in result)
+        (
+          staffName: r.staffName,
+          roleLabel: r.roleLabel,
+          cashCollected: r.cashCollected,
+          cashHandedOver: r.cashHandedOver,
+          cashPending: r.cashPending,
+          receiptCount: r.receiptCount,
+        ),
+    ];
   }
 
   double getDigitalForBusiness(String business, {DateTime? forDate}) {
@@ -4599,7 +4879,7 @@ class CollectionProvider extends ChangeNotifier {
 
     for (final pbId in orphanIds) {
       if (getDispatchForBill(pbId) != null) {
-        await unassignDispatch(pbId);
+        await unassignDispatch(pbId, updatePendingStatus: false);
       }
       await deletePendingBill(pbId);
     }
@@ -4762,6 +5042,8 @@ class CollectionProvider extends ChangeNotifier {
     for (final id in pendingBillIdsToDelete) {
       _dirtyBillIds.remove(id);
       _locallyDeletedBillIds.add(id);
+      _cloudDeletedBillIds.add(id);
+      _sessionDeletedBillIds.add(id);
       _pendingBills.removeWhere((b) => b.id == id);
       if (_deliveryDispatches.any((d) => d.pendingBillId == id)) {
         _deliveryDispatches.removeWhere((d) => d.pendingBillId == id);
@@ -4779,6 +5061,7 @@ class CollectionProvider extends ChangeNotifier {
       await _storage.savePendingBills(_pendingBills);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      await _storage.saveIdSet(_keyCloudDeletedBills, _cloudDeletedBillIds);
       if (pendingBillIdsToDelete.isNotEmpty) {
         await _storage.saveDeliveryDispatches(_deliveryDispatches);
         await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
@@ -4787,6 +5070,7 @@ class CollectionProvider extends ChangeNotifier {
           _locallyDeletedDispatchIds,
         );
       }
+      await _storage.flushDesktopVaultNow();
     } catch (e) {
       debugPrint('Storage deleteBillSummary error: $e');
     }
@@ -4813,6 +5097,9 @@ class CollectionProvider extends ChangeNotifier {
       )) {
         _locallyDeletedBillIds.removeAll(pendingBillIdsToDelete);
         await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+        await _supabase.saveDeletedPendingBillTombstones(
+          _cloudDeletedBillIds.toList(),
+        );
       }
     }
   }
@@ -4943,11 +5230,24 @@ class CollectionProvider extends ChangeNotifier {
   }
 
   // --- Pending Bill Operations ---
-  Future<PendingBillModel> addPendingBill(PendingBillModel bill) async {
-    if (_locallyDeletedBillIds.contains(bill.id)) {
-      _locallyDeletedBillIds.remove(bill.id);
+  Future<void> _clearPendingBillTombstones(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) return;
+    final changedLocal = _locallyDeletedBillIds.any(targetIds.contains);
+    final changedCloud = _cloudDeletedBillIds.any(targetIds.contains);
+    _locallyDeletedBillIds.removeAll(targetIds);
+    _cloudDeletedBillIds.removeAll(targetIds);
+    _sessionDeletedBillIds.removeAll(targetIds);
+    if (changedLocal) {
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
     }
+    if (changedCloud) {
+      await _storage.saveIdSet(_keyCloudDeletedBills, _cloudDeletedBillIds);
+    }
+  }
+
+  Future<PendingBillModel> addPendingBill(PendingBillModel bill) async {
+    await _clearPendingBillTombstones([bill.id]);
 
     _pendingBills.removeWhere((b) => b.id == bill.id);
     _pendingBills.insert(0, bill);
@@ -4995,12 +5295,15 @@ class CollectionProvider extends ChangeNotifier {
     final addedIds = toAdd.map((b) => b.id).toSet();
     _pendingBills.insertAll(0, toAdd);
     _locallyDeletedBillIds.removeAll(addedIds);
+    _cloudDeletedBillIds.removeAll(addedIds);
+    _sessionDeletedBillIds.removeAll(addedIds);
     _dirtyBillIds.addAll(addedIds);
     notifyListeners();
 
     try {
       await _storage.savePendingBills(_pendingBills);
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      await _storage.saveIdSet(_keyCloudDeletedBills, _cloudDeletedBillIds);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
     } catch (e) {
       debugPrint('Storage savePendingBills bulk error: $e');
@@ -5042,14 +5345,17 @@ class CollectionProvider extends ChangeNotifier {
     final cleanBill = pb.billNumber.trim().toLowerCase();
     final cleanShop = pb.shopId.trim().toLowerCase();
 
-    if (getDispatchForBill(id) != null) {
-      await unassignDispatch(id);
-    }
-
-    // 1. Mark pending bill as locally deleted so background cloud sync won't resurrect it
+    // 1. Mark pending bill as deleted FIRST (before unassignDispatch or any
+    // async Supabase call) so realtime/re-sync cannot resurrect it.
     _dirtyBillIds.remove(id);
     _locallyDeletedBillIds.add(id);
+    _cloudDeletedBillIds.add(id);
+    _sessionDeletedBillIds.add(id);
     _pendingBills.removeAt(idx);
+
+    if (getDispatchForBill(id) != null) {
+      await unassignDispatch(id, updatePendingStatus: false);
+    }
 
     // 2. Also remove and tombstone any collections associated with this bill
     final collsToDelete = _collections
@@ -5069,21 +5375,23 @@ class CollectionProvider extends ChangeNotifier {
 
     notifyListeners();
 
-    // 3. Save pending bills, collections, dirty & deleted ID sets to local storage
+    // 3. Save pending bills, collections, dirty & deleted ID sets locally + vault
     try {
       await _storage.savePendingBills(_pendingBills);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      await _storage.saveIdSet(_keyCloudDeletedBills, _cloudDeletedBillIds);
       if (collsToDelete.isNotEmpty) {
         await _storage.saveCollections(_collections);
         await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
         await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
       }
+      await _storage.flushDesktopVaultNow();
     } catch (e) {
       debugPrint('Storage deletePendingBill error: $e');
     }
 
-    // 4. Delete from Supabase and ONLY clear tombstones if cloud delete succeeded
+    // 4. Delete from Supabase and publish cross-device pending-bill tombstone
     if (deletedCollIds.isNotEmpty) {
       if (await _supabase.deleteCollectionsBulk(deletedCollIds)) {
         _locallyDeletedCollectionIds.removeAll(deletedCollIds);
@@ -5093,6 +5401,9 @@ class CollectionProvider extends ChangeNotifier {
     if (await _supabase.deletePendingBill(id)) {
       _locallyDeletedBillIds.remove(id);
       await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+      await _supabase.saveDeletedPendingBillTombstones(
+        _cloudDeletedBillIds.toList(),
+      );
     }
   }
 
@@ -5441,13 +5752,16 @@ _Generated via Daily Collection Pro_
   Future<void> saveCashHandover(CashHandoverModel handover) async {
     // One handover per collector, firm and day. Saving again for the same day
     // updates that handover instead of stacking a second, conflicting record.
-    final staff = handover.salesmanName.trim().toLowerCase();
+    final staff = UserModel.cleanPlainName(handover.salesmanName)
+        .trim()
+        .toLowerCase();
     final superseded = _cashHandovers
         .where(
           (h) =>
               h.id != handover.id &&
               h.businessName == handover.businessName &&
-              h.salesmanName.trim().toLowerCase() == staff &&
+              UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() ==
+                  staff &&
               h.date.year == handover.date.year &&
               h.date.month == handover.date.month &&
               h.date.day == handover.date.day,
@@ -5466,12 +5780,14 @@ _Generated via Daily Collection Pro_
     await _storage.saveCashHandovers(_cashHandovers);
     await _storage.saveIdSet(_keyDeletedHandovers, _locallyDeletedHandoverIds);
     await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     final ok = await _supabase.saveCashHandover(handover);
     if (ok) {
       _dirtyHandoverIds.remove(handover.id);
       await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
+      await _storage.flushDesktopVaultNow();
     }
   }
 
@@ -5482,6 +5798,7 @@ _Generated via Daily Collection Pro_
     await _storage.saveCashHandovers(_cashHandovers);
     await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
     await _storage.saveIdSet(_keyDeletedHandovers, _locallyDeletedHandoverIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     final ok = await _supabase.deleteCashHandover(id);
@@ -5491,23 +5808,35 @@ _Generated via Daily Collection Pro_
         _keyDeletedHandovers,
         _locallyDeletedHandoverIds,
       );
+      await _storage.flushDesktopVaultNow();
     }
   }
 
   CashHandoverModel? getLatestHandoverForDate(
     DateTime date, {
     String? business,
+    String? forSalesman,
   }) {
     final dateStr = DateFormat('yyyy-MM-dd').format(date);
+    final staff = forSalesman?.trim() ?? '';
+    final isAllStaff = staff.isEmpty || staff.toLowerCase() == 'all';
+    final normalizedStaff = UserModel.cleanPlainName(staff).trim().toLowerCase();
     try {
       return _cashHandovers.firstWhere((h) {
         final hDateStr = DateFormat('yyyy-MM-dd').format(h.date);
-        final sameDate = hDateStr == dateStr;
-        if (!sameDate) return false;
+        if (hDateStr != dateStr) return false;
         if (business != null && business.isNotEmpty && business != 'All') {
-          return h.businessName == business || h.businessName == 'All';
+          if (h.businessName != business) return false;
+        } else if (business == 'All' && h.businessName != 'All') {
+          return false;
         }
-        return true;
+        if (isAllStaff) {
+          return UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() ==
+              'all staff';
+        }
+        return _matchesStaff(h.salesmanName, staff) ||
+            UserModel.cleanPlainName(h.salesmanName).trim().toLowerCase() ==
+                normalizedStaff;
       });
     } catch (_) {
       return null;
@@ -6121,8 +6450,18 @@ _Daily Collection Pro Cash Verification_
       return cancelSalesBill(linkedBill.id, note: note);
     }
 
+    final trimmedNote = note?.trim() ?? '';
+    final existingNote = order.notes?.trim() ?? '';
+    final updatedNote = trimmedNote.isEmpty
+        ? order.notes
+        : (existingNote.isEmpty
+              ? trimmedNote
+              : (existingNote.contains(trimmedNote)
+                    ? existingNote
+                    : '$existingNote • $trimmedNote'));
     final cancelledOrder = order.copyWith(
       status: 'Cancelled',
+      notes: updatedNote,
       updatedAt: DateTime.now(),
     );
     _salesOrders[idx] = cancelledOrder;
@@ -6130,10 +6469,12 @@ _Daily Collection Pro Cash Verification_
     _dirtyOrderIds.add(cancelledOrder.id);
     await _storage.saveSalesOrders(_salesOrders);
     await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
     if (await _supabase.saveSalesOrder(cancelledOrder)) {
       _dirtyOrderIds.remove(cancelledOrder.id);
       await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+      await _storage.flushDesktopVaultNow();
     }
     return SalesCancellationResult.cancelled;
   }
@@ -6985,45 +7326,174 @@ _Daily Collection Pro Cash Verification_
     notifyListeners();
   }
 
-  // Clear all transaction data (collections, pending bills, orders) but KEEP all routes & shops
+  Future<bool> _applyTransactionResetEpoch(DateTime cloudEpoch) async {
+    final cutoff = cloudEpoch.toUtc();
+    bool keep(DateTime dt) => dt.toUtc().isAfter(cutoff);
+
+    _collections.removeWhere((c) => !keep(c.collectedAt));
+    _pendingBills.removeWhere((b) => !keep(b.createdAt));
+    _salesOrders.removeWhere((o) => !keep(o.orderDate));
+    _salesBills.removeWhere((b) => !keep(b.createdAt));
+    _purchaseBills.removeWhere((b) => !keep(b.createdAt));
+    _deliveryDispatches.removeWhere((d) => !keep(d.assignedAt));
+    _creditNotes.removeWhere((n) => !keep(n.createdAt));
+    _debitNotes.removeWhere((n) => !keep(n.createdAt));
+    _purchaseOrders.removeWhere((p) => !keep(p.createdAt));
+    _cashHandovers.removeWhere((h) => !keep(h.createdAt));
+    _vehicleCollections.removeWhere((v) => !keep(v.createdAt));
+
+    final keepCollIds = _collections.map((c) => c.id).toSet();
+    final keepBillIds = _pendingBills.map((b) => b.id).toSet();
+    final keepOrderIds = _salesOrders.map((o) => o.id).toSet();
+    final keepSalesBillIds = _salesBills.map((b) => b.id).toSet();
+    final keepPurchaseBillIds = _purchaseBills.map((b) => b.id).toSet();
+    final keepDispatchIds = _deliveryDispatches
+        .map((d) => d.pendingBillId)
+        .toSet();
+    final keepCreditNoteIds = _creditNotes.map((n) => n.id).toSet();
+    final keepDebitNoteIds = _debitNotes.map((n) => n.id).toSet();
+    final keepHandoverIds = _cashHandovers.map((h) => h.id).toSet();
+    final keepVcIds = _vehicleCollections.map((v) => v.id).toSet();
+
+    _dirtyCollectionIds.removeWhere((id) => !keepCollIds.contains(id));
+    _dirtyBillIds.removeWhere((id) => !keepBillIds.contains(id));
+    _dirtyOrderIds.removeWhere((id) => !keepOrderIds.contains(id));
+    _dirtySalesBillIds.removeWhere((id) => !keepSalesBillIds.contains(id));
+    _dirtyPurchaseBillIds.removeWhere((id) => !keepPurchaseBillIds.contains(id));
+    _dirtyDispatchIds.removeWhere((id) => !keepDispatchIds.contains(id));
+    _dirtyCreditNoteIds.removeWhere((id) => !keepCreditNoteIds.contains(id));
+    _dirtyDebitNoteIds.removeWhere((id) => !keepDebitNoteIds.contains(id));
+    _dirtyHandoverIds.removeWhere((id) => !keepHandoverIds.contains(id));
+    _dirtyVehicleCollectionIds.removeWhere((id) => !keepVcIds.contains(id));
+
+    _locallyDeletedCollectionIds.clear();
+    _locallyDeletedBillIds.clear();
+    _cloudDeletedBillIds.clear();
+    _sessionDeletedBillIds.clear();
+    _locallyDeletedOrderIds.clear();
+    _cloudDeletedOrderIds.clear();
+    _sessionDeletedOrderIds.clear();
+    _locallyDeletedPurchaseBillIds.clear();
+    _locallyDeletedSalesBillIds.clear();
+    _locallyDeletedDispatchIds.clear();
+    _locallyDeletedHandoverIds.clear();
+    _locallyDeletedVehicleCollectionIds.clear();
+
+    _lastTxResetEpoch = cutoff;
+    _syncOpenOrderStockReservations();
+    _invalidateCaches();
+    await _persistAllTransactionState();
+    return true;
+  }
+
+  Future<void> _persistAllTransactionState() async {
+    await _storage.saveCollections(_collections);
+    await _storage.savePendingBills(_pendingBills);
+    await _storage.saveSalesOrders(_salesOrders);
+    await _storage.saveSalesBills(_salesBills);
+    await _storage.savePurchaseBills(_purchaseBills);
+    await _storage.saveDeliveryDispatches(_deliveryDispatches);
+    await _storage.saveCreditNotes(_creditNotes);
+    await _storage.saveDebitNotes(_debitNotes);
+    await _storage.savePurchaseOrders(_purchaseOrders);
+    await _storage.saveCashHandovers(_cashHandovers);
+    await _storage.saveVehicleCollections(_vehicleCollections);
+
+    await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
+    await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+    await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+    await _storage.saveIdSet(_keyDirtyPurchaseBills, _dirtyPurchaseBillIds);
+    await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
+    await _storage.saveDirtyCreditNoteIds(_dirtyCreditNoteIds);
+    await _storage.saveDirtyDebitNoteIds(_dirtyDebitNoteIds);
+    await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
+    await _storage.saveIdSet(
+      _keyDirtyVehicleCollections,
+      _dirtyVehicleCollectionIds,
+    );
+
+    await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
+    await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
+    await _storage.saveIdSet(_keyCloudDeletedBills, _cloudDeletedBillIds);
+    await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
+    await _storage.saveIdSet(_keyCloudDeletedOrders, _cloudDeletedOrderIds);
+    await _storage.saveIdSet(
+      _keyDeletedPurchaseBills,
+      _locallyDeletedPurchaseBillIds,
+    );
+    await _storage.saveIdSet(
+      _keyDeletedSalesBills,
+      _locallyDeletedSalesBillIds,
+    );
+    await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
+    await _storage.saveIdSet(
+      _keyDeletedHandovers,
+      _locallyDeletedHandoverIds,
+    );
+    await _storage.saveIdSet(
+      _keyDeletedVehicleCollections,
+      _locallyDeletedVehicleCollectionIds,
+    );
+    await _storage.saveTxResetEpoch(_lastTxResetEpoch);
+    await _storage.saveBoolFlag(_keyDirtyTxResetFlag, _dirtyTxResetFlag);
+    await _storage.flushDesktopVaultNow();
+  }
+
+  /// Clears ALL bills, orders, collections, dispatches, purchases, handovers,
+  /// credit/debit notes, and POs locally and across all synced devices, while
+  /// keeping routes, outlets, catalog/stock, users, ledgers, and settings safe.
   Future<void> resetTransactions() async {
-    final oldCollectionIds = _collections.map((c) => c.id).toSet();
-    final oldBillIds = _pendingBills.map((b) => b.id).toSet();
-    final oldOrderIds = _salesOrders.map((o) => o.id).toList();
+    final resetEpoch = DateTime.now().toUtc();
 
     _collections.clear();
     _pendingBills.clear();
     _salesOrders.clear();
-    _syncOpenOrderStockReservations();
+    _salesBills.clear();
+    _purchaseBills.clear();
+    _deliveryDispatches.clear();
+    _creditNotes.clear();
+    _debitNotes.clear();
+    _purchaseOrders.clear();
+    _cashHandovers.clear();
+    _vehicleCollections.clear();
+
     _dirtyCollectionIds.clear();
     _dirtyBillIds.clear();
     _dirtyOrderIds.clear();
+    _dirtySalesBillIds.clear();
+    _dirtyPurchaseBillIds.clear();
+    _dirtyDispatchIds.clear();
+    _dirtyCreditNoteIds.clear();
+    _dirtyDebitNoteIds.clear();
+    _dirtyHandoverIds.clear();
+    _dirtyVehicleCollectionIds.clear();
 
-    _locallyDeletedCollectionIds.addAll(oldCollectionIds);
-    _locallyDeletedBillIds.addAll(oldBillIds);
-    _locallyDeletedOrderIds.addAll(oldOrderIds);
+    _locallyDeletedCollectionIds.clear();
+    _locallyDeletedBillIds.clear();
+    _cloudDeletedBillIds.clear();
+    _sessionDeletedBillIds.clear();
+    _locallyDeletedOrderIds.clear();
+    _cloudDeletedOrderIds.clear();
+    _sessionDeletedOrderIds.clear();
+    _locallyDeletedPurchaseBillIds.clear();
+    _locallyDeletedSalesBillIds.clear();
+    _locallyDeletedDispatchIds.clear();
+    _locallyDeletedHandoverIds.clear();
+    _locallyDeletedVehicleCollectionIds.clear();
 
-    await _storage.saveCollections(_collections);
-    await _storage.savePendingBills(_pendingBills);
-    await _storage.saveSalesOrders(_salesOrders);
-    await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
-    await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
-    await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
-    await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
-    await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
-    await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
+    _lastTxResetEpoch = resetEpoch;
+    _dirtyTxResetFlag = true;
+
+    _syncOpenOrderStockReservations();
+    _invalidateCaches();
+    await _persistAllTransactionState();
     notifyListeners();
 
-    if (await _supabase.clearAllBillsAndCollections()) {
-      _locallyDeletedCollectionIds.removeAll(oldCollectionIds);
-      _locallyDeletedBillIds.removeAll(oldBillIds);
-      await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
-      await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
-    }
-    if (oldOrderIds.isNotEmpty &&
-        await _supabase.deleteSalesOrdersBulk(oldOrderIds)) {
-      _locallyDeletedOrderIds.removeAll(oldOrderIds);
-      await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
+    if (await _supabase.clearAllTransactions(resetEpoch: resetEpoch)) {
+      _dirtyTxResetFlag = false;
+      await _storage.saveBoolFlag(_keyDirtyTxResetFlag, false);
+      await _storage.flushDesktopVaultNow();
     }
   }
 
@@ -8030,12 +8500,11 @@ _Daily Collection Pro Cash Verification_
           : 'awaiting_delivery',
       createdAt: finalBill.createdAt,
     );
-    _locallyDeletedBillIds.remove(pendingBill.id);
+    await _clearPendingBillTombstones([pendingBill.id]);
     _pendingBills.removeWhere((b) => b.id == pendingBill.id);
     _pendingBills.insert(0, pendingBill);
     _dirtyBillIds.add(pendingBill.id);
     await _storage.savePendingBills(_pendingBills);
-    await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
     await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
     await _storage.flushDesktopVaultNow();
 
@@ -8784,7 +9253,10 @@ _Daily Collection Pro Cash Verification_
     }
   }
 
-  Future<void> unassignDispatch(String pendingBillId) async {
+  Future<void> unassignDispatch(
+    String pendingBillId, {
+    bool updatePendingStatus = true,
+  }) async {
     _deliveryDispatches.removeWhere((d) => d.pendingBillId == pendingBillId);
     _dirtyDispatchIds.remove(pendingBillId);
     _locallyDeletedDispatchIds.add(pendingBillId);
@@ -8796,7 +9268,8 @@ _Daily Collection Pro Cash Verification_
         pendingBillId.startsWith('pb_sb_') ||
         _salesBills.any((sb) => sb.pendingBillId == pendingBillId);
     final pb = getPendingBillById(pendingBillId);
-    if (isErpSalesBill &&
+    if (updatePendingStatus &&
+        isErpSalesBill &&
         pb != null &&
         !pb.isAwaitingDelivery &&
         !pb.isPaid &&

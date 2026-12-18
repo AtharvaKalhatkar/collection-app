@@ -1,6 +1,16 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daily_collection_app/models/cash_handover_model.dart';
+import 'package:daily_collection_app/models/collection_model.dart';
+import 'package:daily_collection_app/models/route_model.dart';
+import 'package:daily_collection_app/models/shop_model.dart';
+import 'package:daily_collection_app/models/user_model.dart';
+import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/cash_handover_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -156,5 +166,162 @@ void main() {
       expect(text, contains('2,900'));
       expect(text, contains('PERFECT MATCH'));
     });
+
+    testWidgets(
+      'CashHandoverScreen shows Collection & Driver dropdown, per-staff breakdown, and keeps target matched after save',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final today = DateTime.now();
+        final route = RouteModel(id: 'r_cash', name: 'Chakan');
+        final shop = ShopModel(
+          id: 's_cash',
+          name: 'Mauli Kirana',
+          address: 'Main Road',
+          mobileNumber: '9822000001',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        final superAdmin = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+        final collectionUser = UserModel(
+          id: 'u_coll_1',
+          phone: '9880000011',
+          password: '123',
+          name: 'Collection 1',
+          role: UserRole.collection,
+        );
+        final driverUser = UserModel(
+          id: 'u_drv_umesh',
+          phone: '9880000022',
+          password: '123',
+          name: 'UMESH',
+          role: UserRole.driver,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_routes_v1': <String>[jsonEncode(route.toJson())],
+          'app_shops_v1': <String>[jsonEncode(shop.toJson())],
+          'app_users_cache_v1': jsonEncode([
+            superAdmin.toJson(),
+            collectionUser.toJson(),
+            driverUser.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': superAdmin.id,
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        provider.setCurrentUser(superAdmin);
+        addTearDown(auth.dispose);
+        addTearDown(provider.dispose);
+
+        await provider.addCollection(
+          CollectionModel(
+            id: 'col_c1',
+            businessName: 'Purva Enterprises',
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            paymentMode: PaymentMode.cash,
+            collectedAmount: 1500,
+            billNumber: 'PE-1',
+            billAmount: 1500,
+            balanceRemaining: 0,
+            salesmanName: 'Collection 1',
+            collectedAt: today,
+          ),
+        );
+        await provider.addCollection(
+          CollectionModel(
+            id: 'col_d1',
+            businessName: 'Manas Sales',
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            paymentMode: PaymentMode.cash,
+            collectedAmount: 2500,
+            billNumber: 'MS-1',
+            billAmount: 2500,
+            balanceRemaining: 0,
+            salesmanName: 'UMESH',
+            collectedAt: today,
+          ),
+        );
+
+        // Even if Home screen had Purva filter, Cash Counter defaults to Both Firms & All Staff = ₹4,000
+        provider.setFilterBusiness('Purva Enterprises');
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(home: CashHandoverScreen(initialDate: today)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('cash_counter_staff_dropdown')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('cash_counter_staff_chip_Collection 1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('cash_counter_staff_chip_UMESH')),
+          findsOneWidget,
+        );
+        expect(find.text('₹4,000'), findsWidgets);
+
+        // Pick UMESH from breakdown chip -> Target updates to ₹2,500
+        await tester.tap(
+          find.byKey(const ValueKey('cash_counter_staff_chip_UMESH')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('₹2,500'), findsWidgets);
+
+        // Enter 5 x ₹500 notes (= ₹2,500) -> PERFECT MATCH and save remains matched
+        final note500Field = find.byType(TextField).first;
+        await tester.enterText(note500Field, '5');
+        await tester.pumpAndSettle();
+        expect(find.text('PERFECT MATCH'), findsOneWidget);
+
+        await tester.ensureVisible(find.text('Save Handover'));
+        await tester.tap(find.text('Save Handover'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('PERFECT MATCH'), findsOneWidget);
+        expect(
+          provider.cashHandovers.any(
+            (h) => h.salesmanName == 'UMESH' && h.totalCounted == 2500,
+          ),
+          isTrue,
+        );
+
+        // Switch to Collection 1 -> resets counts to 0 and shows ₹1,500 system target
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('cash_counter_staff_chip_Collection 1')),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('cash_counter_staff_chip_Collection 1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('₹1,500'), findsWidgets);
+        expect(find.text('SHORTAGE'), findsOneWidget);
+      },
+    );
   });
 }
