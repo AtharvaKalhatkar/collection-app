@@ -107,6 +107,8 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyDeletedPurchaseBills = 'deleted_purchase_bill_ids_v1';
   static const String _keyDeletedSalesBills = 'deleted_sales_bill_ids_v1';
   static const String _keyDeletedDispatches = 'deleted_dispatch_ids_v1';
+  static const String _keyDeletedCreditNotes = 'deleted_credit_note_ids_v1';
+  static const String _keyDeletedDebitNotes = 'deleted_debit_note_ids_v1';
   static const String _keyPreferEnglishOutlets = 'prefer_english_outlets_v1';
   static const String _keyPurvaRealCatalogResetV1 =
       'purva_real_catalog_reset_v1';
@@ -166,6 +168,8 @@ class CollectionProvider extends ChangeNotifier {
   Set<String> _locallyDeletedPurchaseBillIds = {};
   Set<String> _locallyDeletedSalesBillIds = {};
   Set<String> _locallyDeletedDispatchIds = {};
+  Set<String> _locallyDeletedCreditNoteIds = {};
+  Set<String> _locallyDeletedDebitNoteIds = {};
 
   Map<String, List<String>> _routeOutletOrders = {};
   Future<void>? _activeSyncFuture;
@@ -265,6 +269,12 @@ class CollectionProvider extends ChangeNotifier {
     );
     _locallyDeletedDispatchIds = await _storage.loadIdSet(
       _keyDeletedDispatches,
+    );
+    _locallyDeletedCreditNoteIds = await _storage.loadIdSet(
+      _keyDeletedCreditNotes,
+    );
+    _locallyDeletedDebitNoteIds = await _storage.loadIdSet(
+      _keyDeletedDebitNotes,
     );
     _routeOutletOrders = await _storage.loadRouteOutletOrders();
     _preferEnglishOutlets = await _storage.loadBoolFlag(
@@ -404,7 +414,9 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedVehicleCollectionIds.isNotEmpty ||
       _locallyDeletedPurchaseBillIds.isNotEmpty ||
       _locallyDeletedSalesBillIds.isNotEmpty ||
-      _locallyDeletedDispatchIds.isNotEmpty;
+      _locallyDeletedDispatchIds.isNotEmpty ||
+      _locallyDeletedCreditNoteIds.isNotEmpty ||
+      _locallyDeletedDebitNoteIds.isNotEmpty;
 
   int get pendingCloudWriteCount =>
       _dirtyRouteIds.length +
@@ -438,7 +450,9 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedVehicleCollectionIds.length +
       _locallyDeletedPurchaseBillIds.length +
       _locallyDeletedSalesBillIds.length +
-      _locallyDeletedDispatchIds.length;
+      _locallyDeletedDispatchIds.length +
+      _locallyDeletedCreditNoteIds.length +
+      _locallyDeletedDebitNoteIds.length;
 
   bool get isDesktopVaultActive => _storage.isDesktopVaultActive;
   String? get desktopVaultFilePath => _storage.desktopVaultFilePath;
@@ -1147,7 +1161,43 @@ class CollectionProvider extends ChangeNotifier {
     if (idx == -1 || _purchaseOrders[idx].isCancelled) return;
     _purchaseOrders[idx] = _purchaseOrders[idx].copyWith(status: 'cancelled');
     await _storage.savePurchaseOrders(_purchaseOrders);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
+  }
+
+  Future<bool> deletePurchaseOrder(String orderId) async {
+    final before = _purchaseOrders.length;
+    _purchaseOrders.removeWhere((o) => o.id == orderId);
+    if (_purchaseOrders.length == before) return false;
+    await _storage.savePurchaseOrders(_purchaseOrders);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> _reverseStockForDebitCreditNote(DebitCreditNoteModel note) async {
+    if (!note.stockPosted) return;
+    for (final it in note.items) {
+      if (it.isSchemeFree) continue;
+      final current = OrderCatalogService.getLiveStock(
+        it.productId,
+        variantLabel: it.variantLabel,
+        includeOrderReservations: false,
+      );
+      final delta = note.isCredit
+          ? -it.totalUnits.toDouble()
+          : it.totalUnits.toDouble();
+      final newStock = (current + delta).clamp(0.0, double.infinity);
+      await adjustProductVariantStock(
+        productId: it.productId,
+        variantLabel: it.variantLabel,
+        newStockUnits: newStock,
+        purchaseRate: it.rate > 0 ? it.rate : null,
+        saleRate: it.rate > 0 ? it.rate : null,
+        mrp: it.mrp > 0 ? it.mrp : null,
+        gstPercent: it.gstPercent > 0 ? it.gstPercent : null,
+      );
+    }
   }
 
   /// Cancels a Credit/Debit Note and reverses its stock posting.
@@ -1164,28 +1214,7 @@ class CollectionProvider extends ChangeNotifier {
     final note = isCredit ? _creditNotes[creditIdx] : _debitNotes[creditIdx];
     if (note.isCancelled) return note;
 
-    if (note.stockPosted) {
-      for (final it in note.items) {
-        if (it.isSchemeFree) continue;
-        final current = OrderCatalogService.getLiveStock(
-          it.productId,
-          variantLabel: it.variantLabel,
-        );
-        final delta = note.isCredit
-            ? -it.totalUnits.toDouble()
-            : it.totalUnits.toDouble();
-        final newStock = (current + delta).clamp(0.0, double.infinity);
-        await adjustProductVariantStock(
-          productId: it.productId,
-          variantLabel: it.variantLabel,
-          newStockUnits: newStock,
-          purchaseRate: it.rate > 0 ? it.rate : null,
-          saleRate: it.rate > 0 ? it.rate : null,
-          mrp: it.mrp > 0 ? it.mrp : null,
-          gstPercent: it.gstPercent > 0 ? it.gstPercent : null,
-        );
-      }
-    }
+    await _reverseStockForDebitCreditNote(note);
 
     final cancelled = note.copyWith(
       cancelledAt: DateTime.now(),
@@ -1219,6 +1248,70 @@ class CollectionProvider extends ChangeNotifier {
       debugPrint('Note cancel cloud upsert notice: $e');
     }
     return cancelled;
+  }
+
+  /// Permanently deletes a Credit or Debit Note (reversing uncancelled stock
+  /// posting) locally and in Supabase.
+  Future<bool> deleteDebitCreditNote(String noteId) async {
+    var idx = _creditNotes.indexWhere((n) => n.id == noteId);
+    var isCredit = true;
+    if (idx == -1) {
+      idx = _debitNotes.indexWhere((n) => n.id == noteId);
+      isCredit = false;
+    }
+    if (idx == -1) return false;
+    final note = isCredit ? _creditNotes[idx] : _debitNotes[idx];
+
+    if (!note.isCancelled) {
+      await _reverseStockForDebitCreditNote(note);
+    }
+
+    if (isCredit) {
+      _creditNotes.removeAt(idx);
+      _dirtyCreditNoteIds.remove(noteId);
+      _locallyDeletedCreditNoteIds.add(noteId);
+      await _storage.saveCreditNotes(_creditNotes);
+      await _storage.saveIdSet(_keyDirtyCreditNotes, _dirtyCreditNoteIds);
+      await _storage.saveIdSet(
+        _keyDeletedCreditNotes,
+        _locallyDeletedCreditNoteIds,
+      );
+    } else {
+      _debitNotes.removeAt(idx);
+      _dirtyDebitNoteIds.remove(noteId);
+      _locallyDeletedDebitNoteIds.add(noteId);
+      await _storage.saveDebitNotes(_debitNotes);
+      await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
+      await _storage.saveIdSet(
+        _keyDeletedDebitNotes,
+        _locallyDeletedDebitNoteIds,
+      );
+    }
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    try {
+      if (await _supabase.deleteDebitCreditNotesBulk([
+        noteId,
+      ], isCredit: isCredit)) {
+        if (isCredit) {
+          _locallyDeletedCreditNoteIds.remove(noteId);
+          await _storage.saveIdSet(
+            _keyDeletedCreditNotes,
+            _locallyDeletedCreditNoteIds,
+          );
+        } else {
+          _locallyDeletedDebitNoteIds.remove(noteId);
+          await _storage.saveIdSet(
+            _keyDeletedDebitNotes,
+            _locallyDeletedDebitNoteIds,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('Note delete cloud sync notice: $e');
+    }
+    return true;
   }
 
   List<String> get businesses => _businesses;
@@ -3272,6 +3365,29 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       // 8c. Synchronize Debit & Credit Notes (Push offline dirty -> Pull cloud)
+      if (_locallyDeletedCreditNoteIds.isNotEmpty) {
+        final ids = _locallyDeletedCreditNoteIds.toList();
+        if (await _supabase.deleteDebitCreditNotesBulk(ids, isCredit: true)) {
+          _locallyDeletedCreditNoteIds.removeAll(ids);
+          await _storage.saveIdSet(
+            _keyDeletedCreditNotes,
+            _locallyDeletedCreditNoteIds,
+          );
+        }
+      }
+      if (_locallyDeletedDebitNoteIds.isNotEmpty) {
+        final ids = _locallyDeletedDebitNoteIds.toList();
+        if (await _supabase.deleteDebitCreditNotesBulk(
+          ids,
+          isCredit: false,
+        )) {
+          _locallyDeletedDebitNoteIds.removeAll(ids);
+          await _storage.saveIdSet(
+            _keyDeletedDebitNotes,
+            _locallyDeletedDebitNoteIds,
+          );
+        }
+      }
       if (_dirtyCreditNoteIds.isNotEmpty) {
         final pushedIds = _dirtyCreditNoteIds.toList();
         final dirty = _creditNotes
@@ -3299,7 +3415,7 @@ class CollectionProvider extends ChangeNotifier {
             localItems: _creditNotes,
             cloudItems: cNotesRes.items,
             dirtyIds: _dirtyCreditNoteIds,
-            deletedIds: const {},
+            deletedIds: _locallyDeletedCreditNoteIds,
             idOf: (n) => n.id,
             differs: _notesDiffer,
             pruneMissingSynced: true,
@@ -3317,7 +3433,7 @@ class CollectionProvider extends ChangeNotifier {
             localItems: _debitNotes,
             cloudItems: dNotesRes.items,
             dirtyIds: _dirtyDebitNoteIds,
-            deletedIds: const {},
+            deletedIds: _locallyDeletedDebitNoteIds,
             idOf: (n) => n.id,
             differs: _notesDiffer,
             pruneMissingSynced: true,
@@ -6763,6 +6879,7 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
     await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
     await _storage.saveIdSet(_keyCloudDeletedOrders, _cloudDeletedOrderIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
     final deletedInCloud = await _supabase.deleteSalesOrder(orderId);
@@ -6774,6 +6891,35 @@ _Daily Collection Pro Cash Verification_
       );
     }
     return deletedInCloud;
+  }
+
+  Future<int> deleteSalesOrdersBulk(List<String> orderIds) async {
+    final ids = orderIds.where((id) => id.trim().isNotEmpty).toSet();
+    if (ids.isEmpty) return 0;
+    final before = _salesOrders.length;
+    _salesOrders.removeWhere((o) => ids.contains(o.id));
+    final removedCount = before - _salesOrders.length;
+    if (removedCount <= 0) return 0;
+    _syncOpenOrderStockReservations();
+    _dirtyOrderIds.removeAll(ids);
+    _locallyDeletedOrderIds.addAll(ids);
+    _cloudDeletedOrderIds.addAll(ids);
+    _sessionDeletedOrderIds.addAll(ids);
+    await _storage.saveSalesOrders(_salesOrders);
+    await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+    await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
+    await _storage.saveIdSet(_keyCloudDeletedOrders, _cloudDeletedOrderIds);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    if (await _supabase.deleteSalesOrdersBulk(ids.toList())) {
+      _locallyDeletedOrderIds.removeAll(ids);
+      await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
+      await _supabase.saveDeletedOrderTombstones(
+        _cloudDeletedOrderIds.toList(),
+      );
+    }
+    return removedCount;
   }
 
   // --- Customer History for Order Screen ---
@@ -7649,6 +7795,8 @@ _Daily Collection Pro Cash Verification_
     _locallyDeletedPurchaseBillIds.clear();
     _locallyDeletedSalesBillIds.clear();
     _locallyDeletedDispatchIds.clear();
+    _locallyDeletedCreditNoteIds.clear();
+    _locallyDeletedDebitNoteIds.clear();
     _locallyDeletedHandoverIds.clear();
     _locallyDeletedVehicleCollectionIds.clear();
 
@@ -7701,6 +7849,14 @@ _Daily Collection Pro Cash Verification_
     );
     await _storage.saveIdSet(_keyDeletedDispatches, _locallyDeletedDispatchIds);
     await _storage.saveIdSet(
+      _keyDeletedCreditNotes,
+      _locallyDeletedCreditNoteIds,
+    );
+    await _storage.saveIdSet(
+      _keyDeletedDebitNotes,
+      _locallyDeletedDebitNoteIds,
+    );
+    await _storage.saveIdSet(
       _keyDeletedHandovers,
       _locallyDeletedHandoverIds,
     );
@@ -7752,6 +7908,8 @@ _Daily Collection Pro Cash Verification_
     _locallyDeletedPurchaseBillIds.clear();
     _locallyDeletedSalesBillIds.clear();
     _locallyDeletedDispatchIds.clear();
+    _locallyDeletedCreditNoteIds.clear();
+    _locallyDeletedDebitNoteIds.clear();
     _locallyDeletedHandoverIds.clear();
     _locallyDeletedVehicleCollectionIds.clear();
 
@@ -8310,6 +8468,7 @@ _Daily Collection Pro Cash Verification_
       final current = OrderCatalogService.getLiveStock(
         it.productId,
         variantLabel: it.variantLabel,
+        includeOrderReservations: false,
       );
       final delta = note.isCredit
           ? it.totalUnits.toDouble()
@@ -8868,6 +9027,19 @@ _Daily Collection Pro Cash Verification_
         : collectionTotal;
   }
 
+  Set<String> _matchingPendingIdsForSalesBill(SalesBillModel sb) {
+    return <String>{
+      if (sb.pendingBillId.trim().isNotEmpty) sb.pendingBillId.trim(),
+      for (final b in _pendingBills)
+        if (b.billNumber.trim().toLowerCase() ==
+                sb.billNumber.trim().toLowerCase() &&
+            b.businessName.trim().toLowerCase() ==
+                sb.firm.trim().toLowerCase() &&
+            b.shopId.trim().toLowerCase() == sb.shopId.trim().toLowerCase())
+          b.id,
+    };
+  }
+
   /// Cancels a Sales Bill without removing its invoice number or audit history.
   Future<SalesCancellationResult> cancelSalesBill(
     String salesBillId, {
@@ -8907,16 +9079,7 @@ _Daily Collection Pro Cash Verification_
       _salesBills[idx] = cancelledBill;
       _dirtySalesBillIds.add(salesBillId);
 
-      final matchingPendingIds = <String>{
-        if (sb.pendingBillId.trim().isNotEmpty) sb.pendingBillId.trim(),
-        for (final b in _pendingBills)
-          if (b.billNumber.trim().toLowerCase() ==
-                  sb.billNumber.trim().toLowerCase() &&
-              b.businessName.trim().toLowerCase() ==
-                  sb.firm.trim().toLowerCase() &&
-              b.shopId.trim().toLowerCase() == sb.shopId.trim().toLowerCase())
-            b.id,
-      };
+      final matchingPendingIds = _matchingPendingIdsForSalesBill(sb);
 
       await _storage.saveSalesBills(_salesBills);
       await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
@@ -8989,6 +9152,101 @@ _Daily Collection Pro Cash Verification_
     } finally {
       _cancellingSalesBillIds.remove(salesBillId);
     }
+  }
+
+  /// Permanently deletes a Sales Bill, restores uncancelled billed stock,
+  /// deletes linked pending-bill/dispatch/collection rows, reverts any billed
+  /// source order back to Booked, and removes it from Supabase so it never
+  /// comes back after refresh.
+  Future<bool> deleteSalesBill(
+    String salesBillId, {
+    bool reverseStock = true,
+  }) async {
+    final idx = _salesBills.indexWhere((b) => b.id == salesBillId);
+    if (idx == -1) return false;
+    final sb = _salesBills[idx];
+    final wasCancelled = sb.status.trim().toLowerCase() == 'cancelled';
+
+    final touchedProductIds = <String>{};
+    if (reverseStock && !wasCancelled) {
+      for (final it in sb.items) {
+        if (it.restoreUnits <= 0) continue;
+        final updated = OrderCatalogService.applyStockAndRates(
+          productId: it.productId,
+          variantLabel: it.variantLabel,
+          batchId: it.batchId,
+          batchNo: it.batchNo,
+          stockDeltaUnits: it.restoreUnits.toDouble(),
+        );
+        if (updated != null) {
+          await _upsertUpdatedProductOverride(updated);
+          touchedProductIds.add(updated.id);
+        }
+      }
+    }
+
+    final matchingPendingIds = _matchingPendingIdsForSalesBill(sb);
+    for (final pbId in matchingPendingIds) {
+      await deletePendingBill(pbId);
+      if (getDispatchForBill(pbId) != null) {
+        await unassignDispatch(pbId, updatePendingStatus: false);
+      }
+    }
+
+    if (sb.orderId != null && sb.orderId!.trim().isNotEmpty) {
+      final orderIdx = _salesOrders.indexWhere((o) => o.id == sb.orderId);
+      if (orderIdx != -1 && _salesOrders[orderIdx].status == 'Billed') {
+        final revertedOrder = _salesOrders[orderIdx].copyWith(
+          status: 'Booked',
+          updatedAt: DateTime.now(),
+        );
+        _salesOrders[orderIdx] = revertedOrder;
+        _dirtyOrderIds.add(revertedOrder.id);
+        await _storage.saveSalesOrders(_salesOrders);
+        await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+        if (await _supabase.saveSalesOrder(revertedOrder)) {
+          _dirtyOrderIds.remove(revertedOrder.id);
+          await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
+        }
+      }
+    }
+
+    _salesBills.removeWhere((b) => b.id == salesBillId);
+    _dirtySalesBillIds.remove(salesBillId);
+    _locallyDeletedSalesBillIds.add(salesBillId);
+    _syncOpenOrderStockReservations();
+    _invalidateCaches();
+    await _storage.saveSalesBills(_salesBills);
+    await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+    await _storage.saveIdSet(
+      _keyDeletedSalesBills,
+      _locallyDeletedSalesBillIds,
+    );
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    await _flushDirtyCustomProducts(touchedProductIds);
+    if (await _supabase.deleteSalesBillsBulk([salesBillId])) {
+      _locallyDeletedSalesBillIds.remove(salesBillId);
+      await _storage.saveIdSet(
+        _keyDeletedSalesBills,
+        _locallyDeletedSalesBillIds,
+      );
+    }
+    return true;
+  }
+
+  Future<int> deleteSalesBillsBulk(
+    List<String> salesBillIds, {
+    bool reverseStock = true,
+  }) async {
+    var deleted = 0;
+    for (final id in salesBillIds.toList()) {
+      if (await deleteSalesBill(id, reverseStock: reverseStock)) {
+        deleted++;
+      }
+    }
+    return deleted;
   }
 
   /// Updates an existing Sales Bill with net-delta inventory adjustment, updates

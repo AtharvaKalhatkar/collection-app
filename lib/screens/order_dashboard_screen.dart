@@ -214,6 +214,49 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
     );
   }
 
+  void _confirmDeleteOrder(SalesOrderModel order) {
+    showDialog(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Delete Order?'),
+        content: Text(
+          'Permanently delete order #${order.orderNumber} for ${order.shopName}? It will be removed from all devices.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+            ),
+            onPressed: () async {
+              Navigator.pop(dlgCtx);
+              final provider = Provider.of<CollectionProvider>(
+                context,
+                listen: false,
+              );
+              final messenger = ScaffoldMessenger.of(context);
+              await provider.deleteSalesOrder(order.id);
+              if (mounted) {
+                setState(() {});
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text('Order #${order.orderNumber} deleted.'),
+                    backgroundColor: const Color(0xFF991B1B),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              }
+            },
+            child: const Text('Delete Order'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _shareOrderWhatsApp(SalesOrderModel order) async {
     final buf = StringBuffer()
       ..writeln('*${order.firm.toUpperCase()} - STORE ORDER*')
@@ -430,31 +473,92 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             ],
                           ),
                           const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  icon: const Icon(
+                                    Icons.cancel_outlined,
+                                    size: 16,
+                                    color: Colors.red,
+                                  ),
+                                  label: Text(
+                                    isNoOrder
+                                        ? 'Cancel No Order'
+                                        : (displayOrders.length > 1
+                                              ? 'Cancel ${order.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'}'
+                                              : 'Cancel Order'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.red),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    side: const BorderSide(color: Colors.red),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _confirmCancelOrder(order);
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 16,
+                                    color: Color(0xFF991B1B),
+                                  ),
+                                  label: const Text(
+                                    'Delete Order',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: Color(0xFF991B1B)),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    side: const BorderSide(
+                                      color: Color(0xFF991B1B),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 9,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _confirmDeleteOrder(order);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 8),
                           SizedBox(
                             width: double.infinity,
                             child: OutlinedButton.icon(
                               icon: const Icon(
-                                Icons.cancel_outlined,
+                                Icons.delete_outline_rounded,
                                 size: 16,
-                                color: Colors.red,
+                                color: Color(0xFF991B1B),
                               ),
-                              label: Text(
-                                isNoOrder
-                                    ? 'Cancel No Order'
-                                    : (displayOrders.length > 1
-                                          ? 'Cancel ${order.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'} Order'
-                                          : 'Cancel Order'),
-                                style: const TextStyle(color: Colors.red),
+                              label: const Text(
+                                'Delete Order',
+                                style: TextStyle(color: Color(0xFF991B1B)),
                               ),
                               style: OutlinedButton.styleFrom(
-                                side: const BorderSide(color: Colors.red),
+                                side: const BorderSide(
+                                  color: Color(0xFF991B1B),
+                                ),
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 9,
                                 ),
                               ),
                               onPressed: () {
                                 Navigator.pop(ctx);
-                                _confirmCancelOrder(order);
+                                _confirmDeleteOrder(order);
                               },
                             ),
                           ),

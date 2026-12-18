@@ -17,6 +17,7 @@ import 'package:daily_collection_app/models/erp_billing_models.dart';
 import 'package:daily_collection_app/models/location_timeline_entry.dart';
 import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
+import 'package:daily_collection_app/models/purchase_order_model.dart';
 import 'package:daily_collection_app/models/route_model.dart';
 import 'package:daily_collection_app/models/shop_model.dart';
 import 'package:daily_collection_app/models/user_model.dart';
@@ -2644,6 +2645,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
         // Switch to Manual Sales Bill workspace
         await tester.tap(find.text('Manual Sales Bill').last);
@@ -7259,7 +7261,7 @@ void main() {
     );
 
     test(
-      'Product search supports shorthand, spacing, rs/MRP tokens, and ranks exact 500ML ₹129 DFC Citrus #1 across firms',
+      'Product search supports shorthand, spacing, rs/MRP tokens, ranks exact 500ML ₹129 DFC Citrus #1 in Manas Sales, and strictly isolates Purva vs Manas',
       () async {
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
@@ -7268,15 +7270,21 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
 
-        final allOptions = TallyStockItemOption.buildOptions(
-          preferredFirm: OrderCatalogService.purva,
+        final manasOptions = TallyStockItemOption.buildOptions(
+          preferredFirm: OrderCatalogService.manas,
+        );
+        expect(
+          manasOptions.every(
+            (o) => o.product.firm == OrderCatalogService.manas,
+          ),
+          isTrue,
         );
 
         for (final query in ['DFC Citrus 500ml rs 129', 'DFC citrus 129']) {
           final results = TallyStockItemOption.filterAndSort(
-            options: allOptions,
+            options: manasOptions,
             rawQuery: query,
-            preferredFirm: OrderCatalogService.purva,
+            preferredFirm: OrderCatalogService.manas,
           );
           expect(results, isNotEmpty, reason: 'Expected match for "$query"');
           final top = results.first;
@@ -7314,9 +7322,9 @@ void main() {
 
         // Numeric boundary check: standalone "129" must not false-match ₹1129 5LTR.
         final mrp129Results = TallyStockItemOption.filterAndSort(
-          options: allOptions,
+          options: manasOptions,
           rawQuery: '129',
-          preferredFirm: OrderCatalogService.purva,
+          preferredFirm: OrderCatalogService.manas,
         );
         expect(
           mrp129Results.any(
@@ -7331,11 +7339,39 @@ void main() {
           mrp129Results.any((o) => (o.variant?.label ?? '').contains('1129')),
           isFalse,
         );
+
+        // Strict firm isolation: Purva options must NEVER include Manas SKUs (Harpic / Lizol).
+        final purvaOptions = TallyStockItemOption.buildOptions(
+          preferredFirm: OrderCatalogService.purva,
+        );
+        expect(
+          purvaOptions.every(
+            (o) => o.product.firm == OrderCatalogService.purva,
+          ),
+          isTrue,
+        );
+        for (final manasQuery in [
+          'har',
+          'harpic',
+          'DFC Citrus 500ml rs 129',
+          'Lizol',
+        ]) {
+          final purvaHits = TallyStockItemOption.filterAndSort(
+            options: purvaOptions,
+            rawQuery: manasQuery,
+            preferredFirm: OrderCatalogService.purva,
+          );
+          expect(
+            purvaHits.any((o) => o.product.firm != OrderCatalogService.purva),
+            isFalse,
+            reason: 'Purva search "$manasQuery" leaked non-Purva product',
+          );
+        }
       },
     );
 
     testWidgets(
-      'Manual Sales Bill (F8) and Stock List dialog find Lizol DFC Citrus 500ml ₹129 via shorthand queries',
+      'Manual Sales Bill (F8) and Stock List dialog strictly isolate Purva vs Manas products and find Lizol DFC Citrus 500ml ₹129 under Manas Sales',
       (tester) async {
         final office = UserModel.getInitialUsers().firstWhere(
           (u) => u.isOffice,
@@ -7370,8 +7406,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Open F8 Manual Sales Bill (default preferredFirm is Purva Enterprises,
-        // while Lizol Citrus belongs to Manas Sales — cross-firm shorthand search must still work).
+        // Open F8 Manual Sales Bill under default Purva Enterprises -> Manas Harpic / Lizol must NOT appear
         await tester.tap(find.text('Manual Sales Bill').last);
         await tester.pumpAndSettle();
 
@@ -7379,6 +7414,23 @@ void main() {
           const ValueKey('tally_sales_item_search'),
         );
         await tester.tap(salesSearch);
+        await tester.enterText(salesSearch, 'har');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('HARPIC'), findsNothing);
+
+        await tester.enterText(salesSearch, 'DFC citrus 129');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('LYS DFC CITRUS'), findsNothing);
+        await tester.enterText(salesSearch, '');
+        await tester.pumpAndSettle();
+
+        // Switch top active firm to Manas Sales -> Harpic and DFC Citrus appear
+        await switchErpFirm(tester, OrderCatalogService.manas);
+        await tester.tap(salesSearch);
+        await tester.enterText(salesSearch, 'har');
+        await tester.pumpAndSettle();
+        expect(find.textContaining('HARPIC'), findsWidgets);
+
         await tester.enterText(salesSearch, 'DFC citrus 129');
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -7389,17 +7441,44 @@ void main() {
           findsWidgets,
         );
 
-        // Verify TallyStockListDialog (Alt+S) filters identically for full mixed query
+        // Verify TallyStockListDialog (Alt+S) under Purva excludes Lizol/Harpic
         await tester.pumpWidget(
           MultiProvider(
             providers: [
               ChangeNotifierProvider.value(value: auth),
               ChangeNotifierProvider.value(value: provider),
             ],
-            child: MaterialApp(
+            child: const MaterialApp(
               home: Scaffold(
                 body: TallyStockListDialog(
                   preferredFirm: OrderCatalogService.purva,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(TallyStockListDialog),
+            matching: find.byType(TextField),
+          ).first,
+          'har',
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('HARPIC'), findsNothing);
+
+        // Verify TallyStockListDialog (Alt+S) under Manas finds Lizol DFC Citrus 500ml ₹129
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: TallyStockListDialog(
+                  preferredFirm: OrderCatalogService.manas,
                 ),
               ),
             ),
@@ -7471,6 +7550,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await switchErpFirm(tester, OrderCatalogService.manas);
 
         // Tap SegmentedButton 'Manual Sales Bill' -> focus moves inside F8 voucher
         await tester.tap(find.text('Manual Sales Bill').last);
@@ -10228,6 +10308,282 @@ Grand Total: 3613.63
         final pdfAscii = latin1.decode(pdfBytes);
         expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
         expect(pdfAscii, contains('/Subtype/Image'));
+      },
+    );
+
+    testWidgets(
+      'Delete buttons appear alongside Cancel on Sales Register, Day Book, Order->Bill, Debit/Credit Notes & POs and delete permanently without double-restoring cancelled stock',
+      (tester) async {
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final driver = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isDriver,
+        );
+        final route = RouteModel(id: 'r_del', name: 'Delete Route');
+        final shop = ShopModel(
+          id: 's_del',
+          name: 'Delete Test Kirana',
+          address: 'Main Road',
+          mobileNumber: '9822001199',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson(), driver.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        const delProd = CatalogProduct(
+          id: 'del_test_sku',
+          name: 'Del Test Soap 100g',
+          company: 'Fena',
+          category: 'Bath',
+          firm: OrderCatalogService.purva,
+          packing: 'Pcs',
+          unitsPerCase: 10,
+          rate: 20,
+          mrp: 25,
+          gstPercent: 5,
+          stock: 100,
+        );
+        await provider.addCustomProduct(delProd);
+
+        final ord = SalesOrderModel(
+          id: 'ord_del_1',
+          orderNumber: 'ORD-DEL-1',
+          firm: OrderCatalogService.purva,
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          shopMobile: shop.mobileNumber,
+          salesmanName: 'Akash',
+          orderDate: DateTime.now(),
+          status: 'Booked',
+          items: [
+            OrderItem(
+              productId: 'del_test_sku',
+              productName: 'Del Test Soap 100g',
+              company: 'Fena',
+              category: 'Bath',
+              packing: 'Pcs',
+              unitsPerCase: 10,
+              quantity: 10,
+              cases: 1,
+              units: 0,
+              rate: 20,
+            ),
+          ],
+          totalQuantity: 10,
+          totalAmount: 200,
+        );
+        await provider.addSalesOrder(ord);
+
+        // Create Sales Bill 1 (active, 20 UT) & Sales Bill 2 (cancelled, 10 UT)
+        final sb1 = await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_del_1',
+            billNumber: 'PE-DEL-001',
+            firm: OrderCatalogService.purva,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime.now(),
+            pendingBillId: 'pb_del_1',
+            items: const [
+              ErpBillLineItem(
+                productId: 'del_test_sku',
+                productName: 'Del Test Soap 100g',
+                company: 'Fena',
+                unitsPerCase: 10,
+                cases: 2,
+                units: 0,
+                rate: 20,
+                gstPercent: 5,
+              ),
+            ],
+            subtotal: 400,
+            totalGst: 20,
+            grandTotal: 420,
+          ),
+        );
+        await provider.createSalesBill(
+          SalesBillModel(
+            id: 'sb_del_2',
+            billNumber: 'PE-DEL-002',
+            firm: OrderCatalogService.purva,
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            billDate: DateTime.now(),
+            pendingBillId: 'pb_del_2',
+            items: const [
+              ErpBillLineItem(
+                productId: 'del_test_sku',
+                productName: 'Del Test Soap 100g',
+                company: 'Fena',
+                unitsPerCase: 10,
+                cases: 1,
+                units: 0,
+                rate: 20,
+                gstPercent: 5,
+              ),
+            ],
+            subtotal: 200,
+            totalGst: 10,
+            grandTotal: 210,
+          ),
+        );
+        // Stock after 10 UT reserved by Booked order + 20 (sb1) + 10 (sb2) = 60
+        expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(60.0));
+        // Cancel sb2 -> stock restores +10 -> 70 UT
+        expect(
+          await provider.cancelSalesBill('sb_del_2'),
+          SalesCancellationResult.cancelled,
+        );
+        expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(70.0));
+
+        // Add Credit Note & Purchase Order to verify delete methods
+        final cnote = await provider.addCreditNote(
+          firm: OrderCatalogService.purva,
+          partyId: shop.id,
+          partyName: shop.name,
+          referencePendingBillId: null,
+          referenceBillNumber: null,
+          items: const [
+            ErpBillLineItem(
+              productId: 'del_test_sku',
+              productName: 'Del Test Soap 100g',
+              company: 'Fena',
+              unitsPerCase: 10,
+              cases: 0,
+              units: 5,
+              rate: 20,
+              gstPercent: 5,
+            ),
+          ],
+          subtotal: 100,
+          totalGst: 5,
+          roundOff: 0,
+          grandTotal: 105,
+        );
+        expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(75.0));
+        expect(await provider.deleteDebitCreditNote(cnote.id), isTrue);
+        expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(70.0));
+        expect(provider.creditNotes, isEmpty);
+
+        final po = await provider.savePurchaseOrder(
+          firm: OrderCatalogService.purva,
+          poDate: DateTime.now(),
+          items: const [
+            PurchaseOrderItem(
+              productId: 'del_test_sku',
+              productName: 'Del Test Soap 100g',
+              packing: 'Pcs',
+              orderCases: 1,
+              orderUnits: 0,
+              unitsPerCase: 10,
+              rate: 18,
+              gstPercent: 5,
+            ),
+          ],
+        );
+        expect(provider.purchaseOrders.length, 1);
+        expect(await provider.deletePurchaseOrder(po.id), isTrue);
+        expect(provider.purchaseOrders, isEmpty);
+
+        // Verify UI Delete buttons on Order->Bill and Sales Register & Day Book
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: OfficeBillingHubScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Order -> Bill has Delete next to Cancel
+        expect(
+          find.byKey(const ValueKey('order_to_bill_cancel_ord_del_1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('order_to_bill_delete_ord_del_1')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('order_to_bill_delete_ord_del_1')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete Order'));
+        await tester.pumpAndSettle();
+        expect(provider.salesOrders, isEmpty);
+
+        // Open Sales Register -> both active (sb1) and cancelled (sb2) have Delete icon
+        await tester.tap(find.textContaining('Register').first);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('cancel_sales_bill_${sb1.id}')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(ValueKey('delete_sales_bill_${sb1.id}')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('delete_sales_bill_sb_del_2')),
+          findsOneWidget,
+        );
+
+        // Delete cancelled sb2 -> no double stock restore (remains 80.0)!
+        await tester.tap(
+          find.byKey(const ValueKey('delete_sales_bill_sb_del_2')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        expect(provider.salesBills.any((b) => b.id == 'sb_del_2'), isFalse);
+        expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(80.0));
+
+        // Check Day Book -> active sb1 shows BOTH Cancel & Delete
+        await tester.tap(find.text('Day Book (F10)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(ValueKey('daybook_delete_sales_bill_${sb1.id}')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(ValueKey('daybook_delete_sales_bill_${sb1.id}')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+
+        expect(provider.salesBills, isEmpty);
+        expect(provider.pendingBills, isEmpty);
+        // Deleting active sb1 restored its 20 UT -> 100.0
+        expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(100.0));
       },
     );
   });

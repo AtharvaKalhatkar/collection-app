@@ -1632,6 +1632,59 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       );
     }
 
+    Future<void> confirmAndDeleteOrders(List<SalesOrderModel> targets) async {
+      if (targets.isEmpty) return;
+      final isSingle = targets.length == 1;
+      final single = targets.first;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dlgCtx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          title: Text(
+            isSingle
+                ? 'Delete Order #${single.orderNumber}?'
+                : 'Delete ${targets.length} Selected Orders?',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+          ),
+          content: Text(
+            isSingle
+                ? 'Permanently delete order #${single.orderNumber} for "${provider.formatBillingDisplay(single.shopName)}"?\n\nReserved stock (if any) will be released and the order will be removed from all devices.'
+                : 'Permanently delete all ${targets.length} selected orders across synced devices?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dlgCtx, false),
+              child: const Text('Keep Order'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF991B1B),
+              ),
+              onPressed: () => Navigator.pop(dlgCtx, true),
+              child: Text(isSingle ? 'Delete Order' : 'Delete Orders'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final targetIds = targets.map((o) => o.id).toList();
+      final deletedCount = await provider.deleteSalesOrdersBulk(targetIds);
+      if (!mounted) return;
+      setState(() {
+        _selectedOrderIds.removeAll(targetIds);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isSingle
+                ? 'Order #${single.orderNumber} deleted.'
+                : 'Deleted $deletedCount order(s).',
+          ),
+          backgroundColor: const Color(0xFF991B1B),
+        ),
+      );
+    }
+
     final demandMap = <String, double>{};
     final stockMap = <String, double>{};
     int zeroLineCount = 0;
@@ -1977,6 +2030,36 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                         : 'Cancel (${selectedOrders.length})',
                   ),
                 ),
+                OutlinedButton.icon(
+                  key: const ValueKey('order_to_bill_delete_selected_btn'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF991B1B),
+                    backgroundColor: const Color(0xFFFFF1F2),
+                    disabledForegroundColor: const Color(0xFF94A3B8),
+                    side: BorderSide(
+                      color: selectedOrders.isEmpty
+                          ? const Color(0xFFCBD5E1)
+                          : const Color(0xFF991B1B),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  onPressed: selectedOrders.isEmpty
+                      ? null
+                      : () => confirmAndDeleteOrders(selectedOrders),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                  label: Text(
+                    selectedOrders.isEmpty
+                        ? 'Delete'
+                        : 'Delete (${selectedOrders.length})',
+                  ),
+                ),
               ],
             ),
           ),
@@ -2185,6 +2268,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                       .removeZeroStockItemsFromOrder(ord.id),
                                   onCancelOrder: () =>
                                       confirmAndCancelOrders([ord]),
+                                  onDeleteOrder: () =>
+                                      confirmAndDeleteOrders([ord]),
                                 );
                               },
                             ),
@@ -2258,6 +2343,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     required VoidCallback onToggle,
     required VoidCallback onRemoveZeros,
     required VoidCallback onCancelOrder,
+    required VoidCallback onDeleteOrder,
   }) {
     final rowBg = isChecked
         ? const Color(0xFFFEF3C7)
@@ -2292,6 +2378,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         const _TallyTag(text: 'Converted to Bill', tone: _TallyTagTone.success),
       if (ord.isCancelled)
         const _TallyTag(text: 'Cancelled', tone: _TallyTagTone.danger),
+      _TallyTag(
+        key: ValueKey('order_to_bill_delete_${ord.id}'),
+        text: 'Delete',
+        tone: _TallyTagTone.danger,
+        onTap: onDeleteOrder,
+      ),
     ];
 
     return Material(
@@ -2518,6 +2610,56 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     }
   }
 
+  Future<void> _confirmDeleteSingleSalesBill(
+    CollectionProvider provider,
+    SalesBillModel sb,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final isCancelled = sb.status.trim().toLowerCase() == 'cancelled';
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text('Delete Sales Bill #${sb.billNumber}?'),
+        content: Text(
+          'Permanently delete Sales Bill #${sb.billNumber} for "${provider.formatBillingDisplay(sb.shopName)}"?\n\n'
+          '${isCancelled ? "This cancelled bill and its linked pending/dispatch records will be permanently removed." : "Its ${sb.totalUnits} UT stock will be restored (and any linked dispatch / pending bill / receipt entries removed) across synced devices."}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    final deleted = await provider.deleteSalesBill(sb.id, reverseStock: true);
+    if (!mounted) return;
+    if (deleted) {
+      setState(() {
+        _selectedSalesRegIds.remove(sb.id);
+        if (_salesRegExpandedId == sb.id) _salesRegExpandedId = null;
+      });
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF991B1B),
+        content: Text(
+          deleted
+              ? 'Sales Bill #${sb.billNumber} permanently deleted.'
+              : 'Sales Bill #${sb.billNumber} was not found.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _openDivideSalesBillDialog(SalesBillModel sb) async {
     final messenger = ScaffoldMessenger.of(context);
     final res = await DivideSalesBillDialog.show(context, bill: sb);
@@ -2699,6 +2841,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final selectedBills = activeBills
         .where((b) => _selectedSalesRegIds.contains(b.id))
         .toList();
+    final selectedAnyBills = bills
+        .where((b) => _selectedSalesRegIds.contains(b.id))
+        .toList();
     final int cursorIdx = bills.isEmpty
         ? 0
         : _salesRegCursorIdx.clamp(0, bills.length - 1);
@@ -2868,6 +3013,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               color: AppTheme.balanceDueColor,
               onTap: () => _confirmCancelSingleSalesBill(provider, sb),
             ),
+          _RegActionIcon(
+            buttonKey: ValueKey('delete_sales_bill_${sb.id}'),
+            tooltip: 'Delete Permanently',
+            icon: Icons.delete_outline_rounded,
+            color: const Color(0xFF991B1B),
+            onTap: () => _confirmDeleteSingleSalesBill(provider, sb),
+          ),
           if (!isCancelled)
             PopupMenuButton<String>(
               key: ValueKey('more_sales_bill_${sb.id}'),
@@ -3022,6 +3174,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             _confirmBatchCancelSalesBills(context, provider, selectedBills);
           } else {
             _confirmCancelSingleSalesBill(provider, activeBill);
+          }
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.delete) {
+          if (selectedAnyBills.isNotEmpty) {
+            _confirmBatchDeleteSalesBills(context, provider, selectedAnyBills);
+          } else {
+            _confirmDeleteSingleSalesBill(provider, activeBill);
           }
           return KeyEventResult.handled;
         }
@@ -3245,7 +3405,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                           ),
                         ],
                       ),
-                      if (selectedBills.isNotEmpty) ...[
+                      if (selectedAnyBills.isNotEmpty) ...[
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -3261,106 +3421,135 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
-                                '${selectedBills.length} Selected',
+                                '${selectedAnyBills.length} Selected',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w800,
                                   color: Color(0xFF065F46),
                                 ),
                               ),
+                              if (selectedBills.isNotEmpty) ...[
+                                OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'sales_reg_bulk_download_btn',
+                                  ),
+                                  onPressed: () =>
+                                      SalesInvoicePdfService.downloadBatchSalesInvoices(
+                                        context,
+                                        selectedBills,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.download_outlined,
+                                    size: 13,
+                                  ),
+                                  label: Text(
+                                    'Download (${selectedBills.length})',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const ValueKey('sales_reg_bulk_print_btn'),
+                                  onPressed: () =>
+                                      SalesInvoicePdfService.printBatchSalesInvoices(
+                                        context,
+                                        selectedBills,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.print_outlined,
+                                    size: 13,
+                                  ),
+                                  label: Text(
+                                    'Print (${selectedBills.length})',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: const Color(0xFF0F766E),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const ValueKey('sales_reg_load_sheet_btn'),
+                                  onPressed: () =>
+                                      _openLoadSheetForSelectedBills(
+                                        selectedBills,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.assignment_outlined,
+                                    size: 13,
+                                  ),
+                                  label: Text(
+                                    'Load Sheet (${selectedBills.length})',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: const Color(0xFF92400E),
+                                    backgroundColor: const Color(0xFFFEF3C7),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'sales_reg_bulk_cancel_btn',
+                                  ),
+                                  onPressed: () =>
+                                      _confirmBatchCancelSalesBills(
+                                        context,
+                                        provider,
+                                        selectedBills,
+                                      ),
+                                  icon: const Icon(
+                                    Icons.cancel_outlined,
+                                    size: 13,
+                                  ),
+                                  label: Text(
+                                    'Cancel (${selectedBills.length})',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: AppTheme.balanceDueColor,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               OutlinedButton.icon(
                                 key: const ValueKey(
-                                  'sales_reg_bulk_download_btn',
+                                  'sales_reg_bulk_delete_btn',
                                 ),
-                                onPressed: () =>
-                                    SalesInvoicePdfService.downloadBatchSalesInvoices(
-                                      context,
-                                      selectedBills,
-                                    ),
-                                icon: const Icon(
-                                  Icons.download_outlined,
-                                  size: 13,
-                                ),
-                                label: Text(
-                                  'Download (${selectedBills.length})',
-                                  style: const TextStyle(fontSize: 11),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                key: const ValueKey('sales_reg_bulk_print_btn'),
-                                onPressed: () =>
-                                    SalesInvoicePdfService.printBatchSalesInvoices(
-                                      context,
-                                      selectedBills,
-                                    ),
-                                icon: const Icon(
-                                  Icons.print_outlined,
-                                  size: 13,
-                                ),
-                                label: Text(
-                                  'Print (${selectedBills.length})',
-                                  style: const TextStyle(fontSize: 11),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  foregroundColor: const Color(0xFF0F766E),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                key: const ValueKey('sales_reg_load_sheet_btn'),
-                                onPressed: () =>
-                                    _openLoadSheetForSelectedBills(
-                                      selectedBills,
-                                    ),
-                                icon: const Icon(
-                                  Icons.assignment_outlined,
-                                  size: 13,
-                                ),
-                                label: Text(
-                                  'Load Sheet (${selectedBills.length})',
-                                  style: const TextStyle(fontSize: 11),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  foregroundColor: const Color(0xFF92400E),
-                                  backgroundColor: const Color(0xFFFEF3C7),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                ),
-                              ),
-                              OutlinedButton.icon(
-                                key: const ValueKey(
-                                  'sales_reg_bulk_cancel_btn',
-                                ),
-                                onPressed: () => _confirmBatchCancelSalesBills(
+                                onPressed: () => _confirmBatchDeleteSalesBills(
                                   context,
                                   provider,
-                                  selectedBills,
+                                  selectedAnyBills,
                                 ),
                                 icon: const Icon(
-                                  Icons.cancel_outlined,
+                                  Icons.delete_outline_rounded,
                                   size: 13,
                                 ),
                                 label: Text(
-                                  'Cancel (${selectedBills.length})',
+                                  'Delete (${selectedAnyBills.length})',
                                   style: const TextStyle(fontSize: 11),
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   visualDensity: VisualDensity.compact,
-                                  foregroundColor: AppTheme.balanceDueColor,
+                                  foregroundColor: const Color(0xFF991B1B),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 7,
                                     vertical: 2,
@@ -3538,7 +3727,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   ),
                                   if (isTabular)
                                     const SizedBox(
-                                      width: 156,
+                                      width: 184,
                                       child: Text(
                                         'Actions',
                                         textAlign: TextAlign.right,
@@ -3821,7 +4010,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                                   ),
                                                   if (isTabular)
                                                     SizedBox(
-                                                      width: 156,
+                                                      width: 184,
                                                       child: buildRowActions(
                                                         sb,
                                                         i,
@@ -5126,6 +5315,51 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           content: Text(
             '$cancelled sales bill(s) canceled; $blockedByPayment blocked because payment was received.',
           ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmBatchDeleteSalesBills(
+    BuildContext context,
+    CollectionProvider provider,
+    List<SalesBillModel> selected,
+  ) async {
+    if (selected.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text('Delete ${selected.length} Sales Bills?'),
+        content: Text(
+          'Permanently delete ${selected.length} selected sales bill(s), restore stock for non-cancelled bills, and remove linked pending/dispatch/collection records across synced devices?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: Text('Delete (${selected.length})'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    final deleted = await provider.deleteSalesBillsBulk(
+      selected.map((b) => b.id).toList(),
+      reverseStock: true,
+    );
+    if (mounted) {
+      setState(() => _selectedSalesRegIds.clear());
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF991B1B),
+          content: Text('Permanently deleted $deleted sales bill(s).'),
         ),
       );
     }

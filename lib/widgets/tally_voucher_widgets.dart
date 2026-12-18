@@ -128,25 +128,32 @@ class TallyStockItemOption {
     required List<TallyStockItemOption> options,
     required String rawQuery,
     String? preferredFirm,
+    bool strictFirm = true,
     bool includeStockStatusTags = false,
   }) {
-    final q = rawQuery.trim().toLowerCase();
-    if (q.isEmpty) return List<TallyStockItemOption>.from(options);
-
-    final tokens = OrderCatalogService.tokenizeProductQuery(rawQuery);
-    if (tokens.isEmpty) {
-      return List<TallyStockItemOption>.from(options);
-    }
-
-    final customIds = OrderCatalogService.customProducts
-        .map((p) => p.id)
-        .toSet();
     final firmLower =
         (preferredFirm != null &&
             preferredFirm.trim().isNotEmpty &&
             preferredFirm.trim() != 'All')
         ? preferredFirm.trim().toLowerCase()
         : null;
+    final scopedOptions = (strictFirm && firmLower != null)
+        ? options
+              .where((o) => o.product.firm.trim().toLowerCase() == firmLower)
+              .toList()
+        : options;
+
+    final q = rawQuery.trim().toLowerCase();
+    if (q.isEmpty) return List<TallyStockItemOption>.from(scopedOptions);
+
+    final tokens = OrderCatalogService.tokenizeProductQuery(rawQuery);
+    if (tokens.isEmpty) {
+      return List<TallyStockItemOption>.from(scopedOptions);
+    }
+
+    final customIds = OrderCatalogService.customProducts
+        .map((p) => p.id)
+        .toSet();
 
     final numPattern = RegExp(r'^\d+(?:\.\d+)?$');
     final queryNumbers = tokens.where(numPattern.hasMatch).toList();
@@ -233,7 +240,7 @@ class TallyStockItemOption {
     final partialMatches =
         <({TallyStockItemOption opt, int matchedCount, int score})>[];
 
-    for (final opt in options) {
+    for (final opt in scopedOptions) {
       var corpus = OrderCatalogService.buildSearchCorpus(
         opt.product,
         variant: opt.variant,
@@ -299,7 +306,10 @@ class TallyStockItemOption {
     return const [];
   }
 
-  static List<TallyStockItemOption> buildOptions({String? preferredFirm}) {
+  static List<TallyStockItemOption> buildOptions({
+    String? preferredFirm,
+    bool strictFirm = true,
+  }) {
     final catalogRevision = OrderCatalogService.catalogRevision;
     if (_optionsCacheRevision != catalogRevision) {
       _optionsCache.clear();
@@ -307,10 +317,18 @@ class TallyStockItemOption {
     }
 
     final firmKey = preferredFirm?.trim().toLowerCase() ?? '';
-    final cacheKey = firmKey == 'all' ? '' : firmKey;
+    final normalizedFirm = (firmKey == 'all') ? '' : firmKey;
+    final restrictToFirm = strictFirm && normalizedFirm.isNotEmpty;
+    final cacheKey = restrictToFirm
+        ? 'strict:$normalizedFirm'
+        : 'all:$normalizedFirm';
     return _optionsCache.putIfAbsent(cacheKey, () {
       final out = <TallyStockItemOption>[];
       for (final product in OrderCatalogService.allProducts) {
+        if (restrictToFirm &&
+            product.firm.trim().toLowerCase() != normalizedFirm) {
+          continue;
+        }
         if (product.hasVariants) {
           for (final v in product.variants) {
             out.add(TallyStockItemOption(product: product, variant: v));
@@ -319,12 +337,12 @@ class TallyStockItemOption {
           out.add(TallyStockItemOption(product: product));
         }
       }
-      if (cacheKey.isNotEmpty) {
+      if (!restrictToFirm && normalizedFirm.isNotEmpty) {
         out.sort((a, b) {
-          final aMatch = a.product.firm.trim().toLowerCase() == cacheKey
+          final aMatch = a.product.firm.trim().toLowerCase() == normalizedFirm
               ? 0
               : 1;
-          final bMatch = b.product.firm.trim().toLowerCase() == cacheKey
+          final bMatch = b.product.firm.trim().toLowerCase() == normalizedFirm
               ? 0
               : 1;
           if (aMatch != bMatch) return aMatch.compareTo(bMatch);
@@ -416,6 +434,7 @@ class TallyKeyHintPill extends StatelessWidget {
 class TallyStockItemAutocompleteBar extends StatefulWidget {
   final bool isSales;
   final String preferredFirm;
+  final bool strictFirm;
   final void Function(CatalogProduct product, ProductPackVariant? variant)
   onItemSelected;
   final FocusNode? focusNode;
@@ -434,6 +453,7 @@ class TallyStockItemAutocompleteBar extends StatefulWidget {
     super.key,
     required this.isSales,
     required this.preferredFirm,
+    this.strictFirm = true,
     required this.onItemSelected,
     this.focusNode,
     this.refocusOnSelect = true,
@@ -486,6 +506,20 @@ class _TallyStockItemAutocompleteBarState
       _hasFocus = _effectiveFocus.hasFocus;
       _effectiveFocus.addListener(_onFocusChanged);
     }
+    if (oldWidget.preferredFirm.trim().toLowerCase() !=
+            widget.preferredFirm.trim().toLowerCase() ||
+        oldWidget.strictFirm != widget.strictFirm) {
+      _highlightedIndex = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_overlayCtrl.isShowing &&
+            _controller.text.trim().isEmpty &&
+            !_allowEmptyPopup) {
+          _overlayCtrl.hide();
+        }
+        setState(() {});
+      });
+    }
   }
 
   void _onFocusChanged() {
@@ -532,12 +566,14 @@ class _TallyStockItemAutocompleteBarState
     }
     final all = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
+      strictFirm: widget.strictFirm,
     );
     if (q.isEmpty) return all.take(25).toList();
     return TallyStockItemOption.filterAndSort(
       options: all,
       rawQuery: rawText,
       preferredFirm: widget.preferredFirm,
+      strictFirm: widget.strictFirm,
     ).take(35).toList();
   }
 
@@ -3791,12 +3827,14 @@ class _TallyGridDropdownFieldState<T> extends State<TallyGridDropdownField<T>> {
 /// complete inventory list where Out-of-Stock items are highlighted in RED.
 class TallyStockListDialog extends StatefulWidget {
   final String? preferredFirm;
+  final bool strictFirm;
   final bool isSales;
   final bool pickMode;
 
   const TallyStockListDialog({
     super.key,
     this.preferredFirm,
+    this.strictFirm = true,
     this.isSales = true,
     this.pickMode = true,
   });
@@ -3804,12 +3842,14 @@ class TallyStockListDialog extends StatefulWidget {
   static Future<TallyStockItemOption?> show(
     BuildContext context, {
     String? preferredFirm,
+    bool strictFirm = true,
     bool isSales = true,
     bool pickMode = true,
   }) => showDialog<TallyStockItemOption>(
     context: context,
     builder: (_) => TallyStockListDialog(
       preferredFirm: preferredFirm,
+      strictFirm: strictFirm,
       isSales: isSales,
       pickMode: pickMode,
     ),
@@ -3868,11 +3908,13 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
     context.watch<CollectionProvider>();
     final allOptions = TallyStockItemOption.buildOptions(
       preferredFirm: widget.preferredFirm,
+      strictFirm: widget.strictFirm,
     );
     final filtered = TallyStockItemOption.filterAndSort(
       options: allOptions,
       rawQuery: _query,
       preferredFirm: widget.preferredFirm,
+      strictFirm: widget.strictFirm,
       includeStockStatusTags: true,
     );
 
@@ -3955,6 +3997,27 @@ class _TallyStockListDialogState extends State<TallyStockListDialog> {
                       spacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (widget.strictFirm &&
+                            (widget.preferredFirm ?? '').trim().isNotEmpty &&
+                            widget.preferredFirm!.trim() != 'All')
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDBEAFE),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              widget.preferredFirm!.trim(),
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF1E3A8A),
+                              ),
+                            ),
+                          ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,

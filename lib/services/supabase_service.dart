@@ -2435,4 +2435,17 @@ using (bucket_id = 'product-images');
       errorLabel: 'debit/credit notes',
     );
   }
+
+  Future<bool> deleteDebitCreditNotesBulk(
+    List<String> ids, {
+    required bool isCredit,
+  }) {
+    if (_isTestEnvironment) return Future.value(false);
+    final prefix = isCredit ? 'cnote_' : 'dnote_';
+    return _deleteChunked(
+      'app_users',
+      ids.map((id) => '$prefix$id').toList(),
+      errorLabel: isCredit ? 'credit notes' : 'debit notes',
+    );
+  }
 }

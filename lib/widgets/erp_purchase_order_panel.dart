@@ -443,6 +443,31 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
     await _provider.cancelPurchaseOrder(order.id);
   }
 
+  Future<void> _deletePo(PurchaseOrderModel order) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Purchase Order?'),
+        content: Text('Permanently delete ${order.poNumber}?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('No'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+            ),
+            child: const Text('Delete PO'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _provider.deletePurchaseOrder(order.id);
+  }
+
   TextStyle get _ribbonText => const TextStyle(
         fontSize: 12.5,
         fontWeight: FontWeight.w800,
@@ -1326,46 +1351,60 @@ class _ErpPurchaseOrderPanelState extends State<ErpPurchaseOrderPanel>
                                     ),
                                   ),
                                   DataCell(
-                                    o.isCancelled
-                                        ? const Text(
-                                            'CANCELLED',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w900,
-                                              color: Color(0xFFB91C1C),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (o.isCancelled)
+                                          const Padding(
+                                            padding: EdgeInsets.only(right: 4),
+                                            child: Text(
+                                              'CANCELLED',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w900,
+                                                color: Color(0xFFB91C1C),
+                                              ),
                                             ),
                                           )
-                                        : Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              IconButton(
-                                                tooltip: 'Print PO',
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                onPressed: () =>
-                                                    PurchaseOrderPdfService
-                                                        .printPurchaseOrder(
-                                                  context,
-                                                  o,
-                                                ),
-                                                icon: const Icon(
-                                                  Icons.print_outlined,
-                                                  size: 15,
-                                                ),
-                                              ),
-                                              IconButton(
-                                                tooltip: 'Cancel PO',
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                                onPressed: () => _cancelPo(o),
-                                                icon: const Icon(
-                                                  Icons.cancel_outlined,
-                                                  size: 15,
-                                                  color: Color(0xFFB91C1C),
-                                                ),
-                                              ),
-                                            ],
+                                        else ...[
+                                          IconButton(
+                                            tooltip: 'Print PO',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () =>
+                                                PurchaseOrderPdfService
+                                                    .printPurchaseOrder(
+                                              context,
+                                              o,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.print_outlined,
+                                              size: 15,
+                                            ),
                                           ),
+                                          IconButton(
+                                            tooltip: 'Cancel PO',
+                                            visualDensity: VisualDensity.compact,
+                                            onPressed: () => _cancelPo(o),
+                                            icon: const Icon(
+                                              Icons.cancel_outlined,
+                                              size: 15,
+                                              color: Color(0xFFB91C1C),
+                                            ),
+                                          ),
+                                        ],
+                                        IconButton(
+                                          key: ValueKey('delete_po_${o.id}'),
+                                          tooltip: 'Delete PO permanently',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => _deletePo(o),
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 15,
+                                            color: Color(0xFF991B1B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ],
                               ),

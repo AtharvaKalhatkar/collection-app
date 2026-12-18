@@ -832,6 +832,59 @@ class _TallyDayBookPanelState extends State<TallyDayBookPanel> {
                                               }
                                             },
                                     ),
+                                    IconButton(
+                                      key: ValueKey(
+                                        'daybook_delete_sales_bill_${e.salesBill!.id}',
+                                      ),
+                                      tooltip: 'Delete Sales Bill Permanently',
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 18,
+                                        color: Color(0xFF991B1B),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        final sb = e.salesBill!;
+                                        final isCancelled =
+                                            sb.status.trim().toLowerCase() ==
+                                            'cancelled';
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (dCtx) => AlertDialog(
+                                            title: Text(
+                                              'Delete Sales Bill #${sb.billNumber}?',
+                                            ),
+                                            content: Text(
+                                              'Permanently delete Sales #${sb.billNumber} (${provider.formatBillingDisplay(sb.shopName)})? '
+                                              '${isCancelled ? "This cancelled voucher and linked pending/dispatch records will be deleted." : "Its ${sb.totalUnits} UT stock will be restored and linked pending/dispatch/collection rows removed."}',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(dCtx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor: const Color(
+                                                    0xFF991B1B,
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(dCtx, true),
+                                                child: const Text('Delete'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          await provider.deleteSalesBill(
+                                            sb.id,
+                                            reverseStock: true,
+                                          );
+                                        }
+                                      },
+                                    ),
                                     PopupMenuButton<String>(
                                       key: ValueKey(
                                         'daybook_more_sales_bill_${e.salesBill!.id}',

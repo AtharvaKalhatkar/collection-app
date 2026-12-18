@@ -741,6 +741,43 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
     );
   }
 
+  Future<void> _deleteNote(DebitCreditNoteModel note) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Delete ${note.isCredit ? 'Credit' : 'Debit'} Note?',
+        ),
+        content: Text(
+          'Permanently delete ${note.noteNumber} for ${note.partyName}?'
+          '${note.isCancelled ? "" : " Any posted stock will be reversed."}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final deleted = await _provider.deleteDebitCreditNote(note.id);
+    if (!mounted || !deleted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF991B1B),
+        content: Text('${note.noteNumber} deleted permanently.'),
+      ),
+    );
+  }
+
   TextStyle get _ribbonText => const TextStyle(
         fontSize: 12.5,
         fontWeight: FontWeight.w800,
@@ -2018,6 +2055,17 @@ class _ErpDebitCreditNotePanelState extends State<ErpDebitCreditNotePanel>
                                               color: Color(0xFFB91C1C),
                                             ),
                                           ),
+                                        IconButton(
+                                          key: ValueKey('delete_note_${n.id}'),
+                                          tooltip: 'Delete voucher permanently',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => _deleteNote(n),
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 15,
+                                            color: Color(0xFF991B1B),
+                                          ),
+                                        ),
                                       ],
                                     ),
                                   ),

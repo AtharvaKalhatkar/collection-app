@@ -765,6 +765,103 @@ class _ErpDeliveryProcessPanelState extends State<ErpDeliveryProcessPanel> {
                                                           );
                                                         },
                                                 ),
+                                              _deliveryActionButton(
+                                                key: ValueKey(
+                                                  'dp_delete_${d.pendingBillId}',
+                                                ),
+                                                label: 'Delete',
+                                                color: const Color(0xFF991B1B),
+                                                icon: Icons.delete_outline,
+                                                onPressed: () async {
+                                                  final ok = await showDialog<bool>(
+                                                    context: context,
+                                                    builder: (dCtx) => AlertDialog(
+                                                      title: Text(
+                                                        'Delete Bill #${d.billNumber}?',
+                                                      ),
+                                                      content: Text(
+                                                        'Permanently delete Bill #${d.billNumber} ($shopDisplay), remove its dispatch & linked payment entries, and restore uncancelled stock?',
+                                                      ),
+                                                      actions: [
+                                                        TextButton(
+                                                          onPressed: () =>
+                                                              Navigator.pop(
+                                                                dCtx,
+                                                                false,
+                                                              ),
+                                                          child: const Text(
+                                                            'Cancel',
+                                                          ),
+                                                        ),
+                                                        FilledButton(
+                                                          style:
+                                                              FilledButton.styleFrom(
+                                                                backgroundColor:
+                                                                    const Color(
+                                                                      0xFF991B1B,
+                                                                    ),
+                                                              ),
+                                                          onPressed: () =>
+                                                              Navigator.pop(
+                                                                dCtx,
+                                                                true,
+                                                              ),
+                                                          child: const Text(
+                                                            'Delete',
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  );
+                                                  if (ok != true) return;
+                                                  final linkedSales = provider
+                                                      .salesBills
+                                                      .where(
+                                                        (sb) =>
+                                                            sb.pendingBillId ==
+                                                                d
+                                                                    .pendingBillId ||
+                                                            (sb.billNumber
+                                                                        .trim()
+                                                                        .toLowerCase() ==
+                                                                    d.billNumber
+                                                                        .trim()
+                                                                        .toLowerCase() &&
+                                                                sb.firm
+                                                                        .trim()
+                                                                        .toLowerCase() ==
+                                                                    d.businessName
+                                                                        .trim()
+                                                                        .toLowerCase() &&
+                                                                sb.shopId
+                                                                        .trim()
+                                                                        .toLowerCase() ==
+                                                                    d.shopId
+                                                                        .trim()
+                                                                        .toLowerCase()),
+                                                      )
+                                                      .firstOrNull;
+                                                  if (linkedSales != null) {
+                                                    await provider
+                                                        .deleteSalesBill(
+                                                          linkedSales.id,
+                                                          reverseStock: true,
+                                                        );
+                                                  } else if (bill != null) {
+                                                    await provider
+                                                        .deletePendingBill(
+                                                          bill.id,
+                                                        );
+                                                  } else {
+                                                    await provider
+                                                        .unassignDispatch(
+                                                          d.pendingBillId,
+                                                          updatePendingStatus:
+                                                              false,
+                                                        );
+                                                  }
+                                                },
+                                              ),
                                             ],
                                           ),
                                         ),

@@ -3314,6 +3314,50 @@ class _OrdersScreenState extends State<OrdersScreen>
                                         }
                                       },
                                     ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 20,
+                                        color: Color(0xFF991B1B),
+                                      ),
+                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      padding: EdgeInsets.zero,
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Delete Order',
+                                      onPressed: () async {
+                                        final ok = await showDialog<bool>(
+                                          context: context,
+                                          builder: (ctx) => AlertDialog(
+                                            title: const Text('Delete Order?'),
+                                            content: Text(
+                                              'Permanently delete order ${order.orderNumber}? It will be removed from all devices.',
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, false),
+                                                child: const Text('Cancel'),
+                                              ),
+                                              FilledButton(
+                                                style: FilledButton.styleFrom(
+                                                  backgroundColor: const Color(
+                                                    0xFF991B1B,
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx, true),
+                                                child: const Text('Delete'),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (ok == true) {
+                                          await provider.deleteSalesOrder(
+                                            order.id,
+                                          );
+                                        }
+                                      },
+                                    ),
                                   ],
                                 ),
                               ],

@@ -244,6 +244,49 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     );
   }
 
+  void _confirmDeleteOrder(SalesOrderModel order) {
+    showDialog(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Delete Order?'),
+        content: Text(
+          'Permanently delete order #${order.orderNumber} for ${order.shopName}? It will be removed from all devices.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF991B1B),
+            ),
+            onPressed: () async {
+              Navigator.pop(dlgCtx);
+              final provider = Provider.of<CollectionProvider>(
+                context,
+                listen: false,
+              );
+              final messenger = ScaffoldMessenger.of(context);
+              await provider.deleteSalesOrder(order.id);
+              if (mounted) {
+                setState(() {});
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text('Order #${order.orderNumber} deleted.'),
+                    backgroundColor: const Color(0xFF991B1B),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              }
+            },
+            child: const Text('Delete Order'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openEditOrder(SalesOrderModel order) async {
     final provider = Provider.of<CollectionProvider>(context, listen: false);
     final shop =
@@ -1368,6 +1411,19 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 onPressed: order.status.trim().toLowerCase() == 'cancelled'
                     ? null
                     : () => _confirmCancelOrder(order),
+              ),
+              IconButton(
+                key: ValueKey('all_orders_delete_${order.id}'),
+                tooltip: isNoOrder ? 'Delete Visit' : 'Delete Order',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: Color(0xFF991B1B),
+                  size: 20,
+                ),
+                onPressed: () => _confirmDeleteOrder(order),
               ),
             ],
           ),
