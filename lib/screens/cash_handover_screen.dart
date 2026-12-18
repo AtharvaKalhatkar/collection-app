@@ -579,10 +579,10 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                             color: Color(0xFF0F172A),
                           ),
                           items: [
-                            DropdownMenuItem<String>(
+                            const DropdownMenuItem<String>(
                               value: _allStaffValue,
                               child: Text(
-                                'All Staff (Collection & Driver)',
+                                'All Staff',
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -590,7 +590,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                               DropdownMenuItem<String>(
                                 value: entry.staffName,
                                 child: Text(
-                                  '${entry.staffName} (${entry.roleLabel}) • ${CurrencyFormatter.format(entry.cashCollected)}',
+                                  '${entry.staffName} • ${CurrencyFormatter.format(entry.cashCollected)}',
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
@@ -607,124 +607,6 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                 ],
               ),
             ),
-            if (canSelectAnyStaff && staffBreakdown.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Container(
-                key: const ValueKey('cash_counter_staff_breakdown'),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Cash Brought By Staff (Collection / Driver)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
-                          ),
-                        ),
-                        if (_selectedStaffName != _allStaffValue)
-                          InkWell(
-                            onTap: () {
-                              setState(
-                                () => _selectedStaffName = _allStaffValue,
-                              );
-                              _loadExistingHandoverIfAny();
-                            },
-                            child: const Text(
-                              'Show All',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.primary,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        for (final entry in staffBreakdown)
-                          InkWell(
-                            key: ValueKey(
-                              'cash_counter_staff_chip_${entry.staffName}',
-                            ),
-                            onTap: () {
-                              setState(
-                                () => _selectedStaffName = entry.staffName,
-                              );
-                              _loadExistingHandoverIfAny();
-                            },
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _selectedStaffName == entry.staffName
-                                    ? const Color(0xFFE0F2FE)
-                                    : (entry.cashCollected > 0.01
-                                          ? const Color(0xFFECFDF5)
-                                          : const Color(0xFFF8FAFC)),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: _selectedStaffName == entry.staffName
-                                      ? AppTheme.primary
-                                      : (entry.cashCollected > 0.01
-                                            ? const Color(0xFF6EE7B7)
-                                            : const Color(0xFFE2E8F0)),
-                                  width: _selectedStaffName == entry.staffName
-                                      ? 1.5
-                                      : 1.0,
-                                ),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '${entry.staffName} (${entry.roleLabel})',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF334155),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 1),
-                                  Text(
-                                    entry.cashHandedOver > 0.01
-                                        ? '${CurrencyFormatter.format(entry.cashCollected)} • Bal ${CurrencyFormatter.format(entry.cashPending)}'
-                                        : '${CurrencyFormatter.format(entry.cashCollected)} (${entry.receiptCount})',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: entry.cashCollected > 0.01
-                                          ? const Color(0xFF047857)
-                                          : const Color(0xFF64748B),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ],
             const SizedBox(height: 12),
 
             // Live Reconciliation Matcher Card

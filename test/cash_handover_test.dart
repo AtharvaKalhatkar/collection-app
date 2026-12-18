@@ -277,19 +277,20 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const ValueKey('cash_counter_staff_chip_Collection 1')),
-          findsOneWidget,
+          find.byKey(const ValueKey('cash_counter_staff_breakdown')),
+          findsNothing,
         );
-        expect(
-          find.byKey(const ValueKey('cash_counter_staff_chip_UMESH')),
-          findsOneWidget,
-        );
+        expect(find.textContaining('(Collection)'), findsNothing);
+        expect(find.textContaining('(Driver)'), findsNothing);
+        expect(find.textContaining('(Collection & Driver)'), findsNothing);
         expect(find.text('₹4,000'), findsWidgets);
 
-        // Pick UMESH from breakdown chip -> Target updates to ₹2,500
+        // Pick UMESH from dropdown -> Target updates to ₹2,500
         await tester.tap(
-          find.byKey(const ValueKey('cash_counter_staff_chip_UMESH')),
+          find.byKey(const ValueKey('cash_counter_staff_dropdown')),
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('UMESH • ₹2,500').last);
         await tester.pumpAndSettle();
         expect(find.text('₹2,500'), findsWidgets);
 
@@ -311,13 +312,15 @@ void main() {
           isTrue,
         );
 
-        // Switch to Collection 1 -> resets counts to 0 and shows ₹1,500 system target
+        // Switch to Collection 1 via dropdown -> resets counts to 0 and shows ₹1,500 system target
         await tester.ensureVisible(
-          find.byKey(const ValueKey('cash_counter_staff_chip_Collection 1')),
+          find.byKey(const ValueKey('cash_counter_staff_dropdown')),
         );
         await tester.tap(
-          find.byKey(const ValueKey('cash_counter_staff_chip_Collection 1')),
+          find.byKey(const ValueKey('cash_counter_staff_dropdown')),
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Collection 1 • ₹1,500').last);
         await tester.pumpAndSettle();
         expect(find.text('₹1,500'), findsWidgets);
         expect(find.text('SHORTAGE'), findsOneWidget);
