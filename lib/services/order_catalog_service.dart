@@ -2729,17 +2729,14 @@ class OrderCatalogService {
   /// Returns the effective Order Booking group title for a product:
   /// - Explicit [CatalogProduct.orderGroup] == [ungroupedOrderGroupMarker] -> `null` (standalone)
   /// - Explicit non-empty [CatalogProduct.orderGroup] (on flat SKUs) -> that custom group name
-  /// - Default Manas flat SKUs -> auto-detected [manasFamilyKeyFor]
-  /// - Variant-native Purva products & ungrouped Purva SKUs -> `null` (standalone)
+  /// - Default flat SKUs (both Manas and Purva) -> auto-detected [manasFamilyKeyFor]
+  /// - Variant-native Purva products -> `null` (already carry internal pack variants)
   static String? effectiveOrderGroupTitle(CatalogProduct product) {
     if (product.hasVariants) return null;
     final custom = product.orderGroup?.trim() ?? '';
     if (custom == ungroupedOrderGroupMarker) return null;
     if (custom.isNotEmpty) return custom;
-    if (product.firm == manas) {
-      return manasFamilyKeyFor(product);
-    }
-    return null;
+    return manasFamilyKeyFor(product);
   }
 
   /// Groups flat SKUs by their custom or auto-detected product family for

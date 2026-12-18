@@ -39,6 +39,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   int _currentTab = 0;
   int _billSubTab =
       0; // 0: Delivery Bills (Dispatched) | 1: Route Pending Bills
+  bool _userPickedBillSubTab = false;
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   late final MapController _mapController;
@@ -399,11 +400,17 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         .map((b) => b.routeName)
         .where((r) => r.trim().isNotEmpty)
         .toSet();
+    final pendingRoutesSet = allRoutePending
+        .map((b) => b.routeName)
+        .where((r) => r.trim().isNotEmpty)
+        .toSet();
     final routeNamesStr = dispatchedRoutesSet.isNotEmpty
         ? dispatchedRoutesSet.join(', ')
-        : (user.assignedRouteIds.isEmpty
-              ? 'No bills dispatched'
-              : 'Awaiting bill dispatch');
+        : (pendingRoutesSet.isNotEmpty
+              ? pendingRoutesSet.join(', ')
+              : (user.assignedRouteIds.isEmpty
+                    ? 'No bills dispatched'
+                    : 'Awaiting bill dispatch'));
 
     final deliveryBills = allDispatchedBills.where((b) {
       if (_searchQuery.trim().isEmpty) return true;
@@ -855,8 +862,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     List<PendingBillModel> bills, {
     List<PendingBillModel> routePendingBills = const [],
   }) {
-    final activeList = _billSubTab == 1 ? routePendingBills : bills;
-    final isRoutePendingMode = _billSubTab == 1;
+    final effectiveSubTab =
+        (!_userPickedBillSubTab && bills.isEmpty && routePendingBills.isNotEmpty)
+        ? 1
+        : _billSubTab;
+    final activeList = effectiveSubTab == 1 ? routePendingBills : bills;
+    final isRoutePendingMode = effectiveSubTab == 1;
     final totalPendingAmount = activeList.fold(0.0, (s, b) => s + b.balanceDue);
 
     return Column(
@@ -867,7 +878,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       hintWhenNearby: 'GPS active • Nearby first',
       hintWhenOffline: 'GPS off • Refresh for nearby',
     ),
-        if (routePendingBills.isNotEmpty || _billSubTab == 1)
+        if (routePendingBills.isNotEmpty || effectiveSubTab == 1)
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
             color: Colors.white,
@@ -890,8 +901,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         ),
                       ),
                     ),
-                    selected: _billSubTab == 0,
-                    onSelected: (_) => setState(() => _billSubTab = 0),
+                    selected: effectiveSubTab == 0,
+                    onSelected: (_) => setState(() {
+                      _userPickedBillSubTab = true;
+                      _billSubTab = 0;
+                    }),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -912,8 +926,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         ),
                       ),
                     ),
-                    selected: _billSubTab == 1,
-                    onSelected: (_) => setState(() => _billSubTab = 1),
+                    selected: effectiveSubTab == 1,
+                    onSelected: (_) => setState(() {
+                      _userPickedBillSubTab = true;
+                      _billSubTab = 1;
+                    }),
                   ),
                 ),
               ],

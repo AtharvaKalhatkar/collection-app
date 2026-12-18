@@ -751,7 +751,14 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
 
         if (mounted) {
           final formattedTotal = CurrencyFormatter.format(amount, showDecimals: true);
-          QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal) updated!');
+          if (provider.isBillPendingCloudSync(updatedBill.id)) {
+            QuickAlert.info(
+              context,
+              'Bill No: $billNo ($formattedTotal) updated locally — waiting to sync to cloud/Driver.',
+            );
+          } else {
+            QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal) updated!');
+          }
           Navigator.pop(context, updatedBill);
         }
       } else {
@@ -781,7 +788,14 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
           final chittiNote = chittiAmount > 0
               ? ' (incl. Chitti ${CurrencyFormatter.format(chittiAmount, showDecimals: true)})'
               : '';
-          QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal$chittiNote) saved!');
+          if (provider.isBillPendingCloudSync(newPendingBill.id)) {
+            QuickAlert.info(
+              context,
+              'Bill No: $billNo ($formattedTotal$chittiNote) saved locally — waiting to sync to cloud/Driver.',
+            );
+          } else {
+            QuickAlert.success(context, 'Bill No: $billNo ($formattedTotal$chittiNote) saved!');
+          }
           Navigator.pop(context, newPendingBill);
         }
       }

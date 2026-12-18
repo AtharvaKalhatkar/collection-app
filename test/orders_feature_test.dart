@@ -1927,6 +1927,79 @@ void main() {
         expect(fenaGroup.hasGroupedSkus, isTrue);
         expect(fenaGroup.skus.length, equals(2));
         expect(hrpLemon250.firm, equals(OrderCatalogService.manas));
+
+        // 5. Flat Purva SKUs (like Wipro Softouch synced from ERP/Tally) auto-group like Manas
+        final softouchBlue18 = CatalogProduct(
+          id: 'test_purva_softouch_blue_18',
+          name: 'SOFTOUCH BLUE FABCON 18ML Rs.4 CL840',
+          category: 'Home Care',
+          subcategory: 'Fabric Care',
+          company: 'Wipro',
+          firm: OrderCatalogService.purva,
+          packing: 'CL840',
+          mrp: 4,
+          rate: 3.13,
+          unitsPerCase: 840,
+        );
+        final softouchBlue210 = softouchBlue18.copyWith(
+          id: 'test_purva_softouch_blue_210',
+          name: 'SOFTOUCH BLUE FABCON 210+210ML Rs.105 CL20',
+          packing: 'CL20',
+          mrp: 105,
+          rate: 82.39,
+          unitsPerCase: 20,
+        );
+        final softouchBlue860 = softouchBlue18.copyWith(
+          id: 'test_purva_softouch_blue_860',
+          name: 'SOFTOUCH BLUE FABCON 860+220ML Rs.245 CL12 New',
+          packing: 'CL12',
+          mrp: 245,
+          rate: 192.24,
+          unitsPerCase: 12,
+        );
+        final softouchPink18 = softouchBlue18.copyWith(
+          id: 'test_purva_softouch_pink_18',
+          name: 'SOFTOUCH PINK FABCON 18ML Rs.4 CL840',
+        );
+        final softouchPink200 = softouchBlue18.copyWith(
+          id: 'test_purva_softouch_pink_200',
+          name: 'SOFTOUCH Pink FABCON 200+200ML Rs.105 CL20',
+          packing: 'CL20',
+          mrp: 105,
+          rate: 82.39,
+          unitsPerCase: 20,
+        );
+        final softouchGroups = OrderCatalogService.groupProductsForOrderBooking([
+          softouchBlue18,
+          softouchBlue210,
+          softouchBlue860,
+          softouchPink18,
+          softouchPink200,
+        ]);
+        expect(softouchGroups.length, equals(2));
+        final blueGrp = softouchGroups.firstWhere(
+          (g) => g.title == 'SOFTOUCH BLUE FABCON',
+        );
+        final pinkGrp = softouchGroups.firstWhere(
+          (g) => g.title == 'SOFTOUCH PINK FABCON',
+        );
+        expect(blueGrp.skus.length, equals(3));
+        expect(pinkGrp.skus.length, equals(2));
+
+        // Ungrouping a flat Purva SKU persists ungrouped marker so it does not snap back
+        await provider.addCustomProduct(softouchBlue18);
+        await provider.addCustomProduct(softouchBlue210);
+        await provider.assignProductsToOrderGroup(
+          products: [softouchBlue18],
+          targetGroupName: null,
+        );
+        final ungroupedBlue = OrderCatalogService.findProductById(
+          softouchBlue18.id,
+        )!;
+        expect(
+          OrderCatalogService.effectiveOrderGroupTitle(ungroupedBlue),
+          isNull,
+        );
       },
     );
 

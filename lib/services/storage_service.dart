@@ -494,7 +494,7 @@ class StorageService {
           if (i < 5) {
             trimmed.add(bills[i]);
           } else {
-            trimmed.add(bills[i].copyWith(photoBase64: null));
+            trimmed.add(bills[i].copyWith(clearPhoto: true));
           }
         }
         final rawList = trimmed.map((b) => jsonEncode(b.toJson())).toList();
@@ -504,7 +504,7 @@ class StorageService {
         try {
           // Fallback 2: Strip ALL photos so bill records, bill numbers, amounts are NEVER lost
           final noPhotos = bills
-              .map((b) => b.copyWith(photoBase64: null))
+              .map((b) => b.copyWith(clearPhoto: true))
               .map((b) => jsonEncode(b.toJson()))
               .toList();
           await prefs.setStringList(_keyPendingBills, noPhotos);

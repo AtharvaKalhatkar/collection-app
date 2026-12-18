@@ -16,6 +16,7 @@ import 'package:daily_collection_app/screens/add_pending_bill_screen.dart';
 import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/services/bill_ocr_service.dart';
+import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/fullscreen_image_viewer.dart';
 
 void main() {
@@ -634,6 +635,145 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('150%'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Driver sees route pending bills uploaded under English/duplicate route IDs and auto-opens Route Pending when none dispatched',
+    (tester) async {
+      final baseDriver = UserModel.getInitialUsers().firstWhere(
+        (u) => u.isDriver,
+      );
+      SharedPreferences.setMockInitialValues({
+        'forced_clean_transactions_v5': true,
+      });
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+
+      final marathiRoute = await provider.addRoute(name: 'पाबळ रोड');
+      final driver = baseDriver.copyWith(assignedRouteIds: [marathiRoute.id]);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('app_users_cache_v1', jsonEncode([driver.toJson()]));
+      await prefs.setString('current_logged_in_user_id_v1', driver.id);
+      final auth = AuthProvider();
+      await auth.initialize();
+      addTearDown(auth.dispose);
+
+      final shop = await provider.addShop(
+        name: 'Aditya Dairy & Kirana',
+        routeId: marathiRoute.id,
+        routeName: marathiRoute.name,
+        mobileNumber: '9876543210',
+        address: 'Market Yard Khed',
+      );
+
+      final bill1 = PendingBillModel(
+        id: 'pb_m7215',
+        businessName: 'Manas Sales',
+        routeId: marathiRoute.id,
+        routeName: 'पाबळ रोड',
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime(2026, 12, 11),
+        deliveryDate: DateTime(2026, 12, 11),
+        billNumber: 'M7215',
+        totalAmount: 4081.0,
+        status: 'pending',
+      );
+      final bill2 = PendingBillModel(
+        id: 'pb_m2900',
+        businessName: 'Manas Sales',
+        routeId: 'old_pabal_english_route',
+        routeName: 'Pabal Road',
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime(2026, 11, 13),
+        deliveryDate: DateTime(2026, 11, 13),
+        billNumber: 'M2900',
+        totalAmount: 3332.0,
+        collectedAmount: 1432.0,
+        status: 'partial',
+      );
+      final otherBill = PendingBillModel(
+        id: 'pb_other_chakan',
+        businessName: 'Manas Sales',
+        routeId: 'r_chakan_other',
+        routeName: 'Chakan',
+        shopId: 'shop_other',
+        shopName: 'Other Store',
+        invoiceDate: DateTime(2026, 12, 12),
+        deliveryDate: DateTime(2026, 12, 12),
+        billNumber: 'M9999',
+        totalAmount: 1500.0,
+        status: 'pending',
+      );
+      await provider.addPendingBill(bill1);
+      await provider.addPendingBill(bill2);
+      await provider.addPendingBill(otherBill);
+
+      final routeBills = provider.getRoutePendingBillsForDriver(driver);
+      expect(
+        routeBills.map((b) => b.billNumber).toSet(),
+        equals({'M7215', 'M2900'}),
+      );
+      expect(routeBills.any((b) => b.billNumber == 'M9999'), isFalse);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+          ],
+          child: const MaterialApp(home: DriverDashboardScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Route Pending (2)'), findsOneWidget);
+      expect(find.text('2 Route Pending'), findsOneWidget);
+      expect(find.textContaining('M7215'), findsOneWidget);
+      expect(find.textContaining('M2900'), findsOneWidget);
+      expect(find.textContaining('M9999'), findsNothing);
+    },
+  );
+
+  test(
+    'SupabaseService.offloadPendingBillPhotos converts inline base64 to storage URLs cleanly',
+    () async {
+      final svc = SupabaseService();
+      final uploaded = <String>[];
+      svc.testPhotoUploader = (id, bytes) async {
+        uploaded.add(id);
+        return 'https://example.supabase.co/storage/v1/object/public/product-images/pending_bills/$id.jpg';
+      };
+      addTearDown(() => svc.testPhotoUploader = null);
+
+      final bill = PendingBillModel(
+        id: 'pb_offload_1',
+        businessName: 'Manas Sales',
+        routeId: 'r1',
+        routeName: 'Pabal Road',
+        shopId: 's1',
+        shopName: 'Aditya Dairy',
+        invoiceDate: DateTime(2026, 12, 11),
+        deliveryDate: DateTime(2026, 12, 11),
+        billNumber: 'M7215',
+        totalAmount: 4081.0,
+        photosBase64: [samplePngBase64(20, 20), samplePngBase64(24, 20)],
+      );
+
+      final offloaded = await svc.offloadPendingBillPhotos(bill);
+      expect(uploaded, equals(['pending_pb_offload_1_0', 'pending_pb_offload_1_1']));
+      expect(
+        offloaded.allPhotos,
+        everyElement(startsWith('https://example.supabase.co/')),
+      );
+
+      // Re-running offload on already-URL photos does NOT re-upload
+      final second = await svc.offloadPendingBillPhotos(offloaded);
+      expect(uploaded.length, equals(2));
+      expect(second.allPhotos, equals(offloaded.allPhotos));
     },
   );
 }

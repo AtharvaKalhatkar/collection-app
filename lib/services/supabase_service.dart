@@ -473,11 +473,98 @@ using (bucket_id = 'product-images');
   Future<List<PendingBillModel>> fetchPendingBills() async =>
       (await fetchPendingBillsWithStatus()).items;
 
+  static const Duration _emptyPendingPhotoRetryCooldown = Duration(minutes: 2);
+  final Map<String, DateTime> _emptyPendingPhotoCheckedAt = {};
+
+  @visibleForTesting
+  void clearPendingPhotoCheckCache() => _emptyPendingPhotoCheckedAt.clear();
+
+  /// Uploads pending bill/chitti photos to Supabase Storage
+  /// (`product-images/pending_bills/<billId>_<idx>.jpg`) so Postgres rows stay
+  /// tiny (<1 KB) instead of stuffing multi-MB base64 strings into Postgres JSON.
+  /// Any photo that fails to upload offline keeps its original base64 inline.
+  Future<PendingBillModel> offloadPendingBillPhotos(
+    PendingBillModel bill,
+  ) async {
+    final photos = bill.allPhotos;
+    if (photos.isEmpty) return bill;
+    if (testPhotoUploader == null && !await _ensureReady()) return bill;
+
+    bool changed = false;
+    final out = <String>[];
+    for (int i = 0; i < photos.length; i++) {
+      final src = photos[i].trim();
+      if (src.isEmpty) continue;
+      if (src.startsWith('http://') ||
+          src.startsWith('https://') ||
+          src.startsWith('asset:')) {
+        out.add(src);
+        continue;
+      }
+      final rawBytes = ImageCompressHelper.safeBase64Decode(src);
+      if (rawBytes == null || rawBytes.isEmpty) {
+        out.add(src);
+        continue;
+      }
+      final compressed = ImageCompressHelper.compressToJpegBytes(
+        rawBytes,
+        maxDimension: 1600,
+        quality: 78,
+        skipIfBelowBytes: 90000,
+      );
+      String? url;
+      if (testPhotoUploader != null) {
+        url = await testPhotoUploader!('pending_${bill.id}_$i', compressed);
+      } else {
+        final safeId = bill.id
+            .trim()
+            .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+        final path = 'pending_bills/${safeId}_$i.jpg';
+        try {
+          await client.storage
+              .from(productImagesBucket)
+              .uploadBinary(
+                path,
+                compressed,
+                fileOptions: const FileOptions(
+                  cacheControl: '31536000',
+                  upsert: true,
+                  contentType: 'image/jpeg',
+                ),
+              )
+              .timeout(const Duration(seconds: 20));
+          _cachedBucketReady = true;
+          url = client.storage
+              .from(productImagesBucket)
+              .getPublicUrl(
+                path,
+                cacheNonce: '${DateTime.now().millisecondsSinceEpoch}',
+              );
+        } catch (e) {
+          debugPrint('Pending bill photo upload notice ($path): $e');
+          url = null;
+        }
+      }
+      if (url != null && url.trim().isNotEmpty) {
+        out.add(url.trim());
+        changed = true;
+      } else {
+        out.add(src);
+      }
+    }
+    if (!changed) return bill;
+    return bill.copyWith(photosBase64: out);
+  }
+
   Future<bool> savePendingBill(PendingBillModel bill) async {
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('pending_bills').upsert(bill.toJson());
+      final prepared = await offloadPendingBillPhotos(bill);
+      await client
+          .from('pending_bills')
+          .upsert(prepared.toJson())
+          .timeout(const Duration(seconds: 25));
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -598,39 +685,69 @@ using (bucket_id = 'product-images');
         ascending: false,
       );
 
+      final now = DateTime.now();
       final needPhotoIds = <String>[];
       for (final row in metaRows) {
         final id = row['id'] as String?;
         if (id == null) continue;
-        // Fetch inline photos ONCE when a bill first appears on this device
-        if (!cachedById.containsKey(id)) {
+        final cached = cachedById[id];
+        if (cached == null) {
           needPhotoIds.add(id);
+          continue;
+        }
+        // Recover missing photos if a bill was previously cached empty (e.g. failed
+        // download, localStorage fallback, or photo added on another device).
+        if (cached.allPhotos.isEmpty) {
+          final lastEmptyCheck = _emptyPendingPhotoCheckedAt[id];
+          if (lastEmptyCheck == null ||
+              now.difference(lastEmptyCheck) >= _emptyPendingPhotoRetryCooldown) {
+            needPhotoIds.add(id);
+          }
         }
       }
 
       final Map<String, ({String? single, List<String>? list})> fetchedPhotos =
           {};
       if (needPhotoIds.isNotEmpty) {
-        for (int i = 0; i < needPhotoIds.length; i += 50) {
-          final end = (i + 50 < needPhotoIds.length)
-              ? i + 50
+        // Fetch in small chunks of 10 with per-chunk error isolation so one large
+        // legacy base64 bill can never time out or blank out all other bills' photos.
+        const chunkSize = 10;
+        for (int i = 0; i < needPhotoIds.length; i += chunkSize) {
+          final end = (i + chunkSize < needPhotoIds.length)
+              ? i + chunkSize
               : needPhotoIds.length;
-          final List<dynamic> pRows = await client
-              .from('pending_bills')
-              .select('id,photoBase64,photosBase64')
-              .inFilter('id', needPhotoIds.sublist(i, end));
-          for (final raw in pRows) {
-            final m = Map<String, dynamic>.from(raw as Map);
-            final id = m['id'] as String?;
-            if (id == null) continue;
-            final rawList = m['photosBase64'] as List<dynamic>?;
-            final list = rawList
-                ?.map((e) => e.toString())
-                .where((s) => s.isNotEmpty)
-                .toList();
-            fetchedPhotos[id] = (
-              single: m['photoBase64'] as String?,
-              list: list,
+          final slice = needPhotoIds.sublist(i, end);
+          try {
+            final List<dynamic> pRows = await client
+                .from('pending_bills')
+                .select('id,photoBase64,photosBase64')
+                .inFilter('id', slice)
+                .timeout(const Duration(seconds: 15));
+            final foundWithPhotos = <String>{};
+            for (final raw in pRows) {
+              final m = Map<String, dynamic>.from(raw as Map);
+              final id = m['id'] as String?;
+              if (id == null) continue;
+              final rawList = m['photosBase64'] as List<dynamic>?;
+              final list = rawList
+                  ?.map((e) => e.toString().trim())
+                  .where((s) => s.isNotEmpty)
+                  .toList();
+              final single = (m['photoBase64'] as String?)?.trim();
+              if ((list?.isNotEmpty ?? false) || (single?.isNotEmpty ?? false)) {
+                foundWithPhotos.add(id);
+                _emptyPendingPhotoCheckedAt.remove(id);
+              }
+              fetchedPhotos[id] = (single: single, list: list);
+            }
+            for (final id in slice) {
+              if (!foundWithPhotos.contains(id)) {
+                _emptyPendingPhotoCheckedAt[id] = now;
+              }
+            }
+          } catch (chunkErr) {
+            debugPrint(
+              'Pending bill photo chunk fetch notice (${slice.length} ids): $chunkErr',
             );
           }
         }
@@ -976,12 +1093,19 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> savePendingBillsBulk(List<PendingBillModel> bills) =>
-      _upsertChunked(
-        'pending_bills',
-        bills.map((b) => b.toJson()).toList(),
-        errorLabel: 'pending bills',
-      );
+  Future<bool> savePendingBillsBulk(List<PendingBillModel> bills) async {
+    if (bills.isEmpty) return true;
+    final prepared = <PendingBillModel>[];
+    for (final b in bills) {
+      prepared.add(await offloadPendingBillPhotos(b));
+    }
+    return _upsertChunked(
+      'pending_bills',
+      prepared.map((b) => b.toJson()).toList(),
+      chunkSize: 50,
+      errorLabel: 'pending bills',
+    );
+  }
 
   Future<bool> saveCollectionsBulk(List<CollectionModel> collections) =>
       _upsertChunked(

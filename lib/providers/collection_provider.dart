@@ -5669,13 +5669,24 @@ class CollectionProvider extends ChangeNotifier {
       debugPrint('Storage savePendingBills error: $e');
     }
 
-    final ok = await _supabase.savePendingBill(bill);
+    final prepared = await _supabase.offloadPendingBillPhotos(bill);
+    if (prepared.allPhotos.join('|') != bill.allPhotos.join('|')) {
+      final idx = _pendingBills.indexWhere((b) => b.id == bill.id);
+      if (idx != -1) {
+        _pendingBills[idx] = prepared;
+        notifyListeners();
+        try {
+          await _storage.savePendingBills(_pendingBills);
+        } catch (_) {}
+      }
+    }
+    final ok = await _supabase.savePendingBill(prepared);
     if (ok) {
       _dirtyBillIds.remove(bill.id);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
     }
 
-    return bill;
+    return prepared;
   }
 
   Future<int> addPendingBillsBulk(List<PendingBillModel> newBills) async {
@@ -5738,7 +5749,17 @@ class CollectionProvider extends ChangeNotifier {
       } catch (e) {
         debugPrint('Storage updatePendingBill error: $e');
       }
-      final ok = await _supabase.savePendingBill(updatedBill);
+      final prepared = await _supabase.offloadPendingBillPhotos(updatedBill);
+      final preparedIdx = _pendingBills.indexWhere((b) => b.id == updatedBill.id);
+      if (preparedIdx != -1 &&
+          prepared.allPhotos.join('|') != updatedBill.allPhotos.join('|')) {
+        _pendingBills[preparedIdx] = prepared;
+        notifyListeners();
+        try {
+          await _storage.savePendingBills(_pendingBills);
+        } catch (_) {}
+      }
+      final ok = await _supabase.savePendingBill(prepared);
       if (ok) {
         _dirtyBillIds.remove(updatedBill.id);
         await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
@@ -7296,15 +7317,11 @@ _Daily Collection Pro Cash Verification_
       if (resetToAutoGroup) {
         next = p.copyWith(clearOrderGroup: true);
       } else if (cleanTarget == null || cleanTarget.isEmpty) {
-        // Explicit ungrouped marker prevents Manas SKUs from snapping back
-        // into their auto-detected family while leaving Purva SKUs standalone.
-        if (p.firm == OrderCatalogService.manas) {
-          next = p.copyWith(
-            orderGroup: OrderCatalogService.ungroupedOrderGroupMarker,
-          );
-        } else {
-          next = p.copyWith(clearOrderGroup: true);
-        }
+        // Explicit ungrouped marker prevents auto-grouped flat SKUs (both
+        // Manas and Purva) from snapping back into their auto-detected family.
+        next = p.copyWith(
+          orderGroup: OrderCatalogService.ungroupedOrderGroupMarker,
+        );
       } else {
         next = p.copyWith(orderGroup: cleanTarget);
       }
@@ -10008,9 +10025,16 @@ _Daily Collection Pro Cash Verification_
     await _updateDispatchStatus(bill.id, 'delivered_paid');
   }
 
+  bool isBillPendingCloudSync(String billId) => _dirtyBillIds.contains(billId);
+
   /// Pending / partial route bills assigned via [driver.assignedRouteIds] that
   /// are NOT active delivery stops on the current dispatched list, so drivers
   /// can also collect pending route balances seamlessly.
+  ///
+  /// Matches bills by exact route ID, by the outlet's current assigned route,
+  /// OR by normalized English/Marathi route name (e.g. "Pabal Road" == "पाबळ रोड")
+  /// so bills uploaded under an alternate/English route ID never disappear from
+  /// Driver login.
   List<PendingBillModel> getRoutePendingBillsForDriver(UserModel driver) {
     final activeDispatchIds = {
       for (final d in _deliveryDispatches)
@@ -10018,6 +10042,35 @@ _Daily Collection Pro Cash Verification_
     };
     final allowedRoutes = driver.effectiveAssignedRouteIds.toSet();
     if (allowedRoutes.isEmpty) return const [];
+
+    String normRouteName(String raw) => MarathiSearchHelper.toEnglishDisplay(
+      raw,
+    ).toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+
+    final allowedRouteNames = <String>{
+      for (final r in _routes)
+        if (allowedRoutes.contains(r.id) && normRouteName(r.name).isNotEmpty)
+          normRouteName(r.name),
+    };
+    final allowedShopIds = <String>{
+      for (final s in _shops)
+        if (allowedRoutes.contains(s.routeId) ||
+            (s.routeName.trim().isNotEmpty &&
+                allowedRouteNames.contains(normRouteName(s.routeName))))
+          s.id,
+    };
+
+    bool matchesDriverRoute(PendingBillModel b) {
+      if (allowedRoutes.contains(b.routeId)) return true;
+      if (b.shopId.isNotEmpty && allowedShopIds.contains(b.shopId)) return true;
+      final billRouteNorm = normRouteName(b.routeName);
+      if (billRouteNorm.isNotEmpty &&
+          allowedRouteNames.contains(billRouteNorm)) {
+        return true;
+      }
+      return false;
+    }
+
     return _pendingBills
         .where(
           (b) =>
@@ -10025,7 +10078,7 @@ _Daily Collection Pro Cash Verification_
               !isBillAwaitingDelivery(b) &&
               !b.isPaid &&
               b.balanceDue > 0.50 &&
-              allowedRoutes.contains(b.routeId) &&
+              matchesDriverRoute(b) &&
               !activeDispatchIds.contains(b.id),
         )
         .toList()
