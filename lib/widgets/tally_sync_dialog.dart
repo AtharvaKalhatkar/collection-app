@@ -189,6 +189,9 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
       await TallyIntegrationService.exportSalesBillsToTallyExcel(
         bills: list,
         companyName: _selectedFirm == 'All' ? 'Purva_and_Manas' : _selectedFirm,
+        partyNameOverridesByBillId: provider.buildSalesTallyPartyNameOverrides(
+          list,
+        ),
       );
       if (mounted) {
         QuickAlert.success(context, 'Exported ${list.length} Sales Bills to Accounting Excel!');

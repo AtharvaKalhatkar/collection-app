@@ -2534,9 +2534,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _exportSalesRegisterXml(List<SalesBillModel> bills) async {
+    final provider = context.read<CollectionProvider>();
     await TallyIntegrationService.exportSalesBillsToTallyXml(
       bills: bills,
       companyName: _activeFirm,
+      partyNameOverridesByBillId: provider.buildSalesTallyPartyNameOverrides(
+        bills,
+      ),
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -2574,9 +2578,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     if (confirmed != true || !mounted) return;
 
     try {
+      final provider = context.read<CollectionProvider>();
       final result = await TallyIntegrationService.sendSalesBillsToLocalTally(
         bills: bills,
         companyName: _activeFirm,
+        partyNameOverridesByBillId: provider.buildSalesTallyPartyNameOverrides(
+          bills,
+        ),
       );
       if (!mounted) return;
 
@@ -2629,9 +2637,13 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   }
 
   Future<void> _exportSalesRegisterExcel(List<SalesBillModel> bills) async {
+    final provider = context.read<CollectionProvider>();
     await TallyIntegrationService.exportSalesBillsToTallyExcel(
       bills: bills,
       companyName: _activeFirm,
+      partyNameOverridesByBillId: provider.buildSalesTallyPartyNameOverrides(
+        bills,
+      ),
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

@@ -120,8 +120,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       }
     } else {
       _billNoCtrl.text = provider.generateNextSalesInvoiceNumber(_firm);
-      if (provider.allShops.isNotEmpty) {
-        _selectedShop = provider.allShops.first;
+      final initialCustomers = provider.allBillingCustomers;
+      if (initialCustomers.isNotEmpty) {
+        _selectedShop = initialCustomers.first;
         _shopSearchCtrl.text = provider.formatBillingDisplay(
           _selectedShop!.name,
         );
@@ -344,7 +345,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             final nextId = val == '__all__' ? null : val;
             setState(() {
               _selectedRouteId = nextId;
-              final matching = provider.allShops.where(
+              final matching = provider.allBillingCustomers.where(
                 (s) => nextId == null || s.routeId == nextId,
               );
               if (matching.isNotEmpty) {
@@ -1203,7 +1204,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     super.build(context);
     final provider = context.watch<CollectionProvider>();
     final routes = provider.allRoutes;
-    final routeShops = provider.allShops.where((s) {
+    final allCustomers = provider.allBillingCustomers;
+    final routeShops = allCustomers.where((s) {
       if (_selectedRouteId != null && s.routeId != _selectedRouteId) {
         return false;
       }
@@ -1734,9 +1736,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               onChanged: (val) {
                                 setState(() {
                                   _selectedRouteId = val;
-                                  final matching = provider.allShops.where(
-                                    (s) => val == null || s.routeId == val,
-                                  );
+                                  final matching = provider.allBillingCustomers
+                                      .where(
+                                        (s) => val == null || s.routeId == val,
+                                      );
                                   if (matching.isNotEmpty) {
                                     _selectedShop = matching.first;
                                     _shopSearchCtrl.text = provider
@@ -1771,28 +1774,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   _focusAndSelect(_routeFocus),
                               displayStringForOption: (s) =>
                                   provider.formatBillingDisplay(s.name),
-                              optionsBuilder: (q) {
-                                if (q.isEmpty)
-                                  return dropdownShops.take(40).toList();
-                                return dropdownShops
-                                    .where((s) {
-                                      return MarathiSearchHelper.matches(
-                                            s.name,
-                                            q,
-                                          ) ||
-                                          provider
-                                              .formatBillingDisplay(s.name)
-                                              .toLowerCase()
-                                              .contains(q.toLowerCase()) ||
-                                          MarathiSearchHelper.matches(
-                                            s.routeName,
-                                            q,
-                                          ) ||
-                                          s.mobileNumber.contains(q);
-                                    })
-                                    .take(40)
-                                    .toList();
-                              },
+                              optionsBuilder: (q) => _searchBillingCustomers(
+                                provider,
+                                dropdownShops,
+                                q,
+                              ),
                               onSelected: (shop) {
                                 setState(() {
                                   _selectedShop = shop;
@@ -2865,6 +2851,66 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         },
       ),
     );
+  }
+
+  List<ShopModel> _searchBillingCustomers(
+    CollectionProvider provider,
+    List<ShopModel> candidates,
+    String rawQuery,
+  ) {
+    final q = rawQuery.trim();
+    if (q.isEmpty) return candidates.take(60).toList();
+    final qLower = q.toLowerCase();
+
+    final scored = <({ShopModel shop, int rank})>[];
+    for (final s in candidates) {
+      final rawLower = s.name.trim().toLowerCase();
+      final display = provider.formatBillingDisplay(s.name);
+      final displayLower = display.toLowerCase();
+      final override = provider.englishNameOverrideFor(s.name).trim();
+      final overrideLower = override.toLowerCase();
+      final alias = provider.ledgerAliasForShop(s);
+      final aliasLower = alias.toLowerCase();
+
+      int? rank;
+      if (rawLower == qLower ||
+          displayLower == qLower ||
+          (overrideLower.isNotEmpty && overrideLower == qLower) ||
+          (aliasLower.isNotEmpty && aliasLower == qLower)) {
+        rank = 0;
+      } else if (rawLower.startsWith(qLower) ||
+          displayLower.startsWith(qLower) ||
+          (overrideLower.isNotEmpty && overrideLower.startsWith(qLower)) ||
+          (aliasLower.isNotEmpty && aliasLower.startsWith(qLower))) {
+        rank = 1;
+      } else if (rawLower.contains(qLower) ||
+          displayLower.contains(qLower) ||
+          (overrideLower.isNotEmpty && overrideLower.contains(qLower)) ||
+          (aliasLower.isNotEmpty && aliasLower.contains(qLower)) ||
+          s.mobileNumber.contains(q)) {
+        rank = 2;
+      } else if (MarathiSearchHelper.matches(s.name, q) ||
+          (display != s.name && MarathiSearchHelper.matches(display, q)) ||
+          (override.isNotEmpty && MarathiSearchHelper.matches(override, q)) ||
+          MarathiSearchHelper.matches(s.routeName, q)) {
+        rank = 3;
+      }
+      if (rank != null) {
+        scored.add((shop: s, rank: rank));
+      }
+    }
+
+    scored.sort((a, b) {
+      final r = a.rank.compareTo(b.rank);
+      if (r != 0) return r;
+      return provider
+          .formatBillingDisplay(a.shop.name)
+          .toLowerCase()
+          .compareTo(
+            provider.formatBillingDisplay(b.shop.name).toLowerCase(),
+          );
+    });
+    return scored.take(60).map((e) => e.shop).toList();
   }
 
   InputDecoration _fieldDecoration(String label) => InputDecoration(

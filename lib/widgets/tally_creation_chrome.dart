@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../utils/marathi_search_helper.dart';
+
 /// Authentic Tally Prime Silver visual palette used across Creation/Alteration screens.
 class TallyPalette {
   TallyPalette._();
@@ -622,7 +624,10 @@ class _TallySelectionSidePaneState extends State<TallySelectionSidePane> {
             .where(
               (o) =>
                   o.label.toLowerCase().contains(q) ||
-                  (o.subtitle?.toLowerCase().contains(q) ?? false),
+                  (o.subtitle?.toLowerCase().contains(q) ?? false) ||
+                  MarathiSearchHelper.matches(o.label, q) ||
+                  (o.subtitle != null &&
+                      MarathiSearchHelper.matches(o.subtitle!, q)),
             )
             .toList();
 

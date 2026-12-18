@@ -506,6 +506,7 @@ class TallyIntegrationService {
     List<SalesBillModel> salesBills = const [],
     List<PurchaseBillModel> purchaseBills = const [],
     List<CollectionModel> collections = const [],
+    Map<String, String> partyNameOverridesByBillId = const {},
   }) {
     final excel = xl.Excel.createExcel();
     final sheet = excel['Accounting Voucher'];
@@ -661,12 +662,18 @@ class TallyIntegrationService {
     }
 
     for (final bill in salesBills) {
+      final rawPartyOverride =
+          partyNameOverridesByBillId[bill.id]?.trim() ?? '';
+      final resolvedPartyLedger = rawPartyOverride.isNotEmpty &&
+              !_hasDevanagari(rawPartyOverride)
+          ? rawPartyOverride
+          : _englishLedgerName(bill.shopName);
       writeRow(
         date: bill.billDate,
         voucherType: 'Sales',
         voucherNumber: bill.billNumber,
         address: MarathiSearchHelper.toEnglishDisplay(bill.shopAddress.trim()),
-        ledgerName: _englishLedgerName(bill.shopName),
+        ledgerName: resolvedPartyLedger,
         amount: bill.grandTotal.abs(),
         drCr: 'Dr',
       );
@@ -779,8 +786,12 @@ class TallyIntegrationService {
   static Future<void> exportSalesBillsToTallyExcel({
     required List<SalesBillModel> bills,
     required String companyName,
+    Map<String, String> partyNameOverridesByBillId = const {},
   }) async {
-    final bytes = buildAccountingVoucherExcelBytes(salesBills: bills);
+    final bytes = buildAccountingVoucherExcelBytes(
+      salesBills: bills,
+      partyNameOverridesByBillId: partyNameOverridesByBillId,
+    );
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
     final cleanCompany = companyName.replaceAll(RegExp(r'\s+'), '_');
     await downloadFile(
@@ -983,6 +994,7 @@ class TallyIntegrationService {
   static String generateSalesBillsXml({
     required List<SalesBillModel> bills,
     required String companyName,
+    Map<String, String> partyNameOverridesByBillId = const {},
   }) {
     final buffer = StringBuffer();
     buffer.writeln('<?xml version="1.0" encoding="utf-8"?>');
@@ -1011,12 +1023,17 @@ class TallyIntegrationService {
         if (bill.notes != null && bill.notes!.trim().isNotEmpty)
           MarathiSearchHelper.toEnglishDisplay(bill.notes!.trim()),
       ];
+      final rawOverride = partyNameOverridesByBillId[bill.id]?.trim() ?? '';
+      final resolvedParty =
+          rawOverride.isNotEmpty && !_hasDevanagari(rawOverride)
+          ? rawOverride
+          : _englishLedgerName(bill.shopName);
       _writeInventoryVoucherXml(
         buffer: buffer,
         isSales: true,
         billNumber: bill.billNumber,
         billDate: bill.billDate,
-        partyName: _englishLedgerName(bill.shopName),
+        partyName: resolvedParty,
         firmName: bill.firm,
         items: bill.items,
         subtotal: bill.subtotal,
@@ -1037,10 +1054,12 @@ class TallyIntegrationService {
   static Future<void> exportSalesBillsToTallyXml({
     required List<SalesBillModel> bills,
     required String companyName,
+    Map<String, String> partyNameOverridesByBillId = const {},
   }) async {
     final xmlContent = generateSalesBillsXml(
       bills: bills,
       companyName: companyName,
+      partyNameOverridesByBillId: partyNameOverridesByBillId,
     );
     final bytes = utf8.encode(xmlContent);
     final timestamp = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
@@ -1055,6 +1074,7 @@ class TallyIntegrationService {
   static Future<TallySalesSendResult> sendSalesBillsToLocalTally({
     required List<SalesBillModel> bills,
     required String companyName,
+    Map<String, String> partyNameOverridesByBillId = const {},
     bool? isWebOverride,
     bool? isDesktopOverride,
     Uri? appUriOverride,
@@ -1069,7 +1089,11 @@ class TallyIntegrationService {
             (defaultTargetPlatform == TargetPlatform.windows ||
                 defaultTargetPlatform == TargetPlatform.linux ||
                 defaultTargetPlatform == TargetPlatform.macOS));
-    final xmlBody = generateSalesBillsXml(bills: bills, companyName: companyName);
+    final xmlBody = generateSalesBillsXml(
+      bills: bills,
+      companyName: companyName,
+      partyNameOverridesByBillId: partyNameOverridesByBillId,
+    );
     final ownClient = client == null;
     final httpClient = client ?? http.Client();
 

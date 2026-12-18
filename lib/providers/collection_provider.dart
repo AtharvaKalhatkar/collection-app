@@ -836,9 +836,247 @@ class CollectionProvider extends ChangeNotifier {
         );
       }
     }
+    for (final l in _tallyLedgers) {
+      if (l.groupName != TallyLedgerGroups.sundryCreditors) continue;
+      final rawName = l.name.trim();
+      final k = rawName.toLowerCase();
+      if (k.isEmpty || byKey.containsKey(k)) continue;
+      byKey[k] = PurchasePartyModel(
+        id: (l.linkedPurchasePartyId?.trim().isNotEmpty == true)
+            ? l.linkedPurchasePartyId!.trim()
+            : l.id,
+        name: rawName,
+        firm: l.firm,
+        gstin: l.gstin,
+        mobileNumber: l.mobileNumber,
+        address: l.address,
+        createdAt: l.createdAt,
+      );
+    }
     final list = byKey.values.toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return list;
+  }
+
+  /// Unifies active outlets (`_shops`) with any `Sundry Debtors` ledgers in
+  /// `_tallyLedgers` whose linked outlet is missing or unlinked, so Sales Billing
+  /// never hides a ledger that exists in ERP > Ledger.
+  List<ShopModel> get allBillingCustomers {
+    final result = List<ShopModel>.from(_shops);
+    final knownShopIds = <String>{for (final s in _shops) s.id};
+    final knownNames = <String>{
+      for (final s in _shops) s.name.trim().toLowerCase(),
+    };
+    final knownNameRoutes = <String>{
+      for (final s in _shops) '${s.name.trim().toLowerCase()}|${s.routeId}',
+    };
+
+    final extras = <ShopModel>[];
+    for (final l in _tallyLedgers) {
+      if (l.groupName != TallyLedgerGroups.sundryDebtors) continue;
+      final cleanName = l.name.trim();
+      if (cleanName.isEmpty) continue;
+      final linkedId = l.linkedShopId?.trim() ?? '';
+      if (linkedId.isNotEmpty && knownShopIds.contains(linkedId)) continue;
+
+      String resolvedRouteId = l.routeId?.trim() ?? '';
+      String resolvedRouteName = l.routeName?.trim() ?? '';
+      final routeById = _routes.where((r) => r.id == resolvedRouteId).toList();
+      if (routeById.isNotEmpty) {
+        resolvedRouteName = routeById.first.name;
+      } else {
+        final routeByName = _routes
+            .where(
+              (r) =>
+                  r.name.trim().toLowerCase() ==
+                  resolvedRouteName.toLowerCase(),
+            )
+            .toList();
+        if (routeByName.isNotEmpty) {
+          resolvedRouteId = routeByName.first.id;
+          resolvedRouteName = routeByName.first.name;
+        } else if (_routes.isNotEmpty) {
+          resolvedRouteId = _routes.first.id;
+          resolvedRouteName = _routes.first.name;
+        } else {
+          resolvedRouteId = 'default_route';
+          if (resolvedRouteName.isEmpty) resolvedRouteName = 'Default';
+        }
+      }
+
+      final nameKey = cleanName.toLowerCase();
+      if (knownNameRoutes.contains('$nameKey|$resolvedRouteId') ||
+          knownNames.contains(nameKey)) {
+        continue;
+      }
+
+      final synthId = linkedId.isNotEmpty ? linkedId : l.id;
+      knownShopIds.add(synthId);
+      knownNames.add(nameKey);
+      knownNameRoutes.add('$nameKey|$resolvedRouteId');
+      extras.add(
+        ShopModel(
+          id: synthId,
+          name: cleanName,
+          routeId: resolvedRouteId,
+          routeName: resolvedRouteName,
+          mobileNumber: l.mobileNumber,
+          address: l.address,
+          createdAt: l.createdAt,
+        ),
+      );
+    }
+    extras.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    result.addAll(extras);
+    return result;
+  }
+
+  TallyLedgerModel? findLedgerForShop(ShopModel shop, {String? firm}) {
+    final normName = shop.name.trim().toLowerCase();
+    TallyLedgerModel? fallback;
+    for (final l in _tallyLedgers) {
+      final matchesLink = l.linkedShopId == shop.id || l.id == shop.id;
+      final matchesName =
+          normName.isNotEmpty && l.name.trim().toLowerCase() == normName;
+      if (!matchesLink && !matchesName) continue;
+      if (firm != null &&
+          l.firm.trim().toLowerCase() == firm.trim().toLowerCase()) {
+        return l;
+      }
+      fallback ??= l;
+    }
+    return fallback;
+  }
+
+  String ledgerAliasForShop(ShopModel shop, {String? firm}) =>
+      findLedgerForShop(shop, firm: firm)?.alias.trim() ?? '';
+
+  /// Resolves the exact Tally party ledger name for a sales bill / party:
+  /// 1) Explicit English/Tally name override for `shopName`,
+  /// 2) Linked non-Devanagari `TallyLedgerModel` name (`name` or `mailingName`),
+  /// 3) Phonetic English fallback (via MarathiSearchHelper).
+  String resolveTallyPartyName(
+    String shopName, {
+    String? shopId,
+    String? firm,
+  }) {
+    final override = englishNameOverrideFor(shopName).trim();
+    if (override.isNotEmpty && !MarathiSearchHelper.hasDevanagari(override)) {
+      return override;
+    }
+    final dummyShop = ShopModel(
+      id: shopId ?? '',
+      name: shopName,
+      routeId: '',
+      routeName: '',
+      mobileNumber: '',
+      address: '',
+    );
+    final ledger = findLedgerForShop(dummyShop, firm: firm);
+    if (ledger != null) {
+      final mName = ledger.mailingName.trim();
+      if (mName.isNotEmpty && !MarathiSearchHelper.hasDevanagari(mName)) {
+        return mName;
+      }
+      final lName = ledger.name.trim();
+      if (lName.isNotEmpty && !MarathiSearchHelper.hasDevanagari(lName)) {
+        return lName;
+      }
+    }
+    final proper = MarathiSearchHelper.toProperEnglishName(shopName.trim());
+    if (!MarathiSearchHelper.hasDevanagari(proper)) return proper;
+    return MarathiSearchHelper.toEnglishDisplay(shopName.trim());
+  }
+
+  Map<String, String> buildSalesTallyPartyNameOverrides(
+    List<SalesBillModel> bills,
+  ) {
+    return {
+      for (final b in bills)
+        b.id: resolveTallyPartyName(b.shopName, shopId: b.shopId, firm: b.firm),
+    };
+  }
+
+  /// Ensures a billing customer (such as a `Sundry Debtors` ledger whose linked
+  /// outlet was missing) is saved in `_shops` and linked back to `_tallyLedgers`.
+  Future<ShopModel> ensureBillingCustomerShop(ShopModel selected) async {
+    final existingIdx = _shops.indexWhere((s) => s.id == selected.id);
+    if (existingIdx != -1) return _shops[existingIdx];
+
+    String resolvedRouteId = selected.routeId;
+    String resolvedRouteName = selected.routeName;
+    if (_routes.isEmpty) {
+      final defaultRoute = await addRoute(
+        name: resolvedRouteName.trim().isNotEmpty
+            ? resolvedRouteName.trim()
+            : 'Default',
+      );
+      resolvedRouteId = defaultRoute.id;
+      resolvedRouteName = defaultRoute.name;
+    } else if (!_routes.any((r) => r.id == resolvedRouteId)) {
+      resolvedRouteId = _routes.first.id;
+      resolvedRouteName = _routes.first.name;
+    } else {
+      resolvedRouteName =
+          _routes.firstWhere((r) => r.id == resolvedRouteId).name;
+    }
+
+    final shopId = selected.id.startsWith('tled_')
+        ? _uuid.v4()
+        : selected.id;
+    final ensured = ShopModel(
+      id: shopId,
+      name: selected.name.trim(),
+      routeId: resolvedRouteId,
+      routeName: resolvedRouteName,
+      mobileNumber: selected.mobileNumber.trim().isEmpty
+          ? '0000000000'
+          : selected.mobileNumber.trim(),
+      address: selected.address.trim(),
+      createdAt: selected.createdAt,
+    );
+
+    _locallyDeletedShopIds.remove(ensured.id);
+    _shops.add(ensured);
+    _dirtyShopIds.add(ensured.id);
+    await _storage.saveDeletedShopIds(_locallyDeletedShopIds);
+    await _storage.saveIdSet(_keyDirtyShops, _dirtyShopIds);
+    await _storage.saveShops(_shops);
+
+    bool ledgerUpdated = false;
+    for (int i = 0; i < _tallyLedgers.length; i++) {
+      final l = _tallyLedgers[i];
+      if (l.id == selected.id ||
+          l.linkedShopId == selected.id ||
+          (l.groupName == TallyLedgerGroups.sundryDebtors &&
+              l.name.trim().toLowerCase() ==
+                  ensured.name.toLowerCase())) {
+        if (l.linkedShopId != ensured.id) {
+          _tallyLedgers[i] = l.copyWith(
+            linkedShopId: ensured.id,
+            routeId: ensured.routeId,
+            routeName: ensured.routeName,
+          );
+          ledgerUpdated = true;
+        }
+      }
+    }
+    if (ledgerUpdated) {
+      _dirtyTallyLedgersFlag = true;
+      await _storage.saveTallyLedgers(_tallyLedgers);
+      await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, true);
+    }
+
+    notifyListeners();
+    if (await _supabase.saveShop(ensured)) {
+      _dirtyShopIds.remove(ensured.id);
+      await _storage.saveIdSet(_keyDirtyShops, _dirtyShopIds);
+    }
+    if (ledgerUpdated && await _supabase.saveTallyLedgers(_tallyLedgers)) {
+      _dirtyTallyLedgersFlag = false;
+      await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, false);
+    }
+    return ensured;
   }
 
   List<SalesOrderModel> get salesOrders => _salesOrders;
@@ -4545,6 +4783,13 @@ class CollectionProvider extends ChangeNotifier {
     _shops.removeWhere((s) => s.id == shopId);
     _dirtyShopIds.remove(shopId);
     _locallyDeletedShopIds.add(shopId);
+    final removedLedgers = _tallyLedgers.any((l) => l.linkedShopId == shopId);
+    if (removedLedgers) {
+      _tallyLedgers.removeWhere((l) => l.linkedShopId == shopId);
+      _dirtyTallyLedgersFlag = true;
+      await _storage.saveTallyLedgers(_tallyLedgers);
+      await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, true);
+    }
     final affectedRoutes = <String>[];
     for (final entry in _routeOutletOrders.entries) {
       if (entry.value.remove(shopId)) {
@@ -4567,6 +4812,10 @@ class CollectionProvider extends ChangeNotifier {
     if (await _supabase.deleteShop(shopId)) {
       _locallyDeletedShopIds.remove(shopId);
       await _storage.saveDeletedShopIds(_locallyDeletedShopIds);
+    }
+    if (removedLedgers && await _supabase.saveTallyLedgers(_tallyLedgers)) {
+      _dirtyTallyLedgersFlag = false;
+      await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, false);
     }
     for (final rId in affectedRoutes) {
       if (await _supabase.saveRouteOutletOrder(
@@ -8429,7 +8678,41 @@ _Daily Collection Pro Cash Verification_
     final resolvedPendingId = draftBill.pendingBillId.trim().isNotEmpty
         ? draftBill.pendingBillId.trim()
         : 'pb_sb_${_uuid.v4()}';
-    final finalBill = draftBill.copyWith(pendingBillId: resolvedPendingId);
+    SalesBillModel finalBill = draftBill.copyWith(
+      pendingBillId: resolvedPendingId,
+    );
+    if (finalBill.shopId.trim().isNotEmpty &&
+        !_shops.any((s) => s.id == finalBill.shopId)) {
+      final matchingLedger = _tallyLedgers
+          .where(
+            (l) =>
+                l.groupName == TallyLedgerGroups.sundryDebtors &&
+                (l.id == finalBill.shopId || l.linkedShopId == finalBill.shopId),
+          )
+          .firstOrNull;
+      final ensuredShop = await ensureBillingCustomerShop(
+        ShopModel(
+          id: finalBill.shopId,
+          name: finalBill.shopName,
+          routeId: finalBill.routeId,
+          routeName: finalBill.routeName,
+          mobileNumber: finalBill.shopMobile.isNotEmpty
+              ? finalBill.shopMobile
+              : (matchingLedger?.mobileNumber ?? ''),
+          address: finalBill.shopAddress.isNotEmpty
+              ? finalBill.shopAddress
+              : (matchingLedger?.address ?? ''),
+        ),
+      );
+      finalBill = finalBill.copyWith(
+        shopId: ensuredShop.id,
+        shopName: ensuredShop.name,
+        routeId: ensuredShop.routeId,
+        routeName: ensuredShop.routeName,
+        shopMobile: ensuredShop.mobileNumber,
+        shopAddress: ensuredShop.address,
+      );
+    }
 
     final touchedProductIds = <String>{};
     final deductedItems = <ErpBillLineItem>[];
