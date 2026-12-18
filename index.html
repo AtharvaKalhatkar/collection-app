@@ -123,19 +123,72 @@
       padding: 4px;
       cursor: pointer;
     }
-  </style>
-  <!-- In-browser Fast OCR Engine (Preloaded for instant bill scanning) -->
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <!-- PDF.js for exact native GST PDF text + canvas rendering when scanned PDF -->
-  <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-  <script>
-    if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-        'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    #app-boot-splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #0F172A;
+      color: #F8FAFC;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      z-index: 999999;
+      transition: opacity 0.25s ease;
     }
-  </script>
+    #app-boot-splash img {
+      width: 68px;
+      height: 68px;
+      border-radius: 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    #app-boot-splash .boot-title {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+      margin-bottom: 6px;
+    }
+    #app-boot-splash .boot-sub {
+      font-size: 12.5px;
+      color: #94A3B8;
+      margin-bottom: 18px;
+    }
+    #app-boot-splash .boot-spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(255, 255, 255, 0.16);
+      border-top-color: #38BDF8;
+      border-radius: 50%;
+      animation: bootSpin 0.8s linear infinite;
+    }
+    #app-boot-retry {
+      display: none;
+      margin-top: 18px;
+      background: #1E293B;
+      color: #E2E8F0;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    @keyframes bootSpin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
 </head>
 <body style="margin:0; background:#0F172A;">
+
+  <!-- Initial Branded Boot Loader (removed automatically on first Flutter frame) -->
+  <div id="app-boot-splash">
+    <img src="icons/Icon-192.png" alt="Purva Enterprises">
+    <div class="boot-title">Purva Enterprises</div>
+    <div class="boot-sub">Opening app...</div>
+    <div class="boot-spinner"></div>
+    <button id="app-boot-retry" onclick="window.location.reload()">Slow network? Tap to Retry</button>
+  </div>
 
   <!-- PWA Install Banner -->
   <div id="pwa-install-banner">
@@ -153,6 +206,24 @@
   </div>
 
   <script>
+    // Remove HTML boot splash once Flutter paints its first frame
+    (function() {
+      var retryTimer = setTimeout(function() {
+        var btn = document.getElementById('app-boot-retry');
+        if (btn) btn.style.display = 'inline-block';
+      }, 15000);
+      window.addEventListener('flutter-first-frame', function() {
+        clearTimeout(retryTimer);
+        var splash = document.getElementById('app-boot-splash');
+        if (splash) {
+          splash.style.opacity = '0';
+          setTimeout(function() {
+            if (splash.parentNode) splash.parentNode.removeChild(splash);
+          }, 260);
+        }
+      });
+    })();
+
     // Prevent iOS Safari native pinch-zoom from hijacking 2-finger map gestures
     ['gesturestart', 'gesturechange', 'gestureend'].forEach(function(evt) {
       document.addEventListener(evt, function(e) { e.preventDefault(); }, { passive: false });
@@ -277,10 +348,49 @@
       if (banner) banner.style.display = 'none';
     });
 
-    // Global in-browser Fast OCR Engine with Pre-warming and Live Percentage Progress
+    // Global in-browser OCR Engine (loaded lazily on-demand so app startup never blocks on external CDNs)
     let _tessWorker = null;
     let _tessWorkerPromise = null;
     let _purchaseOcrProgressFn = null;
+    const _loadedExternalScripts = new Map();
+
+    function _loadExternalScriptOnce(url, timeoutMs) {
+      if (_loadedExternalScripts.has(url)) return _loadedExternalScripts.get(url);
+      const p = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = url;
+        s.async = true;
+        const timer = setTimeout(() => {
+          _loadedExternalScripts.delete(url);
+          reject(new Error('Timed out loading ' + url));
+        }, timeoutMs || 15000);
+        s.onload = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        s.onerror = () => {
+          clearTimeout(timer);
+          _loadedExternalScripts.delete(url);
+          reject(new Error('Failed loading ' + url));
+        };
+        document.head.appendChild(s);
+      });
+      _loadedExternalScripts.set(url, p);
+      return p;
+    }
+
+    async function _ensurePdfJsLoaded() {
+      if (!window.pdfjsLib) {
+        await _loadExternalScriptOnce(
+          'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
+          18000,
+        );
+      }
+      if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+      }
+    }
 
     function _emitPurchaseOcrProgress(fraction, message) {
       if (typeof _purchaseOcrProgressFn === 'function') {
@@ -299,6 +409,13 @@
 
       _tessWorkerPromise = (async () => {
         try {
+          if (typeof Tesseract === 'undefined') {
+            _emitPurchaseOcrProgress(0.05, 'Loading OCR library...');
+            await _loadExternalScriptOnce(
+              'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',
+              18000,
+            );
+          }
           if (typeof Tesseract === 'undefined') {
             _tessWorkerPromise = null;
             return null;
@@ -344,10 +461,7 @@
       return _tessWorkerPromise;
     }
 
-    // Pre-warm silently in background 1.5s after page load
-    window.addEventListener('load', () => {
-      setTimeout(() => { initTesseractWorker(); }, 1500);
-    });
+    // Do NOT pre-warm external 15 MB OCR models during initial boot; OCR loads on first scan.
 
     window.extractBillTextFromBase64 = async function(base64Data, callback) {
       try {
@@ -624,6 +738,7 @@
         const worker = await initTesseractWorker();
 
         if (lowerMime.includes('pdf')) {
+          await _ensurePdfJsLoaded();
           if (!window.pdfjsLib) {
             throw new Error('PDF reader library did not load in browser.');
           }

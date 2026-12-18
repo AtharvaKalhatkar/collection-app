@@ -1,5 +1,5 @@
 // PWA Service Worker for Daily Collection App
-const CACHE_NAME = 'daily-collection-pwa-v10';
+const CACHE_NAME = 'daily-collection-pwa-v11';
 const PRECACHE_ASSETS = [
   './manifest.json',
   './favicon.png',
@@ -36,13 +36,13 @@ self.addEventListener('activate', (event) => {
 function isAppShellOrCodeRequest(request, url) {
   if (request.mode === 'navigate') return true;
   const p = url.pathname.toLowerCase();
+  if (p.includes('/canvaskit/')) return false;
   return (
     p.endsWith('/') ||
     p.endsWith('.html') ||
     p.endsWith('.js') ||
     p.endsWith('.mjs') ||
-    p.endsWith('.json') ||
-    p.endsWith('.wasm')
+    p.endsWith('.json')
   );
 }
 
