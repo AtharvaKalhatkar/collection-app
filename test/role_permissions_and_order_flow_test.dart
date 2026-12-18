@@ -912,11 +912,12 @@ void main() {
         expect(find.text('Navigate'), findsOneWidget);
         expect(find.text('Update GPS'), findsOneWidget);
 
-        // Tap Book Order -> opens OutletOrderBookingScreen with direct CS/UT inputs
+        // Tap Book Order -> opens OutletOrderBookingScreen with Company filter (no Category/Subcategory) & direct CS/UT inputs
         await tester.tap(find.text('Book Order'));
         await tester.pumpAndSettle();
-        expect(find.text('Category'), findsOneWidget);
-        expect(find.text('Subcategory'), findsOneWidget);
+        expect(find.text('All Companies'), findsOneWidget);
+        expect(find.text('Category'), findsNothing);
+        expect(find.text('Subcategory'), findsNothing);
         expect(find.text('NIPMB-115GX4(11.04KG)Rs.30 -GREEN'), findsOneWidget);
 
         // Enter 2 in direct CS TextField inside the product list
@@ -1708,18 +1709,16 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Switch firm to Manas -> Company Dabur -> Health & Personal Care
+        // Switch firm to Manas -> Company Dabur (no Category/Subcategory dropdowns)
         await tester.tap(find.text('Manas'));
         await tester.pumpAndSettle();
+
+        expect(find.text('All Category'), findsNothing);
+        expect(find.text('All Subcategory'), findsNothing);
 
         await tester.tap(find.text('All Companies'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Dabur').last);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('All Category'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Health & Personal Care').last);
         await tester.pumpAndSettle();
 
         // Narrow the list to the Amla packs with the in-screen search.

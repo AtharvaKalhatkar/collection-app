@@ -47,8 +47,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   String _selectedFirm = OrderCatalogService.purva;
   String _selectedCompany = 'All Companies';
-  String _selectedCategory = 'All Category';
-  String _selectedSubcategory = 'All Subcategory';
   String _searchQuery = '';
 
   // CartKey (productId or productId__variant) -> OrderItem
@@ -1165,12 +1163,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         initialCompany: _selectedCompany != 'All Companies'
             ? _selectedCompany
             : null,
-        initialCategory: _selectedCategory != 'All Category'
-            ? _selectedCategory
-            : null,
-        initialSubcategory: _selectedSubcategory != 'All Subcategory'
-            ? _selectedSubcategory
-            : null,
         enableSchemeAndStock: canManageStock,
       ),
     );
@@ -1178,8 +1170,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       setState(() {
         _selectedFirm = added.firm;
         _selectedCompany = added.company;
-        _selectedCategory = added.category;
-        _selectedSubcategory = added.subcategory;
       });
     }
   }
@@ -2901,40 +2891,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         ? _selectedCompany
         : 'All Companies';
 
-    final rawCategories = OrderCatalogService.getCategories(
-      _selectedFirm,
-      validCompany != 'All Companies' ? validCompany : null,
-    );
-    final categories = ['All Category', ...rawCategories];
-    final validCategory = categories.contains(_selectedCategory)
-        ? _selectedCategory
-        : 'All Category';
-
-    final rawSubcategories = OrderCatalogService.getSubcategories(
-      _selectedFirm,
-      validCompany != 'All Companies' ? validCompany : null,
-      validCategory != 'All Category' ? validCategory : null,
-    );
-    final subcategories = ['All Subcategory', ...rawSubcategories];
-    final validSubcategory = subcategories.contains(_selectedSubcategory)
-        ? _selectedSubcategory
-        : 'All Subcategory';
-
     var products = OrderCatalogService.getProducts(
       firm: _selectedFirm,
       company: validCompany != 'All Companies' ? validCompany : null,
-      category: validCategory != 'All Category' ? validCategory : null,
-      subcategory: validSubcategory != 'All Subcategory'
-          ? validSubcategory
-          : null,
       query: _searchQuery,
     );
     var usedFirmWideSearchFallback = false;
     if (products.isEmpty &&
         _searchQuery.trim().isNotEmpty &&
-        (validCompany != 'All Companies' ||
-            validCategory != 'All Category' ||
-            validSubcategory != 'All Subcategory')) {
+        validCompany != 'All Companies') {
       final firmWide = OrderCatalogService.getProducts(
         firm: _selectedFirm,
         query: _searchQuery,
@@ -3119,134 +3084,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             if (val != null) {
                               setState(() {
                                 _selectedCompany = val;
-                                _selectedCategory = 'All Category';
-                                _selectedSubcategory = 'All Subcategory';
                               });
                             }
                           },
                         ),
                       ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-
-              // Row 2: Labeled Category & Subcategory Side-by-Side (Exact match to Image 4 & 6)
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Category',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFF64748B),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Container(
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFCBD5E1)),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: validCategory,
-                              isExpanded: true,
-                              icon: const Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                color: Color(0xFF475569),
-                                size: 18,
-                              ),
-                              items: categories.map((cat) {
-                                return DropdownMenuItem<String>(
-                                  value: cat,
-                                  child: Text(
-                                    cat,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF0F172A),
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                );
-                              }).toList(),
-                              onChanged: (val) {
-                                if (val != null) {
-                                  setState(() {
-                                    _selectedCategory = val;
-                                    _selectedSubcategory = 'All Subcategory';
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Subcategory',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Color(0xFF64748B),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Container(
-                          height: 36,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFCBD5E1)),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: validSubcategory,
-                              isExpanded: true,
-                              icon: const Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                color: Color(0xFF475569),
-                                size: 18,
-                              ),
-                              items: subcategories.map((sub) {
-                                return DropdownMenuItem<String>(
-                                  value: sub,
-                                  child: Text(
-                                    sub,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF0F172A),
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                );
-                              }).toList(),
-                              onChanged: (val) {
-                                if (val != null) {
-                                  setState(() => _selectedSubcategory = val);
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 ],
@@ -3282,8 +3124,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   onTap: () {
                     setState(() {
                       _selectedCompany = 'All Companies';
-                      _selectedCategory = 'All Category';
-                      _selectedSubcategory = 'All Subcategory';
                     });
                   },
                   child: const Text(
@@ -3318,7 +3158,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         Text(
                           _searchQuery.trim().isNotEmpty
                               ? 'No products found for "$_searchQuery" in $_selectedFirm'
-                              : 'No products found in $_selectedCompany > $_selectedCategory',
+                              : 'No products found in $_selectedCompany',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 14,
@@ -3333,8 +3173,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               setState(() {
                                 _selectedFirm = otherFirm;
                                 _selectedCompany = 'All Companies';
-                                _selectedCategory = 'All Category';
-                                _selectedSubcategory = 'All Subcategory';
                               });
                             },
                             icon: const Icon(
@@ -3342,13 +3180,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               size: 18,
                               color: Colors.white,
                             ),
-                            label: Flexible(
-                              child: Text(
-                                'Show $otherFirmMatchCount in $otherFirm',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white),
-                              ),
+                            label: Text(
+                              'Show $otherFirmMatchCount in $otherFirm',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF0F766E),
@@ -3596,6 +3432,40 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                         ),
                                       ),
                                     ),
+                                    if (group.skus.any(
+                                      (s) =>
+                                          (s.orderGroup ?? '').trim().isNotEmpty &&
+                                          s.orderGroup!.trim() !=
+                                              OrderCatalogService
+                                                  .ungroupedOrderGroupMarker,
+                                    )) ...[
+                                      const SizedBox(height: 3),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFE0F2FE),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: Border.all(
+                                            color: const Color(0xFF7DD3FC),
+                                          ),
+                                        ),
+                                        child: Text(
+                                          'Group: ${group.title}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                            color: Color(0xFF0369A1),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     if (group.hasGroupedSkus ||
                                         (baseProduct.hasVariants &&
                                             activeVariant != null)) ...[
@@ -4585,8 +4455,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         setState(() {
           _selectedFirm = firmKey;
           _selectedCompany = 'All Companies';
-          _selectedCategory = 'All Category';
-          _selectedSubcategory = 'All Subcategory';
         });
       },
       borderRadius: BorderRadius.circular(6),

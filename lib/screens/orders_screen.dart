@@ -45,8 +45,6 @@ class _OrdersScreenState extends State<OrdersScreen>
   String? _selectedRouteId;
   String? _selectedShopId;
   late String _selectedCompany;
-  String? _selectedCategory; // null = all in this company
-  String? _selectedSubcategory; // null = all in this category
   String? _quickSelectedProductId;
 
   // UI state
@@ -76,8 +74,6 @@ class _OrdersScreenState extends State<OrdersScreen>
   void _initCompanyAndCategory() {
     final companies = OrderCatalogService.getCompanies(_selectedFirm);
     _selectedCompany = companies.isNotEmpty ? companies.first : 'Wipro';
-    _selectedCategory = null; // show all categories by default
-    _selectedSubcategory = null;
     _quickSelectedProductId = null;
   }
 
@@ -100,23 +96,6 @@ class _OrdersScreenState extends State<OrdersScreen>
     if (_selectedCompany == company) return;
     setState(() {
       _selectedCompany = company;
-      _selectedCategory = null;
-      _selectedSubcategory = null;
-      _quickSelectedProductId = null;
-    });
-  }
-
-  void _onCategoryChanged(String? category) {
-    setState(() {
-      _selectedCategory = category;
-      _selectedSubcategory = null;
-      _quickSelectedProductId = null;
-    });
-  }
-
-  void _onSubcategoryChanged(String? subcategory) {
-    setState(() {
-      _selectedSubcategory = subcategory;
       _quickSelectedProductId = null;
     });
   }
@@ -326,7 +305,6 @@ class _OrdersScreenState extends State<OrdersScreen>
       builder: (ctx) => AddProductDialog(
         initialFirm: _selectedFirm,
         initialCompany: _selectedCompany,
-        initialCategory: _selectedCategory,
         enableSchemeAndStock: canManageStock,
       ),
     );
@@ -335,7 +313,6 @@ class _OrdersScreenState extends State<OrdersScreen>
       setState(() {
         _selectedFirm = newProduct.firm;
         _selectedCompany = newProduct.company;
-        _selectedCategory = newProduct.category;
         _quickSelectedProductId = newProduct.id;
         _addProduct(newProduct, qtyToAdd: 1);
       });
@@ -1269,29 +1246,9 @@ class _OrdersScreenState extends State<OrdersScreen>
       _selectedCompany = companies.first;
     }
 
-    final categories = OrderCatalogService.getCategories(
-      _selectedFirm,
-      _selectedCompany,
-    );
-    if (_selectedCategory != null && !categories.contains(_selectedCategory)) {
-      _selectedCategory = null;
-    }
-
-    final subcategories = OrderCatalogService.getSubcategories(
-      _selectedFirm,
-      _selectedCompany,
-      _selectedCategory,
-    );
-    if (_selectedSubcategory != null &&
-        !subcategories.contains(_selectedSubcategory)) {
-      _selectedSubcategory = null;
-    }
-
     final products = OrderCatalogService.getProducts(
       firm: _selectedFirm,
       company: _selectedCompany,
-      category: _selectedCategory,
-      subcategory: _selectedSubcategory,
     );
     final productGroups = OrderCatalogService.groupProductsForOrderBooking(
       products,
@@ -1722,135 +1679,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                             ),
                             const SizedBox(height: 12),
 
-                            // 5. CATEGORY DROPDOWN
-                            if (categories.isNotEmpty) ...[
-                              const Text(
-                                'Category',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              DropdownButtonFormField<String?>(
-                                key: ValueKey(
-                                  'order_category_${_selectedCompany}_${categories.contains(_selectedCategory) ? _selectedCategory : "all"}',
-                                ),
-                                initialValue:
-                                    categories.contains(_selectedCategory)
-                                    ? _selectedCategory
-                                    : null,
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  prefixIcon: const Icon(
-                                    Icons.category_rounded,
-                                    color: AppTheme.primary,
-                                    size: 20,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 12,
-                                  ),
-                                ),
-                                items: [
-                                  const DropdownMenuItem<String?>(
-                                    value: null,
-                                    child: Text(
-                                      'All Categories',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  ...categories.map(
-                                    (cat) => DropdownMenuItem<String?>(
-                                      value: cat,
-                                      child: Text(
-                                        cat,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                onChanged: (val) => _onCategoryChanged(val),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-
-                            // 5b. SUBCATEGORY DROPDOWN
-                            if (subcategories.isNotEmpty) ...[
-                              const Text(
-                                'Subcategory',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              DropdownButtonFormField<String?>(
-                                key: ValueKey(
-                                  'order_subcategory_${_selectedCompany}_${_selectedCategory ?? "all"}_${subcategories.contains(_selectedSubcategory) ? _selectedSubcategory : "all"}',
-                                ),
-                                initialValue:
-                                    subcategories.contains(_selectedSubcategory)
-                                    ? _selectedSubcategory
-                                    : null,
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  prefixIcon: const Icon(
-                                    Icons.account_tree_outlined,
-                                    color: AppTheme.primary,
-                                    size: 20,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 12,
-                                  ),
-                                ),
-                                items: [
-                                  const DropdownMenuItem<String?>(
-                                    value: null,
-                                    child: Text(
-                                      'All Subcategories',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  ...subcategories.map(
-                                    (sub) => DropdownMenuItem<String?>(
-                                      value: sub,
-                                      child: Text(
-                                        sub,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                onChanged: (val) => _onSubcategoryChanged(val),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-
-                            // 6. QUICK PRODUCT DROPDOWN SELECTOR
+                            // 5. QUICK PRODUCT DROPDOWN SELECTOR
                             if (products.isNotEmpty) ...[
                               Row(
                                 children: [
