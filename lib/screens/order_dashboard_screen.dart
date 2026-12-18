@@ -990,6 +990,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                 if (availableRoutes.length > 1)
                   DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
+                      isExpanded: true,
                       value:
                           availableRoutes.any((r) => r.id == _selectedRouteId)
                           ? _selectedRouteId
@@ -1006,6 +1007,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           value: r.id,
                           child: Text(
                             provider.formatOutletDisplay(r.name).toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 13.5,
@@ -1040,10 +1043,8 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
         NearbyProximityTrigger(
           auth: context.read<AuthProvider>(),
           provider: provider,
-          hintWhenNearby:
-              'Location on • Nearby stores move to the top & turn green',
-          hintWhenOffline:
-              'Location off • Refresh so nearby stores can move to the top',
+          hintWhenNearby: 'Nearby stores first',
+          hintWhenOffline: 'GPS off • Refresh for nearby',
         ),
         Container(
           color: Colors.white,
@@ -1410,31 +1411,6 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                                                   : const Color(0xFF64748B)),
                                       ),
                                     ),
-                                    const SizedBox(width: 6),
-                                    Icon(
-                                      Icons.verified_rounded,
-                                      size: 12.5,
-                                      color: shop.hasLocation
-                                          ? const Color(0xFF16A34A)
-                                          : const Color(0xFFCBD5E1),
-                                    ),
-                                    const SizedBox(width: 3),
-                                    Flexible(
-                                      child: Text(
-                                        shop.hasLocation
-                                            ? 'Verified'
-                                            : 'GPS Unset',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          color: shop.hasLocation
-                                              ? const Color(0xFF16A34A)
-                                              : const Color(0xFF94A3B8),
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
                                   ],
                                 ),
                                 const SizedBox(height: 3),
@@ -1599,15 +1575,20 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             color: Color(0xFF15803D),
                           ),
                         ),
-                        const Spacer(),
-                        Text(
-                          shopDayAmount > 0
-                              ? '$shopDayCases CS, $shopDayUnits UT • ${CurrencyFormatter.format(shopDayAmount)}'
-                              : '$shopDayCases CS, $shopDayUnits UT • $shopDayLines items',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF15803D),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            shopDayAmount > 0
+                                ? '$shopDayCases CS, $shopDayUnits UT • ${CurrencyFormatter.format(shopDayAmount)}'
+                                : '$shopDayCases CS, $shopDayUnits UT • $shopDayLines items',
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF15803D),
+                            ),
                           ),
                         ),
                       ],
@@ -2514,21 +2495,24 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
 
         // Summary Header Strip
         Container(
+          width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           color: const Color(0xFFF8FAFC),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
             children: [
               _buildTransactionStat('Orders', '${bookedTxnOrders.length}'),
               if (cancelledTxnCount > 0)
                 _buildTransactionStat('Cancelled', '$cancelledTxnCount'),
               if (noOrderTxnCount > 0)
                 _buildTransactionStat('No Order', '$noOrderTxnCount'),
-              _buildTransactionStat('Total Cases', '$totalDayCases CS'),
-              _buildTransactionStat('Total Units', '$totalDayUnits UT'),
+              _buildTransactionStat('Cases', '$totalDayCases CS'),
+              _buildTransactionStat('Units', '$totalDayUnits UT'),
               if (totalDayAmount > 0)
                 _buildTransactionStat(
-                  'Total Amount',
+                  'Amount',
                   CurrencyFormatter.format(totalDayAmount),
                 ),
             ],
@@ -2701,15 +2685,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        Text(
-                          '${order.isNoOrder ? "Visit" : "Order"} ID: ${order.orderNumber}',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: Color(0xFF475569),
-                            fontWeight: FontWeight.w600,
+                        Flexible(
+                          child: Text(
+                            '${order.isNoOrder ? "Visit" : "Order"} #${order.orderNumber}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFF475569),
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Text(
                           '• ${order.firm == 'Purva Enterprises' ? 'Purva' : 'Manas'} • ${DateFormat('hh:mm a').format(order.orderDate)}',
                           style: const TextStyle(
@@ -2758,7 +2746,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     Row(
                       children: [
                         const Expanded(
-                          flex: 5,
+                          flex: 4,
                           child: Text(
                             'Sku Name',
                             style: TextStyle(
@@ -2770,13 +2758,17 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         ),
                         const Expanded(
                           flex: 2,
-                          child: Text(
-                            'Case/Bags',
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF64748B),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              'Case/Bags',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF64748B),
+                              ),
                             ),
                           ),
                         ),
@@ -2794,7 +2786,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         ),
                         if (showAmountCol)
                           const Expanded(
-                            flex: 2,
+                            flex: 3,
                             child: Text(
                               'Amount',
                               textAlign: TextAlign.right,
@@ -2817,7 +2809,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Expanded(
-                              flex: 5,
+                              flex: 4,
                               child: Text(
                                 it.discountPercent > 0
                                     ? '${it.displayName} (${OrderItem.formatDiscountPercent(it.discountPercent)} Sch)'
@@ -2853,15 +2845,19 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             ),
                             if (showAmountCol)
                               Expanded(
-                                flex: 2,
-                                child: Text(
-                                  it.subtotal > 0
-                                      ? it.subtotal.toStringAsFixed(2)
-                                      : '-',
-                                  textAlign: TextAlign.right,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                                flex: 3,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    it.subtotal > 0
+                                        ? it.subtotal.toStringAsFixed(2)
+                                        : '-',
+                                    textAlign: TextAlign.right,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -2878,7 +2874,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                     Row(
                       children: [
                         const Expanded(
-                          flex: 5,
+                          flex: 4,
                           child: Text(
                             'Total',
                             style: TextStyle(
@@ -2914,14 +2910,18 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                         ),
                         if (showAmountCol)
                           Expanded(
-                            flex: 2,
-                            child: Text(
-                              order.totalAmount.toStringAsFixed(0),
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0F172A),
+                            flex: 3,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                order.totalAmount.toStringAsFixed(0),
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
                               ),
                             ),
                           ),
@@ -2948,7 +2948,7 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: const Color(0xFFDC2626),
                                 side: const BorderSide(color: Color(0xFFDC2626)),
-                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                               ),
                               onPressed: () =>
                                   GodownBillingPdfService.previewOrSharePdf(
@@ -2969,12 +2969,14 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             ),
                             label: const Text(
                               'WhatsApp',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 12),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF25D366),
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                             ),
                             onPressed: () => _shareOrderWhatsApp(order),
                           ),
@@ -2985,6 +2987,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             tooltip: order.isNoOrder
                                 ? 'Edit / Book Order'
                                 : 'Edit Order',
+                            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
                             icon: const Icon(
                               Icons.edit_note_rounded,
                               color: _bizomBlue,
@@ -2997,6 +3002,9 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
                             tooltip: order.isNoOrder
                                 ? 'Cancel Visit'
                                 : 'Cancel Order',
+                            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
                             icon: const Icon(
                               Icons.cancel_outlined,
                               color: Colors.red,

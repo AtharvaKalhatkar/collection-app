@@ -461,12 +461,15 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                             provider.formatOutletDisplay(
                                               b.shopName,
                                             ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w700,
                                               fontSize: 14,
                                             ),
                                           ),
                                         ),
+                                        const SizedBox(width: 8),
                                         Text(
                                           CurrencyFormatter.format(
                                             b.balanceDue,
@@ -486,20 +489,23 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                             CrossAxisAlignment.start,
                                         children: [
                                           Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.spaceBetween,
                                             children: [
-                                              Text(
-                                                'Bill No: ${b.billNumber}${showAllRoutes ? ' • ${b.routeName}' : ''}',
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color:
-                                                      Colors.blueGrey.shade700,
-                                                  fontWeight: FontWeight.w600,
+                                              Expanded(
+                                                child: Text(
+                                                  'Bill #${b.billNumber}${showAllRoutes ? ' • ${b.routeName}' : ''}',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color:
+                                                        Colors.blueGrey.shade700,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
                                                 ),
                                               ),
+                                              const SizedBox(width: 8),
                                               Text(
-                                                'Total: ${CurrencyFormatter.format(b.totalAmount)}',
+                                                CurrencyFormatter.format(b.totalAmount),
                                                 style: TextStyle(
                                                   fontSize: 11,
                                                   color:
@@ -1015,17 +1021,21 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
 
                   // 3. PENDING BILL DROPDOWN (WITH SEARCH OPTION)
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        '3. SELECT PENDING BILL',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
-                          color: Colors.blueGrey,
+                      const Expanded(
+                        child: Text(
+                          'PENDING BILL',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: Colors.blueGrey,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       InkWell(
                         onTap: () => _openSearchablePendingBillPicker(
                           sortedPendingBills,
@@ -1174,6 +1184,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                               provider.formatOutletDisplay(
                                                 selectedBill.shopName,
                                               ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w700,
                                                 fontSize: 14,
@@ -1181,6 +1193,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                               ),
                                             ),
                                           ),
+                                          const SizedBox(width: 8),
                                           Text(
                                             'Due: ${CurrencyFormatter.format(selectedBill.balanceDue)}',
                                             style: const TextStyle(
@@ -1234,79 +1247,104 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       child: Column(
                         children: [
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'BILL DATE',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.blueGrey.shade600,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'BILL DATE',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.blueGrey.shade600,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    DateFormat(
-                                      'dd MMM yyyy',
-                                    ).format(selectedBill.invoiceDate),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF0F172A),
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        DateFormat(
+                                          'dd MMM yyyy',
+                                        ).format(selectedBill.invoiceDate),
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'DELIVERY DATE',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.blueGrey.shade600,
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'DELIVERY',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.blueGrey.shade600,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    DateFormat(
-                                      'dd MMM yyyy',
-                                    ).format(selectedBill.deliveryDate),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF0F172A),
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        DateFormat(
+                                          'dd MMM yyyy',
+                                        ).format(selectedBill.deliveryDate),
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    'TOTAL BILL AMT',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.blueGrey.shade600,
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      'TOTAL',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.blueGrey.shade600,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    CurrencyFormatter.format(
-                                      selectedBill.totalAmount,
+                                    const SizedBox(height: 2),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerRight,
+                                      child: Text(
+                                        CurrencyFormatter.format(
+                                          selectedBill.totalAmount,
+                                        ),
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
                                     ),
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -1334,7 +1372,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     color: Color(0xFF15803D),
                                   ),
                                   label: const Text(
-                                    'Send Bank Details (WhatsApp)',
+                                    'Share Bank',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -1516,13 +1554,17 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                           color: AppTheme.primary,
                                         ),
                                         const SizedBox(width: 4),
-                                        Text(
-                                          billPhotos.length > 1
-                                              ? 'Uploaded Bill Copies (${billPhotos.length})'
-                                              : 'Uploaded Bill Copy',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13,
+                                        Flexible(
+                                          child: Text(
+                                            billPhotos.length > 1
+                                                ? 'Bill Copies (${billPhotos.length})'
+                                                : 'Bill Copy',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 13,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -1530,8 +1572,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     const SizedBox(height: 2),
                                     Text(
                                       billPhotos.length > 1
-                                          ? 'Tap to inspect all ${billPhotos.length} invoice pages. Stored until bill is fully paid.'
-                                          : 'Tap to inspect full invoice proof. Photo proof is kept attached for payment records.',
+                                          ? 'Tap to view all ${billPhotos.length} pages.'
+                                          : 'Tap to view invoice photo.',
                                       style: TextStyle(
                                         fontSize: 11,
                                         color: Colors.blueGrey.shade600,
@@ -1580,34 +1622,39 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        previousPayments.isNotEmpty
-                                            ? Icons.history_rounded
-                                            : Icons.info_outline,
-                                        size: 16,
-                                        color: previousPayments.isNotEmpty
-                                            ? const Color(0xFF0284C7)
-                                            : Colors.blueGrey,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        'PAYMENT HISTORY (${previousPayments.length} ${previousPayments.length == 1 ? 'PAID' : 'PAID'})',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.5,
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          previousPayments.isNotEmpty
+                                              ? Icons.history_rounded
+                                              : Icons.info_outline,
+                                          size: 16,
                                           color: previousPayments.isNotEmpty
                                               ? const Color(0xFF0284C7)
                                               : Colors.blueGrey,
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            'HISTORY (${previousPayments.length})',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.5,
+                                              color: previousPayments.isNotEmpty
+                                                  ? const Color(0xFF0284C7)
+                                                  : Colors.blueGrey,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 6,
@@ -1739,17 +1786,20 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
                                     children: [
-                                      const Text(
-                                        'Remaining Current Due:',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF92400E),
+                                      const Expanded(
+                                        child: Text(
+                                          'Remaining Due:',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF92400E),
+                                          ),
                                         ),
                                       ),
+                                      const SizedBox(width: 8),
                                       Text(
                                         CurrencyFormatter.format(
                                           selectedBill.balanceDue,
@@ -1766,7 +1816,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                               ] else ...[
                                 const SizedBox(height: 6),
                                 Text(
-                                  'No prior payments on this bill yet. This will be installment #1.',
+                                  'No prior payments.',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: Colors.blueGrey.shade600,
@@ -1781,9 +1831,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                   ],
                   const SizedBox(height: 18),
 
-                  // 5. COLLECTION DATE (DEFAULTS TO TODAY)
+                  // COLLECTION DATE
                   const Text(
-                    '5. COLLECTION DATE (DEFAULT: TODAY)',
+                    'COLLECTION DATE',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
@@ -1849,19 +1899,23 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                   ),
                   const SizedBox(height: 18),
 
-                  // 6. COLLECTED AMOUNT
+                  // COLLECTED AMOUNT
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        '6. COLLECTED AMOUNT (₹)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
-                          color: Colors.blueGrey,
+                      const Expanded(
+                        child: Text(
+                          'COLLECTED AMOUNT (₹)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: Colors.blueGrey,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       if (selectedBill != null && selectedBill.balanceDue > 0)
                         InkWell(
                           onTap: () {
@@ -1921,9 +1975,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                   ),
                   const SizedBox(height: 18),
 
-                  // 7. PAYMENT MODE
+                  // PAYMENT MODE
                   const Text(
-                    '7. PAYMENT MODE',
+                    'PAYMENT MODE',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
@@ -2009,21 +2063,25 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                   if (_selectedMode != PaymentMode.cash) ...[
                     const SizedBox(height: 14),
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'DEPOSIT BANK (${_selectedMode.label.toUpperCase()})',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
-                            color: Colors.blueGrey,
+                        Expanded(
+                          child: Text(
+                            'DEPOSIT BANK (${_selectedMode.label.toUpperCase()})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.5,
+                              color: Colors.blueGrey,
+                            ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           _selectedBusiness == 'Purva Enterprises'
-                              ? 'PURVA ACCOUNT'
-                              : 'MANAS ACCOUNT',
+                              ? 'PURVA'
+                              : 'MANAS',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -2080,14 +2138,18 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                                 : firmPrimaryColor,
                                           ),
                                           const SizedBox(width: 6),
-                                          Text(
-                                            bank,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w800,
-                                              color: isSelected
-                                                  ? Colors.white
-                                                  : Colors.blueGrey.shade800,
+                                          Flexible(
+                                            child: Text(
+                                              bank,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                                color: isSelected
+                                                    ? Colors.white
+                                                    : Colors.blueGrey.shade800,
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -2235,7 +2297,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                             ),
                                           ),
                                           Text(
-                                            'A/c No: ${firmInfo.accountNumber}',
+                                            'A/c: ${firmInfo.accountNumber}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w800,
@@ -2245,6 +2309,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                           ),
                                           Text(
                                             firmInfo.upiId,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontSize: 11,
                                               color: Colors.blueGrey.shade600,
@@ -2253,12 +2319,13 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                         ],
                                       ),
                                     ),
+                                    const SizedBox(width: 6),
                                     ElevatedButton.icon(
                                       icon: const Icon(
                                         Icons.qr_code_2_rounded,
                                         size: 16,
                                       ),
-                                      label: const Text('Show QR'),
+                                      label: const Text('QR'),
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: AppTheme.primary,
                                         foregroundColor: Colors.white,
@@ -2292,8 +2359,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     ),
                                     label: Text(
                                       selectedBill != null
-                                          ? 'Send Bank & QR to ${selectedBill.shopName}'
-                                          : 'Send Bank & QR Details (WhatsApp)',
+                                          ? 'Share QR to ${selectedBill.shopName}'
+                                          : 'Share Bank & QR',
                                       style: const TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.bold,
@@ -2421,7 +2488,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                         label: Text(
                                           shop != null
                                               ? 'Send to ${selectedBill!.shopName}'
-                                              : 'Send Bank Details (WhatsApp)',
+                                              : 'Share Bank',
                                           style: const TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.bold,
@@ -2616,7 +2683,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       key: const ValueKey('make_coll_split_btn'),
                       icon: const Icon(Icons.call_split_rounded, size: 18),
                       label: const Text(
-                        'Split Payment (Cash + Online + Pending)',
+                        'Split Payment',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13.5,

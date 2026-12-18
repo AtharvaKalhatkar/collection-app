@@ -1001,39 +1001,17 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
             Expanded(
               child: Text(
                 provider.formatOutletDisplay(order.shopName),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 14,
                   color: Color(0xFF0F172A),
                 ),
-                overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: 6),
-            InkWell(
-              onTap: (!isNoOrder && canUpdateStatus)
-                  ? () => _showStatusPicker(order)
-                  : null,
-              borderRadius: BorderRadius.circular(4),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: statusColor.withValues(alpha: 0.35)),
-                ),
-                child: Text(
-                  isNoOrder ? 'No Order' : order.status,
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
-                    color: statusColor,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (!isNoOrder)
+            if (!isNoOrder) ...[
+              const SizedBox(width: 8),
               Text(
                 netOrderValue > 0
                     ? CurrencyFormatter.format(netOrderValue)
@@ -1048,6 +1026,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                       : const Color(0xFF16A34A),
                 ),
               ),
+            ],
           ],
         ),
         subtitle: Padding(
@@ -1060,6 +1039,28 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  InkWell(
+                    onTap: (!isNoOrder && canUpdateStatus)
+                        ? () => _showStatusPicker(order)
+                        : null,
+                    borderRadius: BorderRadius.circular(4),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: statusColor.withValues(alpha: 0.35)),
+                      ),
+                      child: Text(
+                        isNoOrder ? 'No Order' : order.status,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                  ),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 5,
@@ -1169,31 +1170,40 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           // Quantity / Reason info chips
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '${isNoOrder ? "Visit" : "Order"}: ${order.orderNumber}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF475569),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${isNoOrder ? "Visit" : "Order"}: ${order.orderNumber}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF475569),
+                    ),
                   ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               if (!isNoOrder)
-                Text(
-                  order.totalWeightKg > 0
-                      ? '${order.totalCases} CS + ${order.totalLooseUnits} UT (${order.totalWeightKg.toStringAsFixed(1)} kg)'
-                      : '${order.totalCases} CS + ${order.totalLooseUnits} UT',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0284C7),
+                Flexible(
+                  child: Text(
+                    order.totalWeightKg > 0
+                        ? '${order.totalCases} CS + ${order.totalLooseUnits} UT (${order.totalWeightKg.toStringAsFixed(1)} kg)'
+                        : '${order.totalCases} CS + ${order.totalLooseUnits} UT',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF0284C7),
+                    ),
                   ),
                 )
               else
@@ -1290,11 +1300,13 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                       color: Color(0xFF1E3A8A),
                     ),
                     label: const Text(
-                      'Godown Slip',
+                      'Slip',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: Color(0xFF1E3A8A)),
                     ),
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                       side: const BorderSide(color: Color(0xFF1E3A8A)),
                     ),
                     onPressed: () {
@@ -1317,18 +1329,23 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                   ),
                   label: const Text(
                     'WhatsApp',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: Colors.white),
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF25D366),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                   ),
                   onPressed: () => _shareOnWhatsApp(order),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
               IconButton(
                 tooltip: isNoOrder ? 'Edit / Book Order' : 'Edit Order',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
                 icon: const Icon(
                   Icons.edit_note_rounded,
                   color: Color(0xFF1E3A8A),
@@ -1340,6 +1357,9 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
               ),
               IconButton(
                 tooltip: isNoOrder ? 'Cancel Visit' : 'Cancel Order',
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
                 icon: const Icon(
                   Icons.cancel_outlined,
                   color: Colors.red,

@@ -388,9 +388,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         alignment: Alignment.centerLeft,
                         child: Text(
                           opt.label,
-                          maxLines: 2,
-                          softWrap: true,
-                          overflow: TextOverflow.visible,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -2664,6 +2663,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           if (_tabController.index == 0)
             IconButton(
               icon: const Icon(Icons.search_rounded),
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: const EdgeInsets.all(4),
+              visualDensity: VisualDensity.compact,
               tooltip: 'Search SKU',
               onPressed: () {
                 _searchFocusNode.requestFocus();
@@ -2673,11 +2675,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               true)
             IconButton(
               icon: const Icon(Icons.add_box_outlined),
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: const EdgeInsets.all(4),
+              visualDensity: VisualDensity.compact,
               tooltip: 'Add Product to Catalog',
               onPressed: _openAddProduct,
             ),
           IconButton(
             icon: const Icon(Icons.sync_rounded),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            padding: const EdgeInsets.all(4),
+            visualDensity: VisualDensity.compact,
             tooltip: 'Sync Catalog',
             onPressed: () => provider.syncAllWithCloud(notify: true),
           ),
@@ -3334,9 +3342,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                               size: 18,
                               color: Colors.white,
                             ),
-                            label: Text(
-                              'Found $otherFirmMatchCount in $otherFirm — Switch & Show',
-                              style: const TextStyle(color: Colors.white),
+                            label: Flexible(
+                              child: Text(
+                                'Show $otherFirmMatchCount in $otherFirm',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white),
+                              ),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF0F766E),
@@ -4850,7 +4862,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Summary',
+                      'Location Check',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -4975,16 +4987,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Reason for not ordering',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF64748B),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 10),
                         InkWell(
                           key: const ValueKey('select_no_order_reason_btn'),
                           borderRadius: BorderRadius.circular(10),
@@ -5375,7 +5378,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             ),
                           if (item.subtotal > 0)
                             Expanded(
-                              flex: 2,
+                              flex: 3,
                               child: _buildTableCell(
                                 'Amount',
                                 item.subtotal.toStringAsFixed(2),
@@ -5385,33 +5388,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             ),
                         ],
                       ),
-
-                      if (item.subtotal > 0) ...[
-                        const SizedBox(height: 8),
-                        const Divider(height: 1),
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Total',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF475569),
-                              ),
-                            ),
-                            Text(
-                              item.subtotal.toStringAsFixed(2),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
                     ],
                   ),
                 ),

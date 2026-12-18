@@ -1,19 +1,34 @@
 import 'dart:convert';
 
+import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/location_timeline_entry.dart';
 import 'package:daily_collection_app/models/order_model.dart';
+import 'package:daily_collection_app/models/pending_bill_model.dart';
 import 'package:daily_collection_app/models/route_model.dart';
 import 'package:daily_collection_app/models/shop_model.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/add_pending_bill_screen.dart';
 import 'package:daily_collection_app/screens/admin_products_screen.dart';
+import 'package:daily_collection_app/screens/all_orders_screen.dart';
+import 'package:daily_collection_app/screens/cash_handover_screen.dart';
+import 'package:daily_collection_app/screens/collections_list_screen.dart';
+import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
 import 'package:daily_collection_app/screens/live_staff_locations_screen.dart';
 import 'package:daily_collection_app/screens/main_navigation_shell.dart';
+import 'package:daily_collection_app/screens/make_collection_screen.dart';
 import 'package:daily_collection_app/screens/order_dashboard_screen.dart';
+import 'package:daily_collection_app/screens/orders_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
+import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
+import 'package:daily_collection_app/screens/profile_screen.dart';
+import 'package:daily_collection_app/screens/record_collection_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
+import 'package:daily_collection_app/screens/statement_screen.dart';
+import 'package:daily_collection_app/screens/vehicle_collection_screen.dart';
 import 'package:daily_collection_app/utils/theme.dart';
+import 'package:daily_collection_app/widgets/split_payment_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -442,6 +457,170 @@ void main() {
       );
       await tester.pump();
       expect(liveCtrl.camera.zoom, greaterThan(afterPinchZoom + 0.3));
+    });
+
+    testWidgets(
+        'Cash Counter, Vehicle, Profile, Driver, Collection, Statement, Split Payment & Orders fit 360px/320px phones without overflow',
+        (tester) async {
+      final state = await seedTestState();
+      final today = DateTime.now();
+      final bill = PendingBillModel(
+        id: 'pb_audit_1',
+        businessName: 'Purva Enterprises',
+        routeId: 'r1',
+        routeName: state.shop.routeName,
+        shopId: state.shop.id,
+        shopName: 'Shri Mahalaxmi Super Market & General Stores Chakan',
+        invoiceDate: today,
+        deliveryDate: today,
+        billNumber: 'PE-2612-9001',
+        totalAmount: 145680.50,
+        collectedAmount: 45000.00,
+        status: 'partial',
+      );
+      await state.collection.addPendingBill(bill);
+      await state.collection.addCollection(
+        CollectionModel(
+          id: 'col_audit_1',
+          businessName: 'Purva Enterprises',
+          shopId: state.shop.id,
+          shopName: bill.shopName,
+          routeId: 'r1',
+          routeName: state.shop.routeName,
+          billNumber: bill.billNumber,
+          billAmount: bill.totalAmount,
+          collectedAmount: 45000.00,
+          balanceRemaining: 100680.50,
+          paymentMode: PaymentMode.cheque,
+          bankName: 'HDFC Corporate Banking Ltd',
+          salesmanName: 'Akash Shinde',
+          collectedAt: today,
+        ),
+      );
+      await state.collection.saveBookingOrdersByFirm(
+        SalesOrderModel(
+          id: 'ord_audit_1',
+          orderNumber: 'ORD-261218-9901',
+          firm: 'Purva Enterprises',
+          routeId: 'r1',
+          routeName: state.shop.routeName,
+          shopId: state.shop.id,
+          shopName: bill.shopName,
+          shopMobile: state.shop.mobileNumber,
+          salesmanName: 'Akash Shinde',
+          orderDate: today,
+          totalAmount: 12540.00,
+          totalQuantity: 48,
+          items: [
+            OrderItem(
+              productId: 'prod_1',
+              productName: 'Santoor White Soap 100g Family Pack',
+              company: 'Wipro',
+              category: 'Personal Care',
+              subcategory: 'Soaps',
+              packing: '100g',
+              rate: 32.5,
+              quantity: 48,
+              unit: 'Pcs',
+              cases: 2,
+              units: 0,
+              unitsPerCase: 24,
+            ),
+          ],
+        ),
+      );
+
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. CashHandoverScreen minimal layout & fit at 320px width
+      tester.view.physicalSize = const Size(320, 680);
+      final cashErrors = await runCapturingErrors(tester, () async {
+        await tester.pumpWidget(
+          wrapApp(
+            auth: state.auth,
+            collection: state.collection,
+            home: CashHandoverScreen(initialDate: today),
+            padding: const EdgeInsets.only(top: 24, bottom: 20),
+            textScale: 1.15,
+          ),
+        );
+        await tester.pumpAndSettle();
+      });
+      expect(cashErrors, isEmpty, reason: 'CashHandoverScreen overflowed: $cashErrors');
+      expect(find.text('CASH COUNT'), findsOneWidget);
+      expect(find.text('Cash Notes'), findsOneWidget);
+      expect(find.textContaining('Count physical notes in hand'), findsNothing);
+      expect(find.textContaining('Variance / Difference'), findsNothing);
+      expect(find.text('Cash Denomination Counter'), findsNothing);
+
+      // 2. All key mobile screens at 360x760 with textScale 1.15
+      tester.view.physicalSize = const Size(360, 760);
+      final screens = <({String name, Widget widget})>[
+        (name: 'VehicleCollectionScreen', widget: const VehicleCollectionScreen()),
+        (name: 'ProfileScreen', widget: const ProfileScreen()),
+        (name: 'DriverDashboardScreen', widget: const DriverDashboardScreen()),
+        (name: 'PendingBillsListScreen', widget: const PendingBillsListScreen()),
+        (
+          name: 'MakeCollectionScreen',
+          widget: MakeCollectionScreen(initialPendingBillId: bill.id),
+        ),
+        (
+          name: 'RecordCollectionScreen',
+          widget: RecordCollectionScreen(
+            initialShopId: state.shop.id,
+            initialBillNumber: bill.billNumber,
+            initialBillTotal: bill.totalAmount,
+            initialBalanceDue: bill.balanceDue,
+            initialBusiness: bill.businessName,
+          ),
+        ),
+        (name: 'CollectionsListScreen', widget: const CollectionsListScreen()),
+        (name: 'StatementScreen', widget: const StatementScreen()),
+        (name: 'AddPendingBillScreen', widget: const AddPendingBillScreen()),
+        (name: 'OrdersScreen', widget: const OrdersScreen()),
+        (name: 'AllOrdersScreen', widget: const AllOrdersScreen()),
+        (
+          name: 'SplitPaymentEntryForm',
+          widget: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: SplitPaymentEntryForm(
+                billTotal: bill.totalAmount,
+                balanceDue: bill.balanceDue,
+                firmName: bill.businessName,
+                allowZeroCredit: true,
+                showCashCounter: true,
+                onSubmit: (_) async {},
+              ),
+            ),
+          ),
+        ),
+      ];
+
+      for (final entry in screens) {
+        final screenErrors = await runCapturingErrors(tester, () async {
+          await tester.pumpWidget(
+            KeyedSubtree(
+              key: ValueKey('audit_${entry.name}'),
+              child: wrapApp(
+                auth: state.auth,
+                collection: state.collection,
+                home: entry.widget,
+                padding: const EdgeInsets.only(top: 24, bottom: 20),
+                textScale: 1.15,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        });
+        expect(
+          screenErrors,
+          isEmpty,
+          reason: '${entry.name} threw layout/overflow error at 360px (1.15x scale): ${screenErrors.map((e) => e.exceptionAsString()).join('\n')}',
+        );
+      }
     });
   });
 }

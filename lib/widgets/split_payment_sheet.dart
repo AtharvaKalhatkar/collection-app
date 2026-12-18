@@ -485,11 +485,6 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 2),
-                const Text(
-                  'Select one or more',
-                  style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
-                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -709,7 +704,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                   controller: _refNoCtrl,
                   style: const TextStyle(fontSize: 12),
                   decoration: const InputDecoration(
-                    labelText: 'UTR / Ref No (Opt)',
+                    labelText: 'UTR / Ref No',
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: 8,
@@ -736,7 +731,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                   controller: _chequeNoCtrl,
                   style: const TextStyle(fontSize: 12),
                   decoration: const InputDecoration(
-                    labelText: 'Cheque No (Opt)',
+                    labelText: 'Cheque No',
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: 8,
@@ -753,7 +748,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                   controller: _chequeBankCtrl,
                   style: const TextStyle(fontSize: 12),
                   decoration: const InputDecoration(
-                    labelText: 'Cheque Bank Name (Opt)',
+                    labelText: 'Bank Name',
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(
                       horizontal: 8,
@@ -795,7 +790,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                 icon: const Icon(Icons.event_outlined, size: 15),
                 label: Text(
                   _chequeDate == null
-                      ? 'Cheque Date (Opt)'
+                      ? 'Cheque Date'
                       : DateFormat('dd MMM yyyy').format(_chequeDate!),
                   style: const TextStyle(
                     fontSize: 11.5,
@@ -821,7 +816,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
             controller: _noteCtrl,
             style: const TextStyle(fontSize: 12),
             decoration: const InputDecoration(
-              labelText: 'Remark / Delivery Note (Opt)',
+              labelText: 'Note',
               isDense: true,
               contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               border: OutlineInputBorder(),
@@ -846,12 +841,16 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
           child: Column(
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Receiving Now:',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  const Expanded(
+                    child: Text(
+                      'Receiving:',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     CurrencyFormatter.format(_totalReceiving),
                     style: const TextStyle(
@@ -864,12 +863,16 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
               ),
               const SizedBox(height: 3),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Balance Remaining Pending:',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  const Expanded(
+                    child: Text(
+                      'Remaining Due:',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     CurrencyFormatter.format(remainingPending),
                     style: TextStyle(
@@ -967,13 +970,6 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                         fontWeight: FontWeight.w800,
                       ),
                     ),
-                    Text(
-                      'Enter the number of notes and coins',
-                      style: TextStyle(
-                        color: Color(0xFF64748B),
-                        fontSize: 10.5,
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1028,27 +1024,17 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    CurrencyFormatter.format(
-                                      denomination.toDouble(),
-                                    ),
-                                    style: const TextStyle(
-                                      color: Color(0xFF0F172A),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const Text(
-                                    'Note / coin',
-                                    style: TextStyle(
-                                      color: Color(0xFF64748B),
-                                      fontSize: 9.5,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                CurrencyFormatter.format(
+                                  denomination.toDouble(),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFF0F172A),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                             SizedBox(
@@ -1085,16 +1071,20 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                             const SizedBox(width: 8),
                             SizedBox(
                               width: 68,
-                              child: Text(
-                                CurrencyFormatter.format(
-                                  (denomination * (counts[denomination] ?? 0))
-                                      .toDouble(),
-                                ),
-                                textAlign: TextAlign.end,
-                                style: const TextStyle(
-                                  color: Color(0xFF334155),
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  CurrencyFormatter.format(
+                                    (denomination * (counts[denomination] ?? 0))
+                                        .toDouble(),
+                                  ),
+                                  textAlign: TextAlign.end,
+                                  style: const TextStyle(
+                                    color: Color(0xFF334155),
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1108,16 +1098,20 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
           ),
           const SizedBox(height: 8),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Cash amount',
-                style: TextStyle(
-                  color: Color(0xFF475569),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
+              const Expanded(
+                child: Text(
+                  'Cash amount',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Color(0xFF475569),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 CurrencyFormatter.format(_cashAmt),
                 style: const TextStyle(
@@ -1131,7 +1125,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
           if (_cashAmt > 0.001 && (counts.isEmpty || !matchesAmount)) ...[
             const SizedBox(height: 4),
             const Text(
-              'Counted notes and coins must match the cash amount before saving.',
+              'Counted notes must match cash amount.',
               style: TextStyle(
                 color: Color(0xFFB45309),
                 fontSize: 10.5,
@@ -1179,7 +1173,7 @@ class SplitPaymentBottomSheet {
     BuildContext context, {
     required PendingBillModel bill,
     required String shopDisplayName,
-    String title = 'Collect Payment (Cash + Online + Pending)',
+    String title = 'Split Payment',
     bool allowZeroCredit = false,
     bool prefillFullCash = true,
     bool showCashCounter = false,
@@ -1228,6 +1222,8 @@ class SplitPaymentBottomSheet {
                           children: [
                             Text(
                               title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w900,
                                 fontSize: 15.5,
@@ -1235,6 +1231,8 @@ class SplitPaymentBottomSheet {
                             ),
                             Text(
                               '$shopDisplayName • Bill #${bill.billNumber} • Due ${CurrencyFormatter.format(bill.balanceDue)}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 11.5,
                                 color: Color(0xFF64748B),

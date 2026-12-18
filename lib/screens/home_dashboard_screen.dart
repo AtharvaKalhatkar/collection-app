@@ -171,12 +171,15 @@ class HomeDashboardScreen extends StatelessWidget {
                                       provider.formatOutletDisplay(
                                         item.shopName,
                                       ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w700,
                                         fontSize: 14,
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Text(
                                     CurrencyFormatter.format(
                                       item.collectedAmount,
@@ -313,9 +316,13 @@ class HomeDashboardScreen extends StatelessWidget {
           children: [
             Icon(Icons.install_mobile_rounded, color: AppTheme.primary),
             SizedBox(width: 8),
-            Text(
-              'Install Collection App',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            Expanded(
+              child: Text(
+                'Install App',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         ),
@@ -1490,22 +1497,12 @@ class HomeDashboardScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Your collection dashboard and outlet map will appear after the office assigns your route.',
+            'Routes will appear once assigned by office.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppTheme.textSecondary,
               fontSize: 13,
               height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'Contact your office administrator for help.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: Color(0xFF92400E),
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
             ),
           ),
         ],
@@ -2203,7 +2200,7 @@ class HomeDashboardScreen extends StatelessWidget {
                 ),
                 SizedBox(height: 2),
                 Text(
-                  'Your route list and outlets stay empty until Super Admin assigns your route (active until 10:00 PM).',
+                  'Wait for admin to assign your route.',
                   style: TextStyle(fontSize: 11.5, color: Color(0xFFB45309)),
                 ),
               ],
@@ -2501,7 +2498,7 @@ class HomeDashboardScreen extends StatelessWidget {
         ),
       if (canTally) ...[
         _HomeToolSpec(
-          title: 'Billing, Purchase & Dispatch ERP',
+          title: 'Billing & Dispatch',
           icon: Icons.point_of_sale_rounded,
           color: AppTheme.purvaPrimary,
           trailingValue: '${provider.salesBills.length}',
@@ -3041,18 +3038,12 @@ void _showPaymentAlertsSheet(
                               children: [
                                 const Text(
                                   'Payment Alerts',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.bold,
                                     color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                                Text(
-                                  'Google Pay / Business Live Feed',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.blueGrey.shade600,
-                                    fontWeight: FontWeight.w500,
                                   ),
                                 ),
                               ],
@@ -3159,48 +3150,58 @@ void _showPaymentAlertsSheet(
                           ],
                         ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const Text(
-                                      'TOTAL RECEIVED',
-                                      style: TextStyle(
-                                        color: Color(0xFFA7F3D0),
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.6,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      DateFormat(
-                                        'dd MMM yyyy',
-                                      ).format(selectedDate),
-                                      style: TextStyle(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.8,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Text(
+                                        'RECEIVED',
+                                        style: TextStyle(
+                                          color: Color(0xFFA7F3D0),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.6,
                                         ),
-                                        fontSize: 11,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          DateFormat(
+                                            'dd MMM yyyy',
+                                          ).format(selectedDate),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.8,
+                                            ),
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      CurrencyFormatter.format(totalReceived),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 24,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: -0.5,
                                       ),
                                     ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  CurrencyFormatter.format(totalReceived),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 24,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: -0.5,
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 10),
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -3267,7 +3268,7 @@ void _showPaymentAlertsSheet(
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'When payments are recorded via UPI, Cash, or Cheque, they will appear here live with outlet names and amounts.',
+                                      'Recorded receipts appear here live.',
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: Colors.blueGrey.shade600,
@@ -3357,7 +3358,10 @@ void _showPaymentAlertsSheet(
                                           CrossAxisAlignment.start,
                                       children: [
                                         const SizedBox(height: 4),
-                                        Row(
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
                                             Text(
                                               timeStr,
@@ -3367,7 +3371,6 @@ void _showPaymentAlertsSheet(
                                                 color: Colors.blueGrey.shade700,
                                               ),
                                             ),
-                                            const SizedBox(width: 6),
                                             Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
@@ -3394,8 +3397,7 @@ void _showPaymentAlertsSheet(
                                             if (coll.bankName != null &&
                                                 coll.bankName!
                                                     .trim()
-                                                    .isNotEmpty) ...[
-                                              const SizedBox(width: 5),
+                                                    .isNotEmpty)
                                               Container(
                                                 padding:
                                                     const EdgeInsets.symmetric(
@@ -3410,6 +3412,8 @@ void _showPaymentAlertsSheet(
                                                 ),
                                                 child: Text(
                                                   coll.bankName!.trim(),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
                                                   style: TextStyle(
                                                     fontSize: 9.5,
                                                     fontWeight: FontWeight.w800,
@@ -3419,10 +3423,8 @@ void _showPaymentAlertsSheet(
                                                   ),
                                                 ),
                                               ),
-                                            ],
-                                            const SizedBox(width: 6),
                                             Text(
-                                              'Bill #${coll.billNumber}',
+                                              '#${coll.billNumber}',
                                               style: TextStyle(
                                                 fontSize: 10.5,
                                                 color: Colors.blueGrey.shade500,

@@ -510,35 +510,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'DISTRIBUTOR FIRM',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 11,
-                              letterSpacing: 0.8,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppTheme.getBusinessLightColor(_selectedBusiness),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: AppTheme.getBusinessBorderColor(_selectedBusiness)),
-                            ),
-                            child: Text(
-                              _selectedBusiness.toUpperCase(),
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.getBusinessTextColor(_selectedBusiness),
-                              ),
-                            ),
-                          ),
-                        ],
+                      const Text(
+                        'DISTRIBUTOR FIRM',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11,
+                          letterSpacing: 0.8,
+                          color: Colors.blueGrey,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Row(
@@ -610,21 +589,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                     const SizedBox(height: 8),
                                     Text(
                                       'Purva Enterprises',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w800,
                                         color: _selectedBusiness == 'Purva Enterprises'
                                             ? AppTheme.purvaText
                                             : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Navy Palette',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.blueGrey.shade600,
-                                        fontWeight: FontWeight.w500,
                                       ),
                                     ),
                                   ],
@@ -701,21 +673,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                     const SizedBox(height: 8),
                                     Text(
                                       'Manas Sales',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w800,
                                         color: _selectedBusiness == 'Manas Sales'
                                             ? AppTheme.manasText
                                             : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Teal Palette',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: Colors.blueGrey.shade600,
-                                        fontWeight: FontWeight.w500,
                                       ),
                                     ),
                                   ],
@@ -739,17 +704,21 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'STORE / CUSTOMER',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11,
-                              letterSpacing: 0.8,
-                              color: Colors.blueGrey,
+                          const Expanded(
+                            child: Text(
+                              'STORE / CUSTOMER',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11,
+                                letterSpacing: 0.8,
+                                color: Colors.blueGrey,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           InkWell(
                             onTap: () async {
                               final newShop = await Navigator.push<ShopModel>(
@@ -776,7 +745,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                   Icon(Icons.add_business_outlined, size: 14, color: AppTheme.secondary),
                                   SizedBox(width: 4),
                                   Text(
-                                    '+ Add New Store',
+                                    'New Store',
                                     style: TextStyle(
                                       color: AppTheme.secondary,
                                       fontWeight: FontWeight.w700,
@@ -813,12 +782,19 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                   Expanded(
                                     child: Text(
                                       s.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(fontWeight: FontWeight.w600),
                                     ),
                                   ),
-                                  Text(
-                                    s.routeName,
-                                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      s.routeName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -853,7 +829,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                       },
                                       icon: const Icon(Icons.chat_bubble_outline, size: 15, color: Color(0xFF15803D)),
                                       label: Text(
-                                        shop != null ? 'Send Bank Details (${shop.name})' : 'Send Bank Details (WhatsApp)',
+                                        shop != null ? 'Share Bank (${shop.name})' : 'Share Bank',
                                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF15803D)),
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -905,12 +881,16 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                     children: [
                                       const Icon(Icons.pending_actions_outlined, size: 16, color: Color(0xFFD97706)),
                                       const SizedBox(width: 6),
-                                      Text(
-                                        'Pending Invoices for this Store (${pendingBills.length}):',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF92400E),
+                                      Expanded(
+                                        child: Text(
+                                          'Pending Invoices (${pendingBills.length})',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF92400E),
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -938,12 +918,16 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                               children: [
                                                 Row(
                                                   children: [
-                                                    Text(
-                                                      'Bill No: ${b.billNumber}',
-                                                      style: const TextStyle(
-                                                        fontSize: 13,
-                                                        fontWeight: FontWeight.bold,
-                                                        color: Color(0xFF0F172A),
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Bill #${b.billNumber}',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          fontSize: 13,
+                                                          fontWeight: FontWeight.bold,
+                                                          color: Color(0xFF0F172A),
+                                                        ),
                                                       ),
                                                     ),
                                                     const SizedBox(width: 6),
@@ -1030,22 +1014,27 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: const [
-                              Icon(Icons.calendar_month_outlined, size: 16, color: AppTheme.primary),
-                              SizedBox(width: 6),
-                              Text(
-                                'BILL & COLLECTION DATES',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 11,
-                                  letterSpacing: 0.8,
-                                  color: Colors.blueGrey,
+                          const Expanded(
+                            child: Row(
+                              children: [
+                                Icon(Icons.calendar_month_outlined, size: 16, color: AppTheme.primary),
+                                SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    'DATES',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 11,
+                                      letterSpacing: 0.8,
+                                      color: Colors.blueGrey,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           if (!_isSameDay(_billDate, DateTime.now()) || !_isSameDay(_collectionDate, DateTime.now()))
                             InkWell(
@@ -1056,14 +1045,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                 });
                               },
                               borderRadius: BorderRadius.circular(4),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 child: Row(
-                                  children: const [
+                                  children: [
                                     Icon(Icons.restart_alt, size: 13, color: AppTheme.secondary),
                                     SizedBox(width: 3),
                                     Text(
-                                      'Reset to Today',
+                                      'Today',
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.bold,
@@ -1073,15 +1062,6 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                   ],
                                 ),
                               ),
-                            )
-                          else
-                            Text(
-                              'Default: Today',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.blueGrey.shade500,
-                                fontStyle: FontStyle.italic,
-                              ),
                             ),
                         ],
                       ),
@@ -1090,8 +1070,8 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                         children: [
                           Expanded(
                             child: _buildDateTile(
-                              title: 'Bill / Invoice Date',
-                              subtitle: !_isSameDay(_billDate, DateTime.now()) ? 'Custom Bill Date' : 'Tap to change (e.g. 17th)',
+                              title: 'Bill Date',
+                              subtitle: !_isSameDay(_billDate, DateTime.now()) ? 'Custom date' : 'Tap to change',
                               date: _billDate,
                               icon: Icons.receipt_long_outlined,
                               onTap: () => _pickDate(isBillDate: true),
@@ -1101,7 +1081,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                           Expanded(
                             child: _buildDateTile(
                               title: 'Collection Date',
-                              subtitle: !_isSameDay(_collectionDate, DateTime.now()) ? 'Custom Payment Date' : 'Tap to change (e.g. 20th)',
+                              subtitle: !_isSameDay(_collectionDate, DateTime.now()) ? 'Custom date' : 'Tap to change',
                               date: _collectionDate,
                               icon: Icons.event_available_outlined,
                               onTap: () => _pickDate(isBillDate: false),
@@ -1236,26 +1216,32 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          isPaid100 ? Icons.check_circle_outline : Icons.pending_outlined,
-                                          size: 18,
-                                          color: isPaid100 ? AppTheme.cashColor : AppTheme.chequeColor,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          isPaid100 ? '100% Fully Settled' : 'Partial / Pending Invoice',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 13,
+                                    Expanded(
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            isPaid100 ? Icons.check_circle_outline : Icons.pending_outlined,
+                                            size: 18,
                                             color: isPaid100 ? AppTheme.cashColor : AppTheme.chequeColor,
                                           ),
-                                        ),
-                                      ],
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              isPaid100 ? 'Settled' : 'Partial / Pending',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 13,
+                                                color: isPaid100 ? AppTheme.cashColor : AppTheme.chequeColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
+                                    const SizedBox(width: 8),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                       decoration: BoxDecoration(
@@ -1263,7 +1249,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                         borderRadius: BorderRadius.circular(4),
                                       ),
                                       child: Text(
-                                        isPaid100 ? 'STATUS: PAID' : 'STATUS: PENDING',
+                                        isPaid100 ? 'PAID' : 'PENDING',
                                         style: const TextStyle(
                                           color: Colors.white,
                                           fontWeight: FontWeight.bold,
@@ -1276,10 +1262,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                 const Divider(height: 16),
                                 if (priorPaid > 0) ...[
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text('Previously Paid on this Bill:',
-                                          style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
+                                      Expanded(
+                                        child: Text('Prior Paid:',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
+                                      ),
+                                      const SizedBox(width: 8),
                                       Text(CurrencyFormatter.format(priorPaid),
                                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                                     ],
@@ -1287,10 +1277,14 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                   const SizedBox(height: 4),
                                 ],
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text('Collecting Now Today:',
-                                        style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
+                                    Expanded(
+                                      child: Text('Collecting:',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
+                                    ),
+                                    const SizedBox(width: 8),
                                     Text(CurrencyFormatter.format(currentEntry),
                                         style: const TextStyle(
                                             fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary)),
@@ -1298,18 +1292,22 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      isPaid100 ? 'Remaining Balance:' : 'Pending Balance Due:',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: isPaid100 ? AppTheme.cashColor : AppTheme.balanceDueColor,
+                                    Expanded(
+                                      child: Text(
+                                        isPaid100 ? 'Remaining:' : 'Balance Due:',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.bold,
+                                          color: isPaid100 ? AppTheme.cashColor : AppTheme.balanceDueColor,
+                                        ),
                                       ),
                                     ),
+                                    const SizedBox(width: 8),
                                     Text(
-                                      isPaid100 ? '₹0.00 (Cleared)' : CurrencyFormatter.format(remainingAfter),
+                                      isPaid100 ? '₹0 (Cleared)' : CurrencyFormatter.format(remainingAfter),
                                       style: TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w900,
@@ -1505,7 +1503,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                         child: ElevatedButton.icon(
                                           icon: const Icon(Icons.chat_bubble_outline, size: 16),
                                           label: Text(
-                                            shop != null ? 'Send to ${shop.name}' : 'Send Bank Details (WhatsApp)',
+                                            shop != null ? 'Send to ${shop.name}' : 'Share Bank',
                                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                                             overflow: TextOverflow.ellipsis,
                                           ),
@@ -1574,15 +1572,18 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'INVOICE / RECEIPT DOCUMENT',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11,
-                              letterSpacing: 0.8,
-                              color: Colors.blueGrey,
+                          const Expanded(
+                            child: Text(
+                              'BILL / RECEIPT PHOTO',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11,
+                                letterSpacing: 0.8,
+                                color: Colors.blueGrey,
+                              ),
                             ),
                           ),
                           if (_photoBase64 != null)
@@ -1642,13 +1643,6 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                     ),
                                   ),
                                 ],
-                              ),
-                              const SizedBox(height: 6),
-                              Center(
-                                child: Text(
-                                  'Tap camera to shoot directly, or gallery for saved photos',
-                                  style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
-                                ),
                               ),
                             ],
                           ),
@@ -1731,7 +1725,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                 Expanded(
                                   child: OutlinedButton.icon(
                                     icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                                    label: const Text('Retake (Camera)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                    label: const Text('Retake', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                     style: OutlinedButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(vertical: 9),
                                       side: BorderSide(color: Colors.grey.shade400),
@@ -1744,7 +1738,7 @@ class _RecordCollectionScreenState extends State<RecordCollectionScreen> {
                                 Expanded(
                                   child: OutlinedButton.icon(
                                     icon: const Icon(Icons.photo_library_outlined, size: 16),
-                                    label: const Text('Change (Gallery)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                    label: const Text('Gallery', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                     style: OutlinedButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(vertical: 9),
                                       side: BorderSide(color: Colors.grey.shade400),

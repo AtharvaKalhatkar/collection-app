@@ -44,7 +44,7 @@ class _BillRowController {
 class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
   late DateTime _selectedDate;
 
-  late String _selectedVehicle;
+  String _selectedVehicle = '';
   final TextEditingController _customVehicleCtrl = TextEditingController();
   bool _isCustomVehicle = false;
 
@@ -84,6 +84,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
   void initState() {
     super.initState();
     _selectedDate = widget.initialDate ?? DateTime.now();
+    _selectedVehicle = widget.initialVehicleNo ?? '';
 
     // Default: initialize with 2 blank bill rows
     _billRows.add(_BillRowController());
@@ -490,11 +491,15 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Daily Vehicle Handover Slip',
+                          'Vehicle Handover Slip',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                         Text(
-                          'Slip copied to clipboard! Share directly with Owner',
+                          'Copied to clipboard',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 12, color: Colors.blueGrey),
                         ),
                       ],
@@ -597,17 +602,22 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.history_rounded, color: AppTheme.primary, size: 22),
-                      SizedBox(width: 8),
-                      Text(
-                        'Daily Vehicle Slips History',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                      ),
-                    ],
+                  const Expanded(
+                    child: Row(
+                      children: [
+                        Icon(Icons.history_rounded, color: AppTheme.primary, size: 22),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Vehicle Slips',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close),
@@ -661,9 +671,12 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                                 Expanded(
                                   child: Text(
                                     item.vehicleNo,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
                                   CurrencyFormatter.format(item.netHandoverAmount),
                                   style: const TextStyle(
@@ -933,25 +946,31 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(Icons.local_gas_station_rounded, size: 16, color: Color(0xFFF59E0B)),
-                          SizedBox(width: 6),
-                          Text(
-                            'FUEL & VEHICLE EXPENSES',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.6,
-                              color: Color(0xFF475569),
+                      const Expanded(
+                        child: Row(
+                          children: [
+                            Icon(Icons.local_gas_station_rounded, size: 16, color: Color(0xFFF59E0B)),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'FUEL EXPENSES',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: Color(0xFF475569),
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
-                        'Total: -${CurrencyFormatter.format(_totalExpensesAmount)}',
+                        '-${CurrencyFormatter.format(_totalExpensesAmount)}',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
@@ -959,11 +978,6 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Multi-select fuel filled today (commercial vans can fill both CNG & Petrol):',
-                    style: TextStyle(fontSize: 11.5, color: Colors.blueGrey),
                   ),
                   const SizedBox(height: 10),
 
@@ -1108,39 +1122,45 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.receipt_long_outlined, size: 16, color: AppTheme.primary),
-                          const SizedBox(width: 6),
-                          const Text(
-                            'BILL-WISE COLLECTIONS',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.6,
-                              color: Color(0xFF475569),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '$_validBillsCount Bills',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: AppTheme.primary,
+                      Expanded(
+                        child: Row(
+                          children: [
+                            const Icon(Icons.receipt_long_outlined, size: 16, color: AppTheme.primary),
+                            const SizedBox(width: 6),
+                            const Flexible(
+                              child: Text(
+                                'BILL COLLECTIONS',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: Color(0xFF475569),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: AppTheme.primary.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '$_validBillsCount',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       TextButton.icon(
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -1149,7 +1169,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                         ),
                         icon: const Icon(Icons.add_circle_outline, size: 14, color: AppTheme.primary),
                         label: const Text(
-                          '+ Add Row',
+                          'Add',
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
                         ),
                         onPressed: () => _addBillRow(),
@@ -1241,7 +1261,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                     width: double.infinity,
                     child: OutlinedButton.icon(
                       icon: const Icon(Icons.add, size: 16),
-                      label: const Text('+ Add More Bills'),
+                      label: const Text('Add Bill'),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 9),
                         side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.5)),
@@ -1275,12 +1295,16 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
               child: Column(
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Total Bills ($_validBillsCount)',
-                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                      Expanded(
+                        child: Text(
+                          'Bills ($_validBillsCount)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         '+ ${CurrencyFormatter.format(_totalBillsAmount)}',
                         style: const TextStyle(
@@ -1300,12 +1324,16 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 4.0),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'Expense ($type)',
-                            style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12.5),
+                          Expanded(
+                            child: Text(
+                              type,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Color(0xFFFCA5A5), fontSize: 12.5),
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
                             '- ${CurrencyFormatter.format(amt)}',
                             style: const TextStyle(
@@ -1320,32 +1348,32 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                   }),
                   const Divider(color: Colors.white24, height: 18),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'NET CASH HANDOVER',
-                            style: TextStyle(
-                              color: Color(0xFF34D399),
-                              fontSize: 11,
+                      const Expanded(
+                        child: Text(
+                          'NET CASH',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Color(0xFF34D399),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            CurrencyFormatter.format(_netHandoverAmount),
+                            style: const TextStyle(
+                              color: Color(0xFF10B981),
+                              fontSize: 24,
                               fontWeight: FontWeight.w900,
-                              letterSpacing: 0.8,
                             ),
                           ),
-                          Text(
-                            'Target Physical Cash',
-                            style: TextStyle(color: Colors.white60, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        CurrencyFormatter.format(_netHandoverAmount),
-                        style: const TextStyle(
-                          color: Color(0xFF10B981),
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900,
                         ),
                       ),
                     ],
@@ -1374,24 +1402,31 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(Icons.payments_rounded, color: Color(0xFF10B981), size: 18),
-                          SizedBox(width: 6),
-                          Text(
-                            'CASH COUNTER (VERIFY & MATCH)',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.6,
-                              color: Color(0xFF065F46),
+                      const Expanded(
+                        child: Row(
+                          children: [
+                            Icon(Icons.payments_rounded, color: Color(0xFF10B981), size: 18),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'CASH COUNTER',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: Color(0xFF065F46),
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           InkWell(
                             onTap: _autoMatchDenominations,
@@ -1431,12 +1466,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Count physical notes below to instantly match with Net Cash Handover:',
-                    style: TextStyle(fontSize: 11.5, color: Colors.blueGrey),
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
 
                   // Denomination rows
                   ..._noteDenominations.map((denom) {
@@ -1449,7 +1479,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                       child: Row(
                         children: [
                           Container(
-                            width: 64,
+                            width: 54,
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             decoration: BoxDecoration(
                               color: const Color(0xFF10B981).withValues(alpha: 0.1),
@@ -1466,11 +1496,11 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           const Text('×', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           SizedBox(
-                            width: 65,
+                            width: 54,
                             child: TextField(
                               controller: ctrl,
                               textAlign: TextAlign.center,
@@ -1484,21 +1514,33 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                               onChanged: (_) => setState(() {}),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 4),
                           IconButton(
                             icon: const Icon(Icons.remove_circle_outline, size: 18, color: Colors.grey),
+                            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                            padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
                             onPressed: () => _decrementDenom(denom),
                           ),
                           IconButton(
                             icon: const Icon(Icons.add_circle, size: 18, color: Color(0xFF10B981)),
+                            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                            padding: EdgeInsets.zero,
                             visualDensity: VisualDensity.compact,
                             onPressed: () => _incrementDenom(denom),
                           ),
-                          const Spacer(),
-                          Text(
-                            CurrencyFormatter.format(subtotal.toDouble()),
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  CurrencyFormatter.format(subtotal.toDouble()),
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -1511,7 +1553,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                     child: Row(
                       children: [
                         Container(
-                          width: 64,
+                          width: 54,
                           padding: const EdgeInsets.symmetric(vertical: 6),
                           decoration: BoxDecoration(
                             color: Colors.amber.shade50,
@@ -1528,16 +1570,16 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         const Text('=', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: TextField(
                             controller: _denomControllers['coins'],
                             keyboardType: TextInputType.number,
                             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                             decoration: InputDecoration(
-                              labelText: 'Coins Total (₹)',
+                              labelText: 'Coins (₹)',
                               prefixText: '₹ ',
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1546,11 +1588,16 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                             onChanged: (_) => setState(() {}),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Text(
-                          CurrencyFormatter.format(
-                              (double.tryParse(_denomControllers['coins']!.text.trim()) ?? 0.0)),
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              CurrencyFormatter.format(
+                                  (double.tryParse(_denomControllers['coins']!.text.trim()) ?? 0.0)),
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -1577,7 +1624,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Enter notes count to verify physical cash against Net Handover of ${CurrencyFormatter.format(target.toDouble())}',
+                                  'Count notes to verify ${CurrencyFormatter.format(target.toDouble())}',
                                   style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
                                 ),
                               ),
@@ -1598,25 +1645,19 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                             children: [
                               const Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 22),
                               const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'PERFECT MATCH (₹0 DIFFERENCE)',
-                                      style: TextStyle(
-                                        color: Color(0xFF065F46),
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 12.5,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Counted ${CurrencyFormatter.format(counted.toDouble())} equals Net Handover.',
-                                      style: const TextStyle(color: Color(0xFF047857), fontSize: 11.5),
-                                    ),
-                                  ],
+                              const Expanded(
+                                child: Text(
+                                  'MATCHED',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Color(0xFF065F46),
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 12.5,
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               Text(
                                 CurrencyFormatter.format(counted.toDouble()),
                                 style: const TextStyle(
@@ -1786,7 +1827,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                                 )
                               : const Icon(Icons.save_rounded, size: 18),
-                          label: Text(_isSaving ? 'Saving...' : 'Save Entry'),
+                          label: Text(_isSaving ? 'Saving...' : 'Save', maxLines: 1, overflow: TextOverflow.ellipsis),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.primary,
                             foregroundColor: Colors.white,
@@ -1802,7 +1843,7 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                       Expanded(
                         child: ElevatedButton.icon(
                           icon: const Icon(Icons.send_rounded, size: 18),
-                          label: const Text('Handover & Share'),
+                          label: const Text('Share Slip', maxLines: 1, overflow: TextOverflow.ellipsis),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF10B981),
                             foregroundColor: Colors.white,

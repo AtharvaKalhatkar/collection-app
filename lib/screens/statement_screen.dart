@@ -1128,17 +1128,22 @@ class _StatementScreenState extends State<StatementScreen> {
                                 children: [
                                   Text(
                                     c.shopName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),
                                   Text(
                                     '${c.businessName == 'Purva Enterprises' ? 'Purva' : 'Manas'} • ${c.routeName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 11),
                                   ),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 6),
                             Expanded(
                               flex: 2,
                               child: Column(
@@ -1146,6 +1151,8 @@ class _StatementScreenState extends State<StatementScreen> {
                                 children: [
                                   Text(
                                     'Bill: ${c.billNumber}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 12),
                                   ),
                                   Wrap(
@@ -1172,6 +1179,8 @@ class _StatementScreenState extends State<StatementScreen> {
                                           ),
                                           child: Text(
                                             c.bankName!.trim(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontSize: 9.5,
                                               fontWeight: FontWeight.w700,
@@ -1184,26 +1193,35 @@ class _StatementScreenState extends State<StatementScreen> {
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 6),
                             Expanded(
                               flex: 2,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  Text(
-                                    'INR ${c.collectedAmount.toStringAsFixed(0)}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      'INR ${c.collectedAmount.toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
                                   ),
-                                  Text(
-                                    c.balanceAmount > 0
-                                        ? 'Due: INR ${c.balanceAmount.toStringAsFixed(0)}'
-                                        : 'Settled',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: c.balanceAmount > 0
-                                          ? Colors.red
-                                          : Colors.green,
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      c.balanceAmount > 0
+                                          ? 'Due: INR ${c.balanceAmount.toStringAsFixed(0)}'
+                                          : 'Settled',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: c.balanceAmount > 0
+                                            ? Colors.red
+                                            : Colors.green,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1637,11 +1655,15 @@ class _StatementScreenState extends State<StatementScreen> {
                                           color: _getModeColor(mode),
                                         ),
                                         const SizedBox(width: 5),
-                                        Text(
-                                          mode.label,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w600,
+                                        Flexible(
+                                          child: Text(
+                                            mode.label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -2508,76 +2530,86 @@ class _StatementScreenState extends State<StatementScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      CurrencyFormatter.format(
-                                        item.collectedAmount,
-                                      ),
-                                      style: TextStyle(
-                                        fontSize: 15.5,
-                                        fontWeight: FontWeight.w900,
-                                        color: modeColor,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Wrap(
-                                      spacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      alignment: WrapAlignment.end,
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 2,
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 130),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerRight,
+                                        child: Text(
+                                          CurrencyFormatter.format(
+                                            item.collectedAmount,
                                           ),
-                                          decoration: BoxDecoration(
-                                            color: modeColor.withValues(
-                                              alpha: 0.12,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              5,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            item.paymentMode.label,
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w800,
-                                              color: modeColor,
-                                            ),
+                                          style: TextStyle(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: modeColor,
                                           ),
                                         ),
-                                        if (item.bankName != null &&
-                                            item.bankName!.trim().isNotEmpty)
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Wrap(
+                                        spacing: 4,
+                                        runSpacing: 2,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        alignment: WrapAlignment.end,
+                                        children: [
                                           Container(
                                             padding: const EdgeInsets.symmetric(
-                                              horizontal: 5,
+                                              horizontal: 6,
                                               vertical: 2,
                                             ),
                                             decoration: BoxDecoration(
-                                              color: const Color(0xFFF1F5F9),
-                                              borderRadius:
-                                                  BorderRadius.circular(5),
-                                              border: Border.all(
-                                                color: const Color(0xFFCBD5E1),
-                                                width: 0.8,
+                                              color: modeColor.withValues(
+                                                alpha: 0.12,
+                                              ),
+                                              borderRadius: BorderRadius.circular(
+                                                5,
                                               ),
                                             ),
                                             child: Text(
-                                              item.bankName!.trim(),
-                                              style: const TextStyle(
-                                                fontSize: 9.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF334155),
+                                              item.paymentMode.label,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w800,
+                                                color: modeColor,
                                               ),
                                             ),
                                           ),
-                                      ],
-                                    ),
-                                  ],
+                                          if (item.bankName != null &&
+                                              item.bankName!.trim().isNotEmpty)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF1F5F9),
+                                                borderRadius:
+                                                    BorderRadius.circular(5),
+                                                border: Border.all(
+                                                  color: const Color(0xFFCBD5E1),
+                                                  width: 0.8,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                item.bankName!.trim(),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF334155),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),

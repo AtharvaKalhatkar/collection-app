@@ -279,10 +279,8 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                 NearbyProximityTrigger(
                   auth: auth,
                   provider: provider,
-                  hintWhenNearby:
-                      'Location on • Stores within 50 m rise to the top & highlight light green',
-                  hintWhenOffline:
-                      'Location off • Tap “Refresh Location” so nearby pending-bill stores rise to the top',
+                  hintWhenNearby: 'Nearby (<50m) highlighted',
+                  hintWhenOffline: 'GPS off • Refresh for nearby',
                 ),
                 // Filter Bar
                 Container(
@@ -438,7 +436,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                     Expanded(
                                       child: Text(
                                         _selectedInvoiceDate != null
-                                            ? 'Invoice Date: ${DateFormat('dd MMM yyyy').format(_selectedInvoiceDate!)}'
+                                            ? DateFormat('dd MMM yyyy').format(_selectedInvoiceDate!)
                                             : 'All Dates',
                                         style: TextStyle(
                                           fontSize: 12.5,
@@ -676,7 +674,7 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                           child: Row(
                             children: [
                               Text(
-                                'Billed: ${CurrencyFormatter.format(totalBilledAmount)}  |  ',
+                                'Bill: ${CurrencyFormatter.format(totalBilledAmount)}  |  ',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: Colors.blueGrey.shade600,
@@ -740,8 +738,8 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                         const SizedBox(height: 8),
                                         Text(
                                           allBills.isNotEmpty
-                                              ? 'There are ${allBills.length} total bills, but they are filtered out by current date, firm, route or status.'
-                                              : 'Delivered bills uploaded by delivery staff will appear here for collection.',
+                                              ? '${allBills.length} bills hidden by active filters.'
+                                              : 'Uploaded bills appear here.',
                                           style: TextStyle(
                                             color: Colors.blueGrey.shade600,
                                             fontSize: 12,
@@ -1330,13 +1328,13 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.start,
                                               children: [
-                                                Row(
-                                                  mainAxisAlignment:
-                                                      MainAxisAlignment
-                                                          .spaceBetween,
+                                                Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 2,
+                                                  alignment: WrapAlignment.spaceBetween,
                                                   children: [
                                                     Text(
-                                                      'Total Bill: ${CurrencyFormatter.format(bill.totalAmount)}',
+                                                      'Bill: ${CurrencyFormatter.format(bill.totalAmount)}',
                                                       style: TextStyle(
                                                         fontSize: 12,
                                                         color: Colors

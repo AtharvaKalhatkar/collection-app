@@ -294,17 +294,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('₹2,500'), findsWidgets);
 
-        // Enter 5 x ₹500 notes (= ₹2,500) -> PERFECT MATCH and save remains matched
+        // Enter 5 x ₹500 notes (= ₹2,500) -> MATCH and save remains matched
         final note500Field = find.byType(TextField).first;
         await tester.enterText(note500Field, '5');
         await tester.pumpAndSettle();
-        expect(find.text('PERFECT MATCH'), findsOneWidget);
+        expect(find.text('MATCH'), findsOneWidget);
 
-        await tester.ensureVisible(find.text('Save Handover'));
-        await tester.tap(find.text('Save Handover'));
+        await tester.ensureVisible(find.text('Save'));
+        await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
 
-        expect(find.text('PERFECT MATCH'), findsOneWidget);
+        expect(find.text('MATCH'), findsOneWidget);
         expect(
           provider.cashHandovers.any(
             (h) => h.salesmanName == 'UMESH' && h.totalCounted == 2500,
@@ -323,7 +323,7 @@ void main() {
         await tester.tap(find.text('Collection 1 • ₹1,500').last);
         await tester.pumpAndSettle();
         expect(find.text('₹1,500'), findsWidgets);
-        expect(find.text('SHORTAGE'), findsOneWidget);
+        expect(find.text('SHORT'), findsOneWidget);
       },
     );
   });

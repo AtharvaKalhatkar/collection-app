@@ -323,15 +323,10 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'Cash Handover History',
+                    'Handover History',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Past daily physical cash verification records',
-                    style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
-                  ),
-                  const Divider(height: 20),
+                  const Divider(height: 16),
                   Expanded(
                     child: handovers.isEmpty
                         ? Center(
@@ -368,12 +363,16 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                   ),
                                 ),
                                 title: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      CurrencyFormatter.format(h.totalCounted),
-                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                    Expanded(
+                                      child: Text(
+                                        CurrencyFormatter.format(h.totalCounted),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                      ),
                                     ),
+                                    const SizedBox(width: 8),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(
@@ -518,9 +517,16 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                               children: [
                                 const Icon(Icons.calendar_month_outlined, size: 16, color: AppTheme.primary),
                                 const SizedBox(width: 6),
-                                Text(
-                                  dateStr,
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                Expanded(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      dateStr,
+                                      maxLines: 1,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -638,17 +644,21 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'PHYSICAL CASH RECONCILIATION',
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.8),
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.8,
+                      Expanded(
+                        child: Text(
+                          'CASH COUNT',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.7,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
@@ -667,7 +677,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              isMatch ? 'PERFECT MATCH' : (isShortage ? 'SHORTAGE' : 'SURPLUS'),
+                              isMatch ? 'MATCH' : (isShortage ? 'SHORT' : 'EXTRA'),
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 11,
@@ -680,13 +690,17 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    CurrencyFormatter.format(totalCounted),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 32,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.5,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      CurrencyFormatter.format(totalCounted),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 32,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -697,44 +711,64 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              cashSummary.handedOverCash > 0.01
-                                  ? 'Target (${CurrencyFormatter.format(cashSummary.collectedCash)} - ${CurrencyFormatter.format(cashSummary.handedOverCash)} handed)'
-                                  : 'Target ($_effectiveStaffDisplay System Cash)',
-                              style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
-                            ),
-                            Text(
-                              CurrencyFormatter.format(expectedCash),
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                            ),
-                          ],
-                        ),
-                        Container(width: 1, height: 24, color: Colors.white.withValues(alpha: 0.2)),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              'Variance / Difference',
-                              style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
-                            ),
-                            Text(
-                              isMatch
-                                  ? '₹0 (Exact Match)'
-                                  : (isShortage
-                                      ? '-${CurrencyFormatter.format(variance.abs())}'
-                                      : '+${CurrencyFormatter.format(variance)}'),
-                              style: TextStyle(
-                                color: isMatch ? Colors.greenAccent : (isShortage ? const Color(0xFFFCA5A5) : Colors.yellowAccent),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                cashSummary.handedOverCash > 0.01
+                                    ? 'System (-${CurrencyFormatter.format(cashSummary.handedOverCash)})'
+                                    : 'System Cash',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
                               ),
-                            ),
-                          ],
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  CurrencyFormatter.format(expectedCash),
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          width: 1,
+                          height: 24,
+                          margin: const EdgeInsets.symmetric(horizontal: 10),
+                          color: Colors.white.withValues(alpha: 0.2),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                'Difference',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
+                              ),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  isMatch
+                                      ? '₹0'
+                                      : (isShortage
+                                          ? '-${CurrencyFormatter.format(variance.abs())}'
+                                          : '+${CurrencyFormatter.format(variance)}'),
+                                  style: TextStyle(
+                                    color: isMatch ? Colors.greenAccent : (isShortage ? const Color(0xFFFCA5A5) : Colors.yellowAccent),
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -745,18 +779,11 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             const SizedBox(height: 16),
 
             // Denomination Counter Heading
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Cash Denomination Counter',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
-                ),
-                Text(
-                  'Count physical notes in hand',
-                  style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
-                ),
-              ],
+            const Text(
+              'Cash Notes',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
             ),
             const SizedBox(height: 10),
 
@@ -799,7 +826,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Handover Sign-off Details',
+                    'Sign-off',
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
                   const SizedBox(height: 10),
@@ -808,7 +835,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                       Expanded(
                         child: InputDecorator(
                           decoration: InputDecoration(
-                            labelText: 'Brought By (Staff / Driver)',
+                            labelText: 'Staff',
                             labelStyle: const TextStyle(fontSize: 12),
                             filled: true,
                             fillColor: Colors.grey.shade50,
@@ -836,7 +863,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                         child: TextField(
                           controller: _receivedByController,
                           decoration: InputDecoration(
-                            labelText: 'Handed Over To',
+                            labelText: 'Received By',
                             labelStyle: const TextStyle(fontSize: 12),
                             prefixIcon: const Icon(Icons.assignment_ind_outlined, size: 18),
                             contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -853,8 +880,8 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                   TextField(
                     controller: _remarksController,
                     decoration: InputDecoration(
-                      labelText: 'Remarks / Notes (Optional)',
-                      hintText: 'e.g. ₹20 coin change kept for morning bag',
+                      labelText: 'Notes',
+                      hintText: 'Optional note',
                       hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
                       labelStyle: const TextStyle(fontSize: 12),
                       prefixIcon: const Icon(Icons.note_alt_outlined, size: 18),
@@ -882,7 +909,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.save_rounded, size: 18),
-                    label: Text(_isSaving ? 'Saving...' : 'Save Handover'),
+                    label: Text(_isSaving ? 'Saving...' : 'Save', maxLines: 1, overflow: TextOverflow.ellipsis),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.primary,
                       foregroundColor: Colors.white,
@@ -896,7 +923,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                 Expanded(
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.share, size: 18),
-                    label: const Text('WhatsApp Slip'),
+                    label: const Text('WhatsApp', maxLines: 1, overflow: TextOverflow.ellipsis),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF25D366),
                       foregroundColor: Colors.white,
@@ -925,7 +952,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         children: [
           // Currency Badge
           Container(
-            width: 68,
+            width: 58,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             decoration: BoxDecoration(
               color: badgeColor.withValues(alpha: 0.1),
@@ -942,7 +969,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
 
           // Count Controls: [-] [TextField] [+]
           Row(
@@ -954,7 +981,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               ),
               const SizedBox(width: 4),
               SizedBox(
-                width: 52,
+                width: 48,
                 height: 36,
                 child: TextField(
                   controller: _noteControllers[note],
@@ -980,15 +1007,23 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             ],
           ),
 
-          const Spacer(),
+          const SizedBox(width: 8),
 
           // Subtotal
-          Text(
-            CurrencyFormatter.format(subtotal.toDouble()),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: count > 0 ? const Color(0xFF0F172A) : Colors.grey.shade400,
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  CurrencyFormatter.format(subtotal.toDouble()),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: count > 0 ? const Color(0xFF0F172A) : Colors.grey.shade400,
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -1004,7 +1039,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
       child: Row(
         children: [
           Container(
-            width: 68,
+            width: 58,
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             decoration: BoxDecoration(
               color: Colors.amber.shade50,
@@ -1021,9 +1056,9 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           SizedBox(
-            width: 104,
+            width: 100,
             height: 36,
             child: TextField(
               controller: _coinsController,
@@ -1042,13 +1077,21 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               onChanged: (_) => setState(() {}),
             ),
           ),
-          const Spacer(),
-          Text(
-            CurrencyFormatter.format(coins),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: coins > 0 ? const Color(0xFF0F172A) : Colors.grey.shade400,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  CurrencyFormatter.format(coins),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: coins > 0 ? const Color(0xFF0F172A) : Colors.grey.shade400,
+                  ),
+                ),
+              ),
             ),
           ),
         ],

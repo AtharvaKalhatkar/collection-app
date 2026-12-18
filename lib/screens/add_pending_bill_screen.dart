@@ -717,9 +717,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. FIRM SELECTOR (Purva Enterprises / Manas Sales)
+              // FIRM SELECTOR
               const Text(
-                '1. SELECT FIRM',
+                'FIRM',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -809,9 +809,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 2. ROUTE SELECTOR
+              // ROUTE SELECTOR
               const Text(
-                '2. SELECT ROUTE',
+                'ROUTE',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -837,12 +837,16 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                       return DropdownMenuItem<String>(
                         value: r.id,
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              r.name,
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                            Expanded(
+                              child: Text(
+                                r.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               '$count stores',
                               style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
@@ -866,46 +870,51 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 3. BILL PHOTO (CAPTURE & AUTO EXTRACT)
+              // BILL PHOTO (CAPTURE & AUTO EXTRACT)
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        '3. BILL PHOTO (${_photosBase64.length})',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
-                          color: Colors.blueGrey,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: _showOcrSettingsDialog,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: const [
-                              Icon(Icons.auto_awesome, size: 12, color: AppTheme.primary),
-                              SizedBox(width: 3),
-                              Text(
-                                'AI Setup',
-                                style: TextStyle(fontSize: 10.5, color: AppTheme.primary, fontWeight: FontWeight.bold),
-                              ),
-                            ],
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'BILL PHOTO (${_photosBase64.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.5,
+                              color: Colors.blueGrey,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: _showOcrSettingsDialog,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.2)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: const [
+                                Icon(Icons.auto_awesome, size: 12, color: AppTheme.primary),
+                                SizedBox(width: 3),
+                                Text(
+                                  'AI Setup',
+                                  style: TextStyle(fontSize: 10.5, color: AppTheme.primary, fontWeight: FontWeight.bold),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   if (_photosBase64.isNotEmpty)
                     TextButton.icon(
@@ -968,9 +977,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       Text(
-                        'Select route first, then click photo to auto-extract details',
+                        'Auto-extracts bill details from photo',
                         style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade600),
                       ),
                     ],
@@ -1030,7 +1039,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                               const SizedBox(width: 8),
                               const Expanded(
                                 child: Text(
-                                  'Details extracted from bill. Review and edit any field below.',
+                                  'Bill details extracted.',
                                   style: TextStyle(fontSize: 12, color: Color(0xFF065F46), fontWeight: FontWeight.w600),
                                 ),
                               ),
@@ -1188,33 +1197,15 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ],
               const SizedBox(height: 18),
 
-              // 4. OUTLET (SHOP) ACCORDING TO ROUTE (WITH SEARCH OPTION)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    '4. OUTLET / SHOP NAME',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.5,
-                      color: Colors.blueGrey,
-                    ),
-                  ),
-                  InkWell(
-                    onTap: () => _openSearchableShopPicker(shopsInRoute),
-                    child: Row(
-                      children: const [
-                        Icon(Icons.search, size: 14, color: AppTheme.primary),
-                        SizedBox(width: 4),
-                        Text(
-                          'Search Outlets',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.primary),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              // OUTLET NAME
+              const Text(
+                'OUTLET NAME',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: Colors.blueGrey,
+                ),
               ),
               const SizedBox(height: 8),
 
@@ -1271,7 +1262,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                                     ],
                                   )
                                 : Text(
-                                    'Tap to choose outlet (Searchable)',
+                                    'Select outlet',
                                     style: TextStyle(
                                       fontSize: 14,
                                       color: Colors.blueGrey.shade400,
@@ -1315,9 +1306,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 5. BILL NUMBER
+              // BILL NUMBER
               const Text(
-                '5. BILL NUMBER',
+                'BILL NUMBER',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -1345,9 +1336,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 6. INVOICE DATE & DELIVERY DATE
+              // BILL DATES
               const Text(
-                '6. BILL DATES',
+                'BILL DATES',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -1380,9 +1371,13 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                               children: const [
                                 Icon(Icons.calendar_today_outlined, size: 14, color: AppTheme.primary),
                                 SizedBox(width: 6),
-                                Text(
-                                  'Invoice Date *',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey),
+                                Flexible(
+                                  child: Text(
+                                    'Invoice Date *',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1426,9 +1421,13 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                               children: const [
                                 Icon(Icons.local_shipping_outlined, size: 14, color: AppTheme.secondary),
                                 SizedBox(width: 6),
-                                Text(
-                                  'Delivery Date *',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey),
+                                Flexible(
+                                  child: Text(
+                                    'Delivery Date *',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blueGrey),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1452,9 +1451,9 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 7. BILL AMOUNT (Main Invoice)
+              // BILL AMOUNT (Main Invoice)
               const Text(
-                '7. BILL AMOUNT (₹)',
+                'BILL AMOUNT (₹)',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -1481,11 +1480,14 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 8. CHITTI AMOUNT (Rough Bill - added automatically to Total)
-              Row(
+              // CHITTI AMOUNT (Rough Bill - added automatically to Total)
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   const Text(
-                    '8. CHITTI AMOUNT (₹)',
+                    'CHITTI AMOUNT (₹)',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
@@ -1493,7 +1495,6 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                       color: Colors.blueGrey,
                     ),
                   ),
-                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
@@ -1502,7 +1503,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                       border: Border.all(color: Colors.amber.shade300),
                     ),
                     child: const Text(
-                      'Rough Bill • Optional',
+                      'Optional',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
@@ -1526,17 +1527,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
               ),
               const SizedBox(height: 18),
 
-              // 9. TOTAL BILL AMOUNT (Bill Amount + Chitti Amount)
-              const Text(
-                '9. TOTAL BILL AMOUNT (₹)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.5,
-                  color: Colors.blueGrey,
-                ),
-              ),
-              const SizedBox(height: 8),
+              // TOTAL BILL AMOUNT (Bill Amount + Chitti Amount)
               Container(
                 key: const Key('add_bill_total_display'),
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -1549,14 +1540,13 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                   ),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Total Bill Amount',
+                            'Total Bill',
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -1567,7 +1557,7 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                           Text(
                             _chittiAmountValue > 0
                                 ? 'Bill ${CurrencyFormatter.format(_billAmountValue, showDecimals: true)} + Chitti ${CurrencyFormatter.format(_chittiAmountValue, showDecimals: true)}'
-                                : 'Bill Amount + Chitti Amount',
+                                : 'Bill + Chitti',
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
@@ -1580,12 +1570,18 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    Text(
-                      CurrencyFormatter.format(_computedTotalAmount, showDecimals: true),
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        color: firmPrimaryColor,
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          CurrencyFormatter.format(_computedTotalAmount, showDecimals: true),
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            color: firmPrimaryColor,
+                          ),
+                        ),
                       ),
                     ),
                   ],

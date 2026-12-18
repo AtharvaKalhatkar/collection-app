@@ -639,27 +639,32 @@ class _OrdersScreenState extends State<OrdersScreen>
                     children: [
                       // Header
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Review Sales Order',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF0F172A),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Review Order',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0F172A),
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                'Salesman: ${provider.salesmanName} • ${DateFormat("dd MMM yyyy").format(DateTime.now())}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.blueGrey.shade600,
+                                Text(
+                                  'Salesman: ${provider.salesmanName} • ${DateFormat("dd MMM yyyy").format(DateTime.now())}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.blueGrey.shade600,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                           IconButton(
                             icon: const Icon(Icons.close),
@@ -1136,20 +1141,25 @@ class _OrdersScreenState extends State<OrdersScreen>
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
             style: TextStyle(fontSize: 12.5, color: Colors.blueGrey.shade600),
           ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
-              color: isBold
-                  ? const Color(0xFF0F172A)
-                  : Colors.blueGrey.shade800,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isBold ? FontWeight.bold : FontWeight.w600,
+                color: isBold
+                    ? const Color(0xFF0F172A)
+                    : Colors.blueGrey.shade800,
+              ),
             ),
           ),
         ],
@@ -1402,7 +1412,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                           children: [
                             // 1. FIRM DROPDOWN
                             const Text(
-                              '1. Distributing Firm',
+                              'Distributing Firm',
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12.5,
@@ -1413,6 +1423,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                             DropdownButtonFormField<String>(
                               key: ValueKey('order_firm_$_selectedFirm'),
                               initialValue: _selectedFirm,
+                              isExpanded: true,
                               decoration: InputDecoration(
                                 prefixIcon: const Icon(
                                   Icons.business_rounded,
@@ -1445,7 +1456,7 @@ class _OrdersScreenState extends State<OrdersScreen>
 
                             // 2. ROUTE DROPDOWN
                             const Text(
-                              '2. Route Beat',
+                              'Route Beat',
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12.5,
@@ -1461,6 +1472,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                   routes.any((r) => r.id == _selectedRouteId)
                                   ? _selectedRouteId
                                   : null,
+                              isExpanded: true,
                               hint: const Text('Select Route Beat'),
                               decoration: InputDecoration(
                                 prefixIcon: const Icon(
@@ -1484,6 +1496,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                                   value: r.id,
                                   child: Text(
                                     '${r.priority}. ${r.name} ($count shops)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w600,
                                       fontSize: 13.5,
@@ -1502,17 +1516,21 @@ class _OrdersScreenState extends State<OrdersScreen>
 
                             // 3. OUTLET / SHOP DROPDOWN
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text(
-                                  '3. Customer / Outlet',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12.5,
-                                    color: AppTheme.textSecondary,
+                                const Expanded(
+                                  child: Text(
+                                    'Customer / Outlet',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
                                   ),
                                 ),
-                                if (shopsOnRoute.isNotEmpty)
+                                if (shopsOnRoute.isNotEmpty) ...[
+                                  const SizedBox(width: 8),
                                   InkWell(
                                     onTap: () => _openShopPicker(shopsOnRoute),
                                     child: const Row(
@@ -1535,6 +1553,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                       ],
                                     ),
                                   ),
+                                ],
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -1601,16 +1620,20 @@ class _OrdersScreenState extends State<OrdersScreen>
 
                             // 4. COMPANY DROPDOWN
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text(
-                                  '4. Company / Brand',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12.5,
-                                    color: AppTheme.textSecondary,
+                                const Expanded(
+                                  child: Text(
+                                    'Company / Brand',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
                                   '${companies.length} Companies',
                                   style: TextStyle(
@@ -1628,6 +1651,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                               initialValue: companies.contains(_selectedCompany)
                                   ? _selectedCompany
                                   : null,
+                              isExpanded: true,
                               decoration: InputDecoration(
                                 prefixIcon: const Icon(
                                   Icons.apartment_rounded,
@@ -1653,17 +1677,20 @@ class _OrdersScreenState extends State<OrdersScreen>
                                 return DropdownMenuItem(
                                   value: c,
                                   child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text(
-                                        c,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13.5,
+                                      Expanded(
+                                        child: Text(
+                                          c,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13.5,
+                                          ),
                                         ),
                                       ),
-                                      if (count > 0)
+                                      if (count > 0) ...[
+                                        const SizedBox(width: 6),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 6,
@@ -1684,6 +1711,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                             ),
                                           ),
                                         ),
+                                      ],
                                     ],
                                   ),
                                 );
@@ -1697,7 +1725,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                             // 5. CATEGORY DROPDOWN
                             if (categories.isNotEmpty) ...[
                               const Text(
-                                '5. Category',
+                                'Category',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 12.5,
@@ -1713,6 +1741,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                     categories.contains(_selectedCategory)
                                     ? _selectedCategory
                                     : null,
+                                isExpanded: true,
                                 decoration: InputDecoration(
                                   prefixIcon: const Icon(
                                     Icons.category_rounded,
@@ -1731,7 +1760,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                                   const DropdownMenuItem<String?>(
                                     value: null,
                                     child: Text(
-                                      'All Categories (सर्व कॅटेगरीज)',
+                                      'All Categories',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -1773,6 +1804,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                     subcategories.contains(_selectedSubcategory)
                                     ? _selectedSubcategory
                                     : null,
+                                isExpanded: true,
                                 decoration: InputDecoration(
                                   prefixIcon: const Icon(
                                     Icons.account_tree_outlined,
@@ -1792,6 +1824,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                                     value: null,
                                     child: Text(
                                       'All Subcategories',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -1802,6 +1836,8 @@ class _OrdersScreenState extends State<OrdersScreen>
                                       value: sub,
                                       child: Text(
                                         sub,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -1817,17 +1853,20 @@ class _OrdersScreenState extends State<OrdersScreen>
                             // 6. QUICK PRODUCT DROPDOWN SELECTOR
                             if (products.isNotEmpty) ...[
                               Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Text(
-                                    '6. Quick SKU Select (उत्पादन निवडा)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12.5,
-                                      color: AppTheme.textSecondary,
+                                  const Expanded(
+                                    child: Text(
+                                      'Quick SKU Select',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12.5,
+                                        color: AppTheme.textSecondary,
+                                      ),
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Text(
                                     '${products.length} Products',
                                     style: TextStyle(
@@ -2014,30 +2053,38 @@ class _OrdersScreenState extends State<OrdersScreen>
                     ),
                     child: SafeArea(
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '${_cart.length} SKUs • $_totalCartQuantity units',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.blueGrey.shade600,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${_cart.length} SKUs • $_totalCartQuantity units',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.blueGrey.shade600,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                CurrencyFormatter.format(_totalCartAmount),
-                                style: const TextStyle(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF0F172A),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    CurrencyFormatter.format(_totalCartAmount),
+                                    style: const TextStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w900,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 10),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF10B981),
@@ -2107,7 +2154,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
-                      'Customer Previous Purchases (मागील ऑर्डर्स व बिले)',
+                      'Previous Orders',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.bold,
@@ -2155,16 +2204,20 @@ class _OrdersScreenState extends State<OrdersScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '${past.orderNumber} • ${DateFormat("dd MMM yyyy").format(past.orderDate)}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                              color: Color(0xFF0F172A),
+                          Expanded(
+                            child: Text(
+                              '${past.orderNumber} • ${DateFormat("dd MMM yyyy").format(past.orderDate)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Row(
                             children: [
                               Text(
@@ -2332,7 +2385,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${product.company} • ${product.category} (${product.subcategory}) • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',
+                      '${product.subcategory} • 1 CS = ${product.unitsPerCase} ${product.defaultUnit}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.blueGrey.shade600,
@@ -2447,7 +2502,11 @@ class _OrdersScreenState extends State<OrdersScreen>
                   ],
                 ),
               ),
-
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
               // Unit Selector Dropdown
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -2479,7 +2538,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const Spacer(),
 
               // Stepper / Quick Add
               if (qty == 0)
@@ -2503,8 +2562,11 @@ class _OrdersScreenState extends State<OrdersScreen>
                   onPressed: () => _addProduct(baseProduct, unit: currentUnit),
                 )
               else
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.end,
                   children: [
                     Container(
                       decoration: BoxDecoration(
@@ -2563,7 +2625,6 @@ class _OrdersScreenState extends State<OrdersScreen>
                         ],
                       ),
                     ),
-                    const SizedBox(height: 4),
                     // Quick +6 / +12 box buttons
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -2577,7 +2638,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,
-                              vertical: 2,
+                              vertical: 4,
                             ),
                             margin: const EdgeInsets.only(right: 4),
                             decoration: BoxDecoration(
@@ -2588,7 +2649,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                             child: const Text(
                               '+6',
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -2603,7 +2664,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 6,
-                              vertical: 2,
+                              vertical: 4,
                             ),
                             decoration: BoxDecoration(
                               color: Colors.grey.shade100,
@@ -2613,7 +2674,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                             child: const Text(
                               '+12',
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 10.5,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
@@ -2728,37 +2789,44 @@ class _OrdersScreenState extends State<OrdersScreen>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'ORDERS DISPATCH',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'ORDERS DISPATCH',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${orders.length} Orders • $totalUnits Units',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
+                        const SizedBox(height: 2),
+                        Text(
+                          '${orders.length} Orders • $totalUnits Units',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  Text(
-                    CurrencyFormatter.format(totalAmount),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
+                  const SizedBox(width: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      CurrencyFormatter.format(totalAmount),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ],
@@ -2899,29 +2967,34 @@ class _OrdersScreenState extends State<OrdersScreen>
                           border: Border.all(color: AppTheme.border),
                         ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.calendar_month_outlined,
-                                  size: 16,
-                                  color: AppTheme.primary,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  _selectedOrderDate != null
-                                      ? DateFormat(
-                                          'dd MMM yyyy',
-                                        ).format(_selectedOrderDate!)
-                                      : 'All Dates (सर्व तारखा)',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppTheme.textPrimary,
-                                    fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.calendar_month_outlined,
+                                    size: 16,
+                                    color: AppTheme.primary,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _selectedOrderDate != null
+                                          ? DateFormat(
+                                              'dd MMM yyyy',
+                                            ).format(_selectedOrderDate!)
+                                          : 'All Dates',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppTheme.textPrimary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                             const Icon(
                               Icons.arrow_drop_down,
@@ -3027,7 +3100,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                               _bookedOrdersFirmFilter = 'All';
                             });
                           },
-                          child: const Text('Clear Filters (सर्व दाखवा)'),
+                          child: const Text('Clear Filters'),
                         ),
                       ],
                     ),
@@ -3056,15 +3129,19 @@ class _OrdersScreenState extends State<OrdersScreen>
                           children: [
                             // Top Row: Order # and Firm Badge
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  order.orderNumber,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13.5,
+                                Expanded(
+                                  child: Text(
+                                    order.orderNumber,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
@@ -3125,17 +3202,22 @@ class _OrdersScreenState extends State<OrdersScreen>
 
                             // Bottom row: Total amount & Actions
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  '${order.totalQuantity} units • ${CurrencyFormatter.format(order.totalAmount)}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 14.5,
-                                    color: Color(0xFF10B981),
+                                Expanded(
+                                  child: Text(
+                                    '${order.totalQuantity} units • ${CurrencyFormatter.format(order.totalAmount)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 14,
+                                      color: Color(0xFF10B981),
+                                    ),
                                   ),
                                 ),
+                                const SizedBox(width: 6),
                                 Row(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
                                     IconButton(
                                       icon: const Icon(
@@ -3143,6 +3225,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                                         size: 20,
                                         color: Color(0xFFDC2626),
                                       ),
+                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      padding: EdgeInsets.zero,
+                                      visualDensity: VisualDensity.compact,
                                       tooltip: 'Godown Slip PDF',
                                       onPressed: () {
                                         GodownBillingPdfService.previewOrSharePdf(
@@ -3160,6 +3245,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                                         size: 20,
                                         color: Color(0xFF25D366),
                                       ),
+                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      padding: EdgeInsets.zero,
+                                      visualDensity: VisualDensity.compact,
                                       tooltip: 'WhatsApp to Staff',
                                       onPressed: () =>
                                           _shareGodownOrderOnWhatsApp(order),
@@ -3170,6 +3258,9 @@ class _OrdersScreenState extends State<OrdersScreen>
                                         size: 20,
                                         color: Colors.blueGrey,
                                       ),
+                                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                                      padding: EdgeInsets.zero,
+                                      visualDensity: VisualDensity.compact,
                                       tooltip: 'Cancel Order',
                                       onPressed: () async {
                                         if (order.status.trim().toLowerCase() ==

@@ -116,49 +116,119 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
               child: Center(child: OutletLanguageToggleButton(compact: true)),
             ),
             IconButton(
-              icon: const Icon(Icons.sync_rounded, size: 21),
-              tooltip: 'Sync across Devices',
-              onPressed: () async {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Syncing across all devices...'),
-                    duration: Duration(seconds: 1),
-                  ),
-                );
-                final ok = await context.read<CollectionProvider>().syncAllWithCloud(notify: true);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(ok
-                          ? 'Synced collections and bills across all devices!'
-                          : 'Sync failed: check internet connection'),
-                      backgroundColor: ok ? const Color(0xFF10B981) : AppTheme.balanceDueColor,
-                      duration: const Duration(seconds: 2),
-                    ),
-                  );
-                }
-              },
-            ),
-            IconButton(
-              icon: const Icon(Icons.add_business_outlined, size: 21),
-              tooltip: 'Add Outlet',
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const AddShopScreen()),
-                );
-              },
-            ),
-            IconButton(
-              icon: const Icon(Icons.share_outlined, size: 20),
-              tooltip: 'Copy',
-              onPressed: () => _shareSummary(context),
-            ),
-            IconButton(
               icon: const Icon(Icons.calendar_month_outlined, size: 20),
               tooltip: 'Date',
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              padding: const EdgeInsets.all(4),
+              visualDensity: VisualDensity.compact,
               onPressed: () => _pickDate(context),
             ),
+            if (MediaQuery.sizeOf(context).width >= 430) ...[
+              IconButton(
+                icon: const Icon(Icons.sync_rounded, size: 21),
+                tooltip: 'Sync across Devices',
+                onPressed: () async {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Syncing across all devices...'),
+                      duration: Duration(seconds: 1),
+                    ),
+                  );
+                  final ok = await context.read<CollectionProvider>().syncAllWithCloud(notify: true);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(ok
+                            ? 'Synced collections and bills across all devices!'
+                            : 'Sync failed: check internet connection'),
+                        backgroundColor: ok ? const Color(0xFF10B981) : AppTheme.balanceDueColor,
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  }
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.add_business_outlined, size: 21),
+                tooltip: 'Add Outlet',
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AddShopScreen()),
+                  );
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.share_outlined, size: 20),
+                tooltip: 'Copy',
+                onPressed: () => _shareSummary(context),
+              ),
+            ] else
+              PopupMenuButton<String>(
+                tooltip: 'More Options',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (val) async {
+                  if (val == 'sync') {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Syncing across all devices...'),
+                        duration: Duration(seconds: 1),
+                      ),
+                    );
+                    final ok = await context.read<CollectionProvider>().syncAllWithCloud(notify: true);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'Synced collections and bills!'
+                              : 'Sync failed: check internet'),
+                          backgroundColor: ok ? const Color(0xFF10B981) : AppTheme.balanceDueColor,
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  } else if (val == 'add_outlet') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const AddShopScreen()),
+                    );
+                  } else if (val == 'copy') {
+                    _shareSummary(context);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'sync',
+                    child: Row(
+                      children: [
+                        Icon(Icons.sync_rounded, size: 18),
+                        SizedBox(width: 8),
+                        Text('Sync'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'add_outlet',
+                    child: Row(
+                      children: [
+                        Icon(Icons.add_business_outlined, size: 18),
+                        SizedBox(width: 8),
+                        Text('Add Outlet'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'copy',
+                    child: Row(
+                      children: [
+                        Icon(Icons.share_outlined, size: 18),
+                        SizedBox(width: 8),
+                        Text('Copy Summary'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
           ],
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(44),
@@ -418,29 +488,36 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
               // Date & Business Filter Row
               Row(
                 children: [
-                  InkWell(
-                    onTap: () => _pickDate(context),
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primary.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: AppTheme.border),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.event, size: 15, color: AppTheme.primary),
-                          const SizedBox(width: 6),
-                          Text(
-                            isToday ? 'Today ($dateStr)' : dateStr,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                              color: AppTheme.primary,
+                  Flexible(
+                    child: InkWell(
+                      onTap: () => _pickDate(context),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primary.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: AppTheme.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.event, size: 15, color: AppTheme.primary),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                isToday ? 'Today ($dateStr)' : dateStr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -451,69 +528,6 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                       style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                       child: const Text('Today', style: TextStyle(fontSize: 12)),
                     ),
-                  const Spacer(),
-                  InkWell(
-                    onTap: () {
-                      final current = provider.filterBusiness;
-                      final String? next;
-                      if (current == null) {
-                        next = 'Purva Enterprises';
-                      } else if (current == 'Purva Enterprises') {
-                        next = 'Manas Sales';
-                      } else {
-                        next = null;
-                      }
-                      provider.setFilterBusiness(next);
-                    },
-                    borderRadius: BorderRadius.circular(6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: provider.filterBusiness == null
-                            ? Colors.grey.shade100
-                            : AppTheme.getBusinessLightColor(provider.filterBusiness!),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: provider.filterBusiness == null
-                              ? AppTheme.border
-                              : AppTheme.getBusinessBorderColor(provider.filterBusiness!),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.check_circle_rounded,
-                            size: 12,
-                            color: provider.filterBusiness == null
-                                ? AppTheme.primary
-                                : AppTheme.getBusinessTextColor(provider.filterBusiness!),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            provider.filterBusiness == null
-                                ? 'ALL'
-                                : (provider.filterBusiness == 'Purva Enterprises' ? 'PURVA' : 'MANAS'),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: provider.filterBusiness == null
-                                  ? AppTheme.primary
-                                  : AppTheme.getBusinessTextColor(provider.filterBusiness!),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.swap_horiz,
-                            size: 12,
-                            color: provider.filterBusiness == null
-                                ? AppTheme.primary
-                                : AppTheme.getBusinessTextColor(provider.filterBusiness!),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -601,23 +615,30 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 '${filteredList.length} Entries',
                 style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700, fontWeight: FontWeight.w600),
               ),
-              Row(
-                children: [
-                  if (subtotalBalance > 0) ...[
-                    Text(
-                      'Due: ${CurrencyFormatter.format(subtotalBalance)}  |  ',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.partialBadgeColor),
-                    ),
-                  ],
-                  Text(
-                    'Collected: ${CurrencyFormatter.format(subtotalCollected)}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.primary,
-                    ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Row(
+                    children: [
+                      if (subtotalBalance > 0) ...[
+                        Text(
+                          'Due: ${CurrencyFormatter.format(subtotalBalance)}  |  ',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppTheme.partialBadgeColor),
+                        ),
+                      ],
+                      Text(
+                        'Collected: ${CurrencyFormatter.format(subtotalCollected)}',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.primary,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ],
           ),
@@ -791,21 +812,26 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                       ],
                                     ),
                                     const SizedBox(height: 2),
-                                    Row(
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 2,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
                                         Text(
-                                          'Bill No: ${item.billNumber}',
+                                          'Bill #${item.billNumber}',
                                           style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700),
                                         ),
-                                        const SizedBox(width: 8),
                                         Text(
-                                          'Total: ${CurrencyFormatter.format(item.billAmount)}',
+                                          CurrencyFormatter.format(item.billAmount),
                                           style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade500),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 2),
-                                    Row(
+                                    const SizedBox(height: 3),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 3,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
@@ -824,13 +850,11 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
                                         Text(
                                           '${provider.formatOutletDisplay(item.routeName)} • $timeStr',
                                           style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade400),
                                         ),
-                                        if (isBillPending) ...[
-                                          const SizedBox(width: 6),
+                                        if (isBillPending)
                                           Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                                             decoration: BoxDecoration(
@@ -845,9 +869,8 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                                 color: AppTheme.partialBadgeColor,
                                               ),
                                             ),
-                                          ),
-                                        ] else ...[
-                                          const SizedBox(width: 6),
+                                          )
+                                        else
                                           Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                                             decoration: BoxDecoration(
@@ -863,7 +886,6 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                               ),
                                             ),
                                           ),
-                                        ],
                                       ],
                                     ),
                                   ],
@@ -1508,18 +1530,22 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
               const SizedBox(height: 8),
               // Active Firm & Pending Balance Badge Row
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    activeFirm ?? 'All Firms (Purva & Manas)',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: activeFirm == null
-                          ? AppTheme.primary
-                          : AppTheme.getBusinessColor(activeFirm),
+                  Expanded(
+                    child: Text(
+                      activeFirm ?? 'All Firms',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: activeFirm == null
+                            ? AppTheme.primary
+                            : AppTheme.getBusinessColor(activeFirm),
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
@@ -1563,7 +1589,13 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 children: [
                   Expanded(
                     child: ChoiceChip(
-                      label: Center(child: Text('All (${allSummaries.length})')),
+                      showCheckmark: false,
+                      label: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('All (${allSummaries.length})'),
+                        ),
+                      ),
                       selected: _invoiceStatusFilter == InvoiceFilterStatus.all,
                       selectedColor: AppTheme.primary,
                       labelStyle: TextStyle(
@@ -1581,7 +1613,13 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: ChoiceChip(
-                      label: Center(child: Text('Pending (${pendingBills.length})')),
+                      showCheckmark: false,
+                      label: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Pending (${pendingBills.length})'),
+                        ),
+                      ),
                       selected: _invoiceStatusFilter == InvoiceFilterStatus.pending,
                       selectedColor: const Color(0xFFD97706),
                       labelStyle: TextStyle(
@@ -1599,7 +1637,13 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: ChoiceChip(
-                      label: Center(child: Text('Paid (${paidBills.length})')),
+                      showCheckmark: false,
+                      label: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Paid (${paidBills.length})'),
+                        ),
+                      ),
                       selected: _invoiceStatusFilter == InvoiceFilterStatus.paid,
                       selectedColor: AppTheme.cashColor,
                       labelStyle: TextStyle(
@@ -1691,9 +1735,13 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                       const SizedBox(height: 3),
                                       Row(
                                         children: [
-                                          Text(
-                                            'Bill No: ${bill.billNumber}',
-                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade800),
+                                          Flexible(
+                                            child: Text(
+                                              'Bill #${bill.billNumber}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade800),
+                                            ),
                                           ),
                                           const SizedBox(width: 6),
                                           Container(
@@ -1718,6 +1766,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                     ],
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -1744,7 +1793,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                           ),
                                           const SizedBox(width: 4),
                                           Text(
-                                            isPending ? 'PENDING' : 'PAID (100%)',
+                                            isPending ? 'PENDING' : 'PAID',
                                             style: TextStyle(
                                               fontSize: 11,
                                               fontWeight: FontWeight.w800,
@@ -1789,15 +1838,17 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                             const SizedBox(height: 8),
 
                             // Amounts Breakdown
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 4,
+                              alignment: WrapAlignment.spaceBetween,
                               children: [
                                 Text(
                                   'Total: ${CurrencyFormatter.format(bill.billTotal)}',
                                   style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
                                 ),
                                 Text(
-                                  'Collected: ${CurrencyFormatter.format(bill.totalCollected)} (${bill.percentPaid.toStringAsFixed(0)}%)',
+                                  'Paid: ${CurrencyFormatter.format(bill.totalCollected)} (${bill.percentPaid.toStringAsFixed(0)}%)',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
@@ -1826,9 +1877,13 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                     flex: 3,
                                     child: ElevatedButton.icon(
                                       icon: const Icon(Icons.payments_outlined, size: 15),
-                                      label: Text(
-                                        'Collect (${CurrencyFormatter.format(bill.balanceDue)})',
-                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                      label: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          'Collect (${CurrencyFormatter.format(bill.balanceDue)})',
+                                          maxLines: 1,
+                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                        ),
                                       ),
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: AppTheme.primary,

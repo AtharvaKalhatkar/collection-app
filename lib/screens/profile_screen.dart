@@ -170,11 +170,17 @@ class ProfileScreen extends StatelessWidget {
               color: AppTheme.balanceDueColor,
             ),
             SizedBox(width: 8),
-            Text('Clear Transactions?'),
+            Expanded(
+              child: Text(
+                'Clear Transactions?',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         content: const Text(
-          'This will remove all pending bills, sales bills, purchase bills, orders, collections, dispatches, cash handovers, and credit/debit notes to give you a clean slate across all synced devices.\n\nAll Beat Routes, Registered Outlets, Product Catalog/Stock, Staff Users, Ledgers, and Settings will be KEPT completely safe.',
+          'Removes all bills, orders, collections, dispatches, and cash handovers across synced devices. Routes, Outlets, Products, Stock, and Staff are kept.',
         ),
         actions: [
           TextButton(
@@ -238,24 +244,29 @@ class ProfileScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(
-                            Icons.badge_outlined,
-                            color: Color(0xFF10B981),
-                            size: 22,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Manage Collection Staff',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
+                      const Expanded(
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.badge_outlined,
+                              color: Color(0xFF10B981),
+                              size: 22,
                             ),
-                          ),
-                        ],
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Manage Staff',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                       IconButton(
                         icon: const Icon(Icons.close),
@@ -263,11 +274,7 @@ class ProfileScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const Text(
-                    'Add or delete staff names for vehicle handover and collection slips.',
-                    style: TextStyle(fontSize: 12, color: Colors.blueGrey),
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 8),
                   Container(
                     constraints: const BoxConstraints(maxHeight: 180),
                     decoration: BoxDecoration(
@@ -392,9 +399,13 @@ class ProfileScreen extends StatelessWidget {
             children: [
               Icon(Icons.auto_awesome, color: Color(0xFF8B5CF6), size: 22),
               SizedBox(width: 8),
-              Text(
-                'Cloud AI Bill Scanner',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              Expanded(
+                child: Text(
+                  'AI Bill Scanner',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
               ),
             ],
           ),
@@ -403,7 +414,7 @@ class ProfileScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'Gemini AI automatically reads Invoice #, Date, Bill Amount, and matches English/Marathi party names when capturing bills.',
+                'Auto-reads invoice #, date, amount, and party names from bill photos.',
                 style: TextStyle(fontSize: 12.5, color: Colors.blueGrey),
               ),
               const SizedBox(height: 12),
@@ -627,21 +638,22 @@ class ProfileScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Flexible(
-                          child: Text(
-                            displayName,
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: 0.3,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                        Text(
+                          displayName,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            letterSpacing: 0.2,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -656,6 +668,8 @@ class ProfileScreen extends StatelessWidget {
                           ),
                           child: Text(
                             displayRole,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
@@ -701,25 +715,32 @@ class ProfileScreen extends StatelessWidget {
           const Divider(color: Colors.white12, height: 1),
           const SizedBox(height: 12),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              _buildMiniStatus(
-                icon: Icons.check_circle_rounded,
-                label: 'Status',
-                value: 'Field Active',
-                color: const Color(0xFF10B981),
+              Expanded(
+                child: _buildMiniStatus(
+                  icon: Icons.check_circle_rounded,
+                  label: 'Status',
+                  value: 'Active',
+                  color: const Color(0xFF10B981),
+                ),
               ),
-              _buildMiniStatus(
-                icon: Icons.alt_route_rounded,
-                label: 'Assigned Beats',
-                value: '${provider.routes.length} Routes',
-                color: AppTheme.secondary,
+              const SizedBox(width: 6),
+              Expanded(
+                child: _buildMiniStatus(
+                  icon: Icons.alt_route_rounded,
+                  label: 'Routes',
+                  value: '${provider.routes.length} Routes',
+                  color: AppTheme.secondary,
+                ),
               ),
-              _buildMiniStatus(
-                icon: Icons.storefront_rounded,
-                label: 'Registered Stores',
-                value: '${provider.shops.length} Outlets',
-                color: const Color(0xFFF59E0B),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _buildMiniStatus(
+                  icon: Icons.storefront_rounded,
+                  label: 'Outlets',
+                  value: '${provider.shops.length} Outlets',
+                  color: const Color(0xFFF59E0B),
+                ),
               ),
             ],
           ),
@@ -739,6 +760,8 @@ class ProfileScreen extends StatelessWidget {
       children: [
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 10,
             color: Colors.blueGrey.shade400,
@@ -747,16 +770,19 @@ class ProfileScreen extends StatelessWidget {
         ),
         const SizedBox(height: 2),
         Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 12, color: color),
             const SizedBox(width: 4),
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ],
@@ -802,7 +828,7 @@ class ProfileScreen extends StatelessWidget {
             children: [
               Expanded(
                 child: _buildMetricTile(
-                  label: "Today's Collections",
+                  label: 'Collected Today',
                   value: CurrencyFormatter.format(totalCollected),
                   icon: Icons.currency_rupee,
                   color: const Color(0xFF10B981),
@@ -811,7 +837,7 @@ class ProfileScreen extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: _buildMetricTile(
-                  label: "Receipts Collected",
+                  label: 'Receipts',
                   value: '$totalBills',
                   icon: Icons.receipt_long_outlined,
                   color: AppTheme.secondary,
@@ -821,7 +847,7 @@ class ProfileScreen extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           _buildMetricTile(
-            label: 'Total Outstanding Balance Due',
+            label: 'Pending Due',
             value: CurrencyFormatter.format(totalPendingDue),
             icon: Icons.pending_actions_outlined,
             color: AppTheme.chequeColor,
@@ -861,6 +887,8 @@ class ProfileScreen extends StatelessWidget {
               children: [
                 Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
                     color: Colors.blueGrey.shade700,
@@ -868,12 +896,17 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: color,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
                   ),
                 ),
               ],
@@ -899,7 +932,7 @@ class ProfileScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: const [
               Text(
-                'CUSTOMER PAYMENT TOOLS',
+                'PAYMENT TOOLS',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w800,
@@ -911,11 +944,6 @@ class ProfileScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          Text(
-            'Quickly send Purva or Manas bank transfer details or show QR codes when a customer requests payment info.',
-            style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
-          ),
-          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
@@ -1054,7 +1082,9 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 title: const Text(
-                  'Live Staff Tracking & Timeline',
+                  'Live Staff Tracking',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                 ),
                 trailing: const Icon(
@@ -1093,7 +1123,9 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 title: Text(
-                  'Products, Stock & Schemes (${provider.customProducts.length})',
+                  'Products & Schemes (${provider.customProducts.length})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13.5,
@@ -1249,7 +1281,9 @@ class ProfileScreen extends StatelessWidget {
                 ),
               ),
               title: const Text(
-                'Collection Statement & Ledger',
+                'Statement & Ledger',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
               trailing: const Icon(
@@ -1361,7 +1395,9 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 title: const Text(
-                  'AI Bill Scanner (Cloud Key)',
+                  'AI Bill Scanner',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                 ),
                 trailing: const Icon(
@@ -1465,7 +1501,9 @@ class ProfileScreen extends StatelessWidget {
                   ),
                 ),
                 title: const Text(
-                  'Clear Old Transactions',
+                  'Clear Transactions',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 13.5,
@@ -1508,10 +1546,6 @@ class ProfileScreen extends StatelessWidget {
                   color: AppTheme.balanceDueColor,
                 ),
               ),
-              subtitle: Text(
-                'Signed in as ${currentUser?.name ?? provider.salesmanName} (${currentUser?.phone ?? provider.salesmanPhone})',
-                style: const TextStyle(fontSize: 11.5),
-              ),
               trailing: const Icon(
                 Icons.chevron_right,
                 size: 20,
@@ -1553,36 +1587,52 @@ class ProfileScreen extends StatelessWidget {
 
           const SizedBox(height: 12),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'App Version',
-                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+              Expanded(
+                child: Text(
+                  'App Version',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                ),
               ),
-              const Text(
-                'v1.0.0 (Field PWA)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.blueGrey,
+              const SizedBox(width: 8),
+              const Flexible(
+                child: Text(
+                  'v1.0.0',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.blueGrey,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 4),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Storage Engine',
-                style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+              Expanded(
+                child: Text(
+                  'Storage Engine',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                ),
               ),
-              const Text(
-                'Local Cache & Cloud Sync',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF10B981),
+              const SizedBox(width: 8),
+              const Flexible(
+                child: Text(
+                  'Offline + Cloud Sync',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF10B981),
+                  ),
                 ),
               ),
             ],

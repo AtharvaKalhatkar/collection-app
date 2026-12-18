@@ -1268,14 +1268,59 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'ROUTE',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                      color: Colors.blueGrey,
-                    ),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'ROUTE',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: Colors.blueGrey,
+                          ),
+                        ),
+                      ),
+                      if (selectedRoute.id != 'all' &&
+                          selectedRoute.id.isNotEmpty)
+                        InkWell(
+                          onTap: () async {
+                            final result = await showDialog(
+                              context: context,
+                              builder: (ctx) => AddRouteDialog(
+                                existingRoute: selectedRoute,
+                              ),
+                            );
+                            if (result == 'deleted') {
+                              setState(() {
+                                _selectedRouteId = null;
+                                _selectedShopId = null;
+                              });
+                            }
+                          },
+                          borderRadius: BorderRadius.circular(6),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.edit_outlined, size: 13, color: AppTheme.primary),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Edit Route',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: AppTheme.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   if (routes.isEmpty)
@@ -1438,115 +1483,26 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
             ),
             const Divider(height: 1),
 
-            // Route Details Banner, Outlet Dropdown, & Search
+            // Outlet Dropdown, & Search
             Padding(
               padding: const EdgeInsets.all(12.0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (selectedRoute.id.isNotEmpty) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      selectedRoute.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                        color: Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.primary.withValues(
-                                        alpha: 0.1,
-                                      ),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Text(
-                                      '${outletsInSelectedRoute.length} outlets',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: AppTheme.primary,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (selectedRoute.description != null &&
-                                  selectedRoute.description!.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2.0),
-                                  child: Text(
-                                    selectedRoute.description!,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Colors.blueGrey.shade600,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                    if (selectedRoute.description != null &&
+                        selectedRoute.description!.isNotEmpty) ...[
+                      Text(
+                        selectedRoute.description!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.blueGrey.shade600,
                         ),
-                        if (selectedRoute.id != 'all' &&
-                            selectedRoute.id.isNotEmpty)
-                          OutlinedButton.icon(
-                            icon: const Icon(
-                              Icons.edit_outlined,
-                              size: 14,
-                              color: AppTheme.primary,
-                            ),
-                            label: const Text(
-                              'Edit Route',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppTheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              side: const BorderSide(color: AppTheme.primary),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                            ),
-                            onPressed: () async {
-                              final result = await showDialog(
-                                context: context,
-                                builder: (ctx) => AddRouteDialog(
-                                  existingRoute: selectedRoute,
-                                ),
-                              );
-                              if (result == 'deleted') {
-                                setState(() {
-                                  _selectedRouteId = null;
-                                  _selectedShopId = null;
-                                });
-                              }
-                            },
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
 
                     // Outlet Dropdown Selector for this Route
                     Container(
@@ -1607,11 +1563,15 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                       color: Colors.blueGrey,
                                     ),
                                     const SizedBox(width: 8),
-                                    Text(
-                                      'No outlets in ${selectedRoute.name}',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: Colors.blueGrey.shade600,
+                                    Expanded(
+                                      child: Text(
+                                        'No outlets in ${selectedRoute.name}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.blueGrey.shade600,
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -1693,11 +1653,15 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                           color: Colors.blueGrey,
                                         ),
                                         const SizedBox(width: 8),
-                                        Text(
-                                          'No outlets in ${selectedRoute.name}',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: Colors.blueGrey.shade600,
+                                        Expanded(
+                                          child: Text(
+                                            'No outlets in ${selectedRoute.name}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: Colors.blueGrey.shade600,
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -2066,8 +2030,40 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                                   ),
                                                 ),
                                               ),
-                                              const SizedBox(width: 6),
-                                              // Call button
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Row(
+                                            children: [
+                                              const Icon(
+                                                Icons.place_outlined,
+                                                size: 13,
+                                                color: Colors.blueGrey,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Expanded(
+                                                child: Text(
+                                                  shop.address,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: Colors
+                                                        .blueGrey
+                                                        .shade500,
+                                                  ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          // Actions Bar
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 6,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: [
                                               InkWell(
                                                 onTap: () => launchUrl(
                                                   Uri.parse(
@@ -2123,8 +2119,6 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                                   ),
                                                 ),
                                               ),
-                                              const SizedBox(width: 6),
-                                              // SMS button
                                               InkWell(
                                                 onTap: () => launchUrl(
                                                   Uri.parse(
@@ -2177,37 +2171,6 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                                   ),
                                                 ),
                                               ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.place_outlined,
-                                                size: 13,
-                                                color: Colors.blueGrey,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Expanded(
-                                                child: Text(
-                                                  shop.address,
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    color: Colors
-                                                        .blueGrey
-                                                        .shade500,
-                                                  ),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 6),
-                                          // Location Actions Bar
-                                          Row(
-                                            children: [
                                               if (shop.hasLocation)
                                                 InkWell(
                                                   onTap: () =>
@@ -2331,6 +2294,7 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                                         size: 20,
                                         color: Colors.blueGrey,
                                       ),
+                                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                       padding: EdgeInsets.zero,
                                       tooltip: 'Options',
                                       onSelected: (val) async {

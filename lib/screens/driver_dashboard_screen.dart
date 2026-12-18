@@ -142,7 +142,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     isDeliveryFlow: isDeliveryFlow,
     allowZeroCredit: false,
     prefillFullCash: true,
-    title: 'Collect Payment (Cash + Online + Pending)',
+    title: 'Collect Payment',
     submitLabel: 'Save & Verify',
   );
 
@@ -155,7 +155,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     isDeliveryFlow: true,
     allowZeroCredit: true,
     prefillFullCash: false,
-    title: 'Delivered — Enter Payment or Credit',
+    title: 'Confirm Delivery',
     submitLabel: 'Confirm Delivered',
   );
 
@@ -280,8 +280,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             TextField(
               controller: noteCtrl,
               decoration: const InputDecoration(
-                labelText: 'Delivery Note / Reason (Optional)',
-                hintText: 'e.g. Shop closed / pay later',
+                labelText: 'Note (Optional)',
+                hintText: 'Shop closed / pay later',
                 isDense: true,
                 border: OutlineInputBorder(),
               ),
@@ -307,7 +307,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               side: const BorderSide(color: Color(0xFFFCD34D)),
             ),
             onPressed: () => Navigator.pop(dlgCtx, 'reassign'),
-            child: const Text('Pending (Re-assign)'),
+            child: const Text('Re-assign'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -500,33 +500,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             child: Center(child: OutletLanguageToggleButton(compact: true)),
           ),
           IconButton(
-            tooltip: 'Payment QR',
-            padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(
-              Icons.qr_code_2_rounded,
-              size: 20,
-              color: AppTheme.primary,
-            ),
-            onPressed: () => PaymentQrDialog.show(context),
-          ),
-          IconButton(
-            tooltip: 'Bank Details',
-            padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(
-              Icons.account_balance_outlined,
-              size: 19,
-              color: AppTheme.primary,
-            ),
-            onPressed: () => FirmDetailsHelper.showQuickShareModal(context),
-          ),
-          IconButton(
             tooltip: 'Sync Data',
             padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.sync, size: 19, color: AppTheme.primary),
             onPressed: () async {
@@ -543,47 +519,145 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               }
             },
           ),
-          IconButton(
-            tooltip: 'Logout',
-            padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(
-              Icons.logout,
-              size: 19,
-              color: AppTheme.balanceDueColor,
+          if (MediaQuery.sizeOf(context).width >= 430) ...[
+            IconButton(
+              tooltip: 'Payment QR',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.qr_code_2_rounded,
+                size: 20,
+                color: AppTheme.primary,
+              ),
+              onPressed: () => PaymentQrDialog.show(context),
             ),
-            onPressed: () async {
-              final confirm = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Logout Driver?'),
-                  content: const Text(
-                    'Are you sure you want to log out of the Driver account?',
+            IconButton(
+              tooltip: 'Bank Details',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.account_balance_outlined,
+                size: 19,
+                color: AppTheme.primary,
+              ),
+              onPressed: () => FirmDetailsHelper.showQuickShareModal(context),
+            ),
+            IconButton(
+              tooltip: 'Logout',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.logout,
+                size: 19,
+                color: AppTheme.balanceDueColor,
+              ),
+              onPressed: () async {
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Logout Driver?'),
+                    content: const Text(
+                      'Are you sure you want to log out of the Driver account?',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red,
+                        ),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text(
+                          'Logout',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ],
                   ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: const Text('Cancel'),
-                    ),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red,
+                );
+                if (confirm == true) {
+                  await auth.logout();
+                }
+              },
+            ),
+          ] else
+            PopupMenuButton<String>(
+              tooltip: 'More Options',
+              icon: const Icon(Icons.more_vert, color: AppTheme.primary),
+              onSelected: (val) async {
+                if (val == 'qr') {
+                  PaymentQrDialog.show(context);
+                } else if (val == 'bank') {
+                  FirmDetailsHelper.showQuickShareModal(context);
+                } else if (val == 'logout') {
+                  final confirm = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Logout Driver?'),
+                      content: const Text(
+                        'Log out of your Driver account?',
                       ),
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text(
-                        'Logout',
-                        style: TextStyle(color: Colors.white),
-                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Cancel'),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.red,
+                          ),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text(
+                            'Logout',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  );
+                  if (confirm == true) {
+                    await auth.logout();
+                  }
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'qr',
+                  child: Row(
+                    children: [
+                      Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
+                      SizedBox(width: 8),
+                      Text('Payment QR'),
+                    ],
+                  ),
                 ),
-              );
-              if (confirm == true) {
-                await auth.logout();
-              }
-            },
-          ),
+                PopupMenuItem(
+                  value: 'bank',
+                  child: Row(
+                    children: [
+                      Icon(Icons.account_balance_outlined, size: 18, color: AppTheme.primary),
+                      SizedBox(width: 8),
+                      Text('Bank Details'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'logout',
+                  child: Row(
+                    children: [
+                      Icon(Icons.logout, size: 18, color: AppTheme.balanceDueColor),
+                      SizedBox(width: 8),
+                      Text('Logout', style: TextStyle(color: AppTheme.balanceDueColor)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
       body: !hasAnyWork
@@ -618,7 +692,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Office Staff must select your bills in Delivery Dispatch.\nOnly ticked bills and their outlets will appear here.',
+                      'Dispatched bills will appear here.',
                       style: TextStyle(
                         fontSize: 13,
                         color: Colors.blueGrey.shade600,
@@ -789,10 +863,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     NearbyProximityTrigger(
       auth: context.read<AuthProvider>(),
       provider: context.read<CollectionProvider>(),
-      hintWhenNearby:
-          'Location on • Nearby bills move to the top & turn green',
-      hintWhenOffline:
-          'Location off • Refresh so nearby bills can move to the top',
+      hintWhenNearby: 'GPS active • Nearby first',
+      hintWhenOffline: 'GPS off • Refresh for nearby',
     ),
         if (routePendingBills.isNotEmpty || _billSubTab == 1)
           Container(
@@ -803,11 +875,18 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 Expanded(
                   child: ChoiceChip(
                     key: const ValueKey('driver_subtab_delivery_bills'),
-                    label: Text(
-                      'Delivery Bills (${bills.length})',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    showCheckmark: false,
+                    label: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Delivery Bills (${bills.length})',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ),
                     selected: _billSubTab == 0,
@@ -818,11 +897,18 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 Expanded(
                   child: ChoiceChip(
                     key: const ValueKey('driver_subtab_route_pending'),
-                    label: Text(
-                      'Route Pending (${routePendingBills.length})',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    showCheckmark: false,
+                    label: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Route Pending (${routePendingBills.length})',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ),
                     selected: _billSubTab == 1,
@@ -841,8 +927,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               Expanded(
                 child: Text(
                   isRoutePendingMode
-                      ? '${activeList.length} Pending Route Bill(s) to Collect'
-                      : '${activeList.length} Pending Bills to Deliver',
+                      ? '${activeList.length} Route Pending'
+                      : '${activeList.length} Delivery Bills',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -1012,10 +1098,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                               Flexible(
                                                 child: Text(
                                                   salesBill != null
-                                                      ? '${salesBill.items.length} items (${salesBill.totalUnits} UT) • View bill'
+                                                      ? '${salesBill.items.length} items • ${salesBill.totalUnits} UT'
                                                       : (bill.hasPhoto
-                                                            ? 'Photo Bill • View'
-                                                            : 'Tap to view bill'),
+                                                            ? 'Photo Bill'
+                                                            : 'View Bill'),
                                                   maxLines: 1,
                                                   overflow:
                                                       TextOverflow.ellipsis,
@@ -1032,6 +1118,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       ],
                                     ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Column(
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
@@ -1334,7 +1421,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                         ),
                         icon: const Icon(Icons.navigation_rounded, size: 18),
                         label: const Text(
-                          'Maps Navigate',
+                          'Navigate',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
@@ -1373,6 +1462,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     const SizedBox(width: 6),
                     IconButton.outlined(
                       tooltip: 'Send Bank Details',
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
                       icon: const Icon(
                         Icons.chat_bubble_outline,
                         size: 16,
@@ -1389,6 +1481,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     const SizedBox(width: 4),
                     IconButton.outlined(
                       tooltip: 'Show QR',
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
                       icon: const Icon(
                         Icons.qr_code_2_rounded,
                         size: 16,
@@ -1524,17 +1619,19 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     vertical: 4,
                   ),
                   title: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
                         child: Text(
                           provider.formatOutletDisplay(c.shopName),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
                           ),
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Text(
                         CurrencyFormatter.format(c.collectedAmount),
                         style: const TextStyle(
@@ -2333,6 +2430,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 const Color(0xFF0F172A),
                               ),
                             ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: _driverBillStatTile(
                                 'Paid',
@@ -2340,6 +2438,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 const Color(0xFF15803D),
                               ),
                             ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: _driverBillStatTile(
                                 'Balance Due',
@@ -2382,7 +2481,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                     Expanded(
                                       flex: 4,
                                       child: Text(
-                                        'Item & Pack',
+                                        'Item',
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w800,
@@ -2412,7 +2511,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       ),
                                     ),
                                     Expanded(
-                                      flex: 2,
+                                      flex: 3,
                                       child: Text(
                                         'Amount',
                                         textAlign: TextAlign.right,
@@ -2476,24 +2575,30 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       ),
                                       Expanded(
                                         flex: 2,
-                                        child: Text(
-                                          '₹${salesBill.items[i].rate.toStringAsFixed(2)}',
-                                          textAlign: TextAlign.right,
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerRight,
+                                          child: Text(
+                                            '₹${salesBill.items[i].rate.toStringAsFixed(2)}',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                            ),
                                           ),
                                         ),
                                       ),
                                       Expanded(
-                                        flex: 2,
-                                        child: Text(
-                                          CurrencyFormatter.format(
-                                            salesBill.items[i].lineTotal,
-                                          ),
-                                          textAlign: TextAlign.right,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w800,
+                                        flex: 3,
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerRight,
+                                          child: Text(
+                                            CurrencyFormatter.format(
+                                              salesBill.items[i].lineTotal,
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -2518,7 +2623,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 CurrencyFormatter.format(salesBill.subtotal),
                               ),
                               _driverTotalLine(
-                                'CGST (${CurrencyFormatter.format(salesBill.totalGst / 2)}) + SGST (${CurrencyFormatter.format(salesBill.totalGst / 2)})',
+                                'CGST + SGST',
                                 CurrencyFormatter.format(salesBill.totalGst),
                               ),
                               if (salesBill.roundOff.abs() > 0.001)
@@ -2631,15 +2736,19 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF0F766E),
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
                             ),
                             icon: const Icon(Icons.task_alt_rounded, size: 17),
-                            label: const Text(
-                              'Delivered',
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Delivered',
+                                maxLines: 1,
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
                             ),
                             onPressed: () {
                               Navigator.of(sheetCtx).pop();
@@ -2654,15 +2763,19 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF10B981),
                             foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 11),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
                           icon: const Icon(Icons.payments_outlined, size: 18),
-                          label: Text(
-                            isDeliveryFlow ? 'Paid' : 'Collect',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          label: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              isDeliveryFlow ? 'Paid' : 'Collect',
+                              maxLines: 1,
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
                           ),
                           onPressed: () {
                             Navigator.of(sheetCtx).pop();
@@ -2684,7 +2797,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 color: Color(0xFFF59E0B),
                                 width: 1.5,
                               ),
-                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
@@ -2693,9 +2806,13 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               Icons.schedule_send_outlined,
                               size: 18,
                             ),
-                            label: const Text(
-                              'Pending',
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Pending',
+                                maxLines: 1,
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
                             ),
                             onPressed: () {
                               Navigator.of(sheetCtx).pop();
@@ -2721,6 +2838,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       children: [
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
@@ -2728,12 +2847,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 13.5,
-            fontWeight: FontWeight.w900,
-            color: valueColor,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w900,
+              color: valueColor,
+            ),
           ),
         ),
       ],
@@ -2744,16 +2867,20 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: bold ? 13.5 : 12,
-              fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
-              color: const Color(0xFF0F172A),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: bold ? 13.5 : 12,
+                fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+                color: const Color(0xFF0F172A),
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Text(
             value,
             style: TextStyle(
