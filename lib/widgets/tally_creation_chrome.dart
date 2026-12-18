@@ -797,17 +797,17 @@ class TallyFKeyRailPane extends StatelessWidget {
           ),
         ),
         child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           children: [
             for (final a in sideActions)
               Padding(
-                padding: const EdgeInsets.only(bottom: 4),
+                padding: const EdgeInsets.only(bottom: 3),
                 child: InkWell(
                   key: a.buttonKey,
                   onTap: a.enabled ? a.onPressed : null,
                   child: Container(
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
                     decoration: BoxDecoration(
                       color:
                           a.highlighted ? TallyPalette.focusGold : Colors.white,
@@ -821,7 +821,7 @@ class TallyFKeyRailPane extends StatelessWidget {
                     child: Text.rich(
                       TextSpan(
                         style: TextStyle(
-                          fontSize: 10.5,
+                          fontSize: 10,
                           color: a.enabled
                               ? TallyPalette.textDark
                               : const Color(0xFF94A3B8),

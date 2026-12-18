@@ -28,6 +28,8 @@ class ErpPurchaseBillPanel extends StatefulWidget {
   final ValueNotifier<int>? focusTriggerNotifier;
   final ValueNotifier<String?>? modeTriggerNotifier;
   final ValueNotifier<String>? firmNotifier;
+  final bool isExpandedBilling;
+  final VoidCallback? onToggleExpandBilling;
 
   const ErpPurchaseBillPanel({
     super.key,
@@ -35,6 +37,8 @@ class ErpPurchaseBillPanel extends StatefulWidget {
     this.focusTriggerNotifier,
     this.modeTriggerNotifier,
     this.firmNotifier,
+    this.isExpandedBilling = false,
+    this.onToggleExpandBilling,
   });
 
   @override
@@ -955,55 +959,62 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             setState(() => _mode = _PurchaseMode.register),
       },
       child: Padding(
-      padding: const EdgeInsets.fromLTRB(5, 3, 5, 4),
+      padding: EdgeInsets.fromLTRB(
+        4,
+        widget.isExpandedBilling && _mode == _PurchaseMode.manual ? 2 : 3,
+        4,
+        3,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(
-            alignment: Alignment.centerRight,
-            child: SegmentedButton<_PurchaseMode>(
-              key: const ValueKey('purchase_mode_selector'),
-              style: ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              segments: [
-                const ButtonSegment(
-                  value: _PurchaseMode.manual,
-                  icon: Icon(Icons.edit_note_rounded, size: 15),
-                  label: Text('Manual Entry', style: TextStyle(fontSize: 11.5)),
+          if (!(widget.isExpandedBilling && _mode == _PurchaseMode.manual)) ...[
+            Align(
+              alignment: Alignment.centerRight,
+              child: SegmentedButton<_PurchaseMode>(
+                key: const ValueKey('purchase_mode_selector'),
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                const ButtonSegment(
-                  value: _PurchaseMode.importExcel,
-                  icon: Icon(Icons.upload_file_rounded, size: 15),
-                  label: Text('Import Excel', style: TextStyle(fontSize: 11.5)),
-                ),
-                const ButtonSegment(
-                  value: _PurchaseMode.aiScan,
-                  icon: Icon(Icons.auto_awesome_rounded, size: 15),
-                  label: Text('AI Bill Scan', style: TextStyle(fontSize: 11.5)),
-                ),
-                ButtonSegment(
-                  value: _PurchaseMode.register,
-                  icon: const Icon(Icons.receipt_long_rounded, size: 15),
-                  label: Text(
-                    'Register (${widget.firmNotifier != null ? provider.purchaseBills.where((b) => b.firm == widget.firmNotifier!.value).length : provider.purchaseBills.length})',
-                    style: const TextStyle(fontSize: 11.5),
+                segments: [
+                  const ButtonSegment(
+                    value: _PurchaseMode.manual,
+                    icon: Icon(Icons.edit_note_rounded, size: 14),
+                    label: Text('Manual Entry', style: TextStyle(fontSize: 11)),
                   ),
-                ),
-              ],
-              selected: {_mode},
-              onSelectionChanged: (s) {
-                setState(() => _mode = s.first);
-                if (s.first == _PurchaseMode.manual) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) _onFocusTriggered();
-                  });
-                }
-              },
+                  const ButtonSegment(
+                    value: _PurchaseMode.importExcel,
+                    icon: Icon(Icons.upload_file_rounded, size: 14),
+                    label: Text('Import Excel', style: TextStyle(fontSize: 11)),
+                  ),
+                  const ButtonSegment(
+                    value: _PurchaseMode.aiScan,
+                    icon: Icon(Icons.auto_awesome_rounded, size: 14),
+                    label: Text('AI Bill Scan', style: TextStyle(fontSize: 11)),
+                  ),
+                  ButtonSegment(
+                    value: _PurchaseMode.register,
+                    icon: const Icon(Icons.receipt_long_rounded, size: 14),
+                    label: Text(
+                      'Register (${widget.firmNotifier != null ? provider.purchaseBills.where((b) => b.firm == widget.firmNotifier!.value).length : provider.purchaseBills.length})',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+                ],
+                selected: {_mode},
+                onSelectionChanged: (s) {
+                  setState(() => _mode = s.first);
+                  if (s.first == _PurchaseMode.manual) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _onFocusTriggered();
+                    });
+                  }
+                },
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
+            const SizedBox(height: 3),
+          ],
 
           // Main Content Area — IndexedStack keeps Manual, Excel & AI Scan drafts alive across mode switches
           Expanded(
@@ -1188,11 +1199,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                 if (showDockedTallyPanels) ...[
                   if (sideSpec != null)
                     TallySelectionSidePane(
-                      width: 192,
+                      width: constraints.maxWidth >= 1360 ? 190 : 168,
                       spec: sideSpec,
                     ),
                   TallyFKeyRailPane(
-                    width: 96,
+                    width: constraints.maxWidth >= 1360 ? 94 : 82,
                     sideActions: _buildPurchaseFKeyActions(isWide),
                   ),
                 ],
@@ -1219,9 +1230,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
       child: LayoutBuilder(
         builder: (context, sheetConstraints) {
           final isCompactHeight = sheetConstraints.maxHeight.isFinite &&
-              sheetConstraints.maxHeight < 560;
+              sheetConstraints.maxHeight < 360;
           Widget gridSlot(Widget child) => isCompactHeight
-              ? SizedBox(height: _lines.isEmpty ? 120 : 210, child: child)
+              ? SizedBox(height: _lines.isEmpty ? 120 : 190, child: child)
               : Expanded(child: child);
 
           final sheetColumn = Column(
@@ -1231,7 +1242,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             children: [
           // Accounting F9: PURCHASE Voucher Header Ribbon
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: const BoxDecoration(
               color: Color(0xFF1D4B8F),
               borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
@@ -1289,6 +1300,31 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                     color: Color(0xFFDBEAFE),
                   ),
                 ),
+                  if (widget.onToggleExpandBilling != null) ...[
+                    const SizedBox(width: 6),
+                    OutlinedButton.icon(
+                      key: const ValueKey('purchase_expand_billing_btn'),
+                      onPressed: widget.onToggleExpandBilling,
+                      icon: Icon(
+                        widget.isExpandedBilling
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        size: 13,
+                      ),
+                      label: Text(
+                        widget.isExpandedBilling ? 'Exit Full (F12)' : 'Expand (F12)',
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Color(0xFF93C5FD)),
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: Size.zero,
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      ),
+                    ),
+                  ],
                 if (_editingBill != null) ...[
                   const SizedBox(width: 6),
                   TextButton.icon(
@@ -1344,7 +1380,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
           // Purchase Accounting Voucher Header Metadata & Keyboard Item Entry
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
             decoration: const BoxDecoration(
               color: Color(0xFFF1F5F9),
               border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
@@ -1352,13 +1388,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 148,
+                LayoutBuilder(
+                  builder: (context, metaBox) {
+                    final singleRow = metaBox.maxWidth >= 870;
+                    final firmField = SizedBox(
+                      width: 118,
                       child: TallyKeyboardDropdown<String>(
                         fieldKey: ValueKey('pur_firm_$_firm'),
                         focusNode: _firmFocus,
@@ -1378,22 +1412,23 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         onAdvanceFocus: () =>
                             _focusAndSelect(_billNoFocus, _billNoController),
                       ),
-                    ),
-                    SizedBox(
-                      width: 134,
+                    );
+                    final billNoField = SizedBox(
+                      width: 106,
                       child: TallyHeaderTextField(
                         controller: _billNoController,
                         focusNode: _billNoFocus,
                         sharpAccountingStyle: true,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                         onFocusGained: () => _setSideContext('items'),
-                        decoration: _fieldDecoration('Purchase Invoice No'),
+                        decoration: _fieldDecoration('Purchase Inv No'),
                         onAdvanceFocus: () =>
                             _focusAndSelect(_dateFocus, _dateController),
                         onPreviousFocus: () => _focusAndSelect(_firmFocus),
                       ),
-                    ),
-                    SizedBox(
-                      width: 142,
+                    );
+                    final dateField = SizedBox(
+                      width: 120,
                       child: TallyKeyboardDateField(
                         fieldKey: const ValueKey('purchase_invoice_date_field'),
                         controller: _dateController,
@@ -1410,9 +1445,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         onPreviousFocus: () =>
                             _focusAndSelect(_billNoFocus, _billNoController),
                       ),
-                    ),
-                    SizedBox(
-                      width: 158,
+                    );
+                    final ledgerField = SizedBox(
+                      width: 120,
                       child: TallyKeyboardDropdown<String>(
                         fieldKey: ValueKey('pur_ledger_$_purchaseLedger'),
                         focusNode: _ledgerFocus,
@@ -1441,70 +1476,68 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                         onPreviousFocus: () =>
                             _focusAndSelect(_dateFocus, _dateController),
                       ),
-                    ),
-                    SizedBox(
-                      width: 215,
-                      child: TallyAutoDropdownAutocomplete<PurchasePartyModel>(
-                        fieldKey: const ValueKey('purchase_supplier_field'),
-                        controller: _supplierController,
-                        focusNode: _supplierFocus,
-                        labelText: 'Party A/c / Supplier (Enter)',
-                        hintText: 'Select supplier & press Enter...',
-                        dropdownWidth: 280,
-                        sharpAccountingStyle: true,
-                        onFocusGained: () => _setSideContext('party'),
-                        onPreviousFocus: () => _focusAndSelect(_ledgerFocus),
-                        displayStringForOption: (p) => p.name,
-                        optionsBuilder: (q) {
-                          final query = q.trim().toLowerCase();
-                          if (query.isEmpty) return knownSuppliers.take(30).toList();
-                          return knownSuppliers
-                              .where((p) => p.name.toLowerCase().contains(query))
-                              .take(30)
-                              .toList();
-                        },
-                        onSelected: (party) {
-                          _supplierController.text = party.name;
-                          if (party.gstin.isNotEmpty) {
-                            _gstinController.text = party.gstin;
-                          }
-                          setState(() {});
-                        },
-                        onAdvanceFocus: () =>
-                            _focusAndSelect(_gstinFocus, _gstinController),
-                        itemBuilder: (ctx, p, highlighted) => Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 7,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
+                    );
+                    final supplierField =
+                        TallyAutoDropdownAutocomplete<PurchasePartyModel>(
+                      fieldKey: const ValueKey('purchase_supplier_field'),
+                      controller: _supplierController,
+                      focusNode: _supplierFocus,
+                      labelText: 'Party A/c / Supplier (Enter)',
+                      hintText: 'Select supplier & press Enter...',
+                      dropdownWidth: 280,
+                      sharpAccountingStyle: true,
+                      onFocusGained: () => _setSideContext('party'),
+                      onPreviousFocus: () => _focusAndSelect(_ledgerFocus),
+                      displayStringForOption: (p) => p.name,
+                      optionsBuilder: (q) {
+                        final query = q.trim().toLowerCase();
+                        if (query.isEmpty) return knownSuppliers.take(30).toList();
+                        return knownSuppliers
+                            .where((p) => p.name.toLowerCase().contains(query))
+                            .take(30)
+                            .toList();
+                      },
+                      onSelected: (party) {
+                        _supplierController.text = party.name;
+                        if (party.gstin.isNotEmpty) {
+                          _gstinController.text = party.gstin;
+                        }
+                        setState(() {});
+                      },
+                      onAdvanceFocus: () =>
+                          _focusAndSelect(_gstinFocus, _gstinController),
+                      itemBuilder: (ctx, p, highlighted) => Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              p.name,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (p.gstin.isNotEmpty || p.firm.isNotEmpty)
                               Text(
-                                p.name,
+                                [
+                                  p.firm,
+                                  if (p.gstin.isNotEmpty) 'GSTIN: ${p.gstin}',
+                                ].join(' • '),
                                 style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 10.5,
+                                  color: Color(0xFF64748B),
                                 ),
                               ),
-                              if (p.gstin.isNotEmpty || p.firm.isNotEmpty)
-                                Text(
-                                  [
-                                    p.firm,
-                                    if (p.gstin.isNotEmpty) 'GSTIN: ${p.gstin}',
-                                  ].join(' • '),
-                                  style: const TextStyle(
-                                    fontSize: 10.5,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                ),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
-                    ),
-                    Tooltip(
+                    );
+                    final addPartyBtn = Tooltip(
                       message: 'Add Purchase Party / Supplier',
                       child: OutlinedButton.icon(
                         key: const ValueKey('purchase_add_supplier_btn'),
@@ -1525,38 +1558,76 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                             _focusAndSelect(_itemSearchFocus);
                           }
                         },
-                        icon: const Icon(Icons.person_add_alt_1_outlined, size: 15),
+                        icon: const Icon(Icons.person_add_alt_1_outlined, size: 14),
                         label: const Text(
                           '+ Party',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800),
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF1D4ED8),
                           side: const BorderSide(color: Color(0xFF93C5FD)),
-                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
                           visualDensity: VisualDensity.compact,
                         ),
                       ),
-                    ),
-                    SizedBox(
-                      width: 142,
+                    );
+                    final gstinField = SizedBox(
+                      width: 118,
                       child: TallyHeaderTextField(
                         controller: _gstinController,
                         focusNode: _gstinFocus,
                         sharpAccountingStyle: true,
                         onFocusGained: () => _setSideContext('party'),
-                        style: const TextStyle(fontSize: 12),
-                        decoration: _fieldDecoration('Supplier GSTIN (Opt.)'),
+                        style: const TextStyle(fontSize: 11.5),
+                        decoration: _fieldDecoration('Supplier GSTIN'),
                         onAdvanceFocus: () => _focusAndSelect(_itemSearchFocus),
                         onPreviousFocus: () => _focusAndSelect(
                           _supplierFocus,
                           _supplierController,
                         ),
                       ),
-                    ),
-                  ],
+                    );
+
+                    if (singleRow) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          firmField,
+                          const SizedBox(width: 4),
+                          billNoField,
+                          const SizedBox(width: 4),
+                          dateField,
+                          const SizedBox(width: 4),
+                          ledgerField,
+                          const SizedBox(width: 4),
+                          Expanded(child: supplierField),
+                          const SizedBox(width: 4),
+                          addPartyBtn,
+                          const SizedBox(width: 4),
+                          gstinField,
+                        ],
+                      );
+                    }
+
+                    return Wrap(
+                      spacing: 5,
+                      runSpacing: 5,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        firmField,
+                        billNoField,
+                        dateField,
+                        ledgerField,
+                        SizedBox(width: 210, child: supplierField),
+                        addPartyBtn,
+                        gstinField,
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 TallyStockItemAutocompleteBar(
                   isSales: false,
                   preferredFirm: _firm,
@@ -1611,15 +1682,15 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                     ),
                   )
                 : SingleChildScrollView(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(6),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: DataTable(
-                        headingRowHeight: 32,
-                        dataRowMinHeight: 42,
-                        dataRowMaxHeight: 66,
-                        columnSpacing: 10,
-                        horizontalMargin: 8,
+                        headingRowHeight: 28,
+                        dataRowMinHeight: 38,
+                        dataRowMaxHeight: 62,
+                        columnSpacing: 8,
+                        horizontalMargin: 6,
                         border: TableBorder.all(
                           color: const Color(0xFFCBD5E1),
                           width: 0.7,
@@ -1983,7 +2054,7 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
           // Narration Strip (Classic Purchase Voucher Bottom Field)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: const BoxDecoration(
               color: Color(0xFFFAFAFC),
               border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
@@ -1991,11 +2062,11 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
             child: Row(
               children: [
                 const SizedBox(
-                  width: 70,
+                  width: 64,
                   child: Text(
                     'Narration :',
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                       color: Color(0xFF334155),
                     ),
@@ -2003,19 +2074,20 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                 ),
                 Expanded(
                   child: SizedBox(
-                    height: 28,
+                    height: 24,
                     child: TallyHeaderTextField(
                       fieldKey: const ValueKey('purchase_narration_field'),
                       controller: _notesController,
                       focusNode: _notesFocus,
                       sharpAccountingStyle: true,
+                      style: const TextStyle(fontSize: 11.5),
                       onAdvanceFocus: _promptAcceptPurchaseVoucher,
                       onPreviousFocus: () => _focusAndSelect(_itemSearchFocus),
                       decoration: const InputDecoration(
                         isDense: true,
                         hintText: 'Optional purchase voucher narration (Enter = Accept)...',
-                        hintStyle: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                        hintStyle: TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                         filled: true,
                         fillColor: Colors.white,
                       ),
@@ -2054,11 +2126,13 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                 leadingActions: OutlinedButton.icon(
                   key: const ValueKey('purchase_builder_preview_btn'),
                   onPressed: _lines.isEmpty ? null : _previewCurrentPurchaseBill,
-                  icon: const Icon(Icons.visibility_outlined, size: 15),
-                  label: const Text('Preview', style: TextStyle(fontSize: 11.5)),
+                  icon: const Icon(Icons.visibility_outlined, size: 14),
+                  label: const Text('Preview', style: TextStyle(fontSize: 11)),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                   ),
                 ),
                 primaryAction: FilledButton.icon(
@@ -2066,17 +2140,19 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
                   onPressed: _saving ? null : _saveManualPurchaseBill,
                   icon: _saving
                       ? const SizedBox(
-                          width: 14,
-                          height: 14,
+                          width: 13,
+                          height: 13,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
-                      : const Icon(Icons.check_circle_outline, size: 17),
+                      : const Icon(Icons.check_circle_outline, size: 16),
                   label: Text(
                     _editingBill != null ? 'Update' : 'Save',
                   ),
                   style: FilledButton.styleFrom(
                     backgroundColor: const Color(0xFF0F766E),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   ),
                 ),
               );
@@ -2892,9 +2968,9 @@ class _ErpPurchaseBillPanelState extends State<ErpPurchaseBillPanel>
 
   InputDecoration _fieldDecoration(String label) => InputDecoration(
         labelText: label,
-        labelStyle: const TextStyle(fontSize: 11),
+        labelStyle: const TextStyle(fontSize: 10.5),
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
         filled: true,
         fillColor: Colors.white,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(2)),

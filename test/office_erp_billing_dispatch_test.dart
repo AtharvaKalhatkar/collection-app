@@ -34,6 +34,7 @@ import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/services/auth_service.dart';
 import 'package:daily_collection_app/services/bill_ocr_service.dart';
+import 'package:daily_collection_app/services/erp_display_scale_service.dart';
 import 'package:daily_collection_app/services/order_catalog_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ai_service.dart';
 import 'package:daily_collection_app/services/purchase_bill_ocr_parser.dart';
@@ -10584,6 +10585,203 @@ Grand Total: 3613.63
         expect(provider.pendingBills, isEmpty);
         // Deleting active sb1 restored its 20 UT -> 100.0
         expect(OrderCatalogService.getLiveStock('del_test_sku'), equals(100.0));
+      },
+    );
+
+    testWidgets(
+      'Laptop 1093x614 ERP billing keeps header on 1 row, prevents date clipping, expands with F12, and scales overlays cleanly at 85%',
+      (WidgetTester tester) async {
+        // 1366x768 Windows laptop at 125% OS scaling -> 1093x614 logical viewport.
+        tester.view.physicalSize = const Size(1093, 614);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          ErpDisplayScaleService().scaleNotifier.value =
+              ErpDisplayScaleService.platformDefaultScale;
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final office = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isOffice,
+        );
+        final route = RouteModel(id: 'r_lap', name: 'Laptop Route');
+        final shop = ShopModel(
+          id: 's_lap',
+          name: 'Laptop Kirana Store',
+          address: 'Main Road',
+          mobileNumber: '9822001199',
+          routeId: route.id,
+          routeName: route.name,
+        );
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([office.toJson()]),
+          'current_logged_in_user_id_v1': office.id,
+          'app_routes_v1': [jsonEncode(route.toJson())],
+          'app_shops_v1': [jsonEncode(shop.toJson())],
+        });
+
+        await ErpDisplayScaleService().setScale(0.85);
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        addTearDown(auth.dispose);
+        provider.setCurrentUser(office);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: ValueListenableBuilder<double>(
+              valueListenable: ErpDisplayScaleService().scaleNotifier,
+              builder: (context, uiScale, _) {
+                return MaterialApp(
+                  builder: (context, child) {
+                    final mq = MediaQuery.of(context);
+                    return LayoutBuilder(
+                      builder: (context, c) {
+                        final scaledSize = Size(
+                          c.maxWidth / uiScale,
+                          c.maxHeight / uiScale,
+                        );
+                        return SizedBox(
+                          width: c.maxWidth,
+                          height: c.maxHeight,
+                          child: OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: scaledSize.width,
+                            maxWidth: scaledSize.width,
+                            minHeight: scaledSize.height,
+                            maxHeight: scaledSize.height,
+                            child: Transform.scale(
+                              scale: uiScale,
+                              alignment: Alignment.topLeft,
+                              child: MediaQuery(
+                                data: mq.copyWith(size: scaledSize),
+                                child: child ?? const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                  home: const OfficeBillingHubScreen(isEmbedded: true),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter F8 Manual Sales Bill.
+        await tester.tap(find.text('Manual Sales Bill').last);
+        await tester.pumpAndSettle();
+        expect(find.text('F8 : SALES'), findsOneWidget);
+        // Expect no uncaught overflow/exceptions automatically at end of pump.
+
+        // Date field (116 logical px * 0.85 scale = ~98.6px on screen) must not clip
+        // and Cur Bal stays on the SAME row.
+        final dateBox = tester.getRect(
+          find.byKey(const ValueKey('sales_invoice_date_field')),
+        );
+        final curBalBox = tester.getRect(find.textContaining('Cur Bal:').first);
+        expect(dateBox.width, greaterThanOrEqualTo(98));
+        expect(
+          (curBalBox.center.dy - dateBox.center.dy).abs(),
+          lessThan(14),
+        );
+
+        // Opening item autocomplete overlay at 85% scale must align cleanly.
+        await tester.tap(find.byKey(const ValueKey('tally_sales_item_search')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Matching Stock Items'), findsOneWidget);
+        // Expect no uncaught overflow/exceptions automatically at end of pump.
+
+        // Measure grid area before & after toggling F12 Full Billing View.
+        await tester.tap(find.byKey(const ValueKey('tally_sales_item_search')));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        final emptyAreaBefore = tester.getSize(
+          find.text('No items added').evaluate().first.widget is Text
+              ? find.ancestor(
+                  of: find.text('No items added'),
+                  matching: find.byType(Center),
+                ).first
+              : find.text('No items added'),
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('sales_expand_billing_btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Exit Full (F12)'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('erp_exit_full_billing_chip')),
+          findsOneWidget,
+        );
+
+        final emptyAreaExpanded = tester.getSize(
+          find.ancestor(
+            of: find.text('No items added'),
+            matching: find.byType(Center),
+          ).first,
+        );
+        expect(
+          emptyAreaExpanded.height,
+          greaterThan(emptyAreaBefore.height + 90),
+        );
+
+        // Zoom selector works (85% -> 100%) and still keeps Cur Bal on Row 1.
+        await tester.tap(
+          find.byKey(const ValueKey('erp_exit_full_billing_chip')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('erp_zoom_scale_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('100%').last);
+        await tester.pumpAndSettle();
+        expect(ErpDisplayScaleService().currentScale, equals(1.0));
+
+        final dateBoxNative = tester.getRect(
+          find.byKey(const ValueKey('sales_invoice_date_field')),
+        );
+        final curBalNative = tester.getRect(
+          find.textContaining('Cur Bal:').first,
+        );
+        expect(dateBoxNative.width, greaterThanOrEqualTo(116));
+        expect(
+          (curBalNative.center.dy - dateBoxNative.center.dy).abs(),
+          lessThan(14),
+        );
+
+        // Verify F9 Purchase on 1093x614 laptop viewport keeps single-row header & expands cleanly.
+        await tester.tap(find.textContaining('Purchase (').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Manual Entry').first);
+        await tester.pumpAndSettle();
+        expect(find.text('F9 : PURCHASE'), findsOneWidget);
+        final purDateBox = tester.getRect(
+          find.byKey(const ValueKey('purchase_invoice_date_field')),
+        );
+        expect(purDateBox.width, greaterThanOrEqualTo(116));
+
+        await tester.tap(
+          find.byKey(const ValueKey('purchase_expand_billing_btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Exit Full (F12)'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('erp_exit_full_billing_chip')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       },
     );
   });

@@ -675,7 +675,7 @@ class _TallyStockItemAutocompleteBarState
       builder: (context, barBox) {
         final compactBar = barBox.maxWidth < 680;
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
           decoration: BoxDecoration(
             color: _hasFocus
                 ? const Color(0xFFFEF3C7)
@@ -743,8 +743,14 @@ class _TallyStockItemAutocompleteBarState
                         double shiftX = 0;
                         final targetBox =
                             context.findRenderObject() as RenderBox?;
+                        final overlayBox =
+                            Overlay.maybeOf(context)?.context.findRenderObject()
+                                as RenderBox?;
                         if (targetBox != null && targetBox.hasSize) {
-                          final origin = targetBox.localToGlobal(Offset.zero);
+                          final origin = targetBox.localToGlobal(
+                            Offset.zero,
+                            ancestor: overlayBox,
+                          );
                           final overflow =
                               (origin.dx + boxWidth) - (screenW - 12);
                           if (overflow > 0) {
@@ -1065,7 +1071,7 @@ class _TallyStockItemAutocompleteBarState
                               _submitCurrent();
                             },
                             style: const TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF0F172A),
                             ),
@@ -1078,17 +1084,26 @@ class _TallyStockItemAutocompleteBarState
                               hintText:
                                   '${widget.accentLabel} — empty Enter accepts bill...',
                               hintStyle: const TextStyle(
-                                fontSize: 11.5,
+                                fontSize: 11,
                                 color: Color(0xFF64748B),
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 24,
                               ),
                               prefixIcon: const Icon(
                                 Icons.inventory_2_outlined,
-                                size: 16,
+                                size: 15,
                                 color: Color(0xFF475569),
+                              ),
+                              suffixIconConstraints: const BoxConstraints(
+                                minWidth: 26,
+                                minHeight: 24,
                               ),
                               suffixIcon: _controller.text.isNotEmpty
                                   ? IconButton(
-                                      icon: const Icon(Icons.clear, size: 15),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(Icons.clear, size: 14),
                                       onPressed: () {
                                         _closePopup(clearText: true);
                                       },
@@ -1096,7 +1111,7 @@ class _TallyStockItemAutocompleteBarState
                                   : null,
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 8,
-                                vertical: 7,
+                                vertical: 5,
                               ),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(2),
@@ -1266,10 +1281,10 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
     final words = CurrencyFormatter.toIndianWords(grandTotal);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(6),
         border: Border.all(color: const Color(0xFFCBD5E1)),
       ),
       child: Column(
@@ -1277,15 +1292,15 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Wrap(
-            spacing: 10,
-            runSpacing: 6,
+            spacing: 8,
+            runSpacing: 4,
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // Accounting Tax Ledger Chips
               Wrap(
-                spacing: 8,
-                runSpacing: 4,
+                spacing: 6,
+                runSpacing: 3,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _LedgerChip(
@@ -1308,18 +1323,18 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                     ),
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
+                      horizontal: 6,
+                      vertical: 2,
                     ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFECFDF5),
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: BorderRadius.circular(4),
                       border: Border.all(color: const Color(0xFF6EE7B7)),
                     ),
                     child: Text(
                       'Qty: $totalCases CS + $totalLooseUnits UT ($totalUnits UT)',
                       style: const TextStyle(
-                        fontSize: 11,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                         color: Color(0xFF065F46),
                       ),
@@ -1329,8 +1344,8 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
               ),
               // Bill Total + Save Action
               Wrap(
-                spacing: 10,
-                runSpacing: 6,
+                spacing: 8,
+                runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   ?leadingActions,
@@ -1341,7 +1356,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                       const Text(
                         'Invoice Total (Dr/Cr Balanced)',
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: 9.5,
                           fontWeight: FontWeight.w600,
                           color: Color(0xFF475569),
                         ),
@@ -1349,7 +1364,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                       Text(
                         CurrencyFormatter.format(grandTotal),
                         style: const TextStyle(
-                          fontSize: 16,
+                          fontSize: 15,
                           fontWeight: FontWeight.w900,
                           color: Color(0xFF0F172A),
                         ),
@@ -1361,12 +1376,12 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 3),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
             decoration: BoxDecoration(
               color: const Color(0xFFFEFCE8),
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: BorderRadius.circular(4),
               border: Border.all(color: const Color(0xFFFDE68A)),
             ),
             child: Row(
@@ -1374,7 +1389,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                 const Text(
                   'Amount in Words: ',
                   style: TextStyle(
-                    fontSize: 10.5,
+                    fontSize: 10,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF78350F),
                   ),
@@ -1385,7 +1400,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 11,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                       color: Color(0xFF0F172A),
                     ),
@@ -1395,7 +1410,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                 const Text(
                   'Ctrl+S Save',
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF64748B),
                   ),
@@ -1418,15 +1433,15 @@ class _LedgerChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(4),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: RichText(
         text: TextSpan(
-          style: const TextStyle(fontSize: 11, color: Color(0xFF334155)),
+          style: const TextStyle(fontSize: 10.5, color: Color(0xFF334155)),
           children: [
             TextSpan(
               text: '$label: ',
@@ -2045,9 +2060,9 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
                 fillColor: widget.enabled
                     ? (_hasFocus ? focusBg : Colors.white)
                     : const Color(0xFFF1F5F9),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: widget.compactAccountingStyle ? 7 : 10,
+                  vertical: widget.compactAccountingStyle ? 6 : 8,
                 ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(radius),
@@ -2076,7 +2091,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: widget.compactAccountingStyle ? 11 : 11.5,
                         fontWeight: FontWeight.w700,
                         color: widget.enabled
                             ? const Color(0xFF0F172A)
@@ -2086,7 +2101,7 @@ class _TallyKeyboardDropdownState<T> extends State<TallyKeyboardDropdown<T>> {
                   ),
                   Icon(
                     Icons.arrow_drop_down_rounded,
-                    size: 18,
+                    size: widget.compactAccountingStyle ? 16 : 18,
                     color: _hasFocus
                         ? const Color(0xFFB45309)
                         : const Color(0xFF64748B),
@@ -2628,7 +2643,10 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
         keyboardType: TextInputType.datetime,
         textInputAction: TextInputAction.next,
         inputFormatters: [_TallyDateAutoFormatter()],
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        style: TextStyle(
+          fontSize: widget.sharpAccountingStyle ? 11.5 : 12,
+          fontWeight: FontWeight.w700,
+        ),
         onChanged: (raw) {
           final t = raw.trim();
           if (t.isEmpty) {
@@ -2650,10 +2668,14 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
           labelText: widget.labelText,
           hintText: widget.hintText,
           errorText: _errorText,
-          labelStyle: const TextStyle(fontSize: 11),
+          labelStyle: TextStyle(
+            fontSize: widget.sharpAccountingStyle ? 10.5 : 11,
+          ),
           hintStyle: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
           isDense: true,
-          contentPadding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
+          contentPadding: widget.sharpAccountingStyle
+              ? const EdgeInsets.fromLTRB(7, 7, 1, 7)
+              : const EdgeInsets.fromLTRB(10, 9, 4, 9),
           filled: true,
           fillColor: widget.sharpAccountingStyle && _hasFocus
               ? const Color(0xFFF6CF7D)
@@ -2679,13 +2701,13 @@ class _TallyKeyboardDateFieldState extends State<TallyKeyboardDateField> {
             ),
             borderSide: const BorderSide(color: Color(0xFFB45309), width: 1.5),
           ),
-          suffixIconConstraints: const BoxConstraints(
-            minWidth: 28,
-            minHeight: 28,
+          suffixIconConstraints: BoxConstraints(
+            minWidth: widget.sharpAccountingStyle ? 22 : 28,
+            minHeight: widget.sharpAccountingStyle ? 22 : 28,
           ),
           suffixIcon: IconButton(
             focusNode: _calendarSkipFocus,
-            iconSize: 15,
+            iconSize: widget.sharpAccountingStyle ? 14 : 15,
             padding: EdgeInsets.zero,
             tooltip: 'Pick from Calendar',
             icon: const Icon(
@@ -2971,8 +2993,13 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
         );
         double shiftX = 0;
         final targetBox = context.findRenderObject() as RenderBox?;
+        final overlayBox =
+            Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
         if (targetBox != null && targetBox.hasSize) {
-          final origin = targetBox.localToGlobal(Offset.zero);
+          final origin = targetBox.localToGlobal(
+            Offset.zero,
+            ancestor: overlayBox,
+          );
           final overflow = (origin.dx + safeWidth) - (screenW - 12);
           if (overflow > 0) {
             shiftX = -overflow.clamp(0.0, origin.dx - 8);
@@ -3080,15 +3107,31 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
               }
               setState(() {});
             },
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontSize: widget.sharpAccountingStyle ? 12 : 12.5,
+              fontWeight: FontWeight.w700,
+            ),
             decoration: InputDecoration(
               labelText: widget.labelText,
               hintText: widget.hintText,
+              labelStyle: widget.sharpAccountingStyle
+                  ? const TextStyle(fontSize: 10.5)
+                  : null,
               isDense: true,
-              prefixIcon: const Icon(Icons.storefront_outlined, size: 16),
+              prefixIconConstraints: widget.sharpAccountingStyle
+                  ? const BoxConstraints(minWidth: 26, minHeight: 22)
+                  : null,
+              prefixIcon: Icon(
+                Icons.storefront_outlined,
+                size: widget.sharpAccountingStyle ? 15 : 16,
+              ),
+              suffixIconConstraints: widget.sharpAccountingStyle
+                  ? const BoxConstraints(minWidth: 24, minHeight: 22)
+                  : null,
               suffixIcon: widget.controller.text.isNotEmpty
                   ? IconButton(
-                      icon: const Icon(Icons.clear, size: 15),
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(Icons.clear, size: 14),
                       tooltip: 'Clear & Show All',
                       onPressed: () {
                         widget.controller.clear();
@@ -3100,7 +3143,10 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
                         setState(() {});
                       },
                     )
-                  : const Icon(Icons.arrow_drop_down, size: 18),
+                  : Icon(
+                      Icons.arrow_drop_down,
+                      size: widget.sharpAccountingStyle ? 16 : 18,
+                    ),
               filled: true,
               fillColor: widget.sharpAccountingStyle && _hasFocus
                   ? const Color(0xFFF6CF7D)
@@ -3129,10 +3175,9 @@ class _TallyAutoDropdownAutocompleteState<T extends Object>
                   width: 1.5,
                 ),
               ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 9,
-              ),
+              contentPadding: widget.sharpAccountingStyle
+                  ? const EdgeInsets.symmetric(horizontal: 7, vertical: 6)
+                  : const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
             ),
           ),
         ),

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'services/erp_display_scale_service.dart';
 import 'services/location_tracking_service.dart';
 import 'services/supabase_service.dart';
 import 'providers/collection_provider.dart';
@@ -26,6 +27,7 @@ void main() async {
     ),
   );
 
+  await ErpDisplayScaleService().init();
   try {
     await SupabaseService().init().timeout(const Duration(seconds: 4));
   } catch (e) {
@@ -106,9 +108,59 @@ class _DailyCollectionAppState extends State<DailyCollectionApp>
             maxScaleFactor: 1.15,
           );
 
-          return MediaQuery(
-            data: windowMediaQuery.copyWith(textScaler: clampedScaler),
-            child: child ?? const SizedBox.shrink(),
+          return ValueListenableBuilder<double>(
+            valueListenable: ErpDisplayScaleService().scaleNotifier,
+            builder: (context, uiScale, _) {
+              final screen = child ?? const SizedBox.shrink();
+              if ((uiScale - 1.0).abs() <= 0.005) {
+                return MediaQuery(
+                  data: windowMediaQuery.copyWith(textScaler: clampedScaler),
+                  child: screen,
+                );
+              }
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final logicalW = constraints.maxWidth.isFinite
+                      ? constraints.maxWidth
+                      : windowMediaQuery.size.width;
+                  final logicalH = constraints.maxHeight.isFinite
+                      ? constraints.maxHeight
+                      : windowMediaQuery.size.height;
+                  if (logicalW <= 0 || logicalH <= 0) {
+                    return MediaQuery(
+                      data: windowMediaQuery.copyWith(textScaler: clampedScaler),
+                      child: screen,
+                    );
+                  }
+                  final scaledSize = Size(logicalW / uiScale, logicalH / uiScale);
+                  return SizedBox(
+                    width: logicalW,
+                    height: logicalH,
+                    child: OverflowBox(
+                      alignment: Alignment.topLeft,
+                      minWidth: scaledSize.width,
+                      maxWidth: scaledSize.width,
+                      minHeight: scaledSize.height,
+                      maxHeight: scaledSize.height,
+                      child: Transform.scale(
+                        scale: uiScale,
+                        alignment: Alignment.topLeft,
+                        child: MediaQuery(
+                          data: windowMediaQuery.copyWith(
+                            size: scaledSize,
+                            padding: windowMediaQuery.padding / uiScale,
+                            viewPadding: windowMediaQuery.viewPadding / uiScale,
+                            viewInsets: windowMediaQuery.viewInsets / uiScale,
+                            textScaler: clampedScaler,
+                          ),
+                          child: screen,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
           );
         },
         home: Consumer<AuthProvider>(

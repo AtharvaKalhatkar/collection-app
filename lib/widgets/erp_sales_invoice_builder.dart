@@ -30,6 +30,8 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
   final VoidCallback? onClose;
   final ValueNotifier<int>? focusTriggerNotifier;
   final ValueNotifier<String>? firmNotifier;
+  final bool isExpandedBilling;
+  final VoidCallback? onToggleExpandBilling;
 
   const ErpSalesInvoiceBuilder({
     super.key,
@@ -40,6 +42,8 @@ class ErpSalesInvoiceBuilder extends StatefulWidget {
     this.onClose,
     this.focusTriggerNotifier,
     this.firmNotifier,
+    this.isExpandedBilling = false,
+    this.onToggleExpandBilling,
   });
 
   @override
@@ -1343,9 +1347,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   ),
                   if (showDockedTallyPanels) ...[
                     if (sideSpec != null)
-                      TallySelectionSidePane(width: 192, spec: sideSpec),
+                      TallySelectionSidePane(
+                        width: constraints.maxWidth >= 1360 ? 190 : 168,
+                        spec: sideSpec,
+                      ),
                     TallyFKeyRailPane(
-                      width: 96,
+                      width: constraints.maxWidth >= 1360 ? 94 : 82,
                       sideActions: _buildSalesFKeyActions(provider, isWide),
                     ),
                   ],
@@ -1423,9 +1430,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         builder: (context, sheetConstraints) {
           final isCompactHeight =
               sheetConstraints.maxHeight.isFinite &&
-              sheetConstraints.maxHeight < 560;
+              sheetConstraints.maxHeight < 360;
           Widget gridSlot(Widget child) => isCompactHeight
-              ? SizedBox(height: _rows.isEmpty ? 120 : 210, child: child)
+              ? SizedBox(height: _rows.isEmpty ? 120 : 190, child: child)
               : Expanded(child: child);
 
           final sheetColumn = Column(
@@ -1435,8 +1442,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               // Accounting F8: SALES Voucher Header Ribbon
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
+                  horizontal: 8,
+                  vertical: 3,
                 ),
                 decoration: const BoxDecoration(
                   color: Color(0xFF0F766E),
@@ -1531,6 +1538,39 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             ),
                           ),
                         ],
+                        if (widget.onToggleExpandBilling != null) ...[
+                          const SizedBox(width: 6),
+                          OutlinedButton.icon(
+                            key: const ValueKey('sales_expand_billing_btn'),
+                            onPressed: widget.onToggleExpandBilling,
+                            icon: Icon(
+                              widget.isExpandedBilling
+                                  ? Icons.fullscreen_exit_rounded
+                                  : Icons.fullscreen_rounded,
+                              size: 13,
+                            ),
+                            label: Text(
+                              widget.isExpandedBilling
+                                  ? 'Exit Full (F12)'
+                                  : 'Expand (F12)',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Color(0xFF5EEAD4)),
+                              visualDensity: VisualDensity.compact,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                            ),
+                          ),
+                        ],
                         if (widget.onClose != null) ...[
                           const SizedBox(width: 4),
                           IconButton(
@@ -1556,7 +1596,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
               // Accounting Voucher Metadata & Party A/c Header Block
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                 decoration: const BoxDecoration(
                   color: Color(0xFFF1F5F9),
                   border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
@@ -1564,13 +1604,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        SizedBox(
-                          width: 148,
+                    LayoutBuilder(
+                      builder: (context, metaBox) {
+                        final singleRow = metaBox.maxWidth >= 930;
+                        final firmField = SizedBox(
+                          width: 112,
                           child: TallyKeyboardDropdown<String>(
                             fieldKey: ValueKey('sales_firm_$_firm'),
                             focusNode: _firmFocus,
@@ -1594,23 +1632,27 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             onAdvanceFocus: () =>
                                 _focusAndSelect(_billNoFocus, _billNoCtrl),
                           ),
-                        ),
-                        SizedBox(
-                          width: 122,
+                        );
+                        final billNoField = SizedBox(
+                          width: 82,
                           child: TallyHeaderTextField(
                             controller: _billNoCtrl,
                             focusNode: _billNoFocus,
                             sharpAccountingStyle: true,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                             onFocusGained: () => _setSideContext('items'),
                             onAdvanceFocus: () =>
                                 _focusAndSelect(_billDateFocus, _billDateCtrl),
                             onPreviousFocus: () => _focusAndSelect(_firmFocus),
                             onChanged: (_) => _billNoManuallyEdited = true,
-                            decoration: _fieldDecoration('Voucher / Bill No'),
+                            decoration: _fieldDecoration('Bill No'),
                           ),
-                        ),
-                        SizedBox(
-                          width: 128,
+                        );
+                        final billDateField = SizedBox(
+                          width: 116,
                           child: TallyKeyboardDateField(
                             fieldKey: const ValueKey(
                               'sales_invoice_date_field',
@@ -1631,9 +1673,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             onPreviousFocus: () =>
                                 _focusAndSelect(_billNoFocus, _billNoCtrl),
                           ),
-                        ),
-                        SizedBox(
-                          width: 158,
+                        );
+                        final salesLedgerField = SizedBox(
+                          width: 110,
                           child: TallyKeyboardDropdown<String>(
                             fieldKey: ValueKey('sales_ledger_$_salesLedger'),
                             focusNode: _ledgerFocus,
@@ -1653,27 +1695,18 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             onPreviousFocus: () =>
                                 _focusAndSelect(_billDateFocus, _billDateCtrl),
                           ),
-                        ),
-                        Tooltip(
+                        );
+                        final rateModeChip = Tooltip(
                           message:
                               'Excl. GST = Taxable Base Rate (+CGST/SGST added on top)\nIncl. GST = MRP/Customer Rate (Taxable Rate auto back-calculated)',
                           child: FilterChip(
                             key: const ValueKey('sales_rate_mode_chip'),
-                            avatar: Icon(
-                              _rateIncludesGst
-                                  ? Icons.percent_rounded
-                                  : Icons.receipt_long_outlined,
-                              size: 14,
-                              color: _rateIncludesGst
-                                  ? Colors.white
-                                  : const Color(0xFF0F766E),
-                            ),
                             label: Text(
                               _rateIncludesGst
                                   ? 'Rate: Incl. GST'
                                   : 'Rate: Excl. GST',
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 10,
                                 fontWeight: FontWeight.w800,
                                 color: _rateIncludesGst
                                     ? Colors.white
@@ -1686,6 +1719,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             side: const BorderSide(color: Color(0xFF5EEAD4)),
                             showCheckmark: false,
                             visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            labelPadding: const EdgeInsets.symmetric(
+                              horizontal: 3,
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 3,
+                              vertical: 0,
+                            ),
                             onSelected: (nextIncl) {
                               setState(() {
                                 for (final r in _rows) {
@@ -1703,63 +1745,64 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                               });
                             },
                           ),
-                        ),
-                        if (widget.sourceOrder == null) ...[
-                          SizedBox(
-                            width: 132,
-                            child: TallyKeyboardDropdown<String?>(
-                              fieldKey: ValueKey(
-                                'sales_route_${_selectedRouteId ?? "all"}',
-                              ),
-                              focusNode: _routeFocus,
-                              value: _selectedRouteId,
-                              compactAccountingStyle: true,
-                              showPopupOnFocus: true,
-                              popupWidth: 220,
-                              onFocusGained: () => _setSideContext('route'),
-                              items: <String?>[
-                                null,
-                                for (final r in routes) r.id as String,
-                              ],
-                              labelText: 'Route / Beat',
-                              itemLabel: (val) {
-                                if (val == null) return 'All Routes';
-                                for (final r in routes) {
-                                  if (r.id == val) {
-                                    return provider.formatBillingDisplay(
-                                      r.name as String,
-                                    );
-                                  }
-                                }
-                                return 'All Routes';
-                              },
-                              onChanged: (val) {
-                                setState(() {
-                                  _selectedRouteId = val;
-                                  final matching = provider.allBillingCustomers
-                                      .where(
-                                        (s) => val == null || s.routeId == val,
-                                      );
-                                  if (matching.isNotEmpty) {
-                                    _selectedShop = matching.first;
-                                    _shopSearchCtrl.text = provider
-                                        .formatOutletDisplay(
-                                          _selectedShop!.name,
+                        );
+                        final routeField = widget.sourceOrder == null
+                            ? SizedBox(
+                                width: 84,
+                                child: TallyKeyboardDropdown<String?>(
+                                  fieldKey: ValueKey(
+                                    'sales_route_${_selectedRouteId ?? "all"}',
+                                  ),
+                                  focusNode: _routeFocus,
+                                  value: _selectedRouteId,
+                                  compactAccountingStyle: true,
+                                  showPopupOnFocus: true,
+                                  popupWidth: 220,
+                                  onFocusGained: () => _setSideContext('route'),
+                                  items: <String?>[
+                                    null,
+                                    for (final r in routes) r.id as String,
+                                  ],
+                                  labelText: 'Route / Beat',
+                                  itemLabel: (val) {
+                                    if (val == null) return 'All Routes';
+                                    for (final r in routes) {
+                                      if (r.id == val) {
+                                        return provider.formatBillingDisplay(
+                                          r.name as String,
                                         );
-                                  }
-                                });
-                              },
-                              onAdvanceFocus: () => _focusAndSelect(
-                                _shopSearchFocus,
-                                _shopSearchCtrl,
-                              ),
-                              onPreviousFocus: () =>
-                                  _focusAndSelect(_ledgerFocus),
-                            ),
-                          ),
-                          SizedBox(
-                            width: 245,
-                            child: TallyAutoDropdownAutocomplete<ShopModel>(
+                                      }
+                                    }
+                                    return 'All Routes';
+                                  },
+                                  onChanged: (val) {
+                                    setState(() {
+                                      _selectedRouteId = val;
+                                      final matching = provider
+                                          .allBillingCustomers
+                                          .where(
+                                            (s) => val == null || s.routeId == val,
+                                          );
+                                      if (matching.isNotEmpty) {
+                                        _selectedShop = matching.first;
+                                        _shopSearchCtrl.text = provider
+                                            .formatOutletDisplay(
+                                              _selectedShop!.name,
+                                            );
+                                      }
+                                    });
+                                  },
+                                  onAdvanceFocus: () => _focusAndSelect(
+                                    _shopSearchFocus,
+                                    _shopSearchCtrl,
+                                  ),
+                                  onPreviousFocus: () =>
+                                      _focusAndSelect(_ledgerFocus),
+                                ),
+                              )
+                            : null;
+                        final partyAutocomplete =
+                            TallyAutoDropdownAutocomplete<ShopModel>(
                               fieldKey: const ValueKey(
                                 'sales_party_autocomplete',
                               ),
@@ -1843,75 +1886,79 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   ),
                                 );
                               },
+                            );
+                        final addOutletBtn = Tooltip(
+                          message: 'Add Sales Party / Outlet',
+                          child: OutlinedButton.icon(
+                            key: const ValueKey('sales_add_outlet_btn'),
+                            onPressed: () async {
+                              final res = await AddPartyDialog.show(
+                                context,
+                                initialType: PartyCreationType.salesOutlet,
+                                initialFirm: _firm,
+                                allowTypeSwitch: false,
+                                initialRouteId: _selectedRouteId,
+                              );
+                              if (res?.shop != null && mounted) {
+                                setState(() {
+                                  _selectedRouteId = res!.shop!.routeId;
+                                  _selectedShop = res.shop;
+                                  _shopSearchCtrl.text = provider
+                                      .formatOutletDisplay(res.shop!.name);
+                                });
+                                _focusAndSelect(_itemSearchFocus);
+                              }
+                            },
+                            icon: const Icon(
+                              Icons.person_add_alt_1_outlined,
+                              size: 13,
                             ),
-                          ),
-                          Tooltip(
-                            message: 'Add Sales Party / Outlet',
-                            child: OutlinedButton.icon(
-                              key: const ValueKey('sales_add_outlet_btn'),
-                              onPressed: () async {
-                                final res = await AddPartyDialog.show(
-                                  context,
-                                  initialType: PartyCreationType.salesOutlet,
-                                  initialFirm: _firm,
-                                  allowTypeSwitch: false,
-                                  initialRouteId: _selectedRouteId,
-                                );
-                                if (res?.shop != null && mounted) {
-                                  setState(() {
-                                    _selectedRouteId = res!.shop!.routeId;
-                                    _selectedShop = res.shop;
-                                    _shopSearchCtrl.text = provider
-                                        .formatOutletDisplay(res.shop!.name);
-                                  });
-                                  _focusAndSelect(_itemSearchFocus);
-                                }
-                              },
-                              icon: const Icon(
-                                Icons.person_add_alt_1_outlined,
-                                size: 15,
-                              ),
-                              label: const Text(
-                                '+ Outlet',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFF0F766E),
-                                side: const BorderSide(
-                                  color: Color(0xFF5EEAD4),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 8,
-                                ),
-                                visualDensity: VisualDensity.compact,
+                            label: const Text(
+                              '+ Outlet',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                          ),
-                        ] else
-                          InputDecorator(
-                            decoration: _fieldDecoration('Party A/c Name'),
-                            child: Text(
-                              '${provider.formatBillingDisplay(widget.sourceOrder!.shopName)} (${provider.formatBillingDisplay(widget.sourceOrder!.routeName)})',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF0F766E),
+                              side: const BorderSide(
+                                color: Color(0xFF5EEAD4),
                               ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 5,
+                              ),
+                              visualDensity: VisualDensity.compact,
                             ),
                           ),
-                        Container(
+                        );
+                        final orderPartyBadge = widget.sourceOrder != null
+                            ? InputDecorator(
+                                decoration: _fieldDecoration('Party A/c Name'),
+                                child: Text(
+                                  '${provider.formatBillingDisplay(widget.sourceOrder!.shopName)} (${provider.formatBillingDisplay(widget.sourceOrder!.routeName)})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink();
+                        final curBalPill = Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 6,
+                            horizontal: 5,
+                            vertical: 5,
                           ),
                           decoration: BoxDecoration(
                             color: partyBal > 0
                                 ? const Color(0xFFFEF2F2)
                                 : const Color(0xFFECFDF5),
-                            borderRadius: BorderRadius.circular(7),
+                            borderRadius: BorderRadius.circular(5),
                             border: Border.all(
                               color: partyBal > 0
                                   ? const Color(0xFFFCA5A5)
@@ -1921,17 +1968,65 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           child: Text(
                             'Cur Bal: ${CurrencyFormatter.format(partyBal)} Dr',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 10,
                               fontWeight: FontWeight.w800,
                               color: partyBal > 0
                                   ? const Color(0xFFB91C1C)
                                   : const Color(0xFF047857),
                             ),
                           ),
-                        ),
-                      ],
+                        );
+
+                        if (singleRow) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              firmField,
+                              const SizedBox(width: 3),
+                              billNoField,
+                              const SizedBox(width: 3),
+                              billDateField,
+                              const SizedBox(width: 3),
+                              salesLedgerField,
+                              const SizedBox(width: 3),
+                              rateModeChip,
+                              const SizedBox(width: 3),
+                              if (widget.sourceOrder == null) ...[
+                                routeField!,
+                                const SizedBox(width: 3),
+                                Expanded(child: partyAutocomplete),
+                                const SizedBox(width: 3),
+                                addOutletBtn,
+                              ] else
+                                Expanded(child: orderPartyBadge),
+                              const SizedBox(width: 3),
+                              curBalPill,
+                            ],
+                          );
+                        }
+
+                        return Wrap(
+                          spacing: 5,
+                          runSpacing: 5,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            firmField,
+                            billNoField,
+                            billDateField,
+                            salesLedgerField,
+                            rateModeChip,
+                            if (widget.sourceOrder == null) ...[
+                              routeField!,
+                              SizedBox(width: 215, child: partyAutocomplete),
+                              addOutletBtn,
+                            ] else
+                              orderPartyBadge,
+                            curBalPill,
+                          ],
+                        );
+                      },
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     TallyStockItemAutocompleteBar(
                       isSales: true,
                       preferredFirm: _firm,
@@ -2720,8 +2815,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
               // Narration Strip (Classic Voucher Bottom Field)
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
+                  horizontal: 8,
+                  vertical: 3,
                 ),
                 decoration: const BoxDecoration(
                   color: Color(0xFFFAFAFC),
@@ -2730,11 +2825,11 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 child: Row(
                   children: [
                     const SizedBox(
-                      width: 70,
+                      width: 64,
                       child: Text(
                         'Narration :',
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w800,
                           color: Color(0xFF334155),
                         ),
@@ -2742,12 +2837,13 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                     ),
                     Expanded(
                       child: SizedBox(
-                        height: 28,
+                        height: 24,
                         child: TallyHeaderTextField(
                           fieldKey: const ValueKey('sales_narration_field'),
                           controller: _notesCtrl,
                           focusNode: _notesFocus,
                           sharpAccountingStyle: true,
+                          style: const TextStyle(fontSize: 11.5),
                           onAdvanceFocus: _promptAcceptVoucher,
                           onPreviousFocus: () =>
                               _focusAndSelect(_itemSearchFocus),
@@ -2756,12 +2852,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             hintText:
                                 'Optional voucher remarks / driver note (Enter = Accept)...',
                             hintStyle: TextStyle(
-                              fontSize: 11,
+                              fontSize: 10.5,
                               color: Color(0xFF94A3B8),
                             ),
                             contentPadding: EdgeInsets.symmetric(
                               horizontal: 7,
-                              vertical: 5,
+                              vertical: 4,
                             ),
                             filled: true,
                             fillColor: Colors.white,
@@ -2791,29 +2887,33 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                       onPressed: activeRows.isEmpty
                           ? null
                           : _previewCurrentBill,
-                      icon: const Icon(Icons.visibility_outlined, size: 15),
+                      icon: const Icon(Icons.visibility_outlined, size: 14),
                       label: const Text(
                         'Preview',
-                        style: TextStyle(fontSize: 11.5),
+                        style: TextStyle(fontSize: 11),
                       ),
                       style: OutlinedButton.styleFrom(
                         visualDensity: VisualDensity.compact,
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                          horizontal: 8,
                           vertical: 6,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 4),
                     Checkbox(
                       value: _autoPrintPdf,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       onChanged: (v) =>
                           setState(() => _autoPrintPdf = v ?? false),
                     ),
                     const Text(
                       'Auto Print',
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -2824,20 +2924,22 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                   onPressed: _saving ? null : _saveBill,
                   icon: _saving
                       ? const SizedBox(
-                          width: 14,
-                          height: 14,
+                          width: 13,
+                          height: 13,
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
                             color: Colors.white,
                           ),
                         )
-                      : const Icon(Icons.check_circle_outline, size: 17),
+                      : const Icon(Icons.check_circle_outline, size: 16),
                   label: Text(widget.existingBill != null ? 'Update' : 'Save'),
                   style: FilledButton.styleFrom(
                     backgroundColor: AppTheme.primary,
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
+                      horizontal: 12,
+                      vertical: 8,
                     ),
                   ),
                 ),
@@ -2915,9 +3017,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
   InputDecoration _fieldDecoration(String label) => InputDecoration(
     labelText: label,
-    labelStyle: const TextStyle(fontSize: 11),
+    labelStyle: const TextStyle(fontSize: 10.5),
     isDense: true,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
     filled: true,
     fillColor: Colors.white,
     border: OutlineInputBorder(borderRadius: BorderRadius.circular(2)),

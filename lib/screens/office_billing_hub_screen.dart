@@ -7,6 +7,7 @@ import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
+import '../services/erp_display_scale_service.dart';
 import '../services/load_sheet_pdf_service.dart';
 import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
@@ -134,6 +135,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
   final ValueNotifier<String?> _noteTypeNotifier = ValueNotifier<String?>(
     null,
   );
+  bool _focusBillingMode = false;
   int _prevTabIndex = 0;
 
   // Stock master state
@@ -481,25 +483,41 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         },
         const SingleActivator(LogicalKeyboardKey.keyK, alt: true): () =>
             ErpSettingsScreen.open(context),
+        const SingleActivator(LogicalKeyboardKey.f12): () =>
+            setState(() => _focusBillingMode = !_focusBillingMode),
+        const SingleActivator(LogicalKeyboardKey.minus, control: true): () =>
+            ErpDisplayScaleService().zoomOut(),
+        const SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true):
+            () => ErpDisplayScaleService().zoomOut(),
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): () =>
+            ErpDisplayScaleService().zoomIn(),
+        const SingleActivator(LogicalKeyboardKey.add, control: true): () =>
+            ErpDisplayScaleService().zoomIn(),
+        const SingleActivator(LogicalKeyboardKey.numpadAdd, control: true): () =>
+            ErpDisplayScaleService().zoomIn(),
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true): () =>
+            ErpDisplayScaleService().resetToDefault(),
       },
       child: FocusScope(
         autofocus: true,
         child: Scaffold(
           backgroundColor: const Color(0xFFDCE6F2),
-          appBar: AppBar(
+          appBar: _focusBillingMode
+              ? null
+              : AppBar(
             automaticallyImplyLeading: !widget.isEmbedded,
             backgroundColor: TallyPalette.navyHeader,
             foregroundColor: Colors.white,
             elevation: 0,
             scrolledUnderElevation: 0,
-            toolbarHeight: 42,
-            titleSpacing: 10,
-            iconTheme: const IconThemeData(color: Colors.white, size: 20),
+            toolbarHeight: 34,
+            titleSpacing: 8,
+            iconTheme: const IconThemeData(color: Colors.white, size: 18),
             title: Row(
               children: [
                 Container(
-                  width: 25,
-                  height: 25,
+                  width: 22,
+                  height: 22,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: TallyPalette.focusGold,
@@ -509,71 +527,77 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   child: const Icon(
                     Icons.point_of_sale_rounded,
                     color: TallyPalette.navyHeader,
-                    size: 16,
+                    size: 14,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 7),
                 const Flexible(
                   child: Text(
                     'Accounting & Billing ERP',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w900,
                       color: Colors.white,
                       letterSpacing: 0.2,
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Container(
-                  height: 26,
-                  padding: const EdgeInsets.only(left: 8, right: 2),
-                  decoration: BoxDecoration(
-                    color: TallyPalette.focusGold,
-                    borderRadius: BorderRadius.circular(2),
-                    border: Border.all(color: const Color(0xFF0E2F5A)),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      key: const ValueKey('erp_active_firm_dropdown'),
-                      value: _activeFirm,
-                      isDense: true,
-                      borderRadius: BorderRadius.zero,
-                      icon: const Icon(
-                        Icons.arrow_drop_down,
-                        size: 18,
-                        color: TallyPalette.navyHeader,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      height: 24,
+                      padding: const EdgeInsets.only(left: 7, right: 2),
+                      decoration: BoxDecoration(
+                        color: TallyPalette.focusGold,
+                        borderRadius: BorderRadius.circular(2),
+                        border: Border.all(color: const Color(0xFF0E2F5A)),
                       ),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                        color: TallyPalette.navyHeader,
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          key: const ValueKey('erp_active_firm_dropdown'),
+                          value: _activeFirm,
+                          isDense: true,
+                          borderRadius: BorderRadius.zero,
+                          icon: const Icon(
+                            Icons.arrow_drop_down,
+                            size: 16,
+                            color: TallyPalette.navyHeader,
+                          ),
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            color: TallyPalette.navyHeader,
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: OrderCatalogService.purva,
+                              child: Text('Purva Enterprises'),
+                            ),
+                            DropdownMenuItem(
+                              value: OrderCatalogService.manas,
+                              child: Text('Manas Sales'),
+                            ),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) {
+                              _setActiveFirm(val);
+                              provider.setFilterBusiness(val);
+                            }
+                          },
+                        ),
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: OrderCatalogService.purva,
-                          child: Text('Purva Enterprises'),
-                        ),
-                        DropdownMenuItem(
-                          value: OrderCatalogService.manas,
-                          child: Text('Manas Sales'),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          _setActiveFirm(val);
-                          provider.setFilterBusiness(val);
-                        }
-                      },
                     ),
                   ),
                 ),
               ],
             ),
             actions: [
-              if (MediaQuery.sizeOf(context).width >= 820) ...[
+              if (MediaQuery.sizeOf(context).width >= 1120) ...[
                 Padding(
                   padding: const EdgeInsets.only(right: 5),
                   child: FilledButton.icon(
@@ -629,11 +653,106 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 padding: EdgeInsets.symmetric(horizontal: 3),
                 child: Center(child: OutletLanguageToggleButton()),
               ),
+              if (MediaQuery.sizeOf(context).width >= 600)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Center(
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: ErpDisplayScaleService().scaleNotifier,
+                      builder: (context, uiScale, _) {
+                        final pct = (uiScale * 100).round();
+                        return PopupMenuButton<double>(
+                          key: const ValueKey('erp_zoom_scale_btn'),
+                          tooltip:
+                              'Display Zoom / Scale (Ctrl + - / + / 0)',
+                          color: Colors.white,
+                          onSelected: (v) =>
+                              ErpDisplayScaleService().setScale(v),
+                          itemBuilder: (_) => [
+                            for (final p in ErpDisplayScaleService.presets)
+                              PopupMenuItem<double>(
+                                value: p,
+                                height: 32,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      (p - uiScale).abs() < 0.01
+                                          ? Icons.check_circle_rounded
+                                          : Icons.zoom_in_outlined,
+                                      size: 15,
+                                      color: (p - uiScale).abs() < 0.01
+                                          ? const Color(0xFF0F766E)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${(p * 100).round()}%${(p - ErpDisplayScaleService.platformDefaultScale).abs() < 0.01 ? " (Default)" : (p == 1.0 ? " (Native)" : "")}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: (p - uiScale).abs() < 0.01
+                                            ? FontWeight.w800
+                                            : FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          child: Container(
+                            height: 24,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF174480),
+                              borderRadius: BorderRadius.circular(2),
+                              border: Border.all(
+                                color: const Color(0xFF7FA8D9),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.zoom_out_map_rounded,
+                                  size: 13,
+                                  color: TallyPalette.focusGold,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$pct%',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              if (MediaQuery.sizeOf(context).width >= 600)
+                IconButton(
+                  key: const ValueKey('erp_expand_billing_btn'),
+                  tooltip: 'Full Billing View (F12)',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 30,
+                    minHeight: 30,
+                  ),
+                  icon: const Icon(Icons.fullscreen_rounded, size: 19),
+                  onPressed: () =>
+                      setState(() => _focusBillingMode = !_focusBillingMode),
+                ),
               if (widget.onOpenOverview != null)
                 IconButton(
                   tooltip: 'Collection Overview',
                   visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.analytics_outlined, size: 19),
+                  icon: const Icon(Icons.analytics_outlined, size: 18),
                   onPressed: widget.onOpenOverview,
                 ),
               if (user?.canAssignRoutes == true)
@@ -641,19 +760,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   key: const ValueKey('erp_assign_routes_btn'),
                   tooltip: 'Assign Routes to Staff',
                   visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.alt_route_rounded, size: 19),
+                  icon: const Icon(Icons.alt_route_rounded, size: 18),
                   onPressed: () => AssignRoutesDialog.show(context),
                 ),
               IconButton(
                 tooltip: 'Accounting XML / Stock Sync',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.sync_alt_rounded, size: 19),
+                icon: const Icon(Icons.sync_alt_rounded, size: 18),
                 onPressed: () => TallySyncDialog.show(context),
               ),
               IconButton(
                 tooltip: 'Sync Cloud Now',
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.cloud_sync_outlined, size: 19),
+                icon: const Icon(Icons.cloud_sync_outlined, size: 18),
                 onPressed: () => provider.syncAllWithCloud(notify: true),
               ),
               if (widget.isEmbedded)
@@ -661,19 +780,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                   key: const ValueKey('erp_sign_out_btn'),
                   tooltip: 'Sign Out',
                   visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.logout_rounded, size: 19),
+                  icon: const Icon(Icons.logout_rounded, size: 18),
                   onPressed: () => auth.logout(),
                 ),
               const SizedBox(width: 2),
             ],
             bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(56),
+              preferredSize: const Size.fromHeight(47),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _buildTallyAppMenuStrip(),
                   Container(
-                    height: 34,
+                    height: 28,
                     decoration: const BoxDecoration(
                       color: TallyPalette.listPanelBg,
                       border: Border(
@@ -685,7 +804,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       controller: _tabController,
                       isScrollable: true,
                       tabAlignment: TabAlignment.start,
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 10),
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 9),
                       labelColor: TallyPalette.textDark,
                       unselectedLabelColor: const Color(0xFF1E3A5F),
                       indicator: const BoxDecoration(
@@ -695,11 +814,11 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       dividerColor: Colors.transparent,
                       labelStyle: const TextStyle(
                         fontWeight: FontWeight.w900,
-                        fontSize: 11.5,
+                        fontSize: 11,
                       ),
                       unselectedLabelStyle: const TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 11.5,
+                        fontSize: 11,
                       ),
                       tabs: [
                         Tab(text: 'Sales Billing (${salesBills.length})'),
@@ -754,6 +873,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       editBillNotifier: _purchaseEditNotifier,
                       focusTriggerNotifier: _purchaseFocusNotifier,
                       modeTriggerNotifier: _purchaseModeNotifier,
+                      isExpandedBilling: _focusBillingMode,
+                      onToggleExpandBilling: () => setState(
+                        () => _focusBillingMode = !_focusBillingMode,
+                      ),
                     ),
                     _KeepAliveTabSlot(
                       child: ErpDeliveryDispatchPanel(
@@ -825,7 +948,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       color: Colors.white.withValues(alpha: 0.94),
     );
     return Container(
-      height: 22,
+      height: 19,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: const BoxDecoration(
         color: Color(0xFF2B6EB5),
@@ -993,9 +1116,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(
-            height: 31,
-            child: SingleChildScrollView(
+          if (!_focusBillingMode)
+            SizedBox(
+              height: 25,
+              child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Row(
@@ -1115,13 +1239,38 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 ],
               ),
             ),
-          ),
+            ),
           Container(
-            height: 19,
+            height: 17,
             color: TallyPalette.navyHeader,
             padding: const EdgeInsets.symmetric(horizontal: 9),
             child: Row(
               children: [
+                if (_focusBillingMode) ...[
+                  InkWell(
+                    key: const ValueKey('erp_exit_full_billing_chip'),
+                    onTap: () => setState(() => _focusBillingMode = false),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TallyPalette.focusGold,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                      child: const Text(
+                        'Exit Full View (F12)',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          color: TallyPalette.navyHeader,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 Expanded(
                   child: Text(
                     '$_activeFirm • Financial Year $_financialYearLabel',
@@ -1281,12 +1430,19 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
             setState(() => _salesMode = _SalesSubMode.itemWise),
       },
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 4, 6, 5),
+        padding: EdgeInsets.fromLTRB(
+          4,
+          _focusBillingMode && _salesMode == _SalesSubMode.manualBill ? 2 : 2,
+          4,
+          2,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildTallySalesModeBar(bookedCount, salesRegisterCount),
-            const SizedBox(height: 4),
+            if (!(_focusBillingMode && _salesMode == _SalesSubMode.manualBill)) ...[
+              _buildTallySalesModeBar(bookedCount, salesRegisterCount),
+              const SizedBox(height: 2),
+            ],
             Expanded(
               child: switch (_salesMode) {
                 _SalesSubMode.menu => _SalesInlineMenuChooser(
@@ -1302,6 +1458,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 _SalesSubMode.manualBill => ErpSalesInvoiceBuilder(
                   firmNotifier: _activeFirmNotifier,
                   focusTriggerNotifier: _salesFocusNotifier,
+                  isExpandedBilling: _focusBillingMode,
+                  onToggleExpandBilling: () =>
+                      setState(() => _focusBillingMode = !_focusBillingMode),
                 ),
                 _SalesSubMode.register => _buildSalesRegisterTab(provider),
                 _SalesSubMode.itemWise => _buildItemWiseSalesTab(provider),
@@ -1329,7 +1488,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         border: Border.all(color: TallyPalette.navyHeader, width: 0.9),
         borderRadius: BorderRadius.circular(2),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
@@ -6377,7 +6536,7 @@ class _TallyGatewayKey extends StatelessWidget {
         key: buttonKey,
         onTap: onTap,
         child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 1, vertical: 4),
+          margin: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
           decoration: BoxDecoration(
             border: Border.all(
