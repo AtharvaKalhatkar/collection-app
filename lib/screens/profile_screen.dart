@@ -7,6 +7,7 @@ import '../utils/currency_formatter.dart';
 import '../utils/firm_details.dart';
 import '../utils/theme.dart';
 import '../widgets/payment_qr_dialog.dart';
+import '../widgets/offline_storage_backup_dialog.dart';
 import 'statement_screen.dart';
 import 'cash_handover_screen.dart';
 import 'user_management_screen.dart';
@@ -1411,7 +1412,54 @@ class ProfileScreen extends StatelessWidget {
             const Divider(height: 1),
           ],
 
-          // 3. Automated Cloud Backup (Runs every 4 days)
+          // 3. Offline Storage & Auto-Backup
+          Material(
+            color: Colors.transparent,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F766E).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(
+                  Icons.folder_copy_outlined,
+                  color: Color(0xFF0F766E),
+                  size: 20,
+                ),
+              ),
+              title: Text(
+                provider.isDesktopVaultActive
+                    ? 'PC Backup & Bill Folders'
+                    : 'Offline Backup & Restore',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13.5,
+                ),
+              ),
+              subtitle: Text(
+                provider.isDesktopVaultActive
+                    ? (provider.desktopBackupRootDirectoryPath ??
+                          'Auto-saving bills & daily backups')
+                    : 'Export or restore .json backup',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: AppTheme.textSecondary,
+              ),
+              onTap: () => OfflineStorageBackupDialog.show(context),
+            ),
+          ),
+          const Divider(height: 1),
+
+          // 4. Automated Cloud Backup (Runs every 4 days)
           Material(
             color: Colors.transparent,
             child: ListTile(
@@ -1430,19 +1478,23 @@ class ProfileScreen extends StatelessWidget {
               ),
               title: const Text(
                 'Cloud Backup',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
               subtitle: Text(
                 provider.lastBackupTime != null
                     ? 'Last: ${DateFormat('dd MMM, hh:mm a').format(provider.lastBackupTime!)}'
                     : 'Auto-backup active',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11),
               ),
               trailing: ElevatedButton(
                 onPressed: () async {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('Creating cloud backup snapshot...'),
+                      content: Text('Creating backup snapshot...'),
                     ),
                   );
                   final ok = await provider.triggerManualBackup();
@@ -1451,7 +1503,9 @@ class ProfileScreen extends StatelessWidget {
                       SnackBar(
                         content: Text(
                           ok
-                              ? 'Backup completed & verified in cloud!'
+                              ? (provider.isDesktopVaultActive
+                                    ? 'Backup saved to PC & synced!'
+                                    : 'Backup completed & verified in cloud!')
                               : 'Backup failed. Check network.',
                         ),
                         backgroundColor: ok

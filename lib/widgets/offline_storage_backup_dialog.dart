@@ -37,14 +37,63 @@ class _OfflineStorageBackupDialogState
     });
     try {
       await provider.flushDesktopOfflineVaultNow();
+      await provider.createManualDesktopTallyBackupNow();
       await provider.triggerManualBackup();
       if (!mounted) return;
       setState(() {
-        _statusMessage = 'All offline ERP data saved & verified on disk.';
+        _statusMessage = provider.isDesktopVaultActive
+            ? 'All bills archived & Tally backup saved to disk.'
+            : 'All offline ERP data saved & verified on disk.';
       });
     } catch (e) {
       if (!mounted) return;
       QuickAlert.error(context, 'Failed to flush offline vault: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _chooseBackupFolder(CollectionProvider provider) async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    try {
+      final picked = await FilePicker.getDirectoryPath(
+        dialogTitle: 'Select Tally-style Auto Backup & Bills Folder',
+      );
+      if (!mounted) return;
+      if (picked == null || picked.trim().isEmpty) {
+        setState(() => _busy = false);
+        return;
+      }
+      await provider.setDesktopCustomBackupDirectoryPath(picked.trim());
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'Auto backup & bill folder set to: ${picked.trim()}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      QuickAlert.error(context, 'Failed to change backup folder: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetBackupFolder(CollectionProvider provider) async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    try {
+      await provider.setDesktopCustomBackupDirectoryPath(null);
+      if (!mounted) return;
+      setState(() {
+        _statusMessage = 'Backup folder reset to Documents\\Purva Enterprises ERP.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      QuickAlert.error(context, 'Failed to reset backup folder: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -158,7 +207,11 @@ class _OfflineStorageBackupDialogState
     final provider = context.watch<CollectionProvider>();
     final pendingCount = provider.pendingCloudWriteCount;
     final vaultPath = provider.desktopVaultFilePath;
+    final backupRootPath = provider.desktopBackupRootDirectoryPath;
+    final customBackupPath = provider.desktopCustomBackupDirectoryPath;
     final savedAt = provider.lastDesktopVaultSavedAt;
+    final autoBackupAt = provider.lastDesktopAutoBackupAt;
+    final archivedCount = provider.desktopArchivedBillsCount;
     final customProductsCount = OrderCatalogService.customProducts.length;
     final totalCatalogCount = OrderCatalogService.allProducts.length;
 
@@ -285,6 +338,104 @@ class _OfflineStorageBackupDialogState
                     ],
                   ),
                 ),
+                if (provider.isDesktopVaultActive && backupRootPath != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDFA),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF99F6E4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.folder_copy_outlined,
+                              size: 16,
+                              color: Color(0xFF0F766E),
+                            ),
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text(
+                                'Auto Bills (Year/Month/Invoice) & Tally Backups',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                            if (autoBackupAt != null)
+                              Text(
+                                'Auto ${DateFormat('hh:mm a').format(autoBackupAt)}',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF0F766E),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          backupRootPath,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF134E4A),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Bills\\<Year>\\<Month>\\<InvoiceNo>.pdf+.json ($archivedCount archived) • Backups\\Daily & Snapshots',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Color(0xFF475569),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            OutlinedButton.icon(
+                              key: const ValueKey('offline_change_backup_dir_btn'),
+                              onPressed: _busy
+                                  ? null
+                                  : () => _chooseBackupFolder(provider),
+                              icon: const Icon(
+                                Icons.drive_folder_upload_outlined,
+                                size: 15,
+                              ),
+                              label: const Text('Change Backup Folder'),
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                            if (customBackupPath != null)
+                              TextButton.icon(
+                                key: const ValueKey(
+                                  'offline_reset_backup_dir_btn',
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _resetBackupFolder(provider),
+                                icon: const Icon(Icons.restart_alt, size: 15),
+                                label: const Text('Use Default Folder'),
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,

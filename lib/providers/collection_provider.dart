@@ -442,10 +442,31 @@ class CollectionProvider extends ChangeNotifier {
 
   bool get isDesktopVaultActive => _storage.isDesktopVaultActive;
   String? get desktopVaultFilePath => _storage.desktopVaultFilePath;
+  String? get desktopBackupRootDirectoryPath =>
+      _storage.desktopBackupRootDirectoryPath;
+  String? get desktopCustomBackupDirectoryPath =>
+      _storage.desktopCustomBackupDirectoryPath;
+  String? get desktopBillsArchiveDirectoryPath =>
+      _storage.desktopBillsArchiveDirectoryPath;
+  String? get desktopTallyBackupsDirectoryPath =>
+      _storage.desktopTallyBackupsDirectoryPath;
   DateTime? get lastDesktopVaultSavedAt => _storage.lastDesktopVaultSavedAt;
+  DateTime? get lastDesktopAutoBackupAt => _storage.lastDesktopAutoBackupAt;
+  int get desktopArchivedBillsCount => _storage.desktopArchivedBillsCount;
 
   Future<void> flushDesktopOfflineVaultNow() =>
       _storage.flushDesktopVaultNow();
+
+  Future<void> setDesktopCustomBackupDirectoryPath(String? path) async {
+    await _storage.setDesktopCustomBackupDirectoryPath(path);
+    notifyListeners();
+  }
+
+  Future<String?> createManualDesktopTallyBackupNow() async {
+    final path = await _storage.createManualDesktopTallyBackupNow();
+    notifyListeners();
+    return path;
+  }
 
   Future<Uint8List> buildOfflineDatabaseBackupBytes() async {
     await _storage.flushDesktopVaultNow();
@@ -989,6 +1010,9 @@ class CollectionProvider extends ChangeNotifier {
       users: users,
       trigger: 'manual',
     );
+    if (_storage.isDesktopVaultActive) {
+      await _storage.createManualDesktopTallyBackupNow();
+    }
     if (success) {
       _lastBackupTime = DateTime.now();
       notifyListeners();
@@ -8656,6 +8680,7 @@ _Daily Collection Pro Cash Verification_
       _syncOpenOrderStockReservations();
       await _storage.savePendingBills(_pendingBills);
       await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+      await _storage.flushDesktopVaultNow();
       _allBillSummariesCache = null;
       _shopBalanceCache = null;
       notifyListeners();
@@ -8811,6 +8836,7 @@ _Daily Collection Pro Cash Verification_
     _dirtySalesBillIds.add(savedBill.id);
     await _storage.saveSalesBills(_salesBills);
     await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
+    await _storage.flushDesktopVaultNow();
 
     final existingPending = getPendingBillById(savedBill.pendingBillId);
     if (existingPending != null) {

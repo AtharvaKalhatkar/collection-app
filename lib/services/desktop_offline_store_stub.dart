@@ -12,6 +12,10 @@ class DesktopOfflineStore extends DesktopOfflineStoreBase {
   );
 
   @override
+  final ValueNotifier<DateTime?> lastAutoBackupNotifier =
+      ValueNotifier<DateTime?>(null);
+
+  @override
   void resetForTesting() {}
 
   @override
@@ -24,7 +28,28 @@ class DesktopOfflineStore extends DesktopOfflineStoreBase {
   String? get vaultFilePath => null;
 
   @override
+  String? get backupRootDirectoryPath => null;
+
+  @override
+  String? get customBackupDirectoryPath => null;
+
+  @override
+  String? get billsArchiveDirectoryPath => null;
+
+  @override
+  String? get tallyBackupsDirectoryPath => null;
+
+  @override
+  String? get latestAutoBackupFilePath => null;
+
+  @override
   DateTime? get lastSavedAt => null;
+
+  @override
+  DateTime? get lastAutoBackupAt => null;
+
+  @override
+  int get archivedBillsCount => 0;
 
   @override
   Future<void> ensureRestoredToPrefs() async {}
@@ -34,4 +59,18 @@ class DesktopOfflineStore extends DesktopOfflineStoreBase {
 
   @override
   Future<void> flushNow() async {}
+
+  @override
+  Future<void> setCustomBackupDirectoryPath(String? path) async {}
+
+  @override
+  Future<String?> createManualTallyBackupNow({
+    bool forceSnapshot = true,
+  }) async => null;
+
+  @override
+  Future<void> archiveBillsNow({
+    List<dynamic>? salesBills,
+    List<dynamic>? purchaseBills,
+  }) async {}
 }

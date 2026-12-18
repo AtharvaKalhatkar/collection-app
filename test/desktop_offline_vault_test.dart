@@ -376,4 +376,145 @@ void main() {
       );
     },
   );
+
+  test(
+    'DesktopOfflineStore auto-archives bills by Year/Month/InvoiceNo and writes Tally-style Daily/Snapshot backups including custom folder',
+    () async {
+      final p1 = CollectionProvider(autoInitialize: false);
+      await p1.initialize();
+      addTearDown(p1.dispose);
+
+      final route = await p1.addRoute(name: 'Rajgurunagar');
+      final shop = await p1.addShop(
+        name: 'Mahalaxmi Stores',
+        routeId: route.id,
+        routeName: route.name,
+        mobileNumber: '9822334455',
+        address: 'Main Road',
+      );
+      await p1.addCustomProduct(
+        const CatalogProduct(
+          id: 'arch_sku_1',
+          name: 'Dabur Honey 100g',
+          category: 'Honey',
+          company: 'Dabur',
+          firm: 'Purva Enterprises',
+          rate: 55.0,
+          mrp: 65.0,
+          gstPercent: 5.0,
+          unitsPerCase: 12,
+          stock: 120,
+        ),
+      );
+
+      final salesBill = SalesBillModel(
+        id: 'sb_arch_1',
+        billNumber: 'PE/26-27/045',
+        firm: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        billDate: DateTime(2026, 12, 18),
+        items: const [
+          ErpBillLineItem(
+            productId: 'arch_sku_1',
+            productName: 'Dabur Honey 100g',
+            unit: 'Pcs',
+            unitsPerCase: 12,
+            cases: 1,
+            rate: 55.0,
+            gstPercent: 5.0,
+          ),
+        ],
+        subtotal: 660.0,
+        totalGst: 33.0,
+        grandTotal: 693.0,
+        pendingBillId: 'pb_arch_1',
+      );
+      await p1.createSalesBill(salesBill);
+
+      final purchaseBill = PurchaseBillModel(
+        id: 'pb_arch_1',
+        billNumber: 'SUP-2026-19',
+        firm: 'Purva Enterprises',
+        supplierName: 'Dabur India Ltd',
+        purchaseDate: DateTime(2026, 11, 25),
+        items: const [
+          ErpBillLineItem(
+            productId: 'arch_sku_1',
+            productName: 'Dabur Honey 100g',
+            unit: 'Pcs',
+            unitsPerCase: 12,
+            cases: 2,
+            rate: 48.0,
+            gstPercent: 5.0,
+          ),
+        ],
+        subtotal: 1152.0,
+        totalGst: 57.6,
+        grandTotal: 1209.6,
+      );
+      await p1.savePurchaseBill(purchaseBill);
+
+      // Default archive root is tempVaultDir in test mode.
+      final salesJson = File(
+        '${tempVaultDir.path}/Bills/2026/12-December/PE_26-27_045 - Purva.json',
+      );
+      final salesPdf = File(
+        '${tempVaultDir.path}/Bills/2026/12-December/PE_26-27_045 - Purva.pdf',
+      );
+      final purchaseJson = File(
+        '${tempVaultDir.path}/Purchases/2026/11-November/SUP-2026-19 - Purva.json',
+      );
+      final purchasePdf = File(
+        '${tempVaultDir.path}/Purchases/2026/11-November/SUP-2026-19 - Purva.pdf',
+      );
+      expect(await salesJson.exists(), isTrue);
+      expect(await salesPdf.exists(), isTrue);
+      expect(await salesPdf.length(), greaterThan(500));
+      expect(await purchaseJson.exists(), isTrue);
+      expect(await purchasePdf.exists(), isTrue);
+      expect(await purchasePdf.length(), greaterThan(500));
+
+      final latestBackup = File(
+        '${tempVaultDir.path}/Backups/PurvaERP_LatestBackup.json',
+      );
+      expect(await latestBackup.exists(), isTrue);
+      final dailyDir = Directory('${tempVaultDir.path}/Backups/Daily');
+      expect(await dailyDir.exists(), isTrue);
+      expect(
+        dailyDir.listSync().whereType<File>().where(
+          (f) => f.path.endsWith('.json'),
+        ),
+        isNotEmpty,
+      );
+
+      // Verify custom Tally-style backup folder gets populated immediately.
+      final customBackupDir = await tempVaultDir.createTemp('custom_tally_');
+      await p1.setDesktopCustomBackupDirectoryPath(customBackupDir.path);
+
+      expect(p1.desktopBackupRootDirectoryPath, customBackupDir.path);
+      expect(
+        await File(
+          '${customBackupDir.path}/Bills/2026/12-December/PE_26-27_045 - Purva.pdf',
+        ).exists(),
+        isTrue,
+      );
+      expect(
+        await File(
+          '${customBackupDir.path}/Backups/PurvaERP_LatestBackup.json',
+        ).exists(),
+        isTrue,
+      );
+      final snapsDir = Directory('${customBackupDir.path}/Backups/Snapshots');
+      expect(await snapsDir.exists(), isTrue);
+      expect(
+        snapsDir.listSync().whereType<File>().where(
+          (f) => f.path.endsWith('.json'),
+        ),
+        isNotEmpty,
+      );
+    },
+  );
 }

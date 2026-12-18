@@ -57,12 +57,31 @@ class StorageService {
 
   bool get isDesktopVaultActive => desktopOfflineStore.isSupported;
   String? get desktopVaultFilePath => desktopOfflineStore.vaultFilePath;
+  String? get desktopBackupRootDirectoryPath =>
+      desktopOfflineStore.backupRootDirectoryPath;
+  String? get desktopCustomBackupDirectoryPath =>
+      desktopOfflineStore.customBackupDirectoryPath;
+  String? get desktopBillsArchiveDirectoryPath =>
+      desktopOfflineStore.billsArchiveDirectoryPath;
+  String? get desktopTallyBackupsDirectoryPath =>
+      desktopOfflineStore.tallyBackupsDirectoryPath;
   DateTime? get lastDesktopVaultSavedAt => desktopOfflineStore.lastSavedAt;
+  DateTime? get lastDesktopAutoBackupAt => desktopOfflineStore.lastAutoBackupAt;
+  int get desktopArchivedBillsCount => desktopOfflineStore.archivedBillsCount;
 
   Future<void> ensureDesktopVaultRestored() =>
       desktopOfflineStore.ensureRestoredToPrefs();
 
-  Future<void> flushDesktopVaultNow() => desktopOfflineStore.flushNow();
+  Future<void> flushDesktopVaultNow() async {
+    await desktopOfflineStore.flushNow();
+    await desktopOfflineStore.archiveBillsNow();
+  }
+
+  Future<void> setDesktopCustomBackupDirectoryPath(String? path) =>
+      desktopOfflineStore.setCustomBackupDirectoryPath(path);
+
+  Future<String?> createManualDesktopTallyBackupNow() =>
+      desktopOfflineStore.createManualTallyBackupNow(forceSnapshot: true);
 
   void _afterLocalWrite() {
     desktopOfflineStore.scheduleMirror();
