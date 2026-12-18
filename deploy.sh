@@ -4,7 +4,7 @@ set -e
 echo "=========================================="
 echo "🚀 Building Flutter Web for GitHub Pages..."
 echo "=========================================="
-flutter build web --release --base-href /collection-app/
+flutter build web --release --base-href /collection-app/ --no-web-resources-cdn
 
 DEPLOY_TS=$(date +%s)
 python3 -c "import json, pathlib; p = pathlib.Path('build/web/version.json'); d = json.loads(p.read_text()); d['deploy_id'] = '${DEPLOY_TS}'; p.write_text(json.dumps(d))"
@@ -15,11 +15,13 @@ echo "=========================================="
 echo "📦 Deploying build/web to gh-pages branch..."
 echo "=========================================="
 
+REPO_ROOT=$(pwd)
 REPO_REMOTE=$(git config --get remote.origin.url)
 DEPLOY_DIR=$(mktemp -d)
 
-# Clone only the latest gh-pages commit
-git clone --depth 1 --branch gh-pages "$REPO_REMOTE" "$DEPLOY_DIR"
+# Clone only the latest gh-pages commit, reusing local objects for speed
+git fetch --depth 1 origin gh-pages || true
+git clone --reference-if-able "$REPO_ROOT" --depth 1 --branch gh-pages "$REPO_REMOTE" "$DEPLOY_DIR"
 
 # Copy newly built assets into the deployment directory (mirror exactly, keep stray data files)
 rsync -av --delete --exclude='.git' --exclude='outlets_and_routes.xlsx' build/web/ "$DEPLOY_DIR/"

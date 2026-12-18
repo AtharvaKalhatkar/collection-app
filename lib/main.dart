@@ -27,7 +27,7 @@ void main() async {
   );
 
   try {
-    await SupabaseService().init();
+    await SupabaseService().init().timeout(const Duration(seconds: 4));
   } catch (e) {
     debugPrint('Supabase startup notice: $e');
   }
