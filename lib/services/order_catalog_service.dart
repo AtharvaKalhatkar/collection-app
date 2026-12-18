@@ -2582,16 +2582,17 @@ class OrderCatalogService {
   /// Rs.10, Rs.20, Rs.45, Rs.100) collapse into one order-booking dropdown.
   static String manasFamilyKeyFor(CatalogProduct product) {
     var s = product.name.toUpperCase();
+    s = s.replaceAll(RegExp(r'\bTOILET\s+SOAP\b'), 'T SOAP');
     s = s.replaceAll(RegExp(r'\(\s*MRP[^)]*\)', caseSensitive: false), ' ');
     s = s.replaceAll(RegExp(r'(?:RS|MRP)\.?\s*\d+(?:\.\d+)?'), ' ');
     s = s.replaceAll(RegExp(r'\bCL\.?\s*\d*(?:\s*NEW)?'), ' ');
     s = s.replaceAllMapped(
-      RegExp(r'(COOL|LIME|ORG|NORMAL)(?=\d)'),
+      RegExp(r'(COOL|LIME|ORG|NORMAL|CHK|OIL|SHAM|SHMP|WHITE|CREAMY)(?=\d)'),
       (m) => '${m[1]} ',
     );
     s = s.replaceAll(
       RegExp(
-        r'\b(?:NEW\s+PACK|NEW\s+PK|NW\s+PRO|NEW|GST|CP|PRC|SS|EMB|JAR|POUCH|BOTTLE|BLISTER|SACHET|SCHT|ENVL|FLOW\s+WRAP|SMALL|LARGE|BUY\s*\d+\s*GET\s*\d+|B\s*\d+\s*G\s*\d+|FREE|FRAG|SQUEZY|SQUEEZY|OINTMENT|OINT|FLAVORS|CONDOMS?|STD|PACK)\b',
+        r'\b(?:NEW\s+PACK|NEW\s+PK|NW\s+PRO|NEW|GST|PEN\s+OFFER|HANDWASH\s+OFFER|SOAP\s+OFFER|FREE\s+WITH\s+SOAP|SHELF\s+DISP|BOGO|BUY\s*\d+\s*GET\s*\d+|B\s*\d+\s*G\s*\d+[A-Z]*|CP|PRC|SS|EMB|JAR|POUCH|BOTTLE|BLISTER|SACHET|SCHT|ENVL|FLOW\s+WRAP|SMALL|LARGE|FREE|FRAG|SQUEZY|SQUEEZY|OINTMENT|OINT|FLAVORS|CONDOMS?|STD|PACK)\b',
       ),
       ' ',
     );
@@ -2599,14 +2600,15 @@ class OrderCatalogService {
     for (var i = 0; i < 3; i++) {
       s = s.replaceAll(
         RegExp(
-          r'\d+(?:\.\d+)?\s*(?:GMS?|GR|GM|G|ML|M|LTR|L|KG|U|UN|S|P|H|%)?\s*[+X×]\s*\d+(?:\.\d+)?[A-Z0-9.+%]*',
+          r'\d+(?:\.\d+)?\s*(?:GMS?|GR|GM|G|ML|M|LTR|L|KG|U|UN|S|P|H|%)?\s*(?:[+X×*]\s*\d+(?:\.\d+)?[A-Z0-9.+%]*)+',
         ),
         ' ',
       );
     }
+    s = s.replaceAll(RegExp(r'(?:^|\s)\+\s*\d+\b'), ' ');
     s = s.replaceAll(
       RegExp(
-        r'\b\d+(?:\.\d+)?\s*(?:GMS?|GR|GM|G|ML|LTR|L|KG|U|UN|S|H|M|TAB|TABS|SS|PRC)?\b|\b\d+(?:\.\d+)?%',
+        r'\b\d+(?:\.\d+)?\s*(?:GMS?|GR|GM|G|ML|M0L|LTR|L|KG|U|UN|S|H|M|TAB|TABS|SS|PRC)?\b|\b\d+(?:\.\d+)?%',
       ),
       ' ',
     );
@@ -2636,6 +2638,9 @@ class OrderCatalogService {
           words[2] == 'MIX') {
         words.insert(1, 'MAHA');
       }
+      if (words.first == 'JO') {
+        words.insertAll(0, const ['T', 'SOAP']);
+      }
     }
 
     const tokenReplacements = <String, String>{
@@ -2662,6 +2667,11 @@ class OrderCatalogService {
       'HWASH': 'HANDWASH',
       'DFC': 'DISINFECTANT LIQUID',
       'EXTRATIME': 'EXTRA TIME',
+      'FREASH': 'FRESH',
+      'PIZA': 'PIZZA',
+      'CRUN': 'CRUNCHY',
+      'SHMP': 'SHAMPOO',
+      'SHAM': 'SHAMPOO',
       'IN': '',
       'INDIA': '',
       'DLS': '',
@@ -2674,8 +2684,20 @@ class OrderCatalogService {
 
     final normalized = <String>[];
     final isMoov = words.isNotEmpty && words.first == 'MOOV';
-    for (final w in words) {
+    for (int wi = 0; wi < words.length; wi++) {
+      var w = words[wi];
       if (isMoov && w == 'REGULAR') continue;
+      if (w == 'N' &&
+          wi > 0 &&
+          words[wi - 1] == 'FAIR' &&
+          wi + 1 < words.length &&
+          words[wi + 1] == 'HANDSOME') {
+        w = 'AND';
+      } else if (w == 'BUT' && wi > 0 && words[wi - 1] == 'PEANUT') {
+        w = 'BUTTER';
+      } else if (w == 'ALM' && words.contains('JO')) {
+        w = 'ALMOND';
+      }
       final mapped = tokenReplacements[w] ?? w;
       for (final part in mapped.split(' ')) {
         if (part.isEmpty || part == 'X') continue;
@@ -2691,6 +2713,32 @@ class OrderCatalogService {
       joined = 'HARPIC PWR ORIGINAL';
     } else if (joined == 'MOOV') {
       joined = 'MOOV CREAM';
+    } else if (joined == 'BOROPLUS') {
+      joined = 'BOROPLUS ANTISEPTIC';
+    } else if (joined.startsWith('T SOAP ')) {
+      final soapClean = joined
+          .replaceAll(
+            RegExp(r'\b(STR|PEN|COL|AGR|MH|ABHGLOW|ABHAYANG|GOLD\s+STR)\b'),
+            ' ',
+          )
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (soapClean == 'T SOAP ORIGINAL' ||
+          soapClean.startsWith('T SOAP ORIGINAL ')) {
+        joined = 'T SOAP SANTOOR ORANGE';
+      } else if (soapClean == 'T SOAP WH' ||
+          soapClean == 'T SOAP WHITE' ||
+          soapClean.startsWith('T SOAP WHITE ')) {
+        joined = 'T SOAP SANTOOR WHITE';
+      } else if (soapClean == 'T SOAP ALOE VERA' ||
+          soapClean.startsWith('T SOAP ALOE VERA ')) {
+        joined = 'T SOAP SANTOOR ALOE VERA';
+      } else if (soapClean == 'T SOAP CHK' ||
+          soapClean.startsWith('T SOAP CHK ')) {
+        joined = 'T SOAP CHANDRIKA';
+      } else {
+        joined = soapClean;
+      }
     }
     return joined.isNotEmpty ? joined : product.name.trim().toUpperCase();
   }
@@ -2735,7 +2783,10 @@ class OrderCatalogService {
     if (product.hasMultiVariants) return null;
     final custom = product.orderGroup?.trim() ?? '';
     if (custom == ungroupedOrderGroupMarker) return null;
-    if (custom.isNotEmpty) return custom;
+    if (custom.isNotEmpty &&
+        custom.toUpperCase() != product.name.trim().toUpperCase()) {
+      return custom;
+    }
     return manasFamilyKeyFor(product);
   }
 

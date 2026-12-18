@@ -1240,7 +1240,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
             reportingUom: _reportingUomController.text.trim(),
             rateOfDuty: _rateOfDutyController.text.trim(),
             maintainInBatches: false,
-            orderGroup: existing.orderGroup ?? existing.name,
+            orderGroup:
+                existing.orderGroup ??
+                OrderCatalogService.manasFamilyKeyFor(existing),
           );
           await provider.detachVariantAsStandalone(
             parent: existing,

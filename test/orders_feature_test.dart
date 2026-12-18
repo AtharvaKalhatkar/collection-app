@@ -2034,27 +2034,76 @@ void main() {
           singleVarPurva('ts7', 'T SOAP ORG 68gx4 (4+1) Rs.100 CL50', 100, 50),
           singleVarPurva('ts8', 'T SOAP STR ORG 75gx4 Rs.110 CL30', 110, 30),
           singleVarPurva('ts9', 'T SOAP STR ORG 75gx4 Rs.115 CL30 New', 115, 30),
+          singleVarPurva('ts10', 'T SOAP ORG 100gx4 PEN OFFER Rs.142 CL36', 142, 36),
+          singleVarPurva('ts11', 'T SOAP WH 100gx4 HANDWASH OFFER Rs.150 CL36', 150, 36),
+          singleVarPurva('ts12', 'Toilet Soap CHK 75g Rs.35 CL216', 35, 216),
+          singleVarPurva('ts13', 'Toilet Soap CHK40*5g Rs.50 CL80', 50, 80),
         ];
         final tSoapGroups = OrderCatalogService.groupProductsForOrderBooking(
           tSoapItems,
         );
         expect(tSoapGroups.length, equals(3));
         expect(
-          tSoapGroups.firstWhere((g) => g.title == 'T SOAP WHITE').skus.length,
-          equals(2),
-        );
-        expect(
-          tSoapGroups.firstWhere((g) => g.title == 'T SOAP ORIGINAL').skus.length,
-          equals(4),
-        );
-        expect(
           tSoapGroups
-              .firstWhere((g) => g.title == 'T SOAP STR ORIGINAL')
+              .firstWhere((g) => g.title == 'T SOAP SANTOOR WHITE')
               .skus
               .length,
           equals(3),
         );
+        expect(
+          tSoapGroups
+              .firstWhere((g) => g.title == 'T SOAP SANTOOR ORANGE')
+              .skus
+              .length,
+          equals(8),
+        );
+        expect(
+          tSoapGroups
+              .firstWhere((g) => g.title == 'T SOAP CHANDRIKA')
+              .skus
+              .length,
+          equals(2),
+        );
         expect(tSoapGroups.every((g) => g.hasGroupedSkus), isTrue);
+
+        // 7. All 9 Boroplus Antiseptic SKUs from Emami collapse into ONE "BOROPLUS ANTISEPTIC" group
+        CatalogProduct emamiSku(String id, String name, double mrp, int upc) =>
+            singleVarPurva(id, name, mrp, upc).copyWith(
+              company: 'Emami',
+              category: 'Skin & Antiseptic',
+              subcategory: 'Boroplus',
+            );
+        final boroItems = [
+          emamiSku('bp1', 'BOROPLUS ANTISEPTIC RS 5 CL1080', 5, 1080),
+          emamiSku('bp2', 'BOROPLUS 19G RS.42 CL480', 42, 480),
+          emamiSku('bp3', 'BOROPLUS 19G RS.42 CL480 NEW', 42, 480),
+          emamiSku('bp4', 'BOROPLUS 19G RS.45 CL480', 45, 480),
+          emamiSku('bp5', 'BOROPLUS 19G RS.45 CL480 NEW', 45, 480),
+          emamiSku('bp6', 'BOROPLUS 40G RS.84 CL240 NEW', 84, 240),
+          emamiSku('bp7', 'BOROPLUS 40G RS.85 CL240', 85, 240),
+          emamiSku('bp8', 'BOROPLUS 40G RS.90 CL240', 90, 240),
+          emamiSku('bp9', 'BOROPLUS ANTISEPTIC RS 480 CL20', 480, 20),
+          emamiSku('bp_l1', 'BOROPLUS LOTION 100ML RS.90 CL96', 90, 96),
+          emamiSku('bp_l2', 'BOROPLUS LOTION 300ML 1+1 RS.320 CL18', 320, 18),
+        ];
+        final boroGroups = OrderCatalogService.groupProductsForOrderBooking(
+          boroItems,
+        );
+        expect(boroGroups.length, equals(2));
+        expect(
+          boroGroups
+              .firstWhere((g) => g.title == 'BOROPLUS ANTISEPTIC')
+              .skus
+              .length,
+          equals(9),
+        );
+        expect(
+          boroGroups
+              .firstWhere((g) => g.title == 'BOROPLUS LOTION')
+              .skus
+              .length,
+          equals(2),
+        );
 
         // Assigning custom group on single-variant Purva SKUs works too
         await provider.addCustomProduct(tSoapItems[0]);
@@ -2283,6 +2332,116 @@ void main() {
         await tester.tap(find.textContaining('200ML').last);
         await tester.pumpAndSettle();
         expect(find.textContaining('LEMON 250ML'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'ErpCatalogHierarchyPanel shows Purva Boroplus & T Soap 1-variant split SKUs grouped in 2. Groups with drag handles',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        // Hide built-in multi-variant catalog products so Purva has ONLY the 1-variant split SKUs (like production)
+        OrderCatalogService.setHiddenProductIds(
+          OrderCatalogService.catalog
+              .where((p) => p.firm == OrderCatalogService.purva)
+              .map((p) => p.id),
+        );
+        addTearDown(() => OrderCatalogService.setHiddenProductIds(const []));
+
+        CatalogProduct splitPurvaSku(
+          String id,
+          String company,
+          String name,
+          double mrp,
+          int upc,
+        ) => CatalogProduct(
+          id: id,
+          name: name,
+          category: 'Care',
+          subcategory: company,
+          company: company,
+          firm: OrderCatalogService.purva,
+          packing: 'CL$upc',
+          mrp: mrp,
+          rate: mrp * 0.8,
+          unitsPerCase: upc,
+          variants: [
+            ProductPackVariant(
+              label: name,
+              unitsPerCase: upc,
+              rate: mrp * 0.8,
+              mrp: mrp,
+            ),
+          ],
+        );
+
+        await provider.addCustomProduct(
+          splitPurvaSku('p_bp1', 'Emami', 'BOROPLUS ANTISEPTIC RS 5 CL1080', 5, 1080),
+        );
+        await provider.addCustomProduct(
+          splitPurvaSku('p_bp2', 'Emami', 'BOROPLUS 19G RS.42 CL480', 42, 480),
+        );
+        await provider.addCustomProduct(
+          splitPurvaSku('p_bp3', 'Emami', 'BOROPLUS 40G RS.90 CL240', 90, 240),
+        );
+        await provider.addCustomProduct(
+          splitPurvaSku('p_ws1', 'Wipro', 'T SOAP STR ORG 75gx4 Rs.110 CL30', 110, 30),
+        );
+        await provider.addCustomProduct(
+          splitPurvaSku('p_ws2', 'Wipro', 'T SOAP ORG 44gx4 Rs.40 CL90 NEW GST', 40, 90),
+        );
+        await provider.addCustomProduct(
+          splitPurvaSku('p_ws3', 'Wipro', 'T SOAP WHITE 42gx4 Rs40 CL90 New', 40, 90),
+        );
+        await provider.addCustomProduct(
+          splitPurvaSku('p_ws4', 'Wipro', 'T SOAP WH 100gx4 HANDWASH OFFER Rs.150 CL36', 150, 36),
+        );
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final firmNotifier = ValueNotifier<String>(OrderCatalogService.purva);
+        addTearDown(firmNotifier.dispose);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<CollectionProvider>.value(
+            value: provider,
+            child: MaterialApp(
+              home: Scaffold(
+                body: ErpCatalogHierarchyPanel(firmNotifier: firmNotifier),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Emami -> 2. Groups (1) showing BOROPLUS ANTISEPTIC + drag handle visible
+        await tester.tap(find.text('Emami'));
+        await tester.pumpAndSettle();
+        expect(find.text('2. Groups (1)'), findsOneWidget);
+        expect(find.text('BOROPLUS ANTISEPTIC'), findsWidgets);
+        expect(find.byIcon(Icons.drag_indicator_rounded), findsWidgets);
+        expect(
+          find.byKey(const ValueKey('hierarchy_move_product_p_bp1')),
+          findsOneWidget,
+        );
+
+        // Wipro -> 2. Groups (2) showing T SOAP SANTOOR ORANGE & T SOAP SANTOOR WHITE
+        await tester.tap(find.text('Wipro'));
+        await tester.pumpAndSettle();
+        expect(find.text('2. Groups (2)'), findsOneWidget);
+        expect(find.text('T SOAP SANTOOR ORANGE'), findsWidgets);
+        expect(find.text('T SOAP SANTOOR WHITE'), findsWidgets);
       },
     );
   });

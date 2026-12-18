@@ -8,6 +8,7 @@ flutter build web --release --base-href /collection-app/ --no-web-resources-cdn
 
 DEPLOY_TS=$(date +%s)
 python3 -c "import json, pathlib; p = pathlib.Path('build/web/version.json'); d = json.loads(p.read_text()); d['deploy_id'] = '${DEPLOY_TS}'; p.write_text(json.dumps(d))"
+python3 -c "import pathlib, re; p = pathlib.Path('build/web/sw.js'); s = p.read_text(); s = re.sub(r\"const CACHE_NAME = '[^']+';\", f\"const CACHE_NAME = 'daily-collection-pwa-${DEPLOY_TS}';\", s); p.write_text(s)"
 rm -f build/web/flutter_service_worker.js
 
 echo ""
