@@ -15,16 +15,15 @@ echo "=========================================="
 echo "📦 Deploying build/web to gh-pages branch..."
 echo "=========================================="
 
-REPO_ROOT=$(pwd)
 REPO_REMOTE=$(git config --get remote.origin.url)
 DEPLOY_DIR=$(mktemp -d)
 
-# Clone only the latest gh-pages commit, reusing local objects for speed
-git fetch --depth 1 origin gh-pages || true
-git clone --reference-if-able "$REPO_ROOT" --depth 1 --branch gh-pages "$REPO_REMOTE" "$DEPLOY_DIR"
+# Partial shallow clone avoids re-downloading 50+ MB of unchanged gh-pages blobs
+git clone --filter=blob:none --no-checkout --depth 1 --branch gh-pages "$REPO_REMOTE" "$DEPLOY_DIR"
+git -C "$DEPLOY_DIR" checkout HEAD -- outlets_and_routes.xlsx 2>/dev/null || true
 
-# Copy newly built assets into the deployment directory (mirror exactly, keep stray data files)
-rsync -av --delete --exclude='.git' --exclude='outlets_and_routes.xlsx' build/web/ "$DEPLOY_DIR/"
+# Copy newly built assets into the deployment directory (keep outlets_and_routes.xlsx)
+rsync -av --exclude='.git' --exclude='outlets_and_routes.xlsx' build/web/ "$DEPLOY_DIR/"
 
 cd "$DEPLOY_DIR"
 git config user.name "Atharva Kalhatkar"
