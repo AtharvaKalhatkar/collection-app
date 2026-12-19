@@ -702,8 +702,8 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
                           Expanded(
                             child: Text(
                               bucketReady == true
-                                  ? 'Supabase Cloud Bucket "product-images" is active (1 GB Free).'
-                                  : 'Supabase Bucket "product-images" needs 1-time SQL setup for full Cloud URLs (app still optimizes & compresses photos automatically).',
+                                  ? 'Cloudflare R2 Photo Storage is active (10 GB Free, Zero Egress).'
+                                  : 'Cloudflare R2 / Cloud photo bucket unreachable (app still optimizes & compresses photos locally).',
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,

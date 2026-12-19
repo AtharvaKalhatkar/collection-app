@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../services/r2_storage_service.dart';
 import '../utils/image_compress_helper.dart';
 import '../utils/pack_hierarchy_helper.dart';
 import '../utils/theme.dart';
@@ -299,7 +300,8 @@ class _AddProductDialogState extends State<AddProductDialog> {
         _photoUrlController.text = existing.photoUrl!;
         _showUrlField =
             !existing.photoUrl!.startsWith('asset:') &&
-            !existing.photoUrl!.contains('/storage/v1/object/');
+            !existing.photoUrl!.contains('/storage/v1/object/') &&
+            !R2StorageService.isR2Url(existing.photoUrl);
       }
       _schemeController.text = existing.scheme;
       _marginController.text = existing.margin;

@@ -15,6 +15,7 @@ import '../models/debit_credit_note.dart';
 import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../utils/image_compress_helper.dart';
+import 'r2_storage_service.dart';
 
 class CloudFetchResult<T> {
   final bool success;
@@ -82,6 +83,12 @@ using (bucket_id = 'product-images');
 
   @visibleForTesting
   void Function(String productId)? testPhotoDeleter;
+
+  @visibleForTesting
+  R2StorageService? testR2Storage;
+
+  final R2StorageService _defaultR2 = R2StorageService();
+  R2StorageService get _r2 => testR2Storage ?? _defaultR2;
 
   bool? _cachedBucketReady;
 
@@ -479,16 +486,71 @@ using (bucket_id = 'product-images');
   @visibleForTesting
   void clearPendingPhotoCheckCache() => _emptyPendingPhotoCheckedAt.clear();
 
-  /// Uploads pending bill/chitti photos to Supabase Storage
-  /// (`product-images/pending_bills/<billId>_<idx>.jpg`) so Postgres rows stay
-  /// tiny (<1 KB) instead of stuffing multi-MB base64 strings into Postgres JSON.
+  /// Uploads compressed image [bytes] to Cloudflare R2 first (10 GB free, zero
+  /// egress), falling back to Supabase Storage only when R2 is unreachable.
+  Future<String?> _uploadCloudPhoto({
+    required String storagePath,
+    required Uint8List bytes,
+    String contentType = 'image/jpeg',
+    String? cacheNonce,
+    String logLabel = 'Photo',
+  }) async {
+    if (testR2Storage != null || !_isTestEnvironment) {
+      final r2Url = await _r2.uploadBytes(
+        key: storagePath,
+        bytes: bytes,
+        contentType: contentType,
+      );
+      if (r2Url != null && r2Url.trim().isNotEmpty) {
+        _cachedBucketReady = true;
+        return r2Url.trim();
+      }
+    }
+    if (testR2Storage != null || !await _ensureReady()) {
+      return null;
+    }
+    try {
+      await client.storage
+          .from(productImagesBucket)
+          .uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: FileOptions(
+              cacheControl: '31536000',
+              upsert: true,
+              contentType: contentType,
+            ),
+          )
+          .timeout(const Duration(seconds: 20));
+      _cachedBucketReady = true;
+      return client.storage
+          .from(productImagesBucket)
+          .getPublicUrl(storagePath, cacheNonce: cacheNonce);
+    } catch (e) {
+      _lastError = e.toString();
+      if (_lastError!.toLowerCase().contains('not found') ||
+          _lastError!.toLowerCase().contains('nosuchbucket')) {
+        _cachedBucketReady = false;
+      }
+      debugPrint('$logLabel fallback upload notice ($storagePath): $e');
+      return null;
+    }
+  }
+
+  /// Uploads pending bill/chitti photos to Cloudflare R2
+  /// (`pending_bills/<billId>_<idx>_<ts>.jpg`, with Supabase Storage fallback)
+  /// so Postgres rows stay tiny (<1 KB) instead of stuffing multi-MB base64 strings.
   /// Any photo that fails to upload offline keeps its original base64 inline.
   Future<PendingBillModel> offloadPendingBillPhotos(
     PendingBillModel bill,
   ) async {
     final photos = bill.allPhotos;
     if (photos.isEmpty) return bill;
-    if (testPhotoUploader == null && !await _ensureReady()) return bill;
+    if (testPhotoUploader == null &&
+        testR2Storage == null &&
+        !await _ensureReady()) {
+      return bill;
+    }
 
     bool changed = false;
     final out = <String>[];
@@ -519,31 +581,15 @@ using (bucket_id = 'product-images');
         final safeId = bill.id
             .trim()
             .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-        final path = 'pending_bills/${safeId}_$i.jpg';
-        try {
-          await client.storage
-              .from(productImagesBucket)
-              .uploadBinary(
-                path,
-                compressed,
-                fileOptions: const FileOptions(
-                  cacheControl: '31536000',
-                  upsert: true,
-                  contentType: 'image/jpeg',
-                ),
-              )
-              .timeout(const Duration(seconds: 20));
-          _cachedBucketReady = true;
-          url = client.storage
-              .from(productImagesBucket)
-              .getPublicUrl(
-                path,
-                cacheNonce: '${DateTime.now().millisecondsSinceEpoch}',
-              );
-        } catch (e) {
-          debugPrint('Pending bill photo upload notice ($path): $e');
-          url = null;
-        }
+        final nonce = DateTime.now().millisecondsSinceEpoch;
+        final path = 'pending_bills/${safeId}_${i}_$nonce.jpg';
+        url = await _uploadCloudPhoto(
+          storagePath: path,
+          bytes: compressed,
+          contentType: 'image/jpeg',
+          cacheNonce: '$nonce',
+          logLabel: 'Pending bill photo',
+        );
       }
       if (url != null && url.trim().isNotEmpty) {
         out.add(url.trim());
@@ -893,8 +939,8 @@ using (bucket_id = 'product-images');
     }
   }
 
-  /// Compresses and uploads a collection receipt photo to Supabase Storage
-  /// (`product-images/receipts/<id>.jpg`) so Postgres rows stay < 1 KB.
+  /// Compresses and uploads a collection receipt photo to Cloudflare R2
+  /// (`receipts/<id>_<ts>.jpg`, with Supabase fallback) so Postgres rows stay < 1 KB.
   Future<String?> uploadReceiptPhoto({
     required String collectionId,
     required Uint8List imageBytes,
@@ -909,27 +955,17 @@ using (bucket_id = 'product-images');
     if (testPhotoUploader != null) {
       return testPhotoUploader!('receipt_$collectionId', compressed);
     }
-    if (!await _ensureReady()) return null;
+    if (testR2Storage == null && !await _ensureReady()) return null;
     final safe = collectionId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final path = 'receipts/$safe.jpg';
-    try {
-      await client.storage
-          .from(productImagesBucket)
-          .uploadBinary(
-            path,
-            compressed,
-            fileOptions: const FileOptions(
-              cacheControl: '31536000',
-              upsert: true,
-              contentType: 'image/jpeg',
-            ),
-          );
-      _cachedBucketReady = true;
-      return client.storage.from(productImagesBucket).getPublicUrl(path);
-    } catch (e) {
-      debugPrint('Receipt photo upload notice: $e');
-      return null;
-    }
+    final nonce = DateTime.now().millisecondsSinceEpoch;
+    final path = 'receipts/${safe}_$nonce.jpg';
+    return _uploadCloudPhoto(
+      storagePath: path,
+      bytes: compressed,
+      contentType: 'image/jpeg',
+      cacheNonce: '$nonce',
+      logLabel: 'Receipt photo',
+    );
   }
 
   Map<String, dynamic> _collectionCloudJson(CollectionModel collection) {
@@ -1920,12 +1956,21 @@ using (bucket_id = 'product-images');
     return 'products/$safe.${isPng ? 'png' : 'jpg'}';
   }
 
-  /// Checks whether the public `product-images` Supabase Storage bucket is ready.
+  /// Checks whether Cloudflare R2 (`purva-photos`) or Supabase Storage fallback
+  /// is ready for product & bill image uploads.
   Future<bool> checkProductImagesBucketReady({
     bool forceRefresh = false,
   }) async {
     if (testBucketReady != null) return testBucketReady!;
+    if (testR2Storage != null) {
+      return testR2Storage!.checkReady(forceRefresh: forceRefresh);
+    }
     if (!forceRefresh && _cachedBucketReady == true) return true;
+    if (_isTestEnvironment) return false;
+    if (await _r2.checkReady(forceRefresh: forceRefresh)) {
+      _cachedBucketReady = true;
+      return true;
+    }
     if (!await _ensureReady()) return false;
     try {
       await client.storage.getBucket(productImagesBucket);
@@ -1946,9 +1991,9 @@ using (bucket_id = 'product-images');
     }
   }
 
-  /// Compresses and uploads a product photo to Supabase Storage (`product-images` bucket)
-  /// so the database & localStorage only store a lightweight ~90-byte URL.
-  /// Returns `null` cleanly if offline or if the bucket hasn't been enabled yet.
+  /// Compresses and uploads a product photo to Cloudflare R2 (`products/<id>`),
+  /// with Supabase Storage fallback, so the database & localStorage stay < 1 KB.
+  /// Returns `null` cleanly if offline.
   Future<String?> uploadProductPhoto({
     required String productId,
     required Uint8List imageBytes,
@@ -1962,47 +2007,32 @@ using (bucket_id = 'product-images');
     if (testPhotoUploader != null) {
       return testPhotoUploader!(productId, compressed);
     }
-    if (!await _ensureReady()) return null;
+    if (testR2Storage == null && !await _ensureReady()) return null;
 
     final path = _productStoragePath(productId, isPng: isPng);
-    try {
-      await client.storage
-          .from(productImagesBucket)
-          .uploadBinary(
-            path,
-            compressed,
-            fileOptions: FileOptions(
-              cacheControl: '31536000',
-              upsert: true,
-              contentType: isPng ? 'image/png' : 'image/jpeg',
-            ),
-          );
-      _cachedBucketReady = true;
-      return client.storage
-          .from(productImagesBucket)
-          .getPublicUrl(
-            path,
-            cacheNonce: '${DateTime.now().millisecondsSinceEpoch}',
-          );
-    } catch (e) {
-      _lastError = e.toString();
-      if (_lastError!.toLowerCase().contains('not found') ||
-          _lastError!.toLowerCase().contains('nosuchbucket')) {
-        _cachedBucketReady = false;
-      }
-      debugPrint('Supabase product photo upload notice: $e');
-      return null;
-    }
+    return _uploadCloudPhoto(
+      storagePath: path,
+      bytes: compressed,
+      contentType: isPng ? 'image/png' : 'image/jpeg',
+      cacheNonce: '${DateTime.now().millisecondsSinceEpoch}',
+      logLabel: 'Product photo',
+    );
   }
 
-  /// Removes a product's stored photo file from Supabase Storage on deletion.
+  /// Removes a product's stored photo file from Cloudflare R2 (and Supabase Storage if present).
   Future<void> deleteProductPhoto(String productId) async {
     testPhotoDeleter?.call(productId);
+    final jpgPath = _productStoragePath(productId);
+    final pngPath = _productStoragePath(productId, isPng: true);
+    if (testR2Storage != null || !_isTestEnvironment) {
+      await _r2.deleteObject(jpgPath);
+      await _r2.deleteObject(pngPath);
+    }
     if (!await _ensureReady()) return;
     try {
       await client.storage.from(productImagesBucket).remove([
-        _productStoragePath(productId),
-        _productStoragePath(productId, isPng: true),
+        jpgPath,
+        pngPath,
       ]);
     } catch (_) {}
   }
