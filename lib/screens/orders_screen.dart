@@ -932,6 +932,7 @@ class _OrdersScreenState extends State<OrdersScreen>
                                   routeName: route.name,
                                   shopId: shop.id,
                                   shopName: shop.name,
+                                  shopAddress: shop.address,
                                   shopMobile: shop.mobileNumber,
                                   salesmanName: provider.salesmanName,
                                   orderDate: DateTime.now(),

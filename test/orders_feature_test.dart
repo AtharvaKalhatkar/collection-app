@@ -1016,7 +1016,7 @@ void main() {
     );
 
     test(
-      'SalesOrderModel.toPlainShareText formats Outlet, Route, Date, and items in clean plain text',
+      'SalesOrderModel.toPlainShareText formats Outlet, Route, Address, Date, and firm-labeled items in clean plain text',
       () {
         final order = SalesOrderModel(
           id: 'ord_plain_1',
@@ -1026,6 +1026,7 @@ void main() {
           routeName: 'Chakan',
           shopId: 's_nilesh',
           shopName: 'NILESH SUPER MARKET',
+          shopAddress: 'Main Road, Chakan',
           shopMobile: '9822001122',
           salesmanName: 'Akash',
           orderDate: DateTime(2026, 12, 15, 11, 40),
@@ -1065,8 +1066,10 @@ void main() {
           equals(
             'Outlet: NILESH SUPER MARKET\n'
             'Route: Chakan\n'
+            'Address: Main Road, Chakan\n'
             'Date: 15 Dec 2026\n'
-            'Order:\n'
+            '\n'
+            'Manas Sales Order:\n'
             '1. CADBURY DAIRY MILK 6.6G Rs.5 CL1728 NEW - 1 CS\n'
             '2. AMLA HAIR OIL 45ML Rs.20 CL240 NEW - 2 CS 5 UT',
           ),
@@ -1077,7 +1080,7 @@ void main() {
     );
 
     test(
-      'SalesOrderModel.toPlainShareText separates Purva Enterprises and Manas Sales orders into distinct blocks when combined',
+      'SalesOrderModel.toPlainShareText separates Purva Enterprises and Manas Sales orders into distinct blocks (Purva first, Manas second)',
       () {
         final mixedOrder = SalesOrderModel(
           id: 'ord_mixed_1',
@@ -1087,22 +1090,11 @@ void main() {
           routeName: 'खाराबवाडी महाळुंगे',
           shopId: 's_shruti',
           shopName: 'श्रुती जनरल स्टोअर्स',
+          shopAddress: 'महाळुंगे रोड',
           shopMobile: '9822001122',
           salesmanName: 'Akash',
           orderDate: DateTime(2026, 12, 15, 12, 20),
           items: [
-            OrderItem(
-              productId: 'purva_fena_soap',
-              productName: 'FENA SOAP 210GM (12.60kg) RS.10 CL60',
-              company: 'Fena',
-              category: 'Home Care',
-              packing: '₹10',
-              rate: 7.49,
-              quantity: 60,
-              cases: 1,
-              units: 0,
-              unitsPerCase: 60,
-            ),
             OrderItem(
               productId: 'manas_dabur_vatika_health_sham_4ml_green_rs_16_cl60_new',
               productName: 'VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW',
@@ -1113,6 +1105,18 @@ void main() {
               quantity: 12,
               cases: 0,
               units: 12,
+              unitsPerCase: 60,
+            ),
+            OrderItem(
+              productId: 'purva_fena_soap',
+              productName: 'FENA SOAP 210GM (12.60kg) RS.10 CL60',
+              company: 'Fena',
+              category: 'Home Care',
+              packing: '₹10',
+              rate: 7.49,
+              quantity: 60,
+              cases: 1,
+              units: 0,
               unitsPerCase: 60,
             ),
             OrderItem(
@@ -1148,19 +1152,21 @@ void main() {
           resolveCatalogFirm: (it) =>
               OrderCatalogService.findProductById(it.productId)?.firm,
         );
-        // Since 2026-12-15 the shared WhatsApp message is one combined
-        // numbered list (per user request), not per-firm blocks.
         expect(
           shared,
           equals(
             'Outlet: श्रुती जनरल स्टोअर्स\n'
             'Route: खाराबवाडी महाळुंगे\n'
+            'Address: महाळुंगे रोड\n'
             'Date: 15 Dec 2026\n'
-            'Order:\n'
+            '\n'
+            'Purva Enterprises Order:\n'
             '1. FENA SOAP 210GM (12.60KG) RS.10 CL60 - 1 CS\n'
-            '2. VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW - 12 UT\n'
-            '3. T SOAP ORG 44GX4 RS.40 CL90 GST New - 12 UT\n'
-            '4. HRP PWR ORG 200ML Rs.46 CL48 - 6 UT',
+            '2. T SOAP ORG 44GX4 RS.40 CL90 GST New - 12 UT\n'
+            '\n'
+            'Manas Sales Order:\n'
+            '1. VATIKA HEALTH SHAM 4ML GREEN Rs.16 CL60 NEW - 12 UT\n'
+            '2. HRP PWR ORG 200ML Rs.46 CL48 - 6 UT',
           ),
         );
       },
@@ -1340,16 +1346,32 @@ void main() {
         );
         expect(manasOrd.orderNumber, endsWith('-M'));
 
-        // WhatsApp Share still keeps ONE message with separated Purva & Manas blocks!
+        // Combined WhatsApp message: Outlet, Route, Address, Date at top,
+        // then Purva Enterprises Order followed by Manas Sales Order.
+        expect(purvaOrd.shopAddress, equals('Main Road'));
+        expect(manasOrd.shopAddress, equals('Main Road'));
         final combinedMsg = SalesOrderModel.formatPlainShareTextForOrders(
-          [purvaOrd, manasOrd],
+          [manasOrd, purvaOrd],
           resolveCatalogFirm: (it) =>
               OrderCatalogService.findProductById(it.productId)?.firm,
         );
-        // One combined WhatsApp message (per user request, 2026-12-15).
-        expect(combinedMsg, contains('Order:\n1. '));
-        expect(combinedMsg, isNot(contains('Purva Enterprises Order:')));
-        expect(combinedMsg, isNot(contains('Manas Sales Order:')));
+        expect(
+          combinedMsg,
+          contains(
+            'Outlet: SHRUTI GENERAL STORES\n'
+            'Route: खाराबवाडी महाळुंगे\n'
+            'Address: Main Road\n'
+            'Date: 15 Dec 2026\n'
+            '\n'
+            'Purva Enterprises Order:\n'
+            '1. ',
+          ),
+        );
+        expect(combinedMsg, contains('\n\nManas Sales Order:\n1. '));
+        expect(
+          combinedMsg.indexOf('Purva Enterprises Order:'),
+          lessThan(combinedMsg.indexOf('Manas Sales Order:')),
+        );
       },
     );
 

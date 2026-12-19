@@ -1176,6 +1176,7 @@ class SalesOrderModel {
   final String routeName;
   final String shopId;
   final String shopName;
+  final String shopAddress;
   final String shopMobile;
   final String salesmanName;
   final String salesmanPhone;
@@ -1210,6 +1211,7 @@ class SalesOrderModel {
     required this.routeName,
     required this.shopId,
     required this.shopName,
+    this.shopAddress = '',
     required this.shopMobile,
     required this.salesmanName,
     this.salesmanPhone = '',
@@ -1235,6 +1237,7 @@ class SalesOrderModel {
     String? routeName,
     String? shopId,
     String? shopName,
+    String? shopAddress,
     String? shopMobile,
     String? salesmanName,
     String? salesmanPhone,
@@ -1260,6 +1263,7 @@ class SalesOrderModel {
       routeName: routeName ?? this.routeName,
       shopId: shopId ?? this.shopId,
       shopName: shopName ?? this.shopName,
+      shopAddress: shopAddress ?? this.shopAddress,
       shopMobile: shopMobile ?? this.shopMobile,
       salesmanName: salesmanName ?? this.salesmanName,
       salesmanPhone: salesmanPhone ?? this.salesmanPhone,
@@ -1319,8 +1323,12 @@ class SalesOrderModel {
     final catalogFirm = resolveCatalogFirm?.call(item)?.trim() ?? '';
     if (catalogFirm.isNotEmpty) return catalogFirm;
     final idLower = item.productId.trim().toLowerCase();
-    if (idLower.startsWith('purva_')) return 'Purva Enterprises';
-    if (idLower.startsWith('manas_')) return 'Manas Sales';
+    if (idLower.startsWith('purva_') || idLower.startsWith('cp_purva_')) {
+      return 'Purva Enterprises';
+    }
+    if (idLower.startsWith('manas_') || idLower.startsWith('cp_manas_')) {
+      return 'Manas Sales';
+    }
     final compLower = item.company.trim().toLowerCase();
     const purvaCompanies = {
       'wipro',
@@ -1357,8 +1365,12 @@ class SalesOrderModel {
     final catalogFirm = resolveCatalogFirm?.call(item)?.trim() ?? '';
     if (catalogFirm.isNotEmpty) return catalogFirm;
     final idLower = item.productId.trim().toLowerCase();
-    if (idLower.startsWith('purva_')) return 'Purva Enterprises';
-    if (idLower.startsWith('manas_')) return 'Manas Sales';
+    if (idLower.startsWith('purva_') || idLower.startsWith('cp_purva_')) {
+      return 'Purva Enterprises';
+    }
+    if (idLower.startsWith('manas_') || idLower.startsWith('cp_manas_')) {
+      return 'Manas Sales';
+    }
     return fallbackFirm;
   }
 
@@ -1475,11 +1487,22 @@ class SalesOrderModel {
   /// a single plain-text WhatsApp message with separated Purva / Manas blocks.
   static String formatPlainShareTextForOrders(
     List<SalesOrderModel> orders, {
+    String? shopAddress,
     String? Function(OrderItem item)? resolveCatalogFirm,
   }) {
     if (orders.isEmpty) return '';
+    String resolvedAddress = (shopAddress ?? '').trim();
+    if (resolvedAddress.isEmpty) {
+      for (final ord in orders) {
+        if (ord.shopAddress.trim().isNotEmpty) {
+          resolvedAddress = ord.shopAddress.trim();
+          break;
+        }
+      }
+    }
     if (orders.length == 1) {
       return orders.first.toPlainShareText(
+        shopAddress: resolvedAddress,
         resolveCatalogFirm: resolveCatalogFirm,
       );
     }
@@ -1488,11 +1511,13 @@ class SalesOrderModel {
       for (final ord in orders) ...ord.items,
     ];
     final combinedOrder = first.copyWith(
+      shopAddress: resolvedAddress,
       items: combinedItems,
       totalAmount: orders.fold<double>(0.0, (s, o) => s + o.totalAmount),
       totalQuantity: orders.fold<int>(0, (s, o) => s + o.totalQuantity),
     );
     return combinedOrder.toPlainShareText(
+      shopAddress: resolvedAddress,
       resolveCatalogFirm: (item) {
         final direct = resolveCatalogFirm?.call(item)?.trim() ?? '';
         if (direct.isNotEmpty) return direct;
@@ -1504,16 +1529,18 @@ class SalesOrderModel {
     );
   }
 
-  /// Plain-text order summary containing only Outlet, Route, Date, and items,
-  /// automatically separating Purva Enterprises and Manas Sales into distinct
-  /// sections whenever an order contains products from both firms.
+  /// Plain-text order summary containing Outlet, Route, Address (when known),
+  /// Date, and items grouped cleanly with Purva Enterprises first and Manas
+  /// Sales second (if any).
   String toPlainShareText({
+    String? shopAddress,
     String? Function(OrderItem item)? resolveCatalogFirm,
   }) {
     final cleanOutlet = shopName.trim();
     final cleanRoute = routeName.trim().isNotEmpty
         ? routeName.trim()
         : 'General Route';
+    final cleanAddress = (shopAddress ?? this.shopAddress).trim();
     const months = [
       'Jan',
       'Feb',
@@ -1548,20 +1575,43 @@ class SalesOrderModel {
 
     final buffer = StringBuffer()
       ..writeln('Outlet: $cleanOutlet')
-      ..writeln('Route: $cleanRoute')
-      ..writeln('Date: $dateStr');
+      ..writeln('Route: $cleanRoute');
+    if (cleanAddress.isNotEmpty) {
+      buffer.writeln('Address: $cleanAddress');
+    }
+    buffer.writeln('Date: $dateStr');
 
     if (isNoOrder) {
       buffer.writeln('No Order Reason: ${noOrderReason ?? "Not specified"}');
       return buffer.toString().trim();
     }
 
-    buffer.writeln('Order:');
+    final Map<String, List<OrderItem>> byFirm = {};
+    for (final it in items) {
+      final f = resolveItemFirm(
+        it,
+        resolveCatalogFirm: resolveCatalogFirm,
+        fallbackFirm: firm,
+      );
+      byFirm.putIfAbsent(f, () => <OrderItem>[]).add(it);
+    }
 
-    // One combined numbered list regardless of which firm each line belongs
-    // to — the WhatsApp message goes to the distributor's joint order chat.
-    for (var i = 0; i < items.length; i++) {
-      buffer.writeln(formatLine(i, items[i]));
+    final orderedFirms = <String>[
+      if (byFirm.containsKey('Purva Enterprises')) 'Purva Enterprises',
+      if (byFirm.containsKey('Manas Sales')) 'Manas Sales',
+      ...byFirm.keys.where(
+        (k) => k != 'Purva Enterprises' && k != 'Manas Sales',
+      ),
+    ];
+
+    for (final fName in orderedFirms) {
+      final firmItems = byFirm[fName]!;
+      final header = fName.trim().isNotEmpty ? '$fName Order:' : 'Order:';
+      buffer.writeln();
+      buffer.writeln(header);
+      for (var i = 0; i < firmItems.length; i++) {
+        buffer.writeln(formatLine(i, firmItems[i]));
+      }
     }
     return buffer.toString().trim();
   }
@@ -1574,6 +1624,7 @@ class SalesOrderModel {
     'routeName': routeName,
     'shopId': shopId,
     'shopName': shopName,
+    if (shopAddress.trim().isNotEmpty) 'shopAddress': shopAddress,
     'shopMobile': shopMobile,
     'salesmanName': salesmanName,
     'salesmanPhone': salesmanPhone,
@@ -1606,6 +1657,7 @@ class SalesOrderModel {
       routeName: json['routeName'] as String? ?? 'General Route',
       shopId: json['shopId'] as String,
       shopName: json['shopName'] as String,
+      shopAddress: json['shopAddress'] as String? ?? '',
       shopMobile: json['shopMobile'] as String? ?? '',
       salesmanName: json['salesmanName'] as String? ?? 'Akash',
       salesmanPhone: json['salesmanPhone'] as String? ?? '',

@@ -2402,6 +2402,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         routeName: widget.shop.routeName,
         shopId: widget.shop.id,
         shopName: widget.shop.name,
+        shopAddress: widget.shop.address,
         shopMobile: widget.shop.mobileNumber,
         salesmanName: isEditing ? existing.salesmanName : salesmanName,
         salesmanPhone: isEditing
@@ -2493,6 +2494,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         routeName: widget.shop.routeName,
         shopId: widget.shop.id,
         shopName: widget.shop.name,
+        shopAddress: widget.shop.address,
         shopMobile: widget.shop.mobileNumber,
         salesmanName: isEditing ? existing.salesmanName : salesmanName,
         salesmanPhone: isEditing
@@ -2618,7 +2620,27 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               icon: const Icon(Icons.share_rounded, size: 17),
               label: const Text('Share Order'),
               onPressed: () {
-                shareOrdersPlainTextOnWhatsApp(context, savedOrders);
+                final shareDate = savedOrders.first.orderDate;
+                final sameDayShopOrders = savedOrders.every((o) => o.isNoOrder)
+                    ? savedOrders
+                    : provider.salesOrders
+                        .where(
+                          (o) =>
+                              o.shopId == widget.shop.id &&
+                              !o.isCancelled &&
+                              !o.isNoOrder &&
+                              o.orderDate.year == shareDate.year &&
+                              o.orderDate.month == shareDate.month &&
+                              o.orderDate.day == shareDate.day,
+                        )
+                        .toList();
+                shareOrdersPlainTextOnWhatsApp(
+                  context,
+                  sameDayShopOrders.length > savedOrders.length
+                      ? sameDayShopOrders
+                      : savedOrders,
+                  shopAddress: widget.shop.address,
+                );
               },
             ),
             OutlinedButton(
