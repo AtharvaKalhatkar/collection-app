@@ -58,6 +58,8 @@ class SplitPaymentEntryForm extends StatefulWidget {
   final String firmName;
   final bool allowZeroCredit;
   final bool prefillFullCash;
+  final double? initialAmount;
+  final PaymentMode? initialMode;
   final bool showCashCounter;
   final bool compact;
   final String submitLabel;
@@ -71,6 +73,8 @@ class SplitPaymentEntryForm extends StatefulWidget {
     required this.firmName,
     this.allowZeroCredit = false,
     this.prefillFullCash = true,
+    this.initialAmount,
+    this.initialMode,
     this.showCashCounter = false,
     this.compact = false,
     this.submitLabel = 'Save Receipt',
@@ -123,10 +127,31 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         denomination: TextEditingController(),
     };
     _initAmounts();
+    _applyInitialPrefill();
+    _cashCtrl.addListener(_handleCashControllerChanged);
+  }
+
+  void _applyInitialPrefill() {
+    _cashCtrl.clear();
+    _upiCtrl.clear();
+    _bankCtrl.clear();
+    _chequeCtrl.clear();
+    _selectedModes.clear();
+
+    final initAmt = widget.initialAmount;
+    if (initAmt != null && initAmt > 0.001) {
+      final capped = widget.balanceDue > 0
+          ? initAmt.clamp(0.0, widget.balanceDue).toDouble()
+          : initAmt;
+      final mode = widget.initialMode ?? PaymentMode.cash;
+      _controllerFor(mode).text = _fmtInit(capped);
+      _selectedModes.add(mode);
+      return;
+    }
     if (widget.prefillFullCash && widget.balanceDue > 0) {
+      _cashCtrl.text = _fmtInit(widget.balanceDue);
       _selectedModes.add(PaymentMode.cash);
     }
-    _cashCtrl.addListener(_handleCashControllerChanged);
   }
 
   @override
@@ -134,33 +159,22 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.balanceDue != widget.balanceDue ||
         oldWidget.prefillFullCash != widget.prefillFullCash ||
+        oldWidget.initialAmount != widget.initialAmount ||
+        oldWidget.initialMode != widget.initialMode ||
         oldWidget.firmName != widget.firmName) {
-      _cashCtrl.text = widget.prefillFullCash && widget.balanceDue > 0
-          ? _fmtInit(widget.balanceDue)
-          : '';
-      _upiCtrl.clear();
-      _bankCtrl.clear();
-      _chequeCtrl.clear();
       _refNoCtrl.clear();
       _chequeNoCtrl.clear();
       _chequeBankCtrl.clear();
       _noteCtrl.clear();
-      _selectedModes.clear();
-      if (widget.prefillFullCash && widget.balanceDue > 0) {
-        _selectedModes.add(PaymentMode.cash);
-      }
       _selectedBank = null;
       _chequeDate = null;
       _clearCashCounterCounts();
+      _applyInitialPrefill();
     }
   }
 
   void _initAmounts() {
-    _cashCtrl = TextEditingController(
-      text: widget.prefillFullCash && widget.balanceDue > 0
-          ? _fmtInit(widget.balanceDue)
-          : '',
-    );
+    _cashCtrl = TextEditingController();
     _upiCtrl = TextEditingController();
     _bankCtrl = TextEditingController();
     _chequeCtrl = TextEditingController();
@@ -1176,6 +1190,8 @@ class SplitPaymentBottomSheet {
     String title = 'Split Payment',
     bool allowZeroCredit = false,
     bool prefillFullCash = true,
+    double? initialAmount,
+    PaymentMode? initialMode,
     bool showCashCounter = false,
     String submitLabel = 'Save & Verify',
   }) {
@@ -1255,6 +1271,8 @@ class SplitPaymentBottomSheet {
                     firmName: bill.businessName,
                     allowZeroCredit: allowZeroCredit,
                     prefillFullCash: prefillFullCash,
+                    initialAmount: initialAmount,
+                    initialMode: initialMode,
                     showCashCounter: showCashCounter,
                     submitLabel: submitLabel,
                     onCancel: () => Navigator.of(sheetCtx).pop(),

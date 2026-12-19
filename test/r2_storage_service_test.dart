@@ -554,4 +554,264 @@ void main() {
       },
     );
   });
+
+  group('MakeCollectionScreen partial payment & live remaining due', () {
+    testWidgets(
+      'Entering 200 on a 402 bill updates live due to 202 and saves 200 (not 402)',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        LocationTrackingService().setMockLivePosition(null, null);
+        addTearDown(
+          () => LocationTrackingService().setMockLivePosition(null, null),
+        );
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        final route = await provider.addRoute(name: 'Pabal Road');
+        final shop = await provider.addShop(
+          name: 'श्री साई मेडिकल',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9822001234',
+          address: 'Main Chowk',
+        );
+        final now = DateTime(2026, 12, 11);
+        final bill = PendingBillModel(
+          id: 'pb_sai_402',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: now,
+          deliveryDate: DateTime(2026, 12, 14),
+          billNumber: 'P',
+          totalAmount: 402,
+        );
+        await provider.addPendingBill(bill);
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+              ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: MakeCollectionScreen(
+                initialBusiness: bill.businessName,
+                initialRouteId: bill.routeId,
+                initialPendingBillId: bill.id,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Prefilled with 402, remaining due starts at ₹0
+        final amountField = find.byKey(
+          const ValueKey('make_coll_amount_input'),
+        );
+        expect(
+          tester.widget<TextFormField>(amountField).controller?.text,
+          '402',
+        );
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('make_coll_remaining_due_text')),
+              )
+              .data,
+          '₹0',
+        );
+
+        // Clear and enter 200, then select UPI mode -> live Remaining Due becomes ₹202
+        await tester.tap(
+          find.byKey(const ValueKey('make_coll_clear_amount_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(amountField, '200');
+        await tester.pumpAndSettle();
+
+        final upiFinder = find.text('UPI');
+        await tester.ensureVisible(upiFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(upiFinder);
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<TextFormField>(amountField).controller?.text,
+          '200',
+        );
+        expect(find.textContaining('Partial Payment (UPI)'), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const ValueKey('make_coll_remaining_due_text')),
+              )
+              .data,
+          '₹202',
+        );
+        expect(find.text('Save Collection (₹200)'), findsOneWidget);
+
+        // Save directly via primary button (scroll into view if bank card expanded)
+        final saveBtn = find.byKey(const ValueKey('make_coll_save_btn'));
+        await tester.ensureVisible(saveBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+
+        // Close confirmation receipt sheet if open
+        if (find.text('Done / Skip').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Done / Skip'));
+          await tester.pumpAndSettle();
+        }
+
+        // Verify saved collection and remaining pending balance
+        expect(provider.collections.length, equals(1));
+        final savedCol = provider.collections.first;
+        expect(savedCol.billNumber, equals('P'));
+        expect(savedCol.billAmount, equals(402.0));
+        expect(savedCol.collectedAmount, equals(200.0));
+        expect(savedCol.balanceRemaining, equals(202.0));
+        expect(savedCol.paymentMode, equals(PaymentMode.upi));
+
+        final updatedBill = provider.getPendingBillById(bill.id)!;
+        expect(updatedBill.collectedAmount, equals(200.0));
+        expect(updatedBill.balanceDue, equals(202.0));
+        expect(updatedBill.status, equals('partial'));
+        expect(updatedBill.isPaid, isFalse);
+      },
+    );
+
+    testWidgets(
+      'Split Payment carries entered partial amount (200) and selected mode (UPI) from MakeCollectionScreen',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(412, 915);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        LocationTrackingService().setMockLivePosition(null, null);
+        addTearDown(
+          () => LocationTrackingService().setMockLivePosition(null, null),
+        );
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+        final route = await provider.addRoute(name: 'Pabal Road');
+        final shop = await provider.addShop(
+          name: 'Shree Sai Medical',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9822001234',
+          address: 'Main Chowk',
+        );
+        final now = DateTime(2026, 12, 11);
+        final bill = PendingBillModel(
+          id: 'pb_sai_split_402',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: now,
+          deliveryDate: DateTime(2026, 12, 14),
+          billNumber: 'P',
+          totalAmount: 402,
+        );
+        await provider.addPendingBill(bill);
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        addTearDown(auth.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+              ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: MakeCollectionScreen(
+                initialBusiness: bill.businessName,
+                initialRouteId: bill.routeId,
+                initialPendingBillId: bill.id,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final amountField = find.byKey(
+          const ValueKey('make_coll_amount_input'),
+        );
+        await tester.enterText(amountField, '200');
+        await tester.pumpAndSettle();
+
+        final upiFinder = find.text('UPI');
+        await tester.ensureVisible(upiFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(upiFinder);
+        await tester.pumpAndSettle();
+
+        final splitBtn = find.byKey(const ValueKey('make_coll_split_btn'));
+        await tester.ensureVisible(splitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(splitBtn);
+        await tester.pumpAndSettle();
+
+        final splitUpiField = find.byKey(const ValueKey('split_upi_input'));
+        expect(splitUpiField, findsOneWidget);
+        expect(
+          tester.widget<TextField>(splitUpiField).controller?.text,
+          '200',
+        );
+        final splitCashField = find.byKey(const ValueKey('split_cash_input'));
+        expect(
+          tester.widget<TextField>(splitCashField).controller?.text,
+          isEmpty,
+        );
+
+        final submitSplitBtn = find.byKey(
+          const ValueKey('split_payment_submit_btn'),
+        );
+        await tester.ensureVisible(submitSplitBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(submitSplitBtn);
+        await tester.pumpAndSettle();
+
+        if (find.text('Done / Skip').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Done / Skip'));
+          await tester.pumpAndSettle();
+        }
+
+        expect(provider.collections.length, equals(1));
+        final savedCol = provider.collections.first;
+        expect(savedCol.collectedAmount, equals(200.0));
+        expect(savedCol.balanceRemaining, equals(202.0));
+        expect(savedCol.paymentMode, equals(PaymentMode.upi));
+
+        final updatedBill = provider.getPendingBillById(bill.id)!;
+        expect(updatedBill.collectedAmount, equals(200.0));
+        expect(updatedBill.balanceDue, equals(202.0));
+        expect(updatedBill.status, equals('partial'));
+      },
+    );
+  });
 }

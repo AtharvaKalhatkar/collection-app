@@ -1,5 +1,6 @@
 class MarathiSearchHelper {
   static Map<String, String> _explicitDisplayNames = {};
+  static Map<String, String> _reverseExplicitDisplayNames = {};
 
   static String normalizeDisplayNameKey(String text) => text
       .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
@@ -8,14 +9,34 @@ class MarathiSearchHelper {
       .replaceAll(RegExp(r'\s+'), ' ');
 
   static void setExplicitDisplayNames(Map<String, String> names) {
-    _explicitDisplayNames = {
-      for (final entry in names.entries)
-        normalizeDisplayNameKey(entry.key): entry.value.trim(),
-    }..removeWhere((_, value) => value.isEmpty);
+    final forward = <String, String>{};
+    final reverse = <String, String>{};
+    for (final entry in names.entries) {
+      final rawSource = entry.key
+          .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
+          .trim()
+          .replaceAll(RegExp(r'\s+'), ' ');
+      final key = normalizeDisplayNameKey(rawSource);
+      final value = entry.value.trim();
+      if (key.isEmpty || value.isEmpty) continue;
+      forward[key] = value;
+      if (hasDevanagari(rawSource) && !hasDevanagari(value)) {
+        reverse.putIfAbsent(normalizeDisplayNameKey(value), () => rawSource);
+      }
+    }
+    _explicitDisplayNames = forward;
+    _reverseExplicitDisplayNames = reverse;
   }
 
   static String toProperEnglishName(String text) =>
       _explicitDisplayNames[normalizeDisplayNameKey(text)] ?? text;
+
+  static String toMarathiDisplay(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || hasDevanagari(trimmed)) return text;
+    return _reverseExplicitDisplayNames[normalizeDisplayNameKey(trimmed)] ??
+        text;
+  }
 
   // Dictionary mapping of Marathi words/roots to common English spellings for fuzzy search.
   static const Map<String, List<String>> _dictionary = {
@@ -184,6 +205,7 @@ class MarathiSearchHelper {
     'मेदनकरवाडी': ['medankarwadi'],
     'नाणेकरवाडी': ['nanekarwadi'],
     'कुरुळी': ['kuruli'],
+    'कुरूळी': ['kuruli'],
     'चिंबळी': ['chimbali'],
     'वाफगाव': ['wafgaon', 'vafgaon'],
     'कनेरसर': ['kanersar'],
@@ -633,6 +655,75 @@ class MarathiSearchHelper {
     'केक्स': 'Cakes',
     'स्वीट्स': 'Sweets',
     'स्विट्स': 'Sweets',
+    'स्वीट': 'Sweet',
+    'स्विट': 'Sweet',
+    'सेल्स': 'Sales',
+    'सेल': 'Sale',
+    'कॉर्पोरेशन': 'Corporation',
+    'इंटरप्रायजेस': 'Enterprises',
+    'इंटरप्राईजेस': 'Enterprises',
+    'इंटरप्रायझेस': 'Enterprises',
+    'इंटरप्राइजेस': 'Enterprises',
+    'इंटरपायजेस': 'Enterprises',
+    'इंटरप्राईज': 'Enterprise',
+    'इंटरप्रायझ': 'Enterprise',
+    'केक': 'Cake',
+    'हेल्थ': 'Health',
+    'प्लस': 'Plus',
+    'बिग': 'Big',
+    'डिस्काउंट': 'Discount',
+    'रिव्हर': 'River',
+    'हाऊस': 'House',
+    'हाउस': 'House',
+    'सनराईज': 'Sunrise',
+    'सनराइज': 'Sunrise',
+    'डेपो': 'Depot',
+    'ऑइल': 'Oil',
+    'ऑईल': 'Oil',
+    'चॉइस': 'Choice',
+    'चॉईस': 'Choice',
+    'नेक्टर': 'Nectar',
+    'फार्मा': 'Pharma',
+    'मिसळ': 'Misal',
+    'वडेवाले': 'Wadewale',
+    'शॉपिं': 'Shopee',
+    'शॉपिंग': 'Shopping',
+    'अमुल': 'Amul',
+    'सतिश': 'Satish',
+    'घाटकर': 'Ghatkar',
+    'चंदन': 'Chandan',
+    'अभिनंदन': 'Abhinandan',
+    'नंदन': 'Nandan',
+    'वंदना': 'Vandana',
+    'अर्बन': 'Urban',
+    'आर्णव': 'Arnav',
+    'अर्णव': 'Arnav',
+    'सार्थक': 'Sarthak',
+    'स्वामी': 'Swami',
+    'स्वामीकृपा': 'Swamikrupa',
+    'स्वयंभू': 'Swayambhu',
+    'योगेश्वर': 'Yogeshwar',
+    'कुंडेश्वर': 'Kundeshwar',
+    'ज्ञानेश्वर': 'Dnyaneshwar',
+    'ज्ञानेश': 'Dnyanesh',
+    'ज्ञानंदा': 'Dnyananda',
+    'ज्ञाननंदा': 'Dnyanananda',
+    'द्वारका': 'Dwarka',
+    'प्रज्वलराजे': 'Prajwalraje',
+    'कमलेश': 'Kamlesh',
+    'पुष्कराज': 'Pushkaraj',
+    'पुजा': 'Pooja',
+    'गिता': 'Geeta',
+    'इनामदार': 'Inamdar',
+    'नटवरलाल': 'Natwarlal',
+    'घेवरचंद': 'Ghevarchand',
+    'मिरजे': 'Mirje',
+    'आपला': 'Aapla',
+    'सॉवरिया': 'Sawariya',
+    'प्रणित': 'Pranit',
+    'प्रणिता': 'Pranita',
+    'कृष्णाई': 'Krushnai',
+    'बोरहाडेवाडी': 'Borhadewadi',
     'फरसाण': 'Farsan',
     'नमकीन': 'Namkeen',
     'हॉटेल': 'Hotel',
@@ -787,6 +878,7 @@ class MarathiSearchHelper {
     'निमगाव': 'Nimgaon',
     'मरकळ': 'Markal',
     'कुरुळी': 'Kuruli',
+    'कुरूळी': 'Kuruli',
     'कडचीवाडी': 'Kadachiwadi',
     'नाणेकरवाडी': 'Nanekarwadi',
     'मेडणकरवाडी': 'Medankarwadi',
@@ -977,6 +1069,50 @@ class MarathiSearchHelper {
         i++;
         continue;
       }
+      // Handle `ज्ञ` (`ज + ् + ञ` = Marathi `dny`) cleanly
+      if (c == 'ज' &&
+          i + 2 < n &&
+          chars[i + 1] == '्' &&
+          chars[i + 2] == 'ञ') {
+        i += 2;
+        if (i + 1 < n && chars[i + 1] == '्') {
+          tokens.add((
+            latin: 'dny',
+            isImplicitSchwa: false,
+            endsConjunct: false,
+          ));
+          i += 2;
+        } else if (i + 1 < n && (chars[i + 1] == 'ं' || chars[i + 1] == 'ँ')) {
+          tokens.add((
+            latin: 'dnya${mapAnusvara(i + 1)}',
+            isImplicitSchwa: false,
+            endsConjunct: false,
+          ));
+          i += 2;
+        } else if (i + 1 < n && displayMatras.containsKey(chars[i + 1])) {
+          final matra = chars[i + 1];
+          final mLat = displayMatras[matra]!;
+          i += 2;
+          String nasal = '';
+          if (i < n && (chars[i] == 'ं' || chars[i] == 'ँ')) {
+            nasal = mapAnusvara(i);
+            i++;
+          }
+          tokens.add((
+            latin: 'dny$mLat$nasal',
+            isImplicitSchwa: false,
+            endsConjunct: false,
+          ));
+        } else {
+          tokens.add((
+            latin: 'dnya',
+            isImplicitSchwa: false,
+            endsConjunct: true,
+          ));
+          i++;
+        }
+        continue;
+      }
       if (displayVowels.containsKey(c)) {
         var v = displayVowels[c]!;
         if (c == 'ओ' &&
@@ -1055,10 +1191,19 @@ class MarathiSearchHelper {
 
     if (tokens.isEmpty) return '';
 
+    final lastIdx = tokens.length - 1;
+    final finalTokenTrimsSchwa =
+        tokens.length > 1 &&
+        tokens[lastIdx].isImplicitSchwa &&
+        !tokens[lastIdx].endsConjunct &&
+        tokens[lastIdx].latin.endsWith('a') &&
+        tokens[lastIdx].latin.length > 1;
+
     // Internal schwa syncope for longer CVCVCV sequences where deletion doesn't
-    // break an existing consonant cluster.
+    // break an existing consonant cluster or starve a trimmed final CVC syllable.
     final out = List<String>.generate(tokens.length, (k) => tokens[k].latin);
     for (int k = 1; k < tokens.length - 1; k++) {
+      if (finalTokenTrimsSchwa && k == lastIdx - 1) continue;
       final tok = tokens[k];
       final prevEndsVowel =
           out[k - 1].isNotEmpty &&
@@ -1076,12 +1221,7 @@ class MarathiSearchHelper {
     }
 
     // Trim trailing UNMARKED inherent schwa on multi-syllable words (never trim explicit `ा`!).
-    final lastIdx = tokens.length - 1;
-    if (tokens.length > 1 &&
-        tokens[lastIdx].isImplicitSchwa &&
-        !tokens[lastIdx].endsConjunct &&
-        out[lastIdx].endsWith('a') &&
-        out[lastIdx].length > 1) {
+    if (finalTokenTrimsSchwa) {
       out[lastIdx] = out[lastIdx].substring(0, out[lastIdx].length - 1);
     }
 
@@ -1135,7 +1275,9 @@ class MarathiSearchHelper {
   /// Converts Marathi/Devanagari shop, route, or address names into clean readable English.
   static String toEnglishDisplay(String text) {
     final explicitName = toProperEnglishName(text);
-    if (explicitName != text) return explicitName;
+    if (explicitName != text && !hasDevanagari(explicitName)) {
+      return explicitName;
+    }
     if (text.trim().isEmpty || !hasDevanagari(text)) return text;
     final matches = RegExp(
       r'[\u0900-\u097F]+|[^\u0900-\u097F]+',
@@ -1153,7 +1295,7 @@ class MarathiSearchHelper {
   }
 
   static String formatDisplay(String text, {required bool englishMode}) =>
-      englishMode ? toEnglishDisplay(text) : text;
+      englishMode ? toEnglishDisplay(text) : toMarathiDisplay(text);
 
   static const Map<String, String> _consonants = {
     'क': 'k',

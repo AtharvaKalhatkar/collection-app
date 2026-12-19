@@ -6987,7 +6987,7 @@ void main() {
     );
 
     testWidgets(
-      'MarathiSearchHelper produces clean proper English names and Billing Login renders all routes, outlets, ledgers, Day Book & exports in English regardless of EN/MR toggle',
+      'MarathiSearchHelper produces clean proper English names and Billing ERP follows corner EN/MR toggle while Tally XML always exports English',
       (tester) async {
         expect(
           MarathiSearchHelper.toEnglishDisplay(
@@ -7029,6 +7029,18 @@ void main() {
           MarathiSearchHelper.toEnglishDisplay('राधा कृष्ण डेअरी'),
           equals('Radha Krishna Dairy'),
         );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('कुरूळी निघोजे चिंबळी'),
+          equals('Kuruli Nighoje Chimbali'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('चंदन मेडिकल अँड मार्ट'),
+          equals('Chandan Medical & Mart'),
+        );
+        expect(
+          MarathiSearchHelper.toEnglishDisplay('ज्ञानेश्वर सुपर मार्केट'),
+          equals('Dnyaneshwar Super Market'),
+        );
 
         final office = UserModel.getInitialUsers().firstWhere(
           (u) => u.isOffice,
@@ -7042,6 +7054,14 @@ void main() {
           routeId: route.id,
           routeName: route.name,
         );
+        final shopNoAlias = ShopModel(
+          id: 's_mr_aditya',
+          name: 'आदित्य सुपर मार्केट',
+          address: 'बालाजीनगर',
+          mobileNumber: '9763621762',
+          routeId: route.id,
+          routeName: 'बालाजीनगर',
+        );
 
         SharedPreferences.setMockInitialValues({
           'app_sample_data_initialized_v1': true,
@@ -7049,7 +7069,10 @@ void main() {
           'app_users_cache_v1': jsonEncode([office.toJson()]),
           'current_logged_in_user_id_v1': office.id,
           'app_routes_v1': [jsonEncode(route.toJson())],
-          'app_shops_v1': [jsonEncode(shop.toJson())],
+          'app_shops_v1': [
+            jsonEncode(shop.toJson()),
+            jsonEncode(shopNoAlias.toJson()),
+          ],
         });
 
         final auth = AuthProvider();
@@ -7072,7 +7095,7 @@ void main() {
           englishName: 'Saikrupa Traders',
         );
 
-        // Keep mobile EN/MR toggle OFF -> Billing Login MUST still display everything in proper English
+        // With EN toggle OFF, UI stays in Marathi cleanly
         expect(provider.preferEnglishOutlets, isFalse);
 
         final ord = SalesOrderModel(
@@ -7125,7 +7148,7 @@ void main() {
           deductStock: false,
         );
 
-        // Tally XML export of Sales Bills also converts party & route to English
+        // Tally XML export of Sales Bills STILL always converts party & route to English
         final salesXml = TallyIntegrationService.generateSalesBillsXml(
           bills: provider.salesBills,
           companyName: 'Purva Enterprises',
@@ -7149,6 +7172,20 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+
+        // In Marathi mode (toggle OFF), Billing Hub displays Marathi names even when explicit alias exists
+        expect(
+          find.textContaining('संभाजी किराणा आणि प्रोव्हिजन्स'),
+          findsWidgets,
+        );
+        expect(find.textContaining('Route: आंबेठाण'), findsWidgets);
+
+        // Tap EN toggle button -> Billing Hub MUST convert ALL outlets/routes/ledgers to English (with or without explicit alias!)
+        await tester.tap(
+          find.byKey(const ValueKey('outlet_language_toggle_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(provider.preferEnglishOutlets, isTrue);
 
         // Order -> Bill renders outlet name, route & staff in English
         expect(
@@ -7180,22 +7217,31 @@ void main() {
         expect(find.textContaining('Saikrupa Traders'), findsWidgets);
         expect(find.textContaining('साईकृपा'), findsNothing);
 
-        // Stock & Catalog -> Ledgers & Groups renders Debtor & Route in English
-        await tester.ensureVisible(find.text('Stock & Catalog'));
+        // Ledger (F7) renders ALL Sundry Debtors & Routes in English (including shops with NO explicit alias!)
+        await tester.ensureVisible(find.text('Ledger').last);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Stock & Catalog'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('stock_view_ledgers_chip')));
+        await tester.tap(find.text('Ledger').last);
         await tester.pumpAndSettle();
         expect(find.text('Sambhaji Kirana & Provisions'), findsWidgets);
-        expect(find.textContaining('Route: Ambethan'), findsWidgets);
-        expect(find.textContaining('संभाजी'), findsNothing);
-        expect(find.textContaining('आंबेठाण'), findsNothing);
+        expect(find.text('Aditya Super Market'), findsWidgets);
+        expect(find.textContaining('Balajinagar'), findsWidgets);
+        expect(find.textContaining('आदित्य'), findsNothing);
+        expect(find.textContaining('बालाजीनगर'), findsNothing);
+
+        // Toggle back to Marathi -> Ledger switches cleanly back to Marathi
+        await tester.tap(
+          find.byKey(const ValueKey('outlet_language_toggle_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(provider.preferEnglishOutlets, isFalse);
+        expect(find.text('आदित्य सुपर मार्केट'), findsWidgets);
+        expect(find.text('संभाजी किराणा आणि प्रोव्हिजन्स'), findsWidgets);
+        expect(find.text('Aditya Super Market'), findsNothing);
       },
     );
 
     test(
-      'route and outlet displays require explicit English aliases and persist them',
+      'route and outlet displays support EN/MR switching, persist explicit English aliases, and reverse-map to Marathi',
       () async {
         final route = RouteModel(id: 'r_bilingual', name: 'शिवाजीनगर बीट');
         final shop = ShopModel(
@@ -7216,6 +7262,7 @@ void main() {
         await provider.initialize();
         addTearDown(provider.dispose);
 
+        // Marathi mode (default false) shows Marathi
         expect(provider.formatBillingDisplay(route.name), route.name);
         expect(provider.formatBillingDisplay(shop.name), shop.name);
 
@@ -7231,6 +7278,13 @@ void main() {
           sourceName: 'साईकृपा\u200D किराणा',
           englishName: 'Saikrupa Kirana',
         );
+
+        // Marathi mode STILL keeps clean Marathi even with English alias saved, and reverse-maps English Tally alias back to Marathi
+        expect(provider.formatBillingDisplay(route.name), route.name);
+        expect(provider.formatBillingDisplay('Shivajinagar Beat'), route.name);
+
+        // Switch to English mode -> shows explicit English overrides + transliterated names cleanly
+        await provider.setPreferEnglishOutlets(true);
         expect(provider.formatBillingDisplay(route.name), 'Shivajinagar Beat');
         expect(provider.formatBillingDisplay(shop.name), 'Saikrupa Kirana');
         expect(
@@ -7254,6 +7308,7 @@ void main() {
         final reloadedProvider = CollectionProvider();
         await reloadedProvider.initialize();
         addTearDown(reloadedProvider.dispose);
+        expect(reloadedProvider.preferEnglishOutlets, isTrue);
         expect(
           reloadedProvider.formatBillingDisplay(route.name),
           'Shivajinagar Beat',

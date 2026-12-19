@@ -210,12 +210,13 @@ class _AddShopScreenState extends State<AddShopScreen> {
         longitude: _detectedLongitude,
       );
       await provider.updateShop(updatedShop);
-      await provider.saveEnglishNameOverride(
-        sourceName: updatedShop.name,
-        englishName: _englishNameController.text.trim().isEmpty
-            ? updatedShop.name
-            : _englishNameController.text.trim(),
-      );
+      if (_englishNameController.text.trim().isNotEmpty &&
+          _englishNameController.text.trim() != updatedShop.name) {
+        await provider.saveEnglishNameOverride(
+          sourceName: updatedShop.name,
+          englishName: _englishNameController.text.trim(),
+        );
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -236,12 +237,13 @@ class _AddShopScreenState extends State<AddShopScreen> {
         latitude: _detectedLatitude,
         longitude: _detectedLongitude,
       );
-      await provider.saveEnglishNameOverride(
-        sourceName: newShop.name,
-        englishName: _englishNameController.text.trim().isEmpty
-            ? newShop.name
-            : _englishNameController.text.trim(),
-      );
+      if (_englishNameController.text.trim().isNotEmpty &&
+          _englishNameController.text.trim() != newShop.name) {
+        await provider.saveEnglishNameOverride(
+          sourceName: newShop.name,
+          englishName: _englishNameController.text.trim(),
+        );
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

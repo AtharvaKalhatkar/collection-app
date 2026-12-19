@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../models/erp_billing_models.dart';
 import '../models/shop_model.dart';
 import '../providers/collection_provider.dart';
+import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
 import 'add_party_dialog.dart';
 import 'tally_creation_chrome.dart';
@@ -213,7 +214,12 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
         if ((e.shop?.routeName ?? e.ledger?.routeName ?? '').trim().isNotEmpty)
           (e.shop?.routeName ?? e.ledger?.routeName)!,
     }.toList()
-      ..sort();
+      ..sort(
+        (a, b) => provider
+            .formatBillingDisplay(a)
+            .toLowerCase()
+            .compareTo(provider.formatBillingDisplay(b).toLowerCase()),
+      );
     final routeOptions = ['All Routes', ...routeNames];
     final activeRouteFilter = routeOptions.contains(_routeFilter)
         ? _routeFilter
@@ -241,10 +247,23 @@ class _TallyLedgerBrowserPanelState extends State<TallyLedgerBrowserPanel> {
         if (entryRoute != activeRouteFilter) return false;
       }
       if (q.isNotEmpty) {
-        final hay =
-            '${e.title} ${e.alias} ${e.groupName} ${e.gstin} ${e.mobile} ${e.subtitle}'
-                .toLowerCase();
-        if (!hay.contains(q)) return false;
+        final rawNames = [
+          e.title,
+          e.alias,
+          e.groupName,
+          e.gstin,
+          e.mobile,
+          e.subtitle,
+          e.shop?.name ?? '',
+          e.shop?.routeName ?? '',
+          e.ledger?.name ?? '',
+          e.ledger?.routeName ?? '',
+          e.supplier?.name ?? '',
+        ].join(' ');
+        if (!rawNames.toLowerCase().contains(q) &&
+            !MarathiSearchHelper.matches(rawNames, _query)) {
+          return false;
+        }
       }
       return true;
     }).toList();

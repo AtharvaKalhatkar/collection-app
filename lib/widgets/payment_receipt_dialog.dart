@@ -279,12 +279,34 @@ Thank you!
                   ],
                   const Divider(height: 16),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _buildSummaryItem('Bill No', widget.billNo),
-                      _buildSummaryItem('Bill Total', CurrencyFormatter.format(widget.billTotal)),
-                      _buildSummaryItem('Received', CurrencyFormatter.format(widget.amountCollected), highlight: true),
-                      _buildSummaryItem('Balance', CurrencyFormatter.format(widget.balanceRemaining <= 0 ? 0 : widget.balanceRemaining)),
+                      Expanded(child: _buildSummaryItem('Bill No', widget.billNo)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _buildSummaryItem(
+                          'Bill Total',
+                          CurrencyFormatter.format(widget.billTotal),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _buildSummaryItem(
+                          'Received',
+                          CurrencyFormatter.format(widget.amountCollected),
+                          highlight: true,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _buildSummaryItem(
+                          'Balance',
+                          CurrencyFormatter.format(
+                            widget.balanceRemaining <= 0
+                                ? 0
+                                : widget.balanceRemaining,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -307,10 +329,19 @@ Thank you!
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Customer Confirmation Message',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.blueGrey.shade700),
+                      Expanded(
+                        child: Text(
+                          'Customer Confirmation Message',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.blueGrey.shade700,
+                          ),
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       InkWell(
                         onTap: () => _copyMessage(),
                         child: Row(
@@ -399,14 +430,23 @@ Thank you!
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-        const SizedBox(height: 2),
         Text(
-          value,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.bold,
-            color: highlight ? const Color(0xFF059669) : const Color(0xFF0F172A),
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.bold,
+              color: highlight ? const Color(0xFF059669) : const Color(0xFF0F172A),
+            ),
           ),
         ),
       ],

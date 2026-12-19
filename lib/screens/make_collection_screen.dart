@@ -113,6 +113,10 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   }
 
   bool _isSaving = false;
+  bool _didPrefillInitialBill = false;
+
+  String _formatEditableAmount(double value) =>
+      value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(2);
 
   @override
   void initState() {
@@ -393,8 +397,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                           _selectedRouteId = added.routeId;
                                           _selectedPendingBillId = added.id;
                                           _collectedAmountController.text =
-                                              added.balanceDue.toStringAsFixed(
-                                                0,
+                                              _formatEditableAmount(
+                                                added.balanceDue,
                                               );
                                           _persistRoute(added.routeId);
                                         });
@@ -563,9 +567,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                       setState(() {
                                         _selectedRouteId = b.routeId;
                                         _selectedPendingBillId = b.id;
-                                        _collectedAmountController.text = b
-                                            .balanceDue
-                                            .toStringAsFixed(0);
+                                        _collectedAmountController.text =
+                                            _formatEditableAmount(b.balanceDue);
                                         _persistRoute(b.routeId);
                                       });
                                       Navigator.pop(ctx);
@@ -667,6 +670,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
       );
 
       if (mounted) {
+        setState(() => _isSaving = false);
         if (_selectedRouteId != null) {
           _persistRoute(_selectedRouteId!);
         }
@@ -677,7 +681,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
         // 2-Factor Verification: Show Customer Confirmation Receipt
         await PaymentReceiptDialog.show(
           context,
-          customerName: pendingBill.shopName,
+          customerName: provider.formatOutletDisplay(pendingBill.shopName),
           customerMobile: shop?.mobileNumber ?? '',
           firmName: pendingBill.businessName,
           billNo: pendingBill.billNumber,
@@ -742,6 +746,18 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
     final selectedBill = _selectedPendingBillId != null
         ? provider.getPendingBillById(_selectedPendingBillId!)
         : null;
+    if (widget.initialPendingBillId != null &&
+        !_didPrefillInitialBill &&
+        selectedBill != null &&
+        selectedBill.id == widget.initialPendingBillId) {
+      _didPrefillInitialBill = true;
+      if (_collectedAmountController.text.trim().isEmpty &&
+          selectedBill.balanceDue > 0) {
+        _collectedAmountController.text = _formatEditableAmount(
+          selectedBill.balanceDue,
+        );
+      }
+    }
 
     final isPurva = _selectedBusiness == 'Purva Enterprises';
     final firmPrimaryColor = isPurva
@@ -867,8 +883,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
               if (matchingBill != null) {
                 _selectedRouteId = matchingBill.routeId;
                 _selectedPendingBillId = matchingBill.id;
-                _collectedAmountController.text = matchingBill.balanceDue
-                    .toStringAsFixed(0);
+                _collectedAmountController.text = _formatEditableAmount(
+                  matchingBill.balanceDue,
+                );
               } else {
                 _selectedPendingBillId = null;
                 _collectedAmountController.clear();
@@ -949,9 +966,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     _selectedBusiness = nb.businessName;
                                     _selectedRouteId = nb.routeId;
                                     _selectedPendingBillId = nb.id;
-                                    _collectedAmountController.text = nb
-                                        .balanceDue
-                                        .toStringAsFixed(0);
+                                    _collectedAmountController.text =
+                                        _formatEditableAmount(nb.balanceDue);
                                     _syncDefaultBank();
                                     _persistRoute(nb.routeId);
                                   }),
@@ -1306,8 +1322,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           onTap: () => setState(() {
                             _selectedRouteId = nb.routeId;
                             _selectedPendingBillId = nb.id;
-                            _collectedAmountController.text = nb.balanceDue
-                                .toStringAsFixed(0);
+                            _collectedAmountController.text =
+                                _formatEditableAmount(nb.balanceDue);
                             _persistRoute(nb.routeId);
                           }),
                           child: Container(
@@ -2151,18 +2167,33 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       ),
                       const SizedBox(width: 8),
                       if (selectedBill != null && selectedBill.balanceDue > 0)
-                        InkWell(
-                          onTap: () {
+                        OutlinedButton(
+                          key: const ValueKey('make_coll_full_btn'),
+                          onPressed: () {
                             setState(() {
-                              _collectedAmountController.text = selectedBill
-                                  .balanceDue
-                                  .toStringAsFixed(0);
+                              _collectedAmountController.text =
+                                  _formatEditableAmount(
+                                    selectedBill.balanceDue,
+                                  );
                             });
                           },
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            side: BorderSide(
+                              color: AppTheme.primary.withValues(alpha: 0.4),
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
                           child: Text(
                             'Full: ${CurrencyFormatter.format(selectedBill.balanceDue)}',
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.bold,
                               color: AppTheme.primary,
                             ),
@@ -2172,10 +2203,12 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
+                    key: const ValueKey('make_coll_amount_input'),
                     controller: _collectedAmountController,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
+                    textInputAction: TextInputAction.done,
                     onChanged: (_) => setState(() {}),
                     style: const TextStyle(
                       fontSize: 20,
@@ -2189,6 +2222,22 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                         fontWeight: FontWeight.w900,
                         color: AppTheme.primary,
                       ),
+                      suffixIcon: _collectedAmountController.text.isNotEmpty
+                          ? IconButton(
+                              key: const ValueKey('make_coll_clear_amount_btn'),
+                              tooltip: 'Clear amount',
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 20,
+                                color: Colors.blueGrey,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _collectedAmountController.clear();
+                                });
+                              },
+                            )
+                          : null,
                       hintText: '0.00',
                       filled: true,
                       fillColor: Colors.white,
@@ -2207,6 +2256,127 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       return null;
                     },
                   ),
+                  if (selectedBill != null) ...[
+                    const SizedBox(height: 10),
+                    Builder(
+                      builder: (context) {
+                        final enteredAmt =
+                            double.tryParse(
+                              _collectedAmountController.text.trim(),
+                            ) ??
+                            0.0;
+                        final exceeds =
+                            enteredAmt > selectedBill.balanceDue + 1.0;
+                        final effectivePay = enteredAmt
+                            .clamp(0.0, selectedBill.balanceDue)
+                            .toDouble();
+                        final remAfter =
+                            (selectedBill.balanceDue - effectivePay) > 0
+                            ? (selectedBill.balanceDue - effectivePay)
+                            : 0.0;
+                        final isFull =
+                            !exceeds && enteredAmt > 0 && remAfter <= 0.50;
+                        final Color bgColor;
+                        final Color borderColor;
+                        final Color accentColor;
+                        final String title;
+                        if (exceeds) {
+                          bgColor = const Color(0xFFFEF2F2);
+                          borderColor = const Color(0xFFFCA5A5);
+                          accentColor = AppTheme.error;
+                          title =
+                              'Exceeds due (${CurrencyFormatter.format(selectedBill.balanceDue)})';
+                        } else if (isFull) {
+                          bgColor = const Color(0xFFF0FDF4);
+                          borderColor = const Color(0xFF86EFAC);
+                          accentColor = const Color(0xFF15803D);
+                          title =
+                              'Full Settlement (${_selectedMode.label})';
+                        } else {
+                          bgColor = const Color(0xFFFFFBEB);
+                          borderColor = const Color(0xFFFCD34D);
+                          accentColor = const Color(0xFFB45309);
+                          title =
+                              'Partial Payment (${_selectedMode.label})';
+                        }
+                        return Container(
+                          key: const ValueKey('make_coll_live_due_card'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: bgColor,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: accentColor,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Paying: ${CurrencyFormatter.format(enteredAmt > 0 ? enteredAmt : 0)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0F172A),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  const Text(
+                                    'REMAINING DUE',
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.blueGrey,
+                                    ),
+                                  ),
+                                  Text(
+                                    exceeds
+                                        ? CurrencyFormatter.format(0)
+                                        : CurrencyFormatter.format(remAfter),
+                                    key: const ValueKey(
+                                      'make_coll_remaining_due_text',
+                                    ),
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900,
+                                      color: exceeds
+                                          ? AppTheme.error
+                                          : (remAfter <= 0.50
+                                                ? const Color(0xFF15803D)
+                                                : AppTheme.balanceDueColor),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 18),
 
                   // PAYMENT MODE
@@ -2910,14 +3080,64 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       ),
                     ],
                   ],
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 20),
+
+                  // PRIMARY SAVE COLLECTION BUTTON (IMMEDIATELY ACCESSIBLE)
+                  Builder(
+                    builder: (context) {
+                      final enteredAmt =
+                          double.tryParse(
+                            _collectedAmountController.text.trim(),
+                          ) ??
+                          0.0;
+                      final canShowAmt =
+                          selectedBill != null &&
+                          enteredAmt > 0 &&
+                          enteredAmt <= selectedBill.balanceDue + 1.0;
+                      return ElevatedButton.icon(
+                        key: const ValueKey('make_coll_save_btn'),
+                        icon: _isSaving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.check_circle_outline, size: 20),
+                        label: Text(
+                          _isSaving
+                              ? 'Saving Collection...'
+                              : (canShowAmt
+                                    ? 'Save Collection (${CurrencyFormatter.format(enteredAmt)})'
+                                    : 'Save Collection'),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: firmPrimaryColor,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 15),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          elevation: 2,
+                        ),
+                        onPressed: _isSaving ? null : _saveCollection,
+                      );
+                    },
+                  ),
 
                   if (selectedBill != null) ...[
+                    const SizedBox(height: 10),
                     OutlinedButton.icon(
                       key: const ValueKey('make_coll_split_btn'),
                       icon: const Icon(Icons.call_split_rounded, size: 18),
                       label: const Text(
-                        'Split Payment',
+                        'Split Payment (Cash + UPI / Cheque)',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13.5,
@@ -2937,6 +3157,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       onPressed: _isSaving
                           ? null
                           : () async {
+                              final typedAmt = double.tryParse(
+                                _collectedAmountController.text.trim(),
+                              );
                               final res = await SplitPaymentBottomSheet.show(
                                 context,
                                 bill: selectedBill,
@@ -2944,9 +3167,15 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                   selectedBill.shopName,
                                 ),
                                 prefillFullCash: false,
+                                initialAmount:
+                                    (typedAmt != null && typedAmt > 0)
+                                    ? typedAmt
+                                    : null,
+                                initialMode: _selectedMode,
                               );
-                              if (res == null || res.totalPaid <= 0 || !mounted)
+                              if (res == null || res.totalPaid <= 0 || !mounted) {
                                 return;
+                              }
                               setState(() => _isSaving = true);
                               try {
                                 await provider
@@ -2958,6 +3187,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                       remarks: res.note,
                                     );
                                 if (context.mounted) {
+                                  if (mounted) setState(() => _isSaving = false);
                                   if (_selectedRouteId != null) {
                                     _persistRoute(_selectedRouteId!);
                                   }
@@ -2994,41 +3224,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                               }
                             },
                     ),
-                    const SizedBox(height: 10),
                   ],
-
-                  // 8. DIRECT SAVE BUTTON (NO PHOTO, NO NOTES)
-                  ElevatedButton.icon(
-                    icon: _isSaving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : const Icon(Icons.check_circle_outline, size: 20),
-                    label: Text(
-                      _isSaving
-                          ? 'Saving Collection...'
-                          : 'Direct Save Collection',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: firmPrimaryColor,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      elevation: 2,
-                    ),
-                    onPressed: _isSaving ? null : _saveCollection,
-                  ),
                   const SizedBox(height: 20),
                 ],
               ),

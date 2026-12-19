@@ -709,12 +709,13 @@ class _AddPartyDialogState extends State<AddPartyDialog> {
             );
           }
         }
-        await provider.saveEnglishNameOverride(
-          sourceName: savedShop!.name,
-          englishName: _englishNameCtrl.text.trim().isEmpty
-              ? savedShop.name
-              : _englishNameCtrl.text.trim(),
-        );
+        if (_englishNameCtrl.text.trim().isNotEmpty &&
+            _englishNameCtrl.text.trim() != savedShop!.name) {
+          await provider.saveEnglishNameOverride(
+            sourceName: savedShop.name,
+            englishName: _englishNameCtrl.text.trim(),
+          );
+        }
       } else if (isCreditor) {
         savedSupplier = await provider.addPurchaseParty(
           existingId: _linkedSupplier?.id,

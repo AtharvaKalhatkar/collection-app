@@ -604,12 +604,15 @@ class CollectionProvider extends ChangeNotifier {
 
   String formatOutletDisplay(String text) => _preferEnglishOutlets
       ? MarathiSearchHelper.toEnglishDisplay(text)
-      : text;
+      : MarathiSearchHelper.toMarathiDisplay(text);
 
-  /// Verified English alias only; outlet names without an explicit alias stay
-  /// in Marathi (transliteration is a display concern, not a data change).
-  String formatBillingDisplay(String text) =>
-      MarathiSearchHelper.toProperEnglishName(text).trim();
+  /// Follows the corner EN / Marathi toggle so Ledger, Billing, Day Book,
+  /// Dispatch & Receipts render clean proper English when EN is selected and
+  /// clean Marathi when switched back to Marathi.
+  String formatBillingDisplay(String text) => (_preferEnglishOutlets
+          ? MarathiSearchHelper.toEnglishDisplay(text)
+          : MarathiSearchHelper.toMarathiDisplay(text))
+      .trim();
 
   String englishNameOverrideFor(String sourceName) =>
       _englishNameAliases[MarathiSearchHelper.normalizeDisplayNameKey(
