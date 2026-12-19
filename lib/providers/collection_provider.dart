@@ -7330,6 +7330,7 @@ _Daily Collection Pro Cash Verification_
       pcsPerPatti: multiLeft ? 0 : primaryVar.pcsPerPatti,
       pattiPerOuter: multiLeft ? 0 : primaryVar.pattiPerOuter,
       pcsPerOuter: multiLeft ? 0 : primaryVar.pcsPerOuter,
+      pcsPerJar: multiLeft ? 0 : primaryVar.pcsPerJar,
       scheme: primaryVar.scheme.isNotEmpty ? primaryVar.scheme : product.scheme,
       availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
     );
@@ -8465,6 +8466,7 @@ _Daily Collection Pro Cash Verification_
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
+    int? pcsPerJar,
     bool preserveExistingBatchPrices = true,
   }) async {
     final updated = OrderCatalogService.applyStockAndRates(
@@ -8481,6 +8483,7 @@ _Daily Collection Pro Cash Verification_
       pcsPerPatti: pcsPerPatti,
       pattiPerOuter: pattiPerOuter,
       pcsPerOuter: pcsPerOuter,
+      pcsPerJar: pcsPerJar,
       preserveExistingBatchPrices:
           preserveExistingBatchPrices && (batchId == null && batchNo == null),
     );

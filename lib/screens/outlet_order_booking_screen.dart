@@ -181,6 +181,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           pcsPerPatti: item.pcsPerPatti,
           pattiPerOuter: item.pattiPerOuter,
           pcsPerOuter: item.pcsPerOuter,
+          pcsPerJar: item.pcsPerJar,
           weightKg: item.weightKg,
           photoUrl: item.photoUrl,
           photoBase64: item.photoBase64,
@@ -211,6 +212,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             pcsPerPatti: cartItem.pcsPerPatti,
             pattiPerOuter: cartItem.pattiPerOuter,
             pcsPerOuter: cartItem.pcsPerOuter,
+            pcsPerJar: cartItem.pcsPerJar,
             setQtyControllerText: false,
           );
         }
@@ -476,6 +478,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   pcsPerPatti: selectedSku.pcsPerPatti,
                   pattiPerOuter: selectedSku.pattiPerOuter,
                   pcsPerOuter: selectedSku.pcsPerOuter,
+                  pcsPerJar: selectedSku.pcsPerJar,
                 );
               }
               _syncControllersForProduct(
@@ -529,6 +532,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   _orderUnitOptionsFor(CatalogProduct product) {
     final upc = product.unitsPerCase > 0 ? product.unitsPerCase : 1;
     final outerPcs = product.effectivePcsPerOuter;
+    final jarPcs = product.pcsPerJar;
     final pattiPcs = product.pcsPerPatti;
     final unitUpper = product.defaultUnit.trim().isEmpty
         ? 'PCS'
@@ -548,6 +552,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           shortLabel: 'Ot',
           pcsPerUnit: outerPcs,
         ),
+      if (jarPcs > 0)
+        (
+          code: 'JR',
+          label: 'Jar ($jarPcs PCS)',
+          shortLabel: 'Jr',
+          pcsPerUnit: jarPcs,
+        ),
       if (pattiPcs > 0)
         (
           code: 'PT',
@@ -566,9 +577,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   String _defaultOrderUnitCode({
     required int pcsPerPatti,
+    int pcsPerJar = 0,
     required int pcsPerOuter,
   }) {
     if (pcsPerPatti > 0) return 'PT';
+    if (pcsPerJar > 0) return 'JR';
     if (pcsPerOuter > 0) return 'OT';
     return 'UT';
   }
@@ -580,6 +593,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     required int pcsPerPatti,
     required int pattiPerOuter,
     required int pcsPerOuter,
+    int pcsPerJar = 0,
     bool setQtyControllerText = true,
   }) {
     final effOuter = PackHierarchyHelper.effectivePcsPerOuter(
@@ -591,6 +605,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       _lockedTiersByKey.remove(cartKey);
       _selectedOrderUnitByKey[cartKey] ??= _defaultOrderUnitCode(
         pcsPerPatti: pcsPerPatti,
+        pcsPerJar: pcsPerJar,
         pcsPerOuter: effOuter,
       );
       if (setQtyControllerText) {
@@ -604,10 +619,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       pcsPerPatti: pcsPerPatti,
       pattiPerOuter: pattiPerOuter,
       pcsPerOuter: pcsPerOuter,
+      pcsPerJar: pcsPerJar,
     );
     final entries = <({String code, int qty})>[
       if (d.cases > 0) (code: 'CS', qty: d.cases),
       if (d.outers > 0) (code: 'OT', qty: d.outers),
+      if (d.jars > 0) (code: 'JR', qty: d.jars),
       if (d.pattis > 0) (code: 'PT', qty: d.pattis),
       if (d.units > 0) (code: 'UT', qty: d.units),
     ];
@@ -648,6 +665,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         pcsPerPatti: product.pcsPerPatti,
         pattiPerOuter: product.pattiPerOuter,
         pcsPerOuter: product.pcsPerOuter,
+        pcsPerJar: product.pcsPerJar,
         setQtyControllerText: false,
       );
     }
@@ -659,16 +677,19 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         pcsPerPatti: product.pcsPerPatti,
         pattiPerOuter: product.pattiPerOuter,
         pcsPerOuter: product.pcsPerOuter,
+        pcsPerJar: product.pcsPerJar,
       );
       final code =
           _selectedOrderUnitByKey[cartKey] ??
           _defaultOrderUnitCode(
             pcsPerPatti: product.pcsPerPatti,
+            pcsPerJar: product.pcsPerJar,
             pcsPerOuter: product.effectivePcsPerOuter,
           );
       final val = switch (code) {
         'CS' => d.cases,
         'OT' => d.outers,
+        'JR' => d.jars,
         'PT' => d.pattis,
         _ => d.units,
       };
@@ -1122,6 +1143,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           pcsPerPatti: effective.pcsPerPatti,
           pattiPerOuter: effective.pattiPerOuter,
           pcsPerOuter: effective.effectivePcsPerOuter,
+          pcsPerJar: effective.pcsPerJar,
           weightKg: resolvedWeightKg,
           photoUrl: effective.photoUrl,
           photoBase64: effective.photoBase64,
@@ -1379,6 +1401,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               [
                 if (prod.pcsPerPatti > 0)
                   '1 Pt=${prod.pcsPerPatti} PCS',
+                if (prod.pcsPerJar > 0)
+                  '1 Jr=${prod.pcsPerJar} PCS',
                 if (prod.effectivePcsPerOuter > 0)
                   '1 Ot=${prod.effectivePcsPerOuter} PCS',
               ].join(' • '),
@@ -1533,6 +1557,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         pcsPerPatti: initProdResolved.pcsPerPatti,
         pattiPerOuter: initProdResolved.pattiPerOuter,
         pcsPerOuter: initProdResolved.pcsPerOuter,
+        pcsPerJar: initProdResolved.pcsPerJar,
         setQtyControllerText: false,
       );
     }
@@ -1607,6 +1632,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             pcsPerPatti: eff.pcsPerPatti,
             pattiPerOuter: eff.pattiPerOuter,
             pcsPerOuter: eff.pcsPerOuter,
+            pcsPerJar: eff.pcsPerJar,
             setQtyControllerText: false,
           );
         }
@@ -3853,6 +3879,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                           nextSku.pattiPerOuter,
                                                       pcsPerOuter:
                                                           nextSku.pcsPerOuter,
+                                                      pcsPerJar:
+                                                          nextSku.pcsPerJar,
                                                     );
                                                   }
                                                   _syncControllersForProduct(
@@ -4084,6 +4112,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     final options = _orderUnitOptionsFor(product);
     final defaultCode = _defaultOrderUnitCode(
       pcsPerPatti: product.pcsPerPatti,
+      pcsPerJar: product.pcsPerJar,
       pcsPerOuter: product.effectivePcsPerOuter,
     );
     final rawCode = _selectedOrderUnitByKey[cartKey] ?? defaultCode;
@@ -4118,6 +4147,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             pcsPerPatti: product.pcsPerPatti,
             pattiPerOuter: product.pattiPerOuter,
             pcsPerOuter: product.pcsPerOuter,
+            pcsPerJar: product.pcsPerJar,
           )
         : '';
 
@@ -5457,11 +5487,15 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             pcsPerPatti: item.pcsPerPatti,
             pattiPerOuter: item.pattiPerOuter,
             pcsPerOuter: item.pcsPerOuter,
+            pcsPerJar: item.pcsPerJar,
           )
-        : (cases: item.cases, outers: 0, pattis: 0, units: item.units);
+        : (cases: item.cases, outers: 0, jars: 0, pattis: 0, units: item.units);
     final csCtrl = TextEditingController(text: '${initDecomp.cases}');
     final outerCtrl = TextEditingController(
       text: initDecomp.outers > 0 ? '${initDecomp.outers}' : '',
+    );
+    final jarCtrl = TextEditingController(
+      text: initDecomp.jars > 0 ? '${initDecomp.jars}' : '',
     );
     final pattiCtrl = TextEditingController(
       text: initDecomp.pattis > 0 ? '${initDecomp.pattis}' : '',
@@ -5550,6 +5584,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             0,
             99999,
           );
+          final editJars = (int.tryParse(jarCtrl.text.trim()) ?? 0).clamp(
+            0,
+            99999,
+          );
           final editPattis = (int.tryParse(pattiCtrl.text.trim()) ?? 0).clamp(
             0,
             99999,
@@ -5562,12 +5600,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               ? PackHierarchyHelper.totalUnitsFromTiers(
                   cases: editCases,
                   outers: editOuters,
+                  jars: editJars,
                   pattis: editPattis,
                   units: editLooseUnits,
                   unitsPerCase: item.unitsPerCase,
                   pcsPerPatti: item.pcsPerPatti,
                   pattiPerOuter: item.pattiPerOuter,
                   pcsPerOuter: item.pcsPerOuter,
+                  pcsPerJar: item.pcsPerJar,
                 )
               : ((editCases * (item.unitsPerCase > 0 ? item.unitsPerCase : 1)) +
                     editLooseUnits);
@@ -5578,6 +5618,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   pcsPerPatti: item.pcsPerPatti,
                   pattiPerOuter: item.pattiPerOuter,
                   pcsPerOuter: item.pcsPerOuter,
+                  pcsPerJar: item.pcsPerJar,
                 )
               : '';
           return AlertDialog(
@@ -5678,7 +5719,24 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           onChanged: (_) => setDlgState(() {}),
                         ),
                       ),
-                    if (item.effectivePcsPerOuter > 0 && item.pcsPerPatti > 0)
+                    if (item.effectivePcsPerOuter > 0 && item.pcsPerJar > 0)
+                      const SizedBox(width: 8),
+                    if (item.pcsPerJar > 0)
+                      Expanded(
+                        child: TextField(
+                          controller: jarCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: InputDecoration(
+                            labelText: 'Jar (${item.pcsPerJar} UT)',
+                          ),
+                          onChanged: (_) => setDlgState(() {}),
+                        ),
+                      ),
+                    if ((item.effectivePcsPerOuter > 0 || item.pcsPerJar > 0) &&
+                        item.pcsPerPatti > 0)
                       const SizedBox(width: 8),
                     if (item.pcsPerPatti > 0)
                       Expanded(
@@ -5968,6 +6026,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 );
                 final newOuters = (int.tryParse(outerCtrl.text.trim()) ?? 0)
                     .clamp(0, 99999);
+                final newJars = (int.tryParse(jarCtrl.text.trim()) ?? 0)
+                    .clamp(0, 99999);
                 final newPattis = (int.tryParse(pattiCtrl.text.trim()) ?? 0)
                     .clamp(0, 99999);
                 final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(
@@ -6009,12 +6069,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                   final tot = PackHierarchyHelper.totalUnitsFromTiers(
                     cases: newCs,
                     outers: newOuters,
+                    jars: newJars,
                     pattis: newPattis,
                     units: newUt,
                     unitsPerCase: item.unitsPerCase,
                     pcsPerPatti: item.pcsPerPatti,
                     pattiPerOuter: item.pattiPerOuter,
                     pcsPerOuter: item.pcsPerOuter,
+                    pcsPerJar: item.pcsPerJar,
                   );
                   final upc = item.unitsPerCase > 0 ? item.unitsPerCase : 1;
                   rawNormCs = tot ~/ upc;
@@ -6041,10 +6103,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         pcsPerPatti: item.pcsPerPatti,
                         pattiPerOuter: item.pattiPerOuter,
                         pcsPerOuter: item.pcsPerOuter,
+                        pcsPerJar: item.pcsPerJar,
                       )
                     : (
                         cases: norm.cases,
                         outers: 0,
+                        jars: 0,
                         pattis: 0,
                         units: norm.units,
                       );
@@ -6094,6 +6158,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       pcsPerPatti: item.pcsPerPatti,
                       pattiPerOuter: item.pattiPerOuter,
                       pcsPerOuter: item.pcsPerOuter,
+                      pcsPerJar: item.pcsPerJar,
                     );
                   }
                   _syncControllersForProduct(
@@ -6119,6 +6184,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     ).then((_) {
       csCtrl.dispose();
       outerCtrl.dispose();
+      jarCtrl.dispose();
       pattiCtrl.dispose();
       utCtrl.dispose();
       schemeCtrl.dispose();

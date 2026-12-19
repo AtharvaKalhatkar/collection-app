@@ -990,5 +990,208 @@ void main() {
         );
       },
     );
+
+    test(
+      'PackHierarchyHelper & CatalogProduct/OrderItem JSON support Jar packing cleanly alongside Patti and Outer',
+      () {
+        final tot = PackHierarchyHelper.totalUnitsFromTiers(
+          cases: 1,
+          outers: 1,
+          jars: 1,
+          pattis: 2,
+          units: 5,
+          unitsPerCase: 500,
+          pcsPerOuter: 200,
+          pcsPerJar: 50,
+          pcsPerPatti: 10,
+        );
+        expect(tot, 775); // 500 + 200 + 50 + 20 + 5
+
+        final decomp = PackHierarchyHelper.decomposeTotalUnits(
+          totalUnits: 775,
+          unitsPerCase: 500,
+          pcsPerOuter: 200,
+          pcsPerJar: 50,
+          pcsPerPatti: 10,
+        );
+        expect(decomp.cases, 1);
+        expect(decomp.outers, 1);
+        expect(decomp.jars, 1);
+        expect(decomp.pattis, 2);
+        expect(decomp.units, 5);
+
+        expect(
+          PackHierarchyHelper.formatBreakdown(
+            totalUnits: 775,
+            unitsPerCase: 500,
+            pcsPerOuter: 200,
+            pcsPerJar: 50,
+            pcsPerPatti: 10,
+          ),
+          '1 CS 1 Ot 1 Jr 2 Pt 5 UT',
+        );
+
+        final prod = CatalogProduct(
+          id: 'jar_test_prod',
+          name: 'Test Candy Jar',
+          category: 'Food',
+          company: 'Purva',
+          rate: 2.0,
+          unitsPerCase: 500,
+          pcsPerJar: 50,
+          pcsPerPatti: 10,
+        );
+        expect(prod.hasMultiTierPacking, isTrue);
+        final roundtripProd = CatalogProduct.fromJson(prod.toJson());
+        expect(roundtripProd.pcsPerJar, 50);
+        expect(roundtripProd.pcsPerPatti, 10);
+
+        final orderItem = OrderItem(
+          productId: prod.id,
+          productName: prod.name,
+          company: prod.company,
+          category: prod.category,
+          packing: '₹5 • Candy',
+          rate: 2.0,
+          quantity: 120,
+          unitsPerCase: 500,
+          pcsPerJar: 50,
+          pcsPerPatti: 10,
+          cases: 0,
+          units: 120,
+        );
+        expect(orderItem.tierBreakdownLabel, '2 Jr 2 Pt');
+        final roundtripItem = OrderItem.fromJson(orderItem.toJson());
+        expect(roundtripItem.pcsPerJar, 50);
+        expect(roundtripItem.tierBreakdownLabel, '2 Jr 2 Pt');
+      },
+    );
+
+    testWidgets(
+      'AddProductDialog exposes + Jar chip alongside + Patti and + Outer, saves pcsPerJar, and Order Booking calculates Jar qty cleanly',
+      (WidgetTester tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        addTearDown(() => OrderCatalogService.setCustomProducts(const []));
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final target = OrderCatalogService.findProductById(keshKingId)!;
+        await tester.pumpWidget(
+          ChangeNotifierProvider<CollectionProvider>.value(
+            value: provider,
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => Center(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        showDialog<void>(
+                          context: ctx,
+                          builder: (_) => AddProductDialog(
+                            existingProduct: target,
+                            enableSchemeAndStock: true,
+                          ),
+                        );
+                      },
+                      child: const Text('OpenAltUnitDialog'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('OpenAltUnitDialog'));
+        await tester.pumpAndSettle();
+
+        // All 3 chips (+ Patti, + Outer, + Jar) appear under Add Alt. Unit
+        expect(
+          find.byKey(const ValueKey('add_prod_enable_patti_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('add_prod_enable_outer_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('add_prod_enable_jar_btn')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('add_prod_enable_jar_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('add_prod_jar_units_field')),
+          '50',
+        );
+        await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+        await tester.pumpAndSettle();
+
+        final savedProd = OrderCatalogService.findProductById(keshKingId)!;
+        expect(savedProd.pcsPerJar, 50);
+
+        // Verify Jar (50 PCS) badge and Order Unit option work in OutletOrderBookingScreen
+        final route = await provider.addRoute(name: 'Jar Route');
+        final shop = await provider.addShop(
+          name: 'Jar Test Shop',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9881000055',
+          address: 'Bazar Peth',
+        );
+        final auth = AuthProvider();
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              home: OutletOrderBookingScreen(
+                shop: shop,
+                selectedDate: DateTime(2026, 12, 19, 12, 0),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('order_catalog_search_input')),
+          'Kesh King Onion',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('1 Jr=50 PCS'), findsOneWidget);
+        expect(find.text('Jar (50 PCS)'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('order_tier_qty_input_$keshKingCartKey')),
+          '3',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('= 150'), findsOneWidget);
+        await tester.tap(find.text('Submit Order'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Pack: 3 Jr (= 150 Pcs)'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

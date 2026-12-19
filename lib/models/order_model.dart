@@ -143,6 +143,7 @@ class ProductPackVariant {
   final int pcsPerPatti;
   final int pattiPerOuter;
   final int pcsPerOuter;
+  final int pcsPerJar;
   final String margin;
   final String defaultUnit;
   final double rate;
@@ -163,6 +164,7 @@ class ProductPackVariant {
     this.pcsPerPatti = 0,
     this.pattiPerOuter = 0,
     this.pcsPerOuter = 0,
+    this.pcsPerJar = 0,
     this.margin = '',
     this.defaultUnit = 'Pcs',
     this.rate = 0.0,
@@ -194,7 +196,8 @@ class ProductPackVariant {
     pcsPerOuter: pcsPerOuter,
   );
 
-  bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
+  bool get hasMultiTierPacking =>
+      pcsPerPatti > 0 || pcsPerJar > 0 || effectivePcsPerOuter > 0;
 
   ProductPackVariant copyWith({
     String? label,
@@ -202,6 +205,7 @@ class ProductPackVariant {
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
+    int? pcsPerJar,
     String? margin,
     String? defaultUnit,
     double? rate,
@@ -222,6 +226,7 @@ class ProductPackVariant {
     pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
     pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
     pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
+    pcsPerJar: pcsPerJar ?? this.pcsPerJar,
     margin: margin ?? this.margin,
     defaultUnit: defaultUnit ?? this.defaultUnit,
     rate: rate ?? this.rate,
@@ -249,6 +254,7 @@ class ProductPackVariant {
     if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
     if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
     if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
+    if (pcsPerJar > 0) 'pcsPerJar': pcsPerJar,
     if (margin.isNotEmpty) 'margin': margin,
     if (defaultUnit != 'Pcs') 'defaultUnit': defaultUnit,
     if (rate > 0) 'rate': rate,
@@ -274,6 +280,7 @@ class ProductPackVariant {
         pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
         pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
         pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
+        pcsPerJar: (json['pcsPerJar'] as num?)?.toInt() ?? 0,
         margin: json['margin'] as String? ?? '',
         defaultUnit: json['defaultUnit'] as String? ?? 'Pcs',
         rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
@@ -374,6 +381,7 @@ class CatalogProduct {
   final int pcsPerPatti;
   final int pattiPerOuter;
   final int pcsPerOuter;
+  final int pcsPerJar;
 
   const CatalogProduct({
     required this.id,
@@ -417,6 +425,7 @@ class CatalogProduct {
     this.pcsPerPatti = 0,
     this.pattiPerOuter = 0,
     this.pcsPerOuter = 0,
+    this.pcsPerJar = 0,
   });
 
   int get effectivePcsPerOuter => PackHierarchyHelper.effectivePcsPerOuter(
@@ -425,7 +434,8 @@ class CatalogProduct {
     pcsPerOuter: pcsPerOuter,
   );
 
-  bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
+  bool get hasMultiTierPacking =>
+      pcsPerPatti > 0 || pcsPerJar > 0 || effectivePcsPerOuter > 0;
 
   bool get hasVariants => variants.isNotEmpty;
   /// True only when a product bundles 2+ internal pack variants.
@@ -537,6 +547,9 @@ class CatalogProduct {
       pcsPerOuter: isolateMultiVariantPacking
           ? variant.pcsPerOuter
           : (variant.pcsPerOuter > 0 ? variant.pcsPerOuter : pcsPerOuter),
+      pcsPerJar: isolateMultiVariantPacking
+          ? variant.pcsPerJar
+          : (variant.pcsPerJar > 0 ? variant.pcsPerJar : pcsPerJar),
       margin: variant.margin.isNotEmpty ? variant.margin : margin,
       defaultUnit: variant.defaultUnit.isNotEmpty
           ? variant.defaultUnit
@@ -623,6 +636,7 @@ class CatalogProduct {
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
+    int? pcsPerJar,
   }) => CatalogProduct(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -671,6 +685,7 @@ class CatalogProduct {
     pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
     pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
     pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
+    pcsPerJar: pcsPerJar ?? this.pcsPerJar,
   );
 
   Map<String, dynamic> toJson() => {
@@ -720,6 +735,7 @@ class CatalogProduct {
     if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
     if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
     if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
+    if (pcsPerJar > 0) 'pcsPerJar': pcsPerJar,
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -770,6 +786,7 @@ class CatalogProduct {
     pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
     pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
     pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
+    pcsPerJar: (json['pcsPerJar'] as num?)?.toInt() ?? 0,
   );
 }
 
@@ -859,6 +876,7 @@ class OrderItem {
   final int pcsPerPatti;
   final int pattiPerOuter;
   final int pcsPerOuter;
+  final int pcsPerJar;
   int quantity;
   String unit; // 'Pcs', 'Outer', 'Box', 'Nodes'
   int cases;
@@ -884,6 +902,7 @@ class OrderItem {
     this.pcsPerPatti = 0,
     this.pattiPerOuter = 0,
     this.pcsPerOuter = 0,
+    this.pcsPerJar = 0,
     required this.quantity,
     this.unit = 'Pcs',
     this.cases = 0,
@@ -934,6 +953,7 @@ class OrderItem {
           pcsPerPatti: pcsPerPatti,
           pattiPerOuter: pattiPerOuter,
           pcsPerOuter: pcsPerOuter,
+          pcsPerJar: pcsPerJar,
           quantity: quantity,
           unit: unit,
           cases: cases,
@@ -978,7 +998,8 @@ class OrderItem {
     pcsPerOuter: pcsPerOuter,
   );
 
-  bool get hasMultiTierPacking => pcsPerPatti > 0 || effectivePcsPerOuter > 0;
+  bool get hasMultiTierPacking =>
+      pcsPerPatti > 0 || pcsPerJar > 0 || effectivePcsPerOuter > 0;
 
   String get tierBreakdownLabel => PackHierarchyHelper.formatBreakdown(
     totalUnits: totalUnits,
@@ -986,6 +1007,7 @@ class OrderItem {
     pcsPerPatti: pcsPerPatti,
     pattiPerOuter: pattiPerOuter,
     pcsPerOuter: pcsPerOuter,
+    pcsPerJar: pcsPerJar,
   );
 
   double get effectiveSchemePerCase => schemePerCase > 0
@@ -1044,6 +1066,7 @@ class OrderItem {
     if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
     if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
     if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
+    if (pcsPerJar > 0) 'pcsPerJar': pcsPerJar,
     'quantity': totalUnits,
     'unit': unit,
     'cases': cases,
@@ -1086,6 +1109,7 @@ class OrderItem {
     pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
     pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
     pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
+    pcsPerJar: (json['pcsPerJar'] as num?)?.toInt() ?? 0,
     quantity: (json['quantity'] as num?)?.toInt() ?? 0,
     unit: json['unit'] as String? ?? 'Pcs',
     cases: (json['cases'] as num?)?.toInt() ?? 0,
@@ -1106,6 +1130,7 @@ class OrderItem {
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
+    int? pcsPerJar,
     int? quantity,
     String? unit,
     int? cases,
@@ -1130,6 +1155,7 @@ class OrderItem {
     pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
     pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
     pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
+    pcsPerJar: pcsPerJar ?? this.pcsPerJar,
     quantity: quantity ?? this.quantity,
     unit: unit ?? this.unit,
     cases: cases ?? this.cases,

@@ -5971,6 +5971,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                       '1 Pt=${resolvedPack.pcsPerPatti} PCS',
                                     if (resolvedPack.effectivePcsPerOuter > 0)
                                       '1 Ot=${resolvedPack.effectivePcsPerOuter} PCS',
+                                    if (resolvedPack.pcsPerJar > 0)
+                                      '1 Jr=${resolvedPack.pcsPerJar} PCS',
                                   ];
                                   final packSuffix = packParts.isNotEmpty
                                       ? ' • ${packParts.join(' • ')}'
@@ -6157,11 +6159,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final initOuterPcs = resolvedProd.effectivePcsPerOuter;
     bool showPatti = resolvedProd.pcsPerPatti > 0;
     bool showOuter = initOuterPcs > 0;
+    bool showJar = resolvedProd.pcsPerJar > 0;
     final pattiPcsCtrl = TextEditingController(
       text: resolvedProd.pcsPerPatti > 0 ? '${resolvedProd.pcsPerPatti}' : '',
     );
     final outerValCtrl = TextEditingController(
       text: initOuterPcs > 0 ? '$initOuterPcs' : '',
+    );
+    final jarValCtrl = TextEditingController(
+      text: resolvedProd.pcsPerJar > 0 ? '${resolvedProd.pcsPerJar}' : '',
     );
     final pFocus = FocusNode();
     final sFocus = FocusNode();
@@ -6181,6 +6187,9 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           final parsedOuterPcs = showOuter
               ? (int.tryParse(outerValCtrl.text.trim()) ?? 0).clamp(0, 99999)
               : 0;
+          final parsedJarPcs = showJar
+              ? (int.tryParse(jarValCtrl.text.trim()) ?? 0).clamp(0, 99999)
+              : 0;
 
           Future<void> saveQuickEdit() async {
             await provider.adjustProductVariantStock(
@@ -6195,6 +6204,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               pcsPerPatti: parsedPattiPcs,
               pattiPerOuter: 0,
               pcsPerOuter: parsedOuterPcs,
+              pcsPerJar: parsedJarPcs,
               preserveExistingBatchPrices: true,
             );
             if (dlgCtx.mounted) Navigator.pop(dlgCtx);
@@ -6306,7 +6316,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                     ),
                   ),
                   const SizedBox(height: 10),
-                  if (showPatti || showOuter) ...[
+                  if (showPatti || showOuter || showJar) ...[
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -6359,10 +6369,36 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                               ),
                             ),
                           ),
+                        if ((showPatti || showOuter) && showJar)
+                          const SizedBox(width: 8),
+                        if (showJar)
+                          Expanded(
+                            child: TextField(
+                              controller: jarValCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              onChanged: (_) => setDlgState(() {}),
+                              decoration: InputDecoration(
+                                labelText: '1 Jar = PCS',
+                                hintText: 'e.g. 50',
+                                border: const OutlineInputBorder(),
+                                suffixIcon: IconButton(
+                                  tooltip: 'Remove Jar',
+                                  icon: const Icon(Icons.close, size: 16),
+                                  onPressed: () => setDlgState(() {
+                                    showJar = false;
+                                    jarValCtrl.clear();
+                                  }),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ],
-                  if (!showPatti || !showOuter) ...[
+                  if (!showPatti || !showOuter || !showJar) ...[
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -6381,15 +6417,25 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             onPressed: () =>
                                 setDlgState(() => showOuter = true),
                           ),
+                        if (!showJar)
+                          ActionChip(
+                            avatar: const Icon(Icons.add, size: 15),
+                            label: const Text('Add 1 Jar (PCS)'),
+                            onPressed: () =>
+                                setDlgState(() => showJar = true),
+                          ),
                       ],
                     ),
                   ],
-                  if (parsedPattiPcs > 0 || parsedOuterPcs > 0) ...[
+                  if (parsedPattiPcs > 0 ||
+                      parsedOuterPcs > 0 ||
+                      parsedJarPcs > 0) ...[
                     const SizedBox(height: 6),
                     Text(
                       [
                         if (parsedPattiPcs > 0) '1 Patti = $parsedPattiPcs PCS',
                         if (parsedOuterPcs > 0) '1 Outer = $parsedOuterPcs PCS',
+                        if (parsedJarPcs > 0) '1 Jar = $parsedJarPcs PCS',
                         '1 CV = ${resolvedProd.unitsPerCase} PCS',
                       ].join(' • '),
                       style: const TextStyle(

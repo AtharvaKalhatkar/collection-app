@@ -1495,6 +1495,7 @@ class OrderCatalogService {
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
+    int? pcsPerJar,
   }) {
     final base = findProductById(productId);
     if (base == null) {
@@ -2064,6 +2065,9 @@ class OrderCatalogService {
           pcsPerOuter: pcsPerOuter != null && pcsPerOuter >= 0
               ? pcsPerOuter
               : v.pcsPerOuter,
+          pcsPerJar: pcsPerJar != null && pcsPerJar >= 0
+              ? pcsPerJar
+              : v.pcsPerJar,
         );
       }).toList();
 
@@ -2092,6 +2096,9 @@ class OrderCatalogService {
           pcsPerOuter: pcsPerOuter != null && pcsPerOuter >= 0
               ? pcsPerOuter
               : v.pcsPerOuter,
+          pcsPerJar: pcsPerJar != null && pcsPerJar >= 0
+              ? pcsPerJar
+              : v.pcsPerJar,
         );
       }
 
@@ -2142,6 +2149,13 @@ class OrderCatalogService {
                       pcsPerOuter >= 0
                   ? pcsPerOuter
                   : base.pcsPerOuter),
+        pcsPerJar: clearParentMultiTierLeak
+            ? 0
+            : (syncSingleVarPackToParent &&
+                      pcsPerJar != null &&
+                      pcsPerJar >= 0
+                  ? pcsPerJar
+                  : base.pcsPerJar),
         availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     } else {
@@ -2168,6 +2182,9 @@ class OrderCatalogService {
         pcsPerOuter: pcsPerOuter != null && pcsPerOuter >= 0
             ? pcsPerOuter
             : base.pcsPerOuter,
+        pcsPerJar: pcsPerJar != null && pcsPerJar >= 0
+            ? pcsPerJar
+            : base.pcsPerJar,
         availability: nextStock > 0 ? 'In Stock' : 'Out of Stock',
       );
     }
@@ -2199,6 +2216,7 @@ class OrderCatalogService {
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
+    int? pcsPerJar,
   }) {
     if (findProductById(productId) == null) return null;
     return applyStockAndRatesDetailed(
@@ -2221,6 +2239,7 @@ class OrderCatalogService {
       pcsPerPatti: pcsPerPatti,
       pattiPerOuter: pattiPerOuter,
       pcsPerOuter: pcsPerOuter,
+      pcsPerJar: pcsPerJar,
     ).product;
   }
 
