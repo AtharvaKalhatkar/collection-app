@@ -537,6 +537,43 @@ using (bucket_id = 'product-images');
     }
   }
 
+  /// Deletes cloud-stored image URLs from Cloudflare R2 (or legacy Supabase
+  /// Storage bucket `product-images`) once no longer needed (e.g. settled bills).
+  Future<void> deleteCloudPhotosByUrls(Iterable<String?> urls) async {
+    final seen = <String>{};
+    final supaPaths = <String>[];
+    const supaMarker = '/storage/v1/object/public/product-images/';
+
+    for (final raw in urls) {
+      final url = raw?.trim() ?? '';
+      if (url.isEmpty || !seen.add(url)) continue;
+
+      if (R2StorageService.isR2Url(url)) {
+        if (testR2Storage != null || !_isTestEnvironment) {
+          await _r2.deleteByUrl(url);
+        }
+        continue;
+      }
+
+      final markerIdx = url.indexOf(supaMarker);
+      if (markerIdx != -1) {
+        final afterMarker = url.substring(markerIdx + supaMarker.length);
+        final cleanPath = afterMarker.split('?').first.trim();
+        if (cleanPath.isNotEmpty) {
+          supaPaths.add(cleanPath);
+        }
+      }
+    }
+
+    if (supaPaths.isNotEmpty && await _ensureReady()) {
+      try {
+        await client.storage.from(productImagesBucket).remove(supaPaths);
+      } catch (e) {
+        debugPrint('Supabase storage cleanup notice: $e');
+      }
+    }
+  }
+
   /// Uploads pending bill/chitti photos to Cloudflare R2
   /// (`pending_bills/<billId>_<idx>_<ts>.jpg`, with Supabase Storage fallback)
   /// so Postgres rows stay tiny (<1 KB) instead of stuffing multi-MB base64 strings.

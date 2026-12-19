@@ -1,13 +1,23 @@
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
+import 'package:daily_collection_app/providers/auth_provider.dart';
+import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/collections_list_screen.dart';
+import 'package:daily_collection_app/screens/make_collection_screen.dart';
+import 'package:daily_collection_app/services/location_tracking_service.dart';
 import 'package:daily_collection_app/services/r2_storage_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
+import 'package:daily_collection_app/utils/shop_proximity_helper.dart';
 
 Uint8List _sampleJpgBytes(int w, int h) {
   final image = img.Image(width: w, height: h);
@@ -294,6 +304,252 @@ void main() {
         expect(
           ops,
           containsAll(['DELETE:products/prod_55.jpg', 'DELETE:products/prod_55.png']),
+        );
+      },
+    );
+
+    test(
+      'recordCollectionForPendingBill deletes R2 photo only after final full payment, not partial payment',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        final deletedKeys = <String>[];
+        final uploadedKeys = <String>[];
+        final mockR2 = R2StorageService(
+          httpClient: MockClient((req) async {
+            final key = req.url.path.substring(1);
+            if (req.method == 'PUT') {
+              uploadedKeys.add(key);
+              return http.Response(
+                jsonEncode({
+                  'ok': true,
+                  'key': key,
+                  'url': '${R2StorageService.workerBaseUrl}/$key?v=1',
+                }),
+                200,
+              );
+            }
+            if (req.method == 'DELETE') {
+              deletedKeys.add(key);
+              return http.Response(jsonEncode({'ok': true}), 200);
+            }
+            return http.Response('ok', 200);
+          }),
+        );
+
+        final svc = SupabaseService();
+        svc.testR2Storage = mockR2;
+        addTearDown(() => svc.testR2Storage = null);
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        final route = await provider.addRoute(name: 'Chakan');
+        final shop = await provider.addShop(
+          name: 'Laxmi Kirana',
+          routeId: route.id,
+          routeName: route.name,
+          mobileNumber: '9881000010',
+          address: 'Main Road',
+        );
+
+        final photo1 = base64Encode(_sampleJpgBytes(24, 24));
+        final bill = PendingBillModel(
+          id: 'pb_settle_r2',
+          businessName: 'Purva Enterprises',
+          routeId: route.id,
+          routeName: route.name,
+          shopId: shop.id,
+          shopName: shop.name,
+          invoiceDate: DateTime(2026, 12, 19),
+          deliveryDate: DateTime(2026, 12, 19),
+          billNumber: 'PE9001',
+          totalAmount: 1000,
+          photosBase64: [photo1],
+        );
+        final saved = await provider.addPendingBill(bill);
+        expect(uploadedKeys.length, equals(1));
+        expect(R2StorageService.isR2Url(saved.allPhotos.first), isTrue);
+
+        // 1. Partial collection (₹400 of ₹1000) keeps R2 photo intact!
+        await provider.recordCollectionForPendingBill(
+          pendingBill: saved,
+          collectedAmount: 400,
+          paymentMode: PaymentMode.cash,
+          collectionDate: DateTime(2026, 12, 19),
+        );
+        expect(deletedKeys, isEmpty);
+        final afterPartial = provider.getPendingBillById(saved.id)!;
+        expect(afterPartial.status, equals('partial'));
+        expect(afterPartial.hasPhoto, isTrue);
+
+        // 2. Final collection (₹600 remaining) settles bill AND deletes R2 photo!
+        await provider.recordCollectionForPendingBill(
+          pendingBill: afterPartial,
+          collectedAmount: 600,
+          paymentMode: PaymentMode.upi,
+          collectionDate: DateTime(2026, 12, 19),
+        );
+        final afterFull = provider.getPendingBillById(saved.id)!;
+        expect(afterFull.isPaid, isTrue);
+        expect(afterFull.hasPhoto, isFalse);
+        expect(deletedKeys, equals([uploadedKeys.first]));
+        expect(
+          provider.collections.every((c) => !c.hasPhoto),
+          isTrue,
+          reason: 'Settled bill collections must purge photos too',
+        );
+      },
+    );
+  });
+
+  group('Collection 50m proximity sorting & light green UI', () {
+    testWidgets(
+      'MakeCollectionScreen and CollectionsListScreen float <=50m outlets to top in slight green',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        LocationTrackingService().setMockLivePosition(null, null);
+        addTearDown(() => LocationTrackingService().setMockLivePosition(null, null));
+
+        final provider = CollectionProvider();
+        await provider.initialize();
+        final r1 = await provider.addRoute(name: 'Beat A');
+        final r2 = await provider.addRoute(name: 'Beat B');
+
+        final farShop = await provider.addShop(
+          name: 'Far Horizon Store',
+          routeId: r1.id,
+          routeName: r1.name,
+          mobileNumber: '9881000011',
+          address: 'Far Road',
+          latitude: 18.8500,
+          longitude: 73.8800,
+        );
+        final nearShop = await provider.addShop(
+          name: 'Near Chowk Mart',
+          routeId: r2.id,
+          routeName: r2.name,
+          mobileNumber: '9881000012',
+          address: 'Market Chowk',
+          latitude: 18.86535,
+          longitude: 73.89800,
+        );
+
+        final now = DateTime(2026, 12, 19, 10, 0);
+        await provider.addPendingBill(
+          PendingBillModel(
+            id: 'pb_far_col',
+            businessName: 'Purva Enterprises',
+            routeId: r1.id,
+            routeName: r1.name,
+            shopId: farShop.id,
+            shopName: farShop.name,
+            invoiceDate: now,
+            deliveryDate: now,
+            billNumber: 'INV-FAR',
+            totalAmount: 2000,
+          ),
+        );
+        await provider.addPendingBill(
+          PendingBillModel(
+            id: 'pb_near_col',
+            businessName: 'Manas Sales',
+            routeId: r2.id,
+            routeName: r2.name,
+            shopId: nearShop.id,
+            shopName: nearShop.name,
+            invoiceDate: now,
+            deliveryDate: now,
+            billNumber: 'INV-NEAR',
+            totalAmount: 3500,
+          ),
+        );
+        await provider.addCollection(
+          CollectionModel(
+            id: 'col_far',
+            businessName: 'Purva Enterprises',
+            shopId: farShop.id,
+            shopName: farShop.name,
+            routeId: r1.id,
+            routeName: r1.name,
+            billNumber: 'INV-FAR',
+            billAmount: 2000,
+            collectedAmount: 500,
+            balanceRemaining: 1500,
+            paymentMode: PaymentMode.cash,
+            salesmanName: 'Akash',
+            collectedAt: now,
+            billDate: now,
+          ),
+          syncPendingBill: false,
+        );
+        await provider.addCollection(
+          CollectionModel(
+            id: 'col_near',
+            businessName: 'Manas Sales',
+            shopId: nearShop.id,
+            shopName: nearShop.name,
+            routeId: r2.id,
+            routeName: r2.name,
+            billNumber: 'INV-NEAR',
+            billAmount: 3500,
+            collectedAmount: 1000,
+            balanceRemaining: 2500,
+            paymentMode: PaymentMode.cash,
+            salesmanName: 'Akash',
+            collectedAt: now.subtract(const Duration(minutes: 10)),
+            billDate: now,
+          ),
+          syncPendingBill: false,
+        );
+
+        // GPS inside 50m of nearShop (18.86545, 73.89805 is ~12m away)
+        LocationTrackingService().setMockLivePosition(18.86545, 73.89805);
+
+        final auth = AuthProvider();
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+              ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+            ],
+            child: const MaterialApp(home: MakeCollectionScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('NEARBY OUTLETS WITHIN 50 M'), findsOneWidget);
+        expect(find.text('Near Chowk Mart'), findsOneWidget);
+
+        // Now verify CollectionsListScreen (Ledger + Invoices tabs) floats <=50m outlet on top in light green
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthProvider>.value(value: auth),
+              ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+            ],
+            child: const MaterialApp(home: CollectionsListScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final nearCard = tester.widget<Card>(
+          find.byKey(const ValueKey('ledger_card_col_near')),
+        );
+        final farCard = tester.widget<Card>(
+          find.byKey(const ValueKey('ledger_card_col_far')),
+        );
+        expect(nearCard.color, equals(ShopProximityHelper.nearbyFillColor));
+        expect(farCard.color, isNull);
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('ledger_card_col_near'))).dy,
+          lessThan(
+            tester
+                .getTopLeft(find.byKey(const ValueKey('ledger_card_col_far')))
+                .dy,
+          ),
         );
       },
     );

@@ -177,7 +177,21 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
 
         return StatefulBuilder(
           builder: (context, setModalState) {
-            final currentList = showAllRoutes ? allBizBills : bills;
+            final livePos = LocationTrackingService().currentLivePosition;
+            final otherRouteNearby = [
+              for (final b in allBizBills)
+                if (!bills.any((x) => x.id == b.id) &&
+                    ShopProximityHelper.isWithinRadius(
+                      ShopProximityHelper.distanceMeters(
+                        shop: provider.getShopById(b.shopId),
+                        currentPosition: livePos,
+                      ),
+                    ))
+                  b,
+            ];
+            final currentList = showAllRoutes
+                ? allBizBills
+                : <PendingBillModel>[...otherRouteNearby, ...bills];
             final filteredRaw = currentList.where((b) {
               if (query.isEmpty) return true;
               final q = query.toLowerCase();
@@ -189,7 +203,6 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       .contains(q) ||
                   MarathiSearchHelper.matches(b.routeName, q);
             }).toList();
-            final livePos = LocationTrackingService().currentLivePosition;
             final filtered = ShopProximityHelper.sortByProximity(
               filteredRaw,
               shopFor: (b) => provider.getShopById(b.shopId),
@@ -752,13 +765,56 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
             shopFor: (b) => provider.getShopById(b.shopId),
             currentPosition: livePos,
           );
-          final nearbyBills = sortedPendingBills.where((b) {
+          final allOpenBills = provider.pendingBills.where((b) {
+            if (b.status.trim().toLowerCase() == 'cancelled') return false;
+            if (provider.isBillAwaitingDelivery(b)) return false;
+            return !b.isPaid && b.balanceDue > 0.50;
+          }).toList();
+          final nearbyBillsWithDist = <({PendingBillModel bill, double meters})>[];
+          for (final b in allOpenBills) {
             final d = ShopProximityHelper.distanceMeters(
               shop: provider.getShopById(b.shopId),
               currentPosition: livePos,
             );
-            return ShopProximityHelper.isWithinRadius(d);
-          }).toList();
+            if (ShopProximityHelper.isWithinRadius(d)) {
+              nearbyBillsWithDist.add((bill: b, meters: d!));
+            }
+          }
+          nearbyBillsWithDist.sort((a, b) {
+            final aSame = a.bill.businessName == _selectedBusiness;
+            final bSame = b.bill.businessName == _selectedBusiness;
+            if (aSame != bSame) return aSame ? -1 : 1;
+            return a.meters.compareTo(b.meters);
+          });
+          final nearbyBills = [for (final item in nearbyBillsWithDist) item.bill];
+          final nearbyRouteIds = <String>{
+            for (final item in nearbyBillsWithDist) item.bill.routeId,
+            for (final r in routes)
+              if (provider.getShopsForRoute(r.id).any(
+                (s) => ShopProximityHelper.isWithinRadius(
+                  ShopProximityHelper.distanceMeters(
+                    shop: s,
+                    currentPosition: livePos,
+                  ),
+                ),
+              ))
+                r.id,
+          };
+          final sortedRoutes = nearbyRouteIds.isEmpty
+              ? routes
+              : [
+                  ...routes.where((r) => nearbyRouteIds.contains(r.id)),
+                  ...routes.where((r) => !nearbyRouteIds.contains(r.id)),
+                ];
+          final selectedBillDist = selectedBill != null
+              ? ShopProximityHelper.distanceMeters(
+                  shop: provider.getShopById(selectedBill.shopId),
+                  currentPosition: livePos,
+                )
+              : null;
+          final isSelectedBillNearby = ShopProximityHelper.isWithinRadius(
+            selectedBillDist,
+          );
           final crossFirm = ShopProximityHelper.computeCrossFirmFlags(
             allBills: provider.pendingBills,
             candidateShops: [
@@ -836,6 +892,144 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     hintWhenOffline:
                         'Location off • Tap “Refresh Location” so nearby pending-bill stores rise to the top',
                   ),
+                  if (nearbyBills.isNotEmpty) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: ShopProximityHelper.nearbyFillColor,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: ShopProximityHelper.nearbyBorderColor,
+                          width: 1.4,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.my_location_rounded,
+                                size: 15,
+                                color: ShopProximityHelper.nearbyAccentColor,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'NEARBY OUTLETS WITHIN 50 M (${nearbyBills.length})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color:
+                                        ShopProximityHelper.nearbyAccentColor,
+                                    letterSpacing: 0.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          for (int ni = 0; ni < nearbyBills.take(4).length; ni++) ...[
+                            if (ni > 0) const SizedBox(height: 6),
+                            Builder(
+                              builder: (ctx) {
+                                final nb = nearbyBills[ni];
+                                final d = ShopProximityHelper.distanceMeters(
+                                  shop: provider.getShopById(nb.shopId),
+                                  currentPosition: livePos,
+                                );
+                                final isChosen =
+                                    nb.id == _selectedPendingBillId;
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () => setState(() {
+                                    _selectedBusiness = nb.businessName;
+                                    _selectedRouteId = nb.routeId;
+                                    _selectedPendingBillId = nb.id;
+                                    _collectedAmountController.text = nb
+                                        .balanceDue
+                                        .toStringAsFixed(0);
+                                    _syncDefaultBank();
+                                    _persistRoute(nb.routeId);
+                                  }),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isChosen
+                                          ? const Color(0xFFDCFCE7)
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: isChosen
+                                            ? ShopProximityHelper
+                                                  .nearbyAccentColor
+                                            : ShopProximityHelper
+                                                  .nearbyBorderColor,
+                                        width: isChosen ? 1.5 : 1.0,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                provider.formatOutletDisplay(
+                                                  nb.shopName,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF0F172A),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '#${nb.billNumber} • ${nb.firmName == "Purva Enterprises" ? "Purva" : "Manas"} • ${d != null ? ShopProximityHelper.formatDistanceLabel(d) : "Nearby"}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: ShopProximityHelper
+                                                      .nearbyAccentColor,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          CurrencyFormatter.format(
+                                            nb.balanceDue,
+                                          ),
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppTheme.balanceDueColor,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                   // 1. FIRM SELECTOR (Purva Enterprises / Manas Sales)
                   const Text(
                     '1. SELECT FIRM / COMPANY',
@@ -962,17 +1156,18 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         isExpanded: true,
-                        value: routes.any((r) => r.id == _selectedRouteId)
+                        value: sortedRoutes.any((r) => r.id == _selectedRouteId)
                             ? _selectedRouteId
                             : null,
                         hint: const Text('Select Route'),
-                        items: routes.map((r) {
+                        items: sortedRoutes.map((r) {
                           final billsCount = provider
                               .getPendingBillsForRoute(
                                 r.id,
                                 businessName: _selectedBusiness,
                               )
                               .length;
+                          final hasNearby = nearbyRouteIds.contains(r.id);
                           return DropdownMenuItem<String>(
                             value: r.id,
                             child: Row(
@@ -983,12 +1178,45 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     r.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
+                                    style: TextStyle(
+                                      fontWeight: hasNearby
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
                                       fontSize: 14,
+                                      color: hasNearby
+                                          ? ShopProximityHelper
+                                                .nearbyAccentColor
+                                          : null,
                                     ),
                                   ),
                                 ),
+                                if (hasNearby) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          ShopProximityHelper.nearbyFillColor,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color: ShopProximityHelper
+                                            .nearbyBorderColor,
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'NEARBY',
+                                      style: TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        color: ShopProximityHelper
+                                            .nearbyAccentColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 const SizedBox(width: 8),
                                 Text(
                                   '$billsCount pending bills',
@@ -1138,13 +1366,19 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: isSelectedBillNearby
+                            ? ShopProximityHelper.nearbyFillColor
+                            : Colors.white,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: selectedBill != null
-                              ? firmPrimaryColor
-                              : AppTheme.border,
-                          width: selectedBill != null ? 1.5 : 1.0,
+                          color: isSelectedBillNearby
+                              ? ShopProximityHelper.nearbyBorderColor
+                              : (selectedBill != null
+                                    ? firmPrimaryColor
+                                    : AppTheme.border),
+                          width: (selectedBill != null || isSelectedBillNearby)
+                              ? 1.5
+                              : 1.0,
                         ),
                       ),
                       child: Row(

@@ -4982,6 +4982,39 @@ class CollectionProvider extends ChangeNotifier {
     }
   }
 
+  bool _isPhotoUrlReferenced(String url) {
+    final target = url.trim();
+    if (target.isEmpty) return false;
+    for (final pb in _pendingBills) {
+      if (pb.allPhotos.any((p) => p.trim() == target)) return true;
+    }
+    for (final c in _collections) {
+      if ((c.photoUrl?.trim() ?? '') == target) return true;
+      if (c.allPhotoSources.any((p) => p.trim() == target)) return true;
+    }
+    return false;
+  }
+
+  /// Deletes cloud photo URLs (R2 / Supabase Storage) only if no remaining
+  /// pending bill or collection still references them.
+  Future<void> _deleteUnreferencedCloudPhotos(
+    Iterable<String?> candidateUrls,
+  ) async {
+    final toDelete = <String>[];
+    for (final raw in candidateUrls) {
+      final url = raw?.trim() ?? '';
+      if (url.isEmpty ||
+          (!url.startsWith('http://') && !url.startsWith('https://'))) {
+        continue;
+      }
+      if (!_isPhotoUrlReferenced(url)) {
+        toDelete.add(url);
+      }
+    }
+    if (toDelete.isEmpty) return;
+    await _supabase.deleteCloudPhotosByUrls(toDelete);
+  }
+
   Future<CollectionModel> _offloadCollectionPhotoIfNeeded(
     CollectionModel collection,
   ) async {
@@ -5026,6 +5059,9 @@ class CollectionProvider extends ChangeNotifier {
     }
 
     final isSettled = (collection.balanceRemaining ?? 0.0) <= 0.50;
+    final settledIncomingPhotos = isSettled && collection.hasPhoto
+        ? <String?>[...collection.allPhotoSources, collection.photoUrl]
+        : const <String?>[];
     var finalCollection = isSettled && collection.hasPhoto
         ? collection.copyWith(clearPhoto: true)
         : collection;
@@ -5117,6 +5153,9 @@ class CollectionProvider extends ChangeNotifier {
         finalCollection.billNumber,
         finalCollection.shopId,
       );
+      if (settledIncomingPhotos.isNotEmpty) {
+        await _deleteUnreferencedCloudPhotos(settledIncomingPhotos);
+      }
     }
   }
 
@@ -5155,6 +5194,7 @@ class CollectionProvider extends ChangeNotifier {
 
     final updatedBills = <PendingBillModel>[];
     final settledDispatchBillIds = <String>[];
+    final settledPhotoUrlsToDelete = <String>[];
 
     for (int i = 0; i < _pendingBills.length; i++) {
       final pb = _pendingBills[i];
@@ -5203,6 +5243,9 @@ class CollectionProvider extends ChangeNotifier {
       if ((nextCollected - pb.collectedAmount).abs() > 0.001 ||
           nextStatus != pb.status ||
           (shouldBePaid && pb.hasPhoto)) {
+        if (shouldBePaid && pb.hasPhoto) {
+          settledPhotoUrlsToDelete.addAll(pb.allPhotos);
+        }
         final updated = pb.copyWith(
           collectedAmount: nextCollected,
           status: nextStatus,
@@ -5238,6 +5281,9 @@ class CollectionProvider extends ChangeNotifier {
 
     for (final billId in settledDispatchBillIds) {
       await _updateDispatchStatus(billId, 'delivered_paid');
+    }
+    if (settledPhotoUrlsToDelete.isNotEmpty) {
+      await _deleteUnreferencedCloudPhotos(settledPhotoUrlsToDelete);
     }
     return true;
   }
@@ -5283,6 +5329,7 @@ class CollectionProvider extends ChangeNotifier {
     final cleanBill = billNumber.trim().toLowerCase();
     final cleanShopId = shopId?.trim().toLowerCase();
     final updatedColls = <CollectionModel>[];
+    final urlsToDelete = <String?>[];
 
     for (int i = 0; i < _collections.length; i++) {
       final c = _collections[i];
@@ -5291,6 +5338,8 @@ class CollectionProvider extends ChangeNotifier {
             cleanShopId.isEmpty ||
             c.shopId.trim().toLowerCase() == cleanShopId) {
           if (c.hasPhoto) {
+            urlsToDelete.addAll(c.allPhotoSources);
+            urlsToDelete.add(c.photoUrl);
             final updated = c.copyWith(clearPhoto: true);
             _collections[i] = updated;
             updatedColls.add(updated);
@@ -5308,6 +5357,9 @@ class CollectionProvider extends ChangeNotifier {
       if (await _supabase.saveCollectionsBulk(updatedColls)) {
         await _clearDirty(_dirtyCollectionIds, _keyDirtyCollections, ids);
       }
+    }
+    if (urlsToDelete.isNotEmpty) {
+      await _deleteUnreferencedCloudPhotos(urlsToDelete);
     }
   }
 
@@ -5392,6 +5444,7 @@ class CollectionProvider extends ChangeNotifier {
       _locallyDeletedCollectionIds.remove(id);
       await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
     }
+    await _deleteUnreferencedCloudPhotos([...coll.allPhotoSources, coll.photoUrl]);
   }
 
   Future<void> deleteBillSummary(BillSummary bill) async {
@@ -5421,6 +5474,12 @@ class CollectionProvider extends ChangeNotifier {
     final pendingBillIdsToDelete = <String>{
       for (final pb in matchingPendingBills) pb.id,
     };
+
+    final candidateDeletedUrls = <String?>[
+      for (final c in matchingCollections) ...c.allPhotoSources,
+      for (final c in matchingCollections) c.photoUrl,
+      for (final pb in matchingPendingBills) ...pb.allPhotos,
+    ];
 
     for (final id in collIdsToDelete) {
       _dirtyCollectionIds.remove(id);
@@ -5491,6 +5550,7 @@ class CollectionProvider extends ChangeNotifier {
         );
       }
     }
+    await _deleteUnreferencedCloudPhotos(candidateDeletedUrls);
   }
 
   List<CollectionModel> getCollectionsForShop(String shopId) {
@@ -5740,6 +5800,7 @@ class CollectionProvider extends ChangeNotifier {
   Future<void> updatePendingBill(PendingBillModel updatedBill) async {
     final idx = _pendingBills.indexWhere((b) => b.id == updatedBill.id);
     if (idx != -1) {
+      final previousPhotos = List<String>.from(_pendingBills[idx].allPhotos);
       _pendingBills[idx] = updatedBill;
       _dirtyBillIds.add(updatedBill.id);
       notifyListeners();
@@ -5763,6 +5824,13 @@ class CollectionProvider extends ChangeNotifier {
       if (ok) {
         _dirtyBillIds.remove(updatedBill.id);
         await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
+      }
+      final keptSet = prepared.allPhotos.map((e) => e.trim()).toSet();
+      final removedPhotos = previousPhotos
+          .where((oldUrl) => !keptSet.contains(oldUrl.trim()))
+          .toList();
+      if (removedPhotos.isNotEmpty) {
+        await _deleteUnreferencedCloudPhotos(removedPhotos);
       }
     }
   }
@@ -5795,6 +5863,12 @@ class CollectionProvider extends ChangeNotifier {
         )
         .toList();
     final deletedCollIds = collsToDelete.map((c) => c.id).toList();
+
+    final deletedPhotoUrls = <String?>[
+      ...pb.allPhotos,
+      for (final c in collsToDelete) ...c.allPhotoSources,
+      for (final c in collsToDelete) c.photoUrl,
+    ];
 
     for (final cid in deletedCollIds) {
       _dirtyCollectionIds.remove(cid);
@@ -5834,6 +5908,7 @@ class CollectionProvider extends ChangeNotifier {
         _cloudDeletedBillIds.toList(),
       );
     }
+    await _deleteUnreferencedCloudPhotos(deletedPhotoUrls);
   }
 
   Future<void> syncPendingBillsFromCloud() async {

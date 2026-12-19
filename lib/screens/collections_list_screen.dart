@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
+import '../services/location_tracking_service.dart';
 import '../models/payment_mode.dart';
 import '../models/bill_summary.dart';
 import '../utils/currency_formatter.dart';
+import '../utils/shop_proximity_helper.dart';
 import '../utils/theme.dart';
 import 'collection_details_dialog.dart';
 import 'make_collection_screen.dart';
@@ -15,6 +18,7 @@ import '../widgets/fullscreen_image_viewer.dart';
 import '../models/shop_model.dart';
 import '../utils/marathi_search_helper.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/nearby_proximity_trigger.dart';
 
 class CollectionsListScreen extends StatefulWidget {
   final int initialTabIndex;
@@ -475,14 +479,31 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
 
     final subtotalCollected = filteredList.fold(0.0, (s, c) => s + c.collectedAmount);
     final subtotalBalance = provider.calculateTotalBalanceDue(filteredList);
+    final auth = context.read<AuthProvider>();
 
-    return Column(
-      children: [
-        // Filter Bar
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          color: Colors.white,
-          child: Column(
+    return ValueListenableBuilder<({double latitude, double longitude})?>(
+      valueListenable: LocationTrackingService().livePositionNotifier,
+      builder: (context, livePos, _) {
+        final sortedList = ShopProximityHelper.sortByProximity(
+          filteredList,
+          shopFor: (c) => provider.getShopById(c.shopId),
+          currentPosition: livePos,
+        );
+        return Column(
+          children: [
+            NearbyProximityTrigger(
+              auth: auth,
+              provider: provider,
+              hintWhenNearby:
+                  'Location on • Stores within 50 m float to top & highlight light green',
+              hintWhenOffline:
+                  'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
+            ),
+            // Filter Bar
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              color: Colors.white,
+              child: Column(
             children: [
               _buildFirmFilterBar(provider),
               // Date & Business Filter Row
@@ -674,9 +695,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  itemCount: filteredList.length,
+                  itemCount: sortedList.length,
                   itemBuilder: (context, index) {
-                    final item = filteredList[index];
+                    final item = sortedList[index];
                     final modeColor = _getModeColor(item.paymentMode);
                     final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
                     final billSummary = provider.getBillSummary(item.shopId, item.billNumber);
@@ -687,9 +708,25 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                         : provider.getPhotosForBill(item.billNumber, shopId: item.shopId, shopName: item.shopName);
                     final firstPhoto = billPhotos.isNotEmpty ? billPhotos.first : item.photoBase64;
                     final hasPhotoSource = firstPhoto != null && firstPhoto.trim().isNotEmpty;
+                    final distMeters = ShopProximityHelper.distanceMeters(
+                      shop: provider.getShopById(item.shopId),
+                      currentPosition: livePos,
+                    );
+                    final isNearby = ShopProximityHelper.isWithinRadius(distMeters);
 
                     return Card(
+                      key: ValueKey('ledger_card_${item.id}'),
                       margin: const EdgeInsets.only(bottom: 8),
+                      color: isNearby ? ShopProximityHelper.nearbyFillColor : null,
+                      shape: isNearby
+                          ? RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: const BorderSide(
+                                color: ShopProximityHelper.nearbyBorderColor,
+                                width: 1.5,
+                              ),
+                            )
+                          : null,
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
                         onTap: () {
@@ -791,6 +828,10 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
+                                    if (isNearby) ...[
+                                      NearbyStoreBadge(distanceMeters: distMeters!),
+                                      const SizedBox(height: 4),
+                                    ],
                                     Row(
                                       children: [
                                         Expanded(
@@ -932,6 +973,8 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 ),
         ),
       ],
+    );
+      },
     );
   }
 
@@ -1297,14 +1340,31 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
 
     final totalPendingDue = pendingBills.fold(0.0, (s, b) => s + b.balanceDue);
     final totalInvoiced = allSummaries.fold(0.0, (s, b) => s + b.billTotal);
+    final auth = context.read<AuthProvider>();
 
-    return Column(
-      children: [
-        // Filter bar for invoices
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          color: Colors.white,
-          child: Column(
+    return ValueListenableBuilder<({double latitude, double longitude})?>(
+      valueListenable: LocationTrackingService().livePositionNotifier,
+      builder: (context, livePos, _) {
+        final sortedDisplayed = ShopProximityHelper.sortByProximity(
+          displayedList,
+          shopFor: (b) => provider.getShopById(b.shopId),
+          currentPosition: livePos,
+        );
+        return Column(
+          children: [
+            NearbyProximityTrigger(
+              auth: auth,
+              provider: provider,
+              hintWhenNearby:
+                  'Location on • Stores within 50 m float to top & highlight light green',
+              hintWhenOffline:
+                  'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
+            ),
+            // Filter bar for invoices
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              color: Colors.white,
+              child: Column(
             children: [
               _buildFirmFilterBar(provider),
               // Date & Reset Filters Row
@@ -1686,7 +1746,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
 
         // Invoices List
         Expanded(
-          child: displayedList.isEmpty
+          child: sortedDisplayed.isEmpty
               ? Center(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -1704,18 +1764,38 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  itemCount: displayedList.length,
+                  itemCount: sortedDisplayed.length,
                   itemBuilder: (context, index) {
-                    final bill = displayedList[index];
+                    final bill = sortedDisplayed[index];
                     final isPending = bill.isPending;
+                    final distMeters = ShopProximityHelper.distanceMeters(
+                      shop: provider.getShopById(bill.shopId),
+                      currentPosition: livePos,
+                    );
+                    final isNearby = ShopProximityHelper.isWithinRadius(distMeters);
 
                     return Card(
+                      key: ValueKey('invoice_card_${bill.shopId}_${bill.billNumber}'),
                       margin: const EdgeInsets.only(bottom: 10),
+                      color: isNearby ? ShopProximityHelper.nearbyFillColor : null,
+                      shape: isNearby
+                          ? RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: const BorderSide(
+                                color: ShopProximityHelper.nearbyBorderColor,
+                                width: 1.5,
+                              ),
+                            )
+                          : null,
                       child: Padding(
                         padding: const EdgeInsets.all(14.0),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (isNearby) ...[
+                              NearbyStoreBadge(distanceMeters: distMeters!),
+                              const SizedBox(height: 6),
+                            ],
                             // Header Row: Shop Name & Status Badge
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1946,6 +2026,8 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                 ),
         ),
       ],
+    );
+      },
     );
   }
 
