@@ -29,6 +29,7 @@ import '../services/backup_service.dart';
 import '../services/auth_service.dart';
 import '../services/location_tracking_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
+import '../services/sms_gateway_service.dart';
 import '../services/whatsapp_cloud_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/file_download/file_download.dart';
@@ -2438,6 +2439,7 @@ class CollectionProvider extends ChangeNotifier {
       if (collStream != null) {
         _collectionsSubscription = collStream.listen(
           (cloudColls) async {
+            final previousCollIds = {for (final c in _collections) c.id};
             final merged = _mergeCloudEntity<CollectionModel>(
               localItems: _collections,
               cloudItems: cloudColls,
@@ -2454,6 +2456,10 @@ class CollectionProvider extends ChangeNotifier {
               _invalidateCaches();
               notifyListeners();
               await _storage.saveCollections(_collections);
+              final incoming = merged
+                  .where((c) => !previousCollIds.contains(c.id))
+                  .toList();
+              unawaited(_dispatchAutoSmsForSyncedCollections(incoming));
             }
           },
           onError: (e) {
@@ -2785,6 +2791,7 @@ class CollectionProvider extends ChangeNotifier {
           cachedById: cachedCollections,
         );
         if (collsRes.success) {
+          final previousCollIds = {for (final c in _collections) c.id};
           final merged = _mergeCloudEntity<CollectionModel>(
             localItems: _collections,
             cloudItems: collsRes.items,
@@ -2799,6 +2806,10 @@ class CollectionProvider extends ChangeNotifier {
             _collections = merged;
             await _storage.saveCollections(_collections);
             hasDataChanged = true;
+            final incoming = merged
+                .where((c) => !previousCollIds.contains(c.id))
+                .toList();
+            unawaited(_dispatchAutoSmsForSyncedCollections(incoming));
           }
         }
       }
@@ -5053,6 +5064,21 @@ class CollectionProvider extends ChangeNotifier {
     return updated;
   }
 
+  Future<void> _dispatchAutoSmsForSyncedCollections(
+    List<CollectionModel> incoming,
+  ) async {
+    if (incoming.isEmpty) return;
+    try {
+      await SmsGatewayService.instance.handleRemoteSyncedCollections(
+        newCollections: incoming,
+        phoneForShop: (shopId) => getShopById(shopId)?.mobileNumber,
+        formatShopName: formatOutletDisplay,
+      );
+    } catch (e) {
+      debugPrint('Remote Auto-SMS notice: $e');
+    }
+  }
+
   Future<void> _dispatchAutoWhatsAppReceipt({
     required String shopId,
     required String shopName,
@@ -5065,31 +5091,50 @@ class CollectionProvider extends ChangeNotifier {
     required String salesmanName,
     required DateTime collectionDate,
     required String dedupeKey,
+    List<String> extraDedupeIds = const [],
   }) async {
     try {
       final shop = getShopById(shopId);
       final rawMobile = shop?.mobileNumber.trim() ?? '';
       if (rawMobile.isEmpty) return;
+      final formattedShop = formatOutletDisplay(shopName);
+
       final cfg = await WhatsAppCloudService.instance.loadConfig(
         syncCloud: false,
       );
-      if (!cfg.enabled || !cfg.isConfigured) return;
-      await WhatsAppCloudService.instance.sendPaymentReceipt(
-        customerMobile: rawMobile,
-        customerName: formatOutletDisplay(shopName),
-        firmName: firmName,
-        billNo: billNo,
-        amountCollected: amountCollected,
-        balanceRemaining: balanceRemaining,
-        paymentMode: paymentMode,
-        modeBreakdownText: modeBreakdownText,
-        salesmanName: salesmanName,
-        collectionDate: collectionDate,
-        dedupeKey: dedupeKey,
-        configOverride: cfg,
-      );
+      if (cfg.enabled && cfg.isConfigured) {
+        await WhatsAppCloudService.instance.sendPaymentReceipt(
+          customerMobile: rawMobile,
+          customerName: formattedShop,
+          firmName: firmName,
+          billNo: billNo,
+          amountCollected: amountCollected,
+          balanceRemaining: balanceRemaining,
+          paymentMode: paymentMode,
+          modeBreakdownText: modeBreakdownText,
+          salesmanName: salesmanName,
+          collectionDate: collectionDate,
+          dedupeKey: dedupeKey,
+          configOverride: cfg,
+        );
+      }
+
+      final smsCfg = await SmsGatewayService.instance.loadConfig();
+      if (smsCfg.enabled) {
+        await SmsGatewayService.instance.sendReceiptSms(
+          customerMobile: rawMobile,
+          customerName: formattedShop,
+          firmName: firmName,
+          billNo: billNo,
+          amountCollected: amountCollected,
+          balanceRemaining: balanceRemaining,
+          modeLabel: modeBreakdownText ?? paymentMode.label,
+          dedupeKey: dedupeKey,
+          extraDedupeIds: extraDedupeIds,
+        );
+      }
     } catch (e) {
-      debugPrint('Auto WhatsApp receipt notice: $e');
+      debugPrint('Auto receipt messaging notice: $e');
     }
   }
 
@@ -6157,6 +6202,7 @@ class CollectionProvider extends ChangeNotifier {
     final newStatus = isFullyPaid ? 'paid' : 'partial';
 
     double runningCollected = pendingBill.collectedAmount;
+    final splitLegIds = <String>[];
     final baseRemark = (remarks != null && remarks.trim().isNotEmpty)
         ? remarks.trim()
         : null;
@@ -6217,6 +6263,7 @@ class CollectionProvider extends ChangeNotifier {
         syncPendingBill: false,
         sendAutoWhatsApp: false,
       );
+      splitLegIds.add(entry.id);
     }
 
     final updatedBill = pendingBill.copyWith(
@@ -6269,6 +6316,7 @@ class CollectionProvider extends ChangeNotifier {
         collectionDate: collectionDate,
         dedupeKey:
             'split_${pendingBill.id}_${collectionDate.millisecondsSinceEpoch}_${actualCollected.toStringAsFixed(0)}',
+        extraDedupeIds: splitLegIds,
       ),
     );
   }

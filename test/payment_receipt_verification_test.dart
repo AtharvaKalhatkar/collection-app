@@ -6,10 +6,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:daily_collection_app/models/payment_mode.dart';
+import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
 import 'package:daily_collection_app/services/r2_storage_service.dart';
+import 'package:daily_collection_app/services/sms_gateway_service.dart';
 import 'package:daily_collection_app/services/whatsapp_cloud_service.dart';
 import 'package:daily_collection_app/utils/currency_formatter.dart';
 import 'package:daily_collection_app/widgets/whatsapp_official_setup_dialog.dart';
@@ -287,6 +288,181 @@ Thank you!
       await tester.pumpAndSettle();
       final savedCfg = await WhatsAppCloudService.instance.loadConfig(syncCloud: false);
       expect(savedCfg.enabled, isTrue);
+    });
+  });
+
+  group('Office Mobile Auto-SMS Gateway Integration', () {
+    setUp(() {
+      SmsGatewayService.instance.resetForTest();
+      SharedPreferences.setMockInitialValues({
+        'forced_clean_transactions_v5': true,
+      });
+    });
+
+    tearDown(() => SmsGatewayService.instance.resetForTest());
+
+    test('builds single-part <=160 char ASCII SMS receipts cleanly', () {
+      final msg = SmsGatewayService.buildCompactReceiptSms(
+        firmName: 'Purva Enterprises',
+        customerName:
+            'Shri Mahalaxmi Super Market and General Kirana Stores Pvt Ltd',
+        billNo: 'PE-2026-9910',
+        amountCollected: 1250.5,
+        balanceRemaining: 420.0,
+        modeLabel: 'UPI',
+      );
+      expect(msg.length, lessThanOrEqualTo(160));
+      expect(msg, startsWith('Purva: Recd Rs.1250.50 (UPI) Bill#PE-2026-9910.'));
+      expect(msg, contains('Due Rs.420.'));
+      expect(msg, endsWith('Thanks!'));
+    });
+
+    test('groups remote synced split-payment legs into 1 SMS, skips old bills, and enforces dailyCap', () async {
+      final sentMessages = <({String phone, String body})>[];
+      final svc = SmsGatewayService.instance;
+      svc.testAndroidPlatformOverride = true;
+      svc.testPermissionChecker = () async => true;
+      svc.testSmsSender = (phone, body) async {
+        sentMessages.add((phone: phone, body: body));
+        return true;
+      };
+
+      final enabledAt = DateTime.now();
+      await SmsGatewayService.instance.saveConfig(
+        SmsGatewayConfig(
+          enabled: true,
+          enabledAtEpochMs: enabledAt.millisecondsSinceEpoch,
+          dailyCap: 2,
+        ),
+      );
+
+      final shopPhones = {'s1': '9822001122', 's2': '8390768833'};
+      final oldBackfill = CollectionModel(
+        id: 'old_col_1',
+        businessName: 'Purva Enterprises',
+        shopId: 's1',
+        shopName: 'Old Shop',
+        routeId: 'r1',
+        routeName: 'Chakan',
+        billNumber: 'OLD-1',
+        billAmount: 500,
+        collectedAmount: 500,
+        balanceRemaining: 0,
+        paymentMode: PaymentMode.cash,
+        collectedAt: enabledAt.subtract(const Duration(minutes: 10)),
+      );
+      final splitLeg1 = CollectionModel(
+        id: 'split_1',
+        businessName: 'Purva Enterprises',
+        shopId: 's2',
+        shopName: 'Sai Medical',
+        routeId: 'r1',
+        routeName: 'Pabal Road',
+        billNumber: 'P-101',
+        billAmount: 500,
+        collectedAmount: 200,
+        balanceRemaining: 300,
+        paymentMode: PaymentMode.cash,
+        collectedAt: enabledAt.add(const Duration(seconds: 1)),
+      );
+      final splitLeg2 = CollectionModel(
+        id: 'split_2',
+        businessName: 'Purva Enterprises',
+        shopId: 's2',
+        shopName: 'Sai Medical',
+        routeId: 'r1',
+        routeName: 'Pabal Road',
+        billNumber: 'P-101',
+        billAmount: 500,
+        collectedAmount: 100,
+        balanceRemaining: 200,
+        paymentMode: PaymentMode.upi,
+        collectedAt: enabledAt.add(const Duration(seconds: 2)),
+      );
+
+      await SmsGatewayService.instance.handleRemoteSyncedCollections(
+        newCollections: [oldBackfill, splitLeg1, splitLeg2],
+        phoneForShop: (id) => shopPhones[id],
+        formatShopName: (n) => n,
+      );
+
+      expect(sentMessages.length, equals(1));
+      expect(sentMessages.first.phone, equals('+918390768833'));
+      expect(sentMessages.first.body, contains('Recd Rs.300'));
+      expect(sentMessages.first.body, contains('Cash 200+UPI 100'));
+      expect(sentMessages.first.body, contains('Due Rs.200'));
+      expect(await SmsGatewayService.instance.getTodaySentCount(), equals(1));
+
+      // Re-processing same legs does NOT duplicate SMS
+      await SmsGatewayService.instance.handleRemoteSyncedCollections(
+        newCollections: [splitLeg1, splitLeg2],
+        phoneForShop: (id) => shopPhones[id],
+        formatShopName: (n) => n,
+      );
+      expect(sentMessages.length, equals(1));
+    });
+
+    testWidgets('Office SMS (Free) tab enables gateway, sends test SMS, and saves config cleanly', (tester) async {
+      final sentSms = <({String phone, String body})>[];
+      var permGranted = false;
+      final svc = SmsGatewayService.instance;
+      svc.testAndroidPlatformOverride = true;
+      svc.testPermissionChecker = () async => permGranted;
+      svc.testPermissionRequester = () async {
+        permGranted = true;
+        return true;
+      };
+      svc.testSmsSender = (phone, body) async {
+        sentSms.add((phone: phone, body: body));
+        return true;
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  key: const Key('open_sms_tab_btn'),
+                  onPressed: () =>
+                      WhatsAppOfficialSetupDialog.show(ctx, initialTabIndex: 1),
+                  child: const Text('Setup'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('open_sms_tab_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Office Mobile Auto-SMS (Free)'), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('sms_gateway_enable_switch')),
+      );
+      await tester.tap(find.byKey(const ValueKey('sms_gateway_enable_switch')));
+      await tester.pumpAndSettle();
+
+      final smsPhoneField = find.byKey(const ValueKey('sms_test_phone_input'));
+      final sendTestSmsBtn = find.byKey(const ValueKey('sms_send_test_btn'));
+      await tester.ensureVisible(smsPhoneField);
+      await tester.enterText(smsPhoneField, '8390768833');
+      await tester.ensureVisible(sendTestSmsBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(sendTestSmsBtn);
+      await tester.pumpAndSettle();
+
+      expect(sentSms.length, equals(1));
+      expect(sentSms.first.phone, equals('+918390768833'));
+      expect(find.textContaining('Test SMS sent via SIM to +918390768833'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('sms_save_config_btn')));
+      await tester.pumpAndSettle();
+      final cfg = await SmsGatewayService.instance.loadConfig();
+      expect(cfg.enabled, isTrue);
     });
   });
 }

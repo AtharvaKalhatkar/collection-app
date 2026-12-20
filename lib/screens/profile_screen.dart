@@ -18,6 +18,7 @@ import 'all_orders_screen.dart';
 import '../widgets/assign_routes_dialog.dart';
 import '../widgets/whatsapp_official_setup_dialog.dart';
 import '../services/bill_ocr_service.dart';
+import '../services/sms_gateway_service.dart';
 import '../services/whatsapp_cloud_service.dart';
 
 class ProfileScreen extends StatelessWidget {
@@ -1416,57 +1417,75 @@ class ProfileScreen extends StatelessWidget {
 
           if (currentUser?.isSuperAdmin == true ||
               currentUser?.isOffice == true) ...[
-            Material(
-              color: Colors.transparent,
-              child: ListTile(
-                key: const ValueKey('profile_whatsapp_official_tile'),
-                contentPadding: EdgeInsets.zero,
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF25D366).withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
+            StatefulBuilder(
+              builder: (tileCtx, setTileState) => Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  key: const ValueKey('profile_whatsapp_official_tile'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF25D366).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.verified_outlined,
+                      color: Color(0xFF15803D),
+                      size: 20,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.verified_outlined,
-                    color: Color(0xFF15803D),
-                    size: 20,
+                  title: const Text(
+                    'Auto-Receipt (WhatsApp / Office SMS)',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                   ),
-                ),
-                title: const Text(
-                  'Official WhatsApp Auto-Receipt',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                ),
-                subtitle: FutureBuilder<WhatsAppOfficialConfig>(
-                  future: WhatsAppCloudService.instance.loadConfig(
-                    syncCloud: false,
-                  ),
-                  builder: (_, snap) {
-                    final cfg = snap.data;
-                    final label = (cfg != null && cfg.enabled && cfg.isConfigured)
-                        ? 'Active • Sends auto receipts after collection'
-                        : 'Configure Meta Cloud API / Worker proxy';
-                    return Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: (cfg != null && cfg.enabled && cfg.isConfigured)
-                            ? const Color(0xFF15803D)
-                            : Colors.blueGrey.shade600,
+                  subtitle: FutureBuilder<(WhatsAppOfficialConfig, SmsGatewayConfig)>(
+                    future: Future.wait([
+                      WhatsAppCloudService.instance.loadConfig(syncCloud: false),
+                      SmsGatewayService.instance.loadConfig(),
+                    ]).then(
+                      (res) => (
+                        res[0] as WhatsAppOfficialConfig,
+                        res[1] as SmsGatewayConfig,
                       ),
-                    );
+                    ),
+                    builder: (_, snap) {
+                      final wa = snap.data?.$1;
+                      final sms = snap.data?.$2;
+                      final waOn = wa != null && wa.enabled && wa.isConfigured;
+                      final smsOn = sms != null && sms.enabled;
+                      final label = (waOn && smsOn)
+                          ? 'Active • Official WhatsApp + Office SMS'
+                          : (waOn
+                                ? 'Active • Official WhatsApp auto-receipts'
+                                : (smsOn
+                                      ? 'Active • This phone is Office SMS Gateway'
+                                      : 'Configure Official WhatsApp or Free Office SIM SMS'));
+                      return Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: (waOn || smsOn)
+                              ? const Color(0xFF15803D)
+                              : Colors.blueGrey.shade600,
+                        ),
+                      );
+                    },
+                  ),
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    size: 20,
+                    color: AppTheme.textSecondary,
+                  ),
+                  onTap: () async {
+                    await WhatsAppOfficialSetupDialog.show(context);
+                    if (tileCtx.mounted) setTileState(() {});
                   },
                 ),
-                trailing: const Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: AppTheme.textSecondary,
-                ),
-                onTap: () => WhatsAppOfficialSetupDialog.show(context),
               ),
             ),
             const Divider(height: 1),
