@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/payment_mode.dart';
+import '../services/whatsapp_cloud_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 
@@ -76,11 +77,44 @@ class PaymentReceiptDialog extends StatefulWidget {
 class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
   late TextEditingController _messageController;
   bool _isCopied = false;
+  WhatsAppOfficialConfig? _waConfig;
+  WhatsAppSendResult? _officialSendResult;
+  bool _sendingOfficial = false;
 
   @override
   void initState() {
     super.initState();
     _messageController = TextEditingController(text: _generateReceiptText());
+    _loadOfficialWhatsAppStatus();
+  }
+
+  Future<void> _loadOfficialWhatsAppStatus() async {
+    final cfg = await WhatsAppCloudService.instance.loadConfig(syncCloud: false);
+    if (!mounted) return;
+    setState(() => _waConfig = cfg);
+  }
+
+  Future<void> _sendViaOfficialApi() async {
+    if (_sendingOfficial) return;
+    setState(() => _sendingOfficial = true);
+    final res = await WhatsAppCloudService.instance.sendPaymentReceipt(
+      customerMobile: widget.customerMobile,
+      customerName: widget.customerName,
+      firmName: widget.firmName,
+      billNo: widget.billNo,
+      amountCollected: widget.amountCollected,
+      balanceRemaining: widget.balanceRemaining,
+      paymentMode: widget.paymentMode,
+      modeBreakdownText: widget.modeBreakdownText,
+      salesmanName: widget.salesmanName,
+      collectionDate: widget.collectionDate,
+      forceSendEvenIfDisabled: true,
+    );
+    if (!mounted) return;
+    setState(() {
+      _sendingOfficial = false;
+      _officialSendResult = res;
+    });
   }
 
   @override
@@ -328,6 +362,88 @@ Thank you!
                           ),
 
                           const SizedBox(height: 12),
+
+                          if (_waConfig != null &&
+                              _waConfig!.enabled &&
+                              _waConfig!.isConfigured) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _officialSendResult == null ||
+                                        _officialSendResult!.sent
+                                    ? const Color(0xFFF0FDF4)
+                                    : const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _officialSendResult == null ||
+                                          _officialSendResult!.sent
+                                      ? const Color(0xFFBBF7D0)
+                                      : const Color(0xFFFECACA),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    _officialSendResult != null &&
+                                            !_officialSendResult!.sent
+                                        ? Icons.error_outline
+                                        : Icons.verified_rounded,
+                                    size: 16,
+                                    color: _officialSendResult != null &&
+                                            !_officialSendResult!.sent
+                                        ? const Color(0xFFDC2626)
+                                        : const Color(0xFF15803D),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _sendingOfficial
+                                          ? 'Sending Official WhatsApp receipt...'
+                                          : (_officialSendResult == null
+                                                ? 'Official WhatsApp auto-receipt queued for this outlet.'
+                                                : (_officialSendResult!.sent
+                                                      ? 'Official WhatsApp sent to +${_officialSendResult!.recipientPhone}'
+                                                      : (_officialSendResult!
+                                                                .error ??
+                                                            'Official WhatsApp send failed'))),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: _officialSendResult != null &&
+                                                !_officialSendResult!.sent
+                                            ? const Color(0xFF991B1B)
+                                            : const Color(0xFF166534),
+                                      ),
+                                    ),
+                                  ),
+                                  if (_officialSendResult == null ||
+                                      !_officialSendResult!.sent)
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                      ),
+                                      onPressed: _sendingOfficial
+                                          ? null
+                                          : _sendViaOfficialApi,
+                                      child: const Text(
+                                        'Send Now',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
 
                           // Message Preview Box
                           Container(

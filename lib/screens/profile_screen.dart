@@ -16,7 +16,9 @@ import 'admin_products_screen.dart';
 import 'order_dashboard_screen.dart';
 import 'all_orders_screen.dart';
 import '../widgets/assign_routes_dialog.dart';
+import '../widgets/whatsapp_official_setup_dialog.dart';
 import '../services/bill_ocr_service.dart';
+import '../services/whatsapp_cloud_service.dart';
 
 class ProfileScreen extends StatelessWidget {
   final VoidCallback? onBackToOverview;
@@ -1407,6 +1409,64 @@ class ProfileScreen extends StatelessWidget {
                   color: AppTheme.textSecondary,
                 ),
                 onTap: () => _showGeminiKeyDialog(context),
+              ),
+            ),
+            const Divider(height: 1),
+          ],
+
+          if (currentUser?.isSuperAdmin == true ||
+              currentUser?.isOffice == true) ...[
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                key: const ValueKey('profile_whatsapp_official_tile'),
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF25D366).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.verified_outlined,
+                    color: Color(0xFF15803D),
+                    size: 20,
+                  ),
+                ),
+                title: const Text(
+                  'Official WhatsApp Auto-Receipt',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                subtitle: FutureBuilder<WhatsAppOfficialConfig>(
+                  future: WhatsAppCloudService.instance.loadConfig(
+                    syncCloud: false,
+                  ),
+                  builder: (_, snap) {
+                    final cfg = snap.data;
+                    final label = (cfg != null && cfg.enabled && cfg.isConfigured)
+                        ? 'Active • Sends auto receipts after collection'
+                        : 'Configure Meta Cloud API / Worker proxy';
+                    return Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: (cfg != null && cfg.enabled && cfg.isConfigured)
+                            ? const Color(0xFF15803D)
+                            : Colors.blueGrey.shade600,
+                      ),
+                    );
+                  },
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
+                onTap: () => WhatsAppOfficialSetupDialog.show(context),
               ),
             ),
             const Divider(height: 1),

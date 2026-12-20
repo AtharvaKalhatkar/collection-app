@@ -29,6 +29,7 @@ import '../services/backup_service.dart';
 import '../services/auth_service.dart';
 import '../services/location_tracking_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
+import '../services/whatsapp_cloud_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/file_download/file_download.dart';
 import '../utils/firm_details.dart';
@@ -3531,6 +3532,7 @@ class CollectionProvider extends ChangeNotifier {
       if (_dirtyEnglishNameAliasesFlag) {
         await _syncEnglishNameAliases();
       } else if (shouldPullConfigs) {
+        await WhatsAppCloudService.instance.loadConfig(syncCloud: true);
         final aliasesRes = await _supabase.fetchStringListConfigWithStatus(
           _englishNameAliasesConfigId,
         );
@@ -5051,10 +5053,51 @@ class CollectionProvider extends ChangeNotifier {
     return updated;
   }
 
+  Future<void> _dispatchAutoWhatsAppReceipt({
+    required String shopId,
+    required String shopName,
+    required String firmName,
+    required String billNo,
+    required double amountCollected,
+    required double balanceRemaining,
+    required PaymentMode paymentMode,
+    String? modeBreakdownText,
+    required String salesmanName,
+    required DateTime collectionDate,
+    required String dedupeKey,
+  }) async {
+    try {
+      final shop = getShopById(shopId);
+      final rawMobile = shop?.mobileNumber.trim() ?? '';
+      if (rawMobile.isEmpty) return;
+      final cfg = await WhatsAppCloudService.instance.loadConfig(
+        syncCloud: false,
+      );
+      if (!cfg.enabled || !cfg.isConfigured) return;
+      await WhatsAppCloudService.instance.sendPaymentReceipt(
+        customerMobile: rawMobile,
+        customerName: formatOutletDisplay(shopName),
+        firmName: firmName,
+        billNo: billNo,
+        amountCollected: amountCollected,
+        balanceRemaining: balanceRemaining,
+        paymentMode: paymentMode,
+        modeBreakdownText: modeBreakdownText,
+        salesmanName: salesmanName,
+        collectionDate: collectionDate,
+        dedupeKey: dedupeKey,
+        configOverride: cfg,
+      );
+    } catch (e) {
+      debugPrint('Auto WhatsApp receipt notice: $e');
+    }
+  }
+
   // --- Collection Operations ---
   Future<void> addCollection(
     CollectionModel collection, {
     bool syncPendingBill = true,
+    bool sendAutoWhatsApp = true,
   }) async {
     if (_locallyDeletedCollectionIds.contains(collection.id)) {
       _locallyDeletedCollectionIds.remove(collection.id);
@@ -5159,6 +5202,22 @@ class CollectionProvider extends ChangeNotifier {
       if (settledIncomingPhotos.isNotEmpty) {
         await _deleteUnreferencedCloudPhotos(settledIncomingPhotos);
       }
+    }
+    if (sendAutoWhatsApp) {
+      unawaited(
+        _dispatchAutoWhatsAppReceipt(
+          shopId: finalCollection.shopId,
+          shopName: finalCollection.shopName,
+          firmName: finalCollection.businessName,
+          billNo: finalCollection.billNumber,
+          amountCollected: finalCollection.collectedAmount,
+          balanceRemaining: finalCollection.balanceRemaining ?? 0.0,
+          paymentMode: finalCollection.paymentMode,
+          salesmanName: finalCollection.salesmanName,
+          collectionDate: finalCollection.collectedAt,
+          dedupeKey: finalCollection.id,
+        ),
+      );
     }
   }
 
@@ -6009,7 +6068,11 @@ class CollectionProvider extends ChangeNotifier {
                 : null),
       photosBase64: isFullyPaid ? const [] : pendingBill.allPhotos,
     );
-    await addCollection(newCollection, syncPendingBill: false);
+    await addCollection(
+      newCollection,
+      syncPendingBill: false,
+      sendAutoWhatsApp: false,
+    );
 
     final updatedBill = pendingBill.copyWith(
       collectedAmount: newCollectedTotal,
@@ -6029,6 +6092,21 @@ class CollectionProvider extends ChangeNotifier {
         await _updateDispatchStatus(pendingBill.id, 'delivered_paid');
       }
     }
+
+    unawaited(
+      _dispatchAutoWhatsAppReceipt(
+        shopId: pendingBill.shopId,
+        shopName: pendingBill.shopName,
+        firmName: pendingBill.businessName,
+        billNo: pendingBill.billNumber,
+        amountCollected: amount,
+        balanceRemaining: remainingAfter > 0 ? remainingAfter : 0.0,
+        paymentMode: paymentMode,
+        salesmanName: _salesmanName,
+        collectionDate: collectionDate,
+        dedupeKey: newCollection.id,
+      ),
+    );
   }
 
   /// Records mixed/split receipts (e.g. ₹3,000 Cash + ₹5,000 UPI + ₹2,000 remaining
@@ -6134,7 +6212,11 @@ class CollectionProvider extends ChangeNotifier {
                   : null),
         photosBase64: isFullyPaid ? const [] : pendingBill.allPhotos,
       );
-      await addCollection(entry, syncPendingBill: false);
+      await addCollection(
+        entry,
+        syncPendingBill: false,
+        sendAutoWhatsApp: false,
+      );
     }
 
     final updatedBill = pendingBill.copyWith(
@@ -6159,6 +6241,36 @@ class CollectionProvider extends ChangeNotifier {
         await _updateDispatchStatus(pendingBill.id, 'delivered_pending');
       }
     }
+
+    final splitSummary = validSplits
+        .map((s) => '${s.mode.label} ${CurrencyFormatter.format(s.amount)}')
+        .join(' + ');
+    final actualCollected = validSplits.fold<double>(
+      0.0,
+      (s, e) => s + e.amount,
+    );
+    final finalRemaining = pendingBill.totalAmount > 0
+        ? (pendingBill.totalAmount - newCollectedTotal).clamp(
+            0.0,
+            double.infinity,
+          )
+        : 0.0;
+    unawaited(
+      _dispatchAutoWhatsAppReceipt(
+        shopId: pendingBill.shopId,
+        shopName: pendingBill.shopName,
+        firmName: pendingBill.businessName,
+        billNo: pendingBill.billNumber,
+        amountCollected: actualCollected,
+        balanceRemaining: isFullyPaid ? 0.0 : finalRemaining,
+        paymentMode: validSplits.first.mode,
+        modeBreakdownText: validSplits.length > 1 ? splitSummary : null,
+        salesmanName: collector,
+        collectionDate: collectionDate,
+        dedupeKey:
+            'split_${pendingBill.id}_${collectionDate.millisecondsSinceEpoch}_${actualCollected.toStringAsFixed(0)}',
+      ),
+    );
   }
 
   List<CollectionModel> getCollectionsForMode(

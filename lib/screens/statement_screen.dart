@@ -7,6 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../models/collection_model.dart';
+import '../models/user_model.dart';
 import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
@@ -218,9 +219,15 @@ class _StatementScreenState extends State<StatementScreen> {
       }
 
       // 6. Collection Staff Filter
-      if (_selectedCollectionStaff != null &&
-          c.salesmanName.trim() != _selectedCollectionStaff) {
-        return false;
+      if (_selectedCollectionStaff != null) {
+        final target = _selectedCollectionStaff!.trim().toLowerCase();
+        final rawStaff = c.salesmanName.trim().toLowerCase();
+        final plainStaff = UserModel.cleanPlainName(c.salesmanName)
+            .trim()
+            .toLowerCase();
+        if (rawStaff != target && plainStaff != target) {
+          return false;
+        }
       }
 
       // 7. Outlet Name, Bill #, Reference Search Filter
@@ -252,10 +259,11 @@ class _StatementScreenState extends State<StatementScreen> {
   ) {
     final names = <String>{
       for (final user in auth?.users ?? const [])
-        if (user.isSalesman || user.isCollection) user.plainName,
+        if (user.isSalesman || user.isCollection || user.isDriver)
+          user.plainName,
       for (final collection in provider.collections)
         if (collection.salesmanName.trim().isNotEmpty)
-          collection.salesmanName.trim(),
+          UserModel.cleanPlainName(collection.salesmanName).trim(),
     };
     final sorted = names.toList()
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));

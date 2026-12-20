@@ -1011,6 +1011,86 @@ void main() {
     );
 
     testWidgets(
+      'StatementScreen: All Collection dropdown includes Driver logins (even with 0 collections on date) and filters Driver receipts cleanly',
+      (tester) async {
+        final users = UserModel.getInitialUsers();
+        final admin = users.firstWhere((u) => u.isSuperAdmin);
+        final driver1 = users.firstWhere((u) => u.isDriver);
+        final driver2 = UserModel(
+          id: 'user_driver_2',
+          phone: 'driver2',
+          name: 'Raju (Delivery)',
+          role: UserRole.driver,
+          password: 'p',
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([
+            admin.toJson(),
+            driver1.toJson(),
+            driver2.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': admin.id,
+          'app_collections_v1': <String>[],
+        });
+
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(auth.dispose);
+        addTearDown(provider.dispose);
+
+        await provider.addCollection(
+          CollectionModel(
+            id: 'drv-col-1',
+            businessName: 'Purva Enterprises',
+            shopId: 'shop-d1',
+            shopName: 'Om Sai Kirana',
+            routeId: 'route-1',
+            routeName: 'Pabal Road',
+            billNumber: 'DRV-101',
+            billAmount: 750,
+            collectedAmount: 750,
+            paymentMode: PaymentMode.cash,
+            salesmanName: 'Raju (Delivery)',
+            collectedAt: DateTime.now(),
+          ),
+        );
+
+        tester.view.physicalSize = const Size(1000, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(home: StatementScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open staff dropdown: both Driver (0 collections) and Raju (1 collection) appear
+        await tester.tap(
+          find.byKey(const ValueKey('statement_staff_dropdown')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Driver'), findsWidgets);
+        expect(find.text('Raju'), findsWidgets);
+
+        await tester.tap(find.text('Raju').last);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('1 Receipts'), findsOneWidget);
+        expect(find.textContaining('₹750'), findsWidgets);
+      },
+    );
+
+    testWidgets(
       'StatementScreen: Reconciles earlier paid amounts alongside Settled (₹0 Due) on partial-then-settled bills',
       (WidgetTester tester) async {
         final admin = UserModel.getInitialUsers().firstWhere(
