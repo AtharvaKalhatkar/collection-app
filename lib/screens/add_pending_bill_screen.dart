@@ -1743,32 +1743,60 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 28),
-
-              // SAVE BUTTON (Single, clean button)
-              ElevatedButton.icon(
-                icon: _isSaving
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : const Icon(Icons.check_circle_outline, size: 20),
-                label: Text(
-                  _isSaving
-                      ? 'Saving...'
-                      : (_isEditing
-                            ? 'Update Pending Bill'
-                            : 'Save Pending Bill'),
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: firmPrimaryColor,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 15),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  elevation: 2,
-                ),
-                onPressed: _isSaving ? null : _savePendingBill,
-              ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
             ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, -2),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: ElevatedButton.icon(
+              icon: _isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.check_circle_outline, size: 20),
+              label: Text(
+                _isSaving
+                    ? 'Saving...'
+                    : (_isEditing
+                          ? 'Update Pending Bill'
+                          : 'Save Pending Bill'),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: firmPrimaryColor,
+                foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                elevation: 2,
+              ),
+              onPressed: _isSaving ? null : _savePendingBill,
+            ),
           ),
         ),
       ),

@@ -1260,8 +1260,15 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                   onAddLocation: (shop) => _showAddLocationDialog(context, shop),
                 ),
               )
-            else ...[
-            // Route Dropdown Selector Bar
+            else
+              Expanded(
+                child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(
+                        children: [
+                          // Route Dropdown Selector Bar
             Container(
               padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
               color: Colors.white,
@@ -1797,113 +1804,133 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                 ],
               ),
             ),
-
-            // Outlets List
-            Expanded(
-              child:
-                  (routes.isEmpty &&
-                      currentUser != null &&
-                      !currentUser.bypassRouteScoping)
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.route_outlined,
-                              size: 54,
-                              color: Colors.amber.shade700,
-                            ),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'No Route Assigned Today',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Ask Super Admin to assign your beat to view routes and outlets (valid until 10:00 PM).',
-                              style: TextStyle(
-                                color: Colors.blueGrey.shade600,
-                                fontSize: 12.5,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : shopsInRoute.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.storefront_outlined,
-                            size: 48,
-                            color: Colors.blueGrey.shade200,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            _shopSearch.isNotEmpty
-                                ? 'No outlets matching "$_shopSearch"'
-                                : 'No outlets registered under "${selectedRoute.name}" yet',
-                            style: TextStyle(
-                              color: Colors.blueGrey.shade600,
-                              fontSize: 13,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          ElevatedButton.icon(
-                            icon: const Icon(Icons.add, size: 16),
-                            label: Text('Add Outlet to ${selectedRoute.name}'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.primary,
-                            ),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => AddShopScreen(
-                                    initialRouteId: _selectedRouteId,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
                         ],
                       ),
-                    )
-                  : ValueListenableBuilder<({double latitude, double longitude})?>(
-                      valueListenable:
-                          LocationTrackingService().livePositionNotifier,
-                      builder: (context, livePos, _) {
-                        final sortedShopsInRoute =
-                            ShopProximityHelper.sortByProximity(
-                              shopsInRoute,
-                              shopFor: (s) => s,
-                              currentPosition: livePos,
-                            );
-                        final crossFirm =
-                            ShopProximityHelper.computeCrossFirmFlags(
-                              allBills: provider.pendingBills,
-                              candidateShops: sortedShopsInRoute,
-                              allShops: provider.allShops,
-                              currentPosition: livePos,
-                            );
-                        return ListView.builder(
-                          padding: EdgeInsets.fromLTRB(
-                            12,
-                            4,
-                            12,
-                            responsiveListBottomPadding(context),
+                    ),
+
+            // Outlets List
+            if (routes.isEmpty &&
+                currentUser != null &&
+                !currentUser.bypassRouteScoping)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      24,
+                      24,
+                      responsiveListBottomPadding(context),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.route_outlined,
+                          size: 54,
+                          color: Colors.amber.shade700,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No Route Assigned Today',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
                           ),
-                          itemCount: sortedShopsInRoute.length,
-                          itemBuilder: (context, index) {
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Ask Super Admin to assign your beat to view routes and outlets (valid until 10:00 PM).',
+                          style: TextStyle(
+                            color: Colors.blueGrey.shade600,
+                            fontSize: 12.5,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else if (shopsInRoute.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      24,
+                      24,
+                      responsiveListBottomPadding(context),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.storefront_outlined,
+                          size: 48,
+                          color: Colors.blueGrey.shade200,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _shopSearch.isNotEmpty
+                              ? 'No outlets matching "$_shopSearch"'
+                              : 'No outlets registered under "${selectedRoute.name}" yet',
+                          style: TextStyle(
+                            color: Colors.blueGrey.shade600,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ElevatedButton.icon(
+                          icon: const Icon(Icons.add, size: 16),
+                          label: Text('Add Outlet to ${selectedRoute.name}'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primary,
+                          ),
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => AddShopScreen(
+                                  initialRouteId: _selectedRouteId,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              ValueListenableBuilder<({double latitude, double longitude})?>(
+                valueListenable:
+                    LocationTrackingService().livePositionNotifier,
+                builder: (context, livePos, _) {
+                  final sortedShopsInRoute = ShopProximityHelper.sortByProximity(
+                    shopsInRoute,
+                    shopFor: (s) => s,
+                    currentPosition: livePos,
+                  );
+                  final crossFirm = ShopProximityHelper.computeCrossFirmFlags(
+                    allBills: provider.pendingBills,
+                    candidateShops: sortedShopsInRoute,
+                    allShops: provider.allShops,
+                    currentPosition: livePos,
+                  );
+                  return SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      4,
+                      12,
+                      responsiveListBottomPadding(context),
+                    ),
+                    sliver: SliverList.builder(
+                      itemCount: sortedShopsInRoute.length,
+                      itemBuilder: (context, index) {
                             final shop = sortedShopsInRoute[index];
                             final balanceDue = provider.getTotalBalanceForShop(
                               shop.id,
@@ -2514,11 +2541,13 @@ class _RoutesShopsScreenState extends State<RoutesShopsScreen> {
                           ),
                         );
                       },
-                    );
-                      },
                     ),
-            ),
-            ],
+                  );
+                },
+              ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

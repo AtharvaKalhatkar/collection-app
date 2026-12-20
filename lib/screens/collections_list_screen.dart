@@ -489,21 +489,25 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
           shopFor: (c) => provider.getShopById(c.shopId),
           currentPosition: livePos,
         );
-        return Column(
-          children: [
-            NearbyProximityTrigger(
-              auth: auth,
-              provider: provider,
-              hintWhenNearby:
-                  'Location on • Stores within 50 m float to top & highlight light green',
-              hintWhenOffline:
-                  'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
-            ),
-            // Filter Bar
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              color: Colors.white,
+        return CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
               child: Column(
+                children: [
+                  NearbyProximityTrigger(
+                    auth: auth,
+                    provider: provider,
+                    hintWhenNearby:
+                        'Location on • Stores within 50 m float to top & highlight light green',
+                    hintWhenOffline:
+                        'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
+                  ),
+                  // Filter Bar
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    color: Colors.white,
+                    child: Column(
             children: [
               _buildFirmFilterBar(provider),
               // Date & Business Filter Row
@@ -664,40 +668,60 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
             ],
           ),
         ),
+                ],
+              ),
+            ),
 
         // List of Collections
-        Expanded(
-          child: filteredList.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.receipt_long_outlined, size: 48, color: Colors.blueGrey.shade200),
-                      const SizedBox(height: 10),
-                      Text(
-                        'No collections found',
-                        style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
-                      ),
-                      const SizedBox(height: 12),
-                      ElevatedButton.icon(
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Collect'),
-                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const MakeCollectionScreen()),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  itemCount: sortedList.length,
-                  itemBuilder: (context, index) {
-                    final item = sortedList[index];
+        if (filteredList.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  24,
+                  24,
+                  MediaQuery.paddingOf(context).bottom + 24,
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.receipt_long_outlined, size: 48, color: Colors.blueGrey.shade200),
+                    const SizedBox(height: 10),
+                    Text(
+                      'No collections found',
+                      style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('Collect'),
+                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const MakeCollectionScreen()),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              12,
+              8,
+              12,
+              MediaQuery.paddingOf(context).bottom + 24,
+            ),
+            sliver: SliverList.builder(
+              itemCount: sortedList.length,
+              itemBuilder: (context, index) {
+                final item = sortedList[index];
                     final modeColor = _getModeColor(item.paymentMode);
                     final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
                     final billSummary = provider.getBillSummary(item.shopId, item.billNumber);
@@ -971,9 +995,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     );
                   },
                 ),
-        ),
-      ],
-    );
+          ),
+          ],
+        );
       },
     );
   }
@@ -1350,21 +1374,25 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
           shopFor: (b) => provider.getShopById(b.shopId),
           currentPosition: livePos,
         );
-        return Column(
-          children: [
-            NearbyProximityTrigger(
-              auth: auth,
-              provider: provider,
-              hintWhenNearby:
-                  'Location on • Stores within 50 m float to top & highlight light green',
-              hintWhenOffline:
-                  'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
-            ),
-            // Filter bar for invoices
-            Container(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              color: Colors.white,
+        return CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
               child: Column(
+                children: [
+                  NearbyProximityTrigger(
+                    auth: auth,
+                    provider: provider,
+                    hintWhenNearby:
+                        'Location on • Stores within 50 m float to top & highlight light green',
+                    hintWhenOffline:
+                        'Location off • Tap “Refresh Location” to highlight outlets within 50 m',
+                  ),
+                  // Filter bar for invoices
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    color: Colors.white,
+                    child: Column(
             children: [
               _buildFirmFilterBar(provider),
               // Date & Reset Filters Row
@@ -1743,30 +1771,50 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
             ],
           ),
         ),
+                ],
+              ),
+            ),
 
         // Invoices List
-        Expanded(
-          child: sortedDisplayed.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.check_circle_outline, size: 48, color: Colors.blueGrey.shade200),
-                      const SizedBox(height: 10),
-                      Text(
-                        _invoiceStatusFilter == InvoiceFilterStatus.pending
-                            ? 'All bills paid!'
-                            : 'No invoices found',
-                        style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
-                      ),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  itemCount: sortedDisplayed.length,
-                  itemBuilder: (context, index) {
-                    final bill = sortedDisplayed[index];
+        if (sortedDisplayed.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  24,
+                  24,
+                  24,
+                  MediaQuery.paddingOf(context).bottom + 24,
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.check_circle_outline, size: 48, color: Colors.blueGrey.shade200),
+                    const SizedBox(height: 10),
+                    Text(
+                      _invoiceStatusFilter == InvoiceFilterStatus.pending
+                          ? 'All bills paid!'
+                          : 'No invoices found',
+                      style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              12,
+              8,
+              12,
+              MediaQuery.paddingOf(context).bottom + 24,
+            ),
+            sliver: SliverList.builder(
+              itemCount: sortedDisplayed.length,
+              itemBuilder: (context, index) {
+                final bill = sortedDisplayed[index];
                     final isPending = bill.isPending;
                     final distMeters = ShopProximityHelper.distanceMeters(
                       shop: provider.getShopById(bill.shopId),
@@ -2024,9 +2072,9 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     );
                   },
                 ),
-        ),
-      ],
-    );
+          ),
+          ],
+        );
       },
     );
   }

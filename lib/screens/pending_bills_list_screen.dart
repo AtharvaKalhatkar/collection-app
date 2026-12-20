@@ -17,6 +17,7 @@ import '../widgets/tally_sync_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/nearby_proximity_trigger.dart';
+import '../widgets/pending_bill_photo_attach_sheet.dart';
 
 class PendingBillsListScreen extends StatefulWidget {
   final DateTime? initialInvoiceDate;
@@ -99,6 +100,16 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
       MaterialPageRoute(
         builder: (_) => AddPendingBillScreen(existingBill: bill),
       ),
+    );
+    if (updated != null && mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _openAttachPhotosSheet(PendingBillModel bill) async {
+    final updated = await PendingBillPhotoAttachSheet.show(
+      context,
+      bill: bill,
     );
     if (updated != null && mounted) {
       setState(() {});
@@ -288,21 +299,29 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
 
           return ResponsiveContent(
             maxWidth: 860,
-            child: Column(
-              children: [
-                NearbyProximityTrigger(
-                  auth: auth,
-                  provider: provider,
-                  hintWhenNearby: 'Nearby (<50m) highlighted',
-                  hintWhenOffline: 'GPS off • Refresh for nearby',
-                ),
-                // Filter Bar
-                Container(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                  color: Colors.white,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+            child: RefreshIndicator(
+              onRefresh: () => context
+                  .read<CollectionProvider>()
+                  .syncPendingBillsFromCloud(),
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Column(
+                      children: [
+                        NearbyProximityTrigger(
+                          auth: auth,
+                          provider: provider,
+                          hintWhenNearby: 'Nearby (<50m) highlighted',
+                          hintWhenOffline: 'GPS off • Refresh for nearby',
+                        ),
+                        // Filter Bar
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                          color: Colors.white,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                       // Firm Selector (Purva / Manas)
                       Container(
                         padding: const EdgeInsets.all(3),
@@ -695,142 +714,125 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                 ),
                               ),
                               Text(
-                                'Due: ${CurrencyFormatter.format(totalPendingAmount)}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppTheme.partialBadgeColor,
-                                ),
-                              ),
-                            ],
+                            'Due: ${CurrencyFormatter.format(totalPendingAmount)}',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.partialBadgeColor,
+                            ),
                           ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+          ],
+        ),
+      ),
+      if (sortedBills.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                24,
+                24,
+                24,
+                responsiveListBottomPadding(context),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    allBills.isNotEmpty
+                        ? Icons.filter_alt_off_outlined
+                        : Icons.receipt_long_outlined,
+                    size: 54,
+                    color: Colors.blueGrey.shade300,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    allBills.isNotEmpty
+                        ? 'No bills match active filters'
+                        : 'No pending bills recorded yet',
+                    style: TextStyle(
+                      color: Colors.blueGrey.shade800,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    allBills.isNotEmpty
+                        ? '${allBills.length} bills hidden by active filters.'
+                        : 'Uploaded bills appear here.',
+                    style: TextStyle(
+                      color: Colors.blueGrey.shade600,
+                      fontSize: 12,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  if (allBills.isNotEmpty) ...[
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.clear_all, size: 18),
+                      label: const Text('Reset Filters'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-
-                // List of Pending Bills
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: () => context
-                        .read<CollectionProvider>()
-                        .syncPendingBillsFromCloud(),
-                    child: filteredBills.isEmpty
-                        ? ListView(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            children: [
-                              SizedBox(
-                                height:
-                                    MediaQuery.of(context).size.height * 0.45,
-                                child: Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(24.0),
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          allBills.isNotEmpty
-                                              ? Icons.filter_alt_off_outlined
-                                              : Icons.receipt_long_outlined,
-                                          size: 54,
-                                          color: Colors.blueGrey.shade300,
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          allBills.isNotEmpty
-                                              ? 'No bills match active filters'
-                                              : 'No pending bills recorded yet',
-                                          style: TextStyle(
-                                            color: Colors.blueGrey.shade800,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          allBills.isNotEmpty
-                                              ? '${allBills.length} bills hidden by active filters.'
-                                              : 'Uploaded bills appear here.',
-                                          style: TextStyle(
-                                            color: Colors.blueGrey.shade600,
-                                            fontSize: 12,
-                                          ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                        const SizedBox(height: 16),
-                                        if (allBills.isNotEmpty) ...[
-                                          ElevatedButton.icon(
-                                            icon: const Icon(
-                                              Icons.clear_all,
-                                              size: 18,
-                                            ),
-                                            label: const Text('Reset Filters'),
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppTheme.primary,
-                                              foregroundColor: Colors.white,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 16,
-                                                    vertical: 10,
-                                                  ),
-                                            ),
-                                            onPressed: () {
-                                              setState(() {
-                                                _selectedInvoiceDate = null;
-                                                _selectedFirm =
-                                                    'Purva Enterprises';
-                                                _selectedRouteId = null;
-                                                _statusFilter = 'pending';
-                                                _searchQuery = '';
-                                              });
-                                            },
-                                          ),
-                                          const SizedBox(height: 10),
-                                          OutlinedButton.icon(
-                                            icon: const Icon(
-                                              Icons.add,
-                                              size: 16,
-                                            ),
-                                            label: const Text(
-                                              'Add Another Bill',
-                                            ),
-                                            onPressed: _navigateToAddBill,
-                                          ),
-                                        ] else ...[
-                                          ElevatedButton.icon(
-                                            icon: const Icon(
-                                              Icons.add,
-                                              size: 18,
-                                            ),
-                                            label: const Text('Add Bill'),
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppTheme.primary,
-                                              foregroundColor: Colors.white,
-                                            ),
-                                            onPressed: _navigateToAddBill,
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : ListView.builder(
-                            physics: const AlwaysScrollableScrollPhysics(),
-                            padding: EdgeInsets.fromLTRB(
-                              12,
-                              8,
-                              12,
-                              responsiveListBottomPadding(context),
-                            ),
-                            itemCount: sortedBills.length,
-                            itemBuilder: (context, index) {
-                              final bill = sortedBills[index];
+                      onPressed: () {
+                        setState(() {
+                          _selectedInvoiceDate = null;
+                          _selectedFirm = 'Purva Enterprises';
+                          _selectedRouteId = null;
+                          _statusFilter = 'pending';
+                          _searchQuery = '';
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('Add Another Bill'),
+                      onPressed: _navigateToAddBill,
+                    ),
+                  ] else ...[
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add Bill'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: _navigateToAddBill,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        )
+      else
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            8,
+            12,
+            responsiveListBottomPadding(context),
+          ),
+          sliver: SliverList.builder(
+            itemCount: sortedBills.length,
+            itemBuilder: (context, index) {
+              final bill = sortedBills[index];
                               final shop = provider.getShopById(bill.shopId);
                               final distMeters =
                                   ShopProximityHelper.distanceMeters(
@@ -1033,7 +1035,9 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                             padding: EdgeInsets.zero,
                                             tooltip: 'Options',
                                             onSelected: (val) {
-                                              if (val == 'edit' &&
+                                              if (val == 'attach_photo') {
+                                                _openAttachPhotosSheet(bill);
+                                              } else if (val == 'edit' &&
                                                   canEditPendingBills) {
                                                 _navigateToEditBill(bill);
                                               } else if (val == 'delete') {
@@ -1041,6 +1045,25 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                               }
                                             },
                                             itemBuilder: (ctx) => [
+                                              PopupMenuItem(
+                                                key: ValueKey(
+                                                  'attach_pending_bill_menu_${bill.id}',
+                                                ),
+                                                value: 'attach_photo',
+                                                child: const Row(
+                                                  children: [
+                                                    Icon(
+                                                      Icons.add_a_photo_outlined,
+                                                      color: Color(0xFF1D4ED8),
+                                                      size: 18,
+                                                    ),
+                                                    SizedBox(width: 8),
+                                                    Text(
+                                                      'Upload Signed Bill / Chitti',
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
                                               if (canEditPendingBills)
                                                 PopupMenuItem(
                                                   key: ValueKey(
@@ -1436,22 +1459,27 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                         ],
                                       ),
 
-                                      // Collect Action Button
+                                      // Collect & Signed Bill / Chitti Actions
                                       if (!isPaid) ...[
                                         const Divider(height: 14),
                                         Row(
                                           children: [
                                             Expanded(
+                                              flex: 3,
                                               child: ElevatedButton.icon(
                                                 icon: const Icon(
                                                   Icons.payments_outlined,
                                                   size: 16,
                                                 ),
-                                                label: Text(
-                                                  'Collect ${CurrencyFormatter.format(bill.balanceDue)}',
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.bold,
-                                                    fontSize: 13,
+                                                label: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                    'Collect ${CurrencyFormatter.format(bill.balanceDue)}',
+                                                    maxLines: 1,
+                                                    style: const TextStyle(
+                                                      fontWeight: FontWeight.bold,
+                                                      fontSize: 13,
+                                                    ),
                                                   ),
                                                 ),
                                                 style: ElevatedButton.styleFrom(
@@ -1461,7 +1489,8 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                   foregroundColor: Colors.white,
                                                   padding:
                                                       const EdgeInsets.symmetric(
-                                                        vertical: 8,
+                                                        horizontal: 8,
+                                                        vertical: 10,
                                                       ),
                                                   shape: RoundedRectangleBorder(
                                                     borderRadius:
@@ -1488,6 +1517,60 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                                                 },
                                               ),
                                             ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              flex: 2,
+                                              child: OutlinedButton.icon(
+                                                key: ValueKey(
+                                                  'attach_bill_chitti_photo_btn_${bill.id}',
+                                                ),
+                                                icon: Icon(
+                                                  bill.hasPhoto
+                                                      ? Icons.add_a_photo_outlined
+                                                      : Icons.camera_alt_outlined,
+                                                  size: 15,
+                                                ),
+                                                label: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                    bill.hasPhoto
+                                                        ? '+ Bill/Chitti (${bill.photosCount})'
+                                                        : 'Signed Bill / Chitti',
+                                                    maxLines: 1,
+                                                    style: const TextStyle(
+                                                      fontWeight: FontWeight.w700,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                ),
+                                                style: OutlinedButton.styleFrom(
+                                                  foregroundColor: const Color(
+                                                    0xFF1D4ED8,
+                                                  ),
+                                                  backgroundColor: bill.hasPhoto
+                                                      ? Colors.white
+                                                      : const Color(0xFFEFF6FF),
+                                                  side: BorderSide(
+                                                    color: bill.hasPhoto
+                                                        ? const Color(0xFFBFDBFE)
+                                                        : const Color(0xFF60A5FA),
+                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 10,
+                                                      ),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    _openAttachPhotosSheet(bill),
+                                              ),
+                                            ),
                                           ],
                                         ),
                                       ],
@@ -1497,11 +1580,11 @@ class _PendingBillsListScreenState extends State<PendingBillsListScreen> {
                               );
                             },
                           ),
-                  ),
-                ),
+                        ),
               ],
             ),
-          );
+          ),
+        );
         },
       ),
       floatingActionButton: FloatingActionButton.extended(

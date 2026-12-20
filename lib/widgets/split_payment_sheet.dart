@@ -918,12 +918,18 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         Row(
           children: [
             if (widget.onCancel != null) ...[
               Expanded(
                 child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
                   onPressed: widget.onCancel,
                   child: const Text('Cancel'),
                 ),
@@ -936,15 +942,22 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                 key: const ValueKey('split_payment_submit_btn'),
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF0F172A),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  minimumSize: const Size(0, 46),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 onPressed: _submit,
                 icon: const Icon(Icons.check_circle_outline, size: 17),
-                label: Text(widget.submitLabel),
+                label: Text(
+                  widget.submitLabel,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
               ),
             ),
           ],
         ),
+        const SizedBox(height: 4),
       ],
     );
   }
@@ -1198,10 +1211,15 @@ class SplitPaymentBottomSheet {
     return showModalBottomSheet<SplitPaymentResult>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => Center(
+      builder: (sheetCtx) => Align(
+        alignment: Alignment.bottomCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
+          constraints: BoxConstraints(
+            maxWidth: 520,
+            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.90,
+          ),
           child: Container(
             decoration: const BoxDecoration(
               color: Colors.white,
@@ -1214,71 +1232,76 @@ class SplitPaymentBottomSheet {
                 ),
               ],
             ),
-            padding: EdgeInsets.only(
-              left: 18,
-              right: 18,
-              top: 14,
-              bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 18,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 18,
+                  right: 18,
+                  top: 14,
+                  bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom + 14,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(
-                        Icons.payments_rounded,
-                        color: Color(0xFF0F766E),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                                fontSize: 15.5,
-                              ),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.payments_rounded,
+                            color: Color(0xFF0F766E),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 15.5,
+                                  ),
+                                ),
+                                Text(
+                                  '$shopDisplayName • Bill #${bill.billNumber} • Due ${CurrencyFormatter.format(bill.balanceDue)}',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Text(
-                              '$shopDisplayName • Bill #${bill.billNumber} • Due ${CurrencyFormatter.format(bill.balanceDue)}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: Color(0xFF64748B),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.of(sheetCtx).pop(),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                      const SizedBox(height: 10),
+                      SplitPaymentEntryForm(
+                        billTotal: bill.totalAmount,
+                        balanceDue: bill.balanceDue,
+                        firmName: bill.businessName,
+                        allowZeroCredit: allowZeroCredit,
+                        prefillFullCash: prefillFullCash,
+                        initialAmount: initialAmount,
+                        initialMode: initialMode,
+                        showCashCounter: showCashCounter,
+                        submitLabel: submitLabel,
+                        onCancel: () => Navigator.of(sheetCtx).pop(),
+                        onSubmit: (res) => Navigator.of(sheetCtx).pop(res),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  SplitPaymentEntryForm(
-                    billTotal: bill.totalAmount,
-                    balanceDue: bill.balanceDue,
-                    firmName: bill.businessName,
-                    allowZeroCredit: allowZeroCredit,
-                    prefillFullCash: prefillFullCash,
-                    initialAmount: initialAmount,
-                    initialMode: initialMode,
-                    showCashCounter: showCashCounter,
-                    submitLabel: submitLabel,
-                    onCancel: () => Navigator.of(sheetCtx).pop(),
-                    onSubmit: (res) => Navigator.of(sheetCtx).pop(res),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

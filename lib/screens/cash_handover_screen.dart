@@ -896,9 +896,26 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               ),
             ),
             const SizedBox(height: 20),
-
-            // Action Buttons
-            Row(
+          ],
+        ),
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, -2),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Row(
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
@@ -909,11 +926,16 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                           )
                         : const Icon(Icons.save_rounded, size: 18),
-                    label: Text(_isSaving ? 'Saving...' : 'Save', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: Text(
+                      _isSaving ? 'Saving...' : 'Save',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.primary,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      minimumSize: const Size(0, 48),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     onPressed: _isSaving ? null : _saveHandover,
@@ -923,11 +945,16 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                 Expanded(
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.share, size: 18),
-                    label: const Text('WhatsApp', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    label: const Text(
+                      'WhatsApp',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF25D366),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      minimumSize: const Size(0, 48),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     onPressed: _shareOnWhatsApp,
@@ -935,8 +962,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
     );

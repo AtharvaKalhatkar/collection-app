@@ -28,6 +28,7 @@ import 'package:daily_collection_app/screens/routes_shops_screen.dart';
 import 'package:daily_collection_app/screens/statement_screen.dart';
 import 'package:daily_collection_app/screens/vehicle_collection_screen.dart';
 import 'package:daily_collection_app/utils/theme.dart';
+import 'package:daily_collection_app/widgets/payment_receipt_dialog.dart';
 import 'package:daily_collection_app/widgets/split_payment_sheet.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -621,6 +622,175 @@ void main() {
           reason: '${entry.name} threw layout/overflow error at 360px (1.15x scale): ${screenErrors.map((e) => e.exceptionAsString()).join('\n')}',
         );
       }
+    });
+
+    testWidgets(
+        'Mobile 360x760 w/ Android nav bar: AllOrdersScreen scrolls filter header out of view (EN hides Marathi route) & PaymentReceiptDialog Done clears bottom inset',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 760);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mobilePadding = EdgeInsets.only(top: 24, bottom: 48);
+
+      final admin = UserModel(
+        id: 'u_admin',
+        phone: '9921977636',
+        name: 'Super Admin',
+        role: UserRole.superAdmin,
+        password: 'p',
+      );
+      final salesman = UserModel(
+        id: 'u_akash',
+        phone: '9000000001',
+        name: 'Akash Shinde',
+        role: UserRole.salesman,
+        password: 'p',
+      );
+      final route = RouteModel(id: 'r_mr', name: 'पाबळ रोड');
+      final shop = ShopModel(
+        id: 's_mr',
+        name: 'श्री महावीर ट्रेडर्स',
+        routeId: route.id,
+        routeName: route.name,
+        mobileNumber: '9822001122',
+        address: 'Main Road',
+      );
+      final now = DateTime.now();
+      final orders = [
+        for (int i = 1; i <= 5; i++)
+          SalesOrderModel(
+            id: 'ord_scroll_$i',
+            orderNumber: 'ORD-S$i',
+            firm: 'Purva Enterprises',
+            routeId: route.id,
+            routeName: route.name,
+            shopId: shop.id,
+            shopName: shop.name,
+            shopMobile: shop.mobileNumber,
+            salesmanName: 'Akash Shinde',
+            orderDate: now.subtract(Duration(minutes: i * 5)),
+            items: [
+              OrderItem(
+                productId: 'p1',
+                productName: 'Santoor Soap',
+                company: 'Wipro',
+                category: 'Personal Care',
+                packing: '100g',
+                rate: 32.5,
+                quantity: 2,
+                cases: 1,
+                units: 0,
+              ),
+            ],
+            totalAmount: 1000.0 * i,
+            totalQuantity: 2,
+            status: 'Booked',
+          ),
+      ];
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'app_users_cache_v1': jsonEncode([admin.toJson(), salesman.toJson()]),
+        'current_logged_in_user_id_v1': admin.id,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+        'app_sales_orders_v1': orders.map((o) => jsonEncode(o.toJson())).toList(),
+      });
+
+      final auth = AuthProvider();
+      final collection = CollectionProvider();
+      await auth.initialize();
+      await collection.initialize();
+      await collection.setPreferEnglishOutlets(true);
+      addTearDown(collection.dispose);
+      addTearDown(auth.dispose);
+
+      final scrollErrors = await runCapturingErrors(tester, () async {
+        await tester.pumpWidget(
+          wrapApp(
+            auth: auth,
+            collection: collection,
+            home: const AllOrdersScreen(),
+            padding: mobilePadding,
+          ),
+        );
+        await tester.pumpAndSettle();
+      });
+      expect(scrollErrors, isEmpty);
+
+      // English mode is active: raw Devanagari route 'पाबळ रोड' should not leak on order cards
+      expect(find.textContaining('पाबळ'), findsNothing);
+
+      final firmsChipFinder = find.text('All Firms');
+      expect(firmsChipFinder, findsOneWidget);
+      final beforeTop = tester.getTopLeft(firmsChipFinder).dy;
+
+      // Drag upward inside CustomScrollView to scroll filter header up & free full height for order cards
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -340));
+      await tester.pumpAndSettle();
+
+      if (firmsChipFinder.evaluate().isNotEmpty) {
+        final afterTop = tester.getTopLeft(firmsChipFinder).dy;
+        expect(afterTop, lessThan(beforeTop));
+      }
+
+      // Now verify PaymentReceiptDialog Done / Skip button sits cleanly above the 48px Android nav bar
+      final dialogErrors = await runCapturingErrors(tester, () async {
+        await tester.pumpWidget(
+          wrapApp(
+            auth: auth,
+            collection: collection,
+            padding: mobilePadding,
+            textScale: 1.15,
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: ElevatedButton(
+                    key: const Key('open_receipt_test_btn'),
+                    onPressed: () {
+                      PaymentReceiptDialog.show(
+                        ctx,
+                        customerName: 'Shree Sai Medical',
+                        customerMobile: '9822001234',
+                        firmName: 'Purva Enterprises',
+                        billNo: 'P',
+                        billTotal: 402,
+                        amountCollected: 200,
+                        balanceRemaining: 202,
+                        paymentMode: PaymentMode.upi,
+                        salesmanName: 'Akash Shinde',
+                        collectionDate: now,
+                      );
+                    },
+                    child: const Text('Show Receipt'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('open_receipt_test_btn')));
+        await tester.pumpAndSettle();
+      });
+      expect(
+        dialogErrors,
+        isEmpty,
+        reason: 'PaymentReceiptDialog threw layout error: ${dialogErrors.map((e) => e.exceptionAsString()).join('\n')}',
+      );
+
+      final doneBtnFinder = find.byKey(
+        const ValueKey('payment_receipt_done_btn'),
+      );
+      expect(doneBtnFinder, findsOneWidget);
+      final doneBottom = tester.getBottomRight(doneBtnFinder).dy;
+      expect(doneBottom, lessThanOrEqualTo(760.0 - 48.0));
+
+      await tester.tap(doneBtnFinder);
+      await tester.pumpAndSettle();
+      expect(doneBtnFinder, findsNothing);
     });
   });
 }

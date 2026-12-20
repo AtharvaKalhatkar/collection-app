@@ -18,6 +18,7 @@ import 'package:daily_collection_app/screens/pending_bills_list_screen.dart';
 import 'package:daily_collection_app/services/bill_ocr_service.dart';
 import 'package:daily_collection_app/services/supabase_service.dart';
 import 'package:daily_collection_app/widgets/fullscreen_image_viewer.dart';
+import 'package:daily_collection_app/widgets/pending_bill_photo_attach_sheet.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -774,6 +775,181 @@ void main() {
       final second = await svc.offloadPendingBillPhotos(offloaded);
       expect(uploaded.length, equals(2));
       expect(second.allPhotos, equals(offloaded.allPhotos));
+    },
+  );
+
+  testWidgets(
+    'ERP bill promoted after delivery allows Collection & Driver to attach Signed Bill + Chitti photos without AI overwrite',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final users = UserModel.getInitialUsers();
+      final atharva = users.firstWhere((u) => u.name == 'Atharva');
+      final baseDriver = users.firstWhere((u) => u.isDriver);
+
+      SharedPreferences.setMockInitialValues({
+        'forced_clean_transactions_v5': true,
+        'app_users_cache_v1': jsonEncode([
+          atharva.toJson(),
+          baseDriver.toJson(),
+        ]),
+        'current_logged_in_user_id_v1': atharva.id,
+      });
+
+      final auth = AuthProvider();
+      await auth.initialize();
+      final provider = CollectionProvider();
+      await provider.initialize();
+      addTearDown(provider.dispose);
+      addTearDown(auth.dispose);
+
+      final route = await provider.addRoute(name: 'Pabal Road');
+      final assignedDriver = UserModel(
+        id: baseDriver.id,
+        phone: baseDriver.phone,
+        name: baseDriver.name,
+        role: UserRole.driver,
+        password: baseDriver.password,
+        assignedRouteIds: [route.id],
+      );
+      final shop = await provider.addShop(
+        name: 'Shree Ganesh Super Market',
+        routeId: route.id,
+        routeName: route.name,
+        mobileNumber: '9822005544',
+        address: 'Pabal Road',
+      );
+
+      final erpBill = PendingBillModel(
+        id: 'pb_sb_erp_1',
+        businessName: 'Purva Enterprises',
+        routeId: route.id,
+        routeName: route.name,
+        shopId: shop.id,
+        shopName: shop.name,
+        invoiceDate: DateTime(2026, 12, 19),
+        deliveryDate: DateTime(2026, 12, 20),
+        billNumber: 'ERP-701',
+        totalAmount: 1850.0,
+        status: 'awaiting_delivery',
+      );
+      await provider.addPendingBill(erpBill);
+
+      // Assign to driver & complete delivery with no cash yet -> promoted to Pending for Collection & Driver
+      await provider.dispatchBillsToDriver(
+        bills: [erpBill],
+        driver: assignedDriver,
+      );
+      await provider.markDeliveryPending(bill: erpBill, driver: assignedDriver);
+      final promoted = provider.getPendingBillById('pb_sb_erp_1')!;
+      expect(promoted.status, equals('pending'));
+      expect(promoted.allPhotos, isEmpty);
+
+      // Collection user (non-admin) sees Signed Bill / Chitti attach button, not amount Edit button
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+          ],
+          child: const MaterialApp(home: PendingBillsListScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('edit_pending_bill_btn_pb_sb_erp_1')),
+        findsNothing,
+      );
+      final attachListBtn = find.byKey(
+        const ValueKey('attach_bill_chitti_photo_btn_pb_sb_erp_1'),
+      );
+      expect(attachListBtn, findsOneWidget);
+
+      // Attach Signed Bill + Chitti directly via zero-OCR PendingBillPhotoAttachSheet
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: auth),
+            ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: ElevatedButton(
+                    key: const Key('open_attach_sheet_host_btn'),
+                    onPressed: () {
+                      PendingBillPhotoAttachSheet.show(
+                        ctx,
+                        bill: provider.getPendingBillById('pb_sb_erp_1')!,
+                        cameraPickerOverride: () async => [
+                          samplePngBase64(24, 24),
+                        ],
+                      );
+                    },
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('open_attach_sheet_host_btn')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('attach_sheet_signed_bill_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Signed Bill (1)'), findsOneWidget);
+      expect(find.text('Save Photos (1)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('attach_sheet_chitti_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Chitti (1)'), findsOneWidget);
+      expect(find.text('Save Photos (2)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('attach_sheet_save_btn')));
+      await tester.pumpAndSettle();
+
+      final saved = provider.getPendingBillById('pb_sb_erp_1')!;
+      expect(saved.photosCount, equals(2));
+      expect(saved.billNumber, equals('ERP-701'));
+      expect(saved.totalAmount, equals(1850.0));
+
+      // Driver dashboard Route Pending subtab also exposes attach photo button
+      SharedPreferences.setMockInitialValues({
+        'forced_clean_transactions_v5': true,
+        'app_users_cache_v1': jsonEncode([assignedDriver.toJson()]),
+        'current_logged_in_user_id_v1': assignedDriver.id,
+      });
+      final driverAuth = AuthProvider();
+      await driverAuth.initialize();
+      addTearDown(driverAuth.dispose);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: driverAuth),
+            ChangeNotifierProvider<CollectionProvider>.value(value: provider),
+          ],
+          child: const MaterialApp(home: DriverDashboardScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('driver_subtab_route_pending')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('driver_attach_photo_btn_pb_sb_erp_1')),
+        findsOneWidget,
+      );
     },
   );
 }

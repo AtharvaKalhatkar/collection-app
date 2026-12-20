@@ -21,6 +21,7 @@ import '../utils/marathi_search_helper.dart';
 import '../services/location_tracking_service.dart';
 import '../utils/shop_proximity_helper.dart';
 import '../widgets/nearby_proximity_trigger.dart';
+import '../widgets/pending_bill_photo_attach_sheet.dart';
 
 class MakeCollectionScreen extends StatefulWidget {
   final String? initialPendingBillId;
@@ -1604,6 +1605,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           Row(
                             children: [
                               Expanded(
+                                flex: 4,
                                 child: OutlinedButton.icon(
                                   onPressed: () {
                                     final shop = provider.getShopById(
@@ -1618,25 +1620,30 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                   },
                                   icon: const Icon(
                                     Icons.chat_bubble_outline,
-                                    size: 15,
+                                    size: 14,
                                     color: Color(0xFF15803D),
                                   ),
-                                  label: const Text(
-                                    'Share Bank',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF15803D),
+                                  label: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Share Bank',
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF15803D),
+                                      ),
                                     ),
-                                    overflow: TextOverflow.ellipsis,
                                   ),
                                   style: OutlinedButton.styleFrom(
                                     side: const BorderSide(
                                       color: Color(0xFF86EFAC),
                                     ),
                                     backgroundColor: Colors.white,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
+                                      horizontal: 6,
                                       vertical: 8,
                                     ),
                                     shape: RoundedRectangleBorder(
@@ -1645,36 +1652,95 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                onPressed: () => PaymentQrDialog.show(
-                                  context,
-                                  initialFirm: _selectedBusiness,
-                                ),
-                                icon: const Icon(
-                                  Icons.qr_code_2_rounded,
-                                  size: 15,
-                                  color: AppTheme.primary,
-                                ),
-                                label: const Text(
-                                  'Show QR',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                              const SizedBox(width: 6),
+                              Expanded(
+                                flex: 3,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => PaymentQrDialog.show(
+                                    context,
+                                    initialFirm: _selectedBusiness,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.qr_code_2_rounded,
+                                    size: 14,
                                     color: AppTheme.primary,
                                   ),
+                                  label: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Show QR',
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.primary,
+                                      ),
+                                    ),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    side: const BorderSide(
+                                      color: AppTheme.border,
+                                    ),
+                                    backgroundColor: Colors.white,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 8,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
                                 ),
-                                style: OutlinedButton.styleFrom(
-                                  side: const BorderSide(
-                                    color: AppTheme.border,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                flex: 4,
+                                child: OutlinedButton.icon(
+                                  key: const ValueKey(
+                                    'make_coll_attach_photo_btn',
                                   ),
-                                  backgroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 8,
+                                  onPressed: () async {
+                                    await PendingBillPhotoAttachSheet.show(
+                                      context,
+                                      bill: selectedBill,
+                                    );
+                                    if (mounted) setState(() {});
+                                  },
+                                  icon: const Icon(
+                                    Icons.add_a_photo_outlined,
+                                    size: 14,
+                                    color: Color(0xFF1D4ED8),
                                   ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      selectedBill.hasPhoto
+                                          ? 'Photos (${selectedBill.photosCount})'
+                                          : '+ Signed/Chitti',
+                                      maxLines: 1,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF1D4ED8),
+                                      ),
+                                    ),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    side: const BorderSide(
+                                      color: Color(0xFF93C5FD),
+                                    ),
+                                    backgroundColor: Colors.white,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 8,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -3080,59 +3146,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       ),
                     ],
                   ],
-                  const SizedBox(height: 20),
-
-                  // PRIMARY SAVE COLLECTION BUTTON (IMMEDIATELY ACCESSIBLE)
-                  Builder(
-                    builder: (context) {
-                      final enteredAmt =
-                          double.tryParse(
-                            _collectedAmountController.text.trim(),
-                          ) ??
-                          0.0;
-                      final canShowAmt =
-                          selectedBill != null &&
-                          enteredAmt > 0 &&
-                          enteredAmt <= selectedBill.balanceDue + 1.0;
-                      return ElevatedButton.icon(
-                        key: const ValueKey('make_coll_save_btn'),
-                        icon: _isSaving
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.check_circle_outline, size: 20),
-                        label: Text(
-                          _isSaving
-                              ? 'Saving Collection...'
-                              : (canShowAmt
-                                    ? 'Save Collection (${CurrencyFormatter.format(enteredAmt)})'
-                                    : 'Save Collection'),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: firmPrimaryColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 15),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          elevation: 2,
-                        ),
-                        onPressed: _isSaving ? null : _saveCollection,
-                      );
-                    },
-                  ),
+                  const SizedBox(height: 16),
 
                   if (selectedBill != null) ...[
-                    const SizedBox(height: 10),
                     OutlinedButton.icon(
                       key: const ValueKey('make_coll_split_btn'),
                       icon: const Icon(Icons.call_split_rounded, size: 18),
@@ -3149,7 +3165,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           color: Color(0xFF14B8A6),
                           width: 1.4,
                         ),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
@@ -3225,12 +3241,76 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                             },
                     ),
                   ],
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 24),
                 ],
               ),
             ),
           );
         },
+      ),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, -2),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Builder(
+              builder: (context) {
+                final enteredAmt =
+                    double.tryParse(_collectedAmountController.text.trim()) ??
+                    0.0;
+                final canShowAmt =
+                    selectedBill != null &&
+                    enteredAmt > 0 &&
+                    enteredAmt <= selectedBill.balanceDue + 1.0;
+                return ElevatedButton.icon(
+                  key: const ValueKey('make_coll_save_btn'),
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Icon(Icons.check_circle_outline, size: 20),
+                  label: Text(
+                    _isSaving
+                        ? 'Saving Collection...'
+                        : (canShowAmt
+                              ? 'Save Collection (${CurrencyFormatter.format(enteredAmt)})'
+                              : 'Save Collection'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: firmPrimaryColor,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    elevation: 2,
+                  ),
+                  onPressed: _isSaving ? null : _saveCollection,
+                );
+              },
+            ),
+          ),
+        ),
       ),
     );
   }

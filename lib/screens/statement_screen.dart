@@ -1315,9 +1315,13 @@ class _StatementScreenState extends State<StatementScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // Compact Professional Filter Bar
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              children: [
+                // Compact Professional Filter Bar
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
             decoration: const BoxDecoration(
@@ -2318,33 +2322,53 @@ class _StatementScreenState extends State<StatementScreen> {
           ),
 
           // List of Statement Bills / Collections
-          Expanded(
-            child: filteredRecords.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.description_outlined,
-                          size: 48,
-                          color: Colors.blueGrey.shade300,
+              ],
+            ),
+          ),
+          if (filteredRecords.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    24,
+                    24,
+                    MediaQuery.paddingOf(context).bottom + 24,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.description_outlined,
+                        size: 48,
+                        color: Colors.blueGrey.shade300,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'No records found',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.blueGrey.shade600,
                         ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'No records found',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.blueGrey.shade600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 16),
-                    itemCount: filteredRecords.length,
-                    itemBuilder: (context, index) {
-                      final item = filteredRecords[index];
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                2,
+                12,
+                MediaQuery.paddingOf(context).bottom + 24,
+              ),
+              sliver: SliverList.builder(
+                itemCount: filteredRecords.length,
+                itemBuilder: (context, index) {
+                  final item = filteredRecords[index];
                       final modeColor = _getModeColor(item.paymentMode);
                       final timeStr = DateFormat(
                         'hh:mm a',
@@ -2618,7 +2642,7 @@ class _StatementScreenState extends State<StatementScreen> {
                       );
                     },
                   ),
-          ),
+                ),
         ],
       ),
     );

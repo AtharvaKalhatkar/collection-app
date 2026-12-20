@@ -2708,7 +2708,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
               overflow: TextOverflow.ellipsis,
             ),
             Text(
-              '${widget.shop.routeName.toUpperCase()} • $_selectedFirm',
+              '${provider.formatOutletDisplay(widget.shop.routeName).toUpperCase()} • $_selectedFirm',
               style: TextStyle(
                 fontSize: 11,
                 color: Colors.white.withValues(alpha: 0.85),

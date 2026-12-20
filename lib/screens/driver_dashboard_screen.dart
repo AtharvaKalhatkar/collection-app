@@ -26,6 +26,7 @@ import '../utils/firm_details.dart';
 import '../services/location_tracking_service.dart';
 import '../widgets/smooth_map_controls.dart';
 import '../widgets/split_payment_sheet.dart';
+import '../widgets/pending_bill_photo_attach_sheet.dart';
 
 class DriverDashboardScreen extends StatefulWidget {
   const DriverDashboardScreen({super.key});
@@ -1360,6 +1361,26 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                       onPressed: () =>
                                           _confirmMarkPending(context, bill),
                                     ),
+                                  IconButton.outlined(
+                                    key: ValueKey(
+                                      'driver_attach_photo_btn_${bill.id}',
+                                    ),
+                                    tooltip: 'Upload Signed Bill / Chitti',
+                                    icon: Icon(
+                                      billPhotos.isNotEmpty
+                                          ? Icons.add_a_photo_outlined
+                                          : Icons.camera_alt_outlined,
+                                      size: 18,
+                                      color: const Color(0xFF1D4ED8),
+                                    ),
+                                    onPressed: () async {
+                                      await PendingBillPhotoAttachSheet.show(
+                                        context,
+                                        bill: bill,
+                                      );
+                                      if (mounted) setState(() {});
+                                    },
+                                  ),
                                   IconButton.outlined(
                                     tooltip: 'Show QR',
                                     icon: const Icon(
@@ -2906,6 +2927,37 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.add_a_photo_outlined,
+                                size: 15,
+                                color: Color(0xFF1D4ED8),
+                              ),
+                              label: const Text(
+                                '+ Signed / Chitti',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF1D4ED8),
+                                ),
+                              ),
+                              onPressed: () async {
+                                Navigator.of(sheetCtx).pop();
+                                await PendingBillPhotoAttachSheet.show(
+                                  context,
+                                  bill: bill,
+                                );
+                                if (mounted) setState(() {});
+                              },
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -2986,7 +3038,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             ),
                           ),
                       ],
-                      if (salesBill == null && billPhotos.isEmpty)
+                      if (salesBill == null && billPhotos.isEmpty) ...[
                         Container(
                           padding: const EdgeInsets.all(14),
                           decoration: BoxDecoration(
@@ -3016,6 +3068,37 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                             ],
                           ),
                         ),
+                      ],
+                      if (billPhotos.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          key: ValueKey(
+                            'driver_sheet_attach_photo_btn_${bill.id}',
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1D4ED8),
+                            backgroundColor: const Color(0xFFEFF6FF),
+                            side: const BorderSide(color: Color(0xFF93C5FD)),
+                            minimumSize: const Size.fromHeight(44),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                          label: const Text(
+                            'Upload Signed Bill / Chitti Photo',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          onPressed: () async {
+                            Navigator.of(sheetCtx).pop();
+                            await PendingBillPhotoAttachSheet.show(
+                              context,
+                              bill: bill,
+                            );
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -3025,100 +3108,106 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     color: Colors.white,
                     border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
                   ),
-                  child: Row(
-                    children: [
-                      if (isDeliveryFlow) ...[
+                  child: SafeArea(
+                    top: false,
+                    child: Row(
+                      children: [
+                        if (isDeliveryFlow) ...[
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0F766E),
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(0, 46),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(Icons.task_alt_rounded, size: 17),
+                              label: const FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'Delivered',
+                                  maxLines: 1,
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              onPressed: () {
+                                Navigator.of(sheetCtx).pop();
+                                _showDeliveredActionSheet(context, bill);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
                         Expanded(
                           child: ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0F766E),
+                              backgroundColor: const Color(0xFF10B981),
                               foregroundColor: Colors.white,
+                              minimumSize: const Size(0, 46),
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
                             ),
-                            icon: const Icon(Icons.task_alt_rounded, size: 17),
-                            label: const FittedBox(
+                            icon: const Icon(Icons.payments_outlined, size: 18),
+                            label: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                'Delivered',
+                                isDeliveryFlow ? 'Paid' : 'Collect',
                                 maxLines: 1,
-                                style: TextStyle(fontWeight: FontWeight.bold),
+                                style: const TextStyle(fontWeight: FontWeight.bold),
                               ),
                             ),
                             onPressed: () {
                               Navigator.of(sheetCtx).pop();
-                              _showDeliveredActionSheet(context, bill);
+                              _showCollectPaymentDialog(
+                                context,
+                                bill,
+                                isDeliveryFlow: isDeliveryFlow,
+                              );
                             },
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        if (isDeliveryFlow) ...[
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFD97706),
+                                side: const BorderSide(
+                                  color: Color(0xFFF59E0B),
+                                  width: 1.5,
+                                ),
+                                minimumSize: const Size(0, 46),
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.schedule_send_outlined,
+                                size: 18,
+                              ),
+                              label: const FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'Pending',
+                                  maxLines: 1,
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              onPressed: () {
+                                Navigator.of(sheetCtx).pop();
+                                _confirmMarkPending(context, bill);
+                              },
+                            ),
+                          ),
+                        ],
                       ],
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF10B981),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          icon: const Icon(Icons.payments_outlined, size: 18),
-                          label: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              isDeliveryFlow ? 'Paid' : 'Collect',
-                              maxLines: 1,
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          onPressed: () {
-                            Navigator.of(sheetCtx).pop();
-                            _showCollectPaymentDialog(
-                              context,
-                              bill,
-                              isDeliveryFlow: isDeliveryFlow,
-                            );
-                          },
-                        ),
-                      ),
-                      if (isDeliveryFlow) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFFD97706),
-                              side: const BorderSide(
-                                color: Color(0xFFF59E0B),
-                                width: 1.5,
-                              ),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            icon: const Icon(
-                              Icons.schedule_send_outlined,
-                              size: 18,
-                            ),
-                            label: const FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                'Pending',
-                                maxLines: 1,
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            onPressed: () {
-                              Navigator.of(sheetCtx).pop();
-                              _confirmMarkPending(context, bill);
-                            },
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
               ],

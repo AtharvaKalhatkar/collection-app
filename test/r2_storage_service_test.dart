@@ -437,7 +437,8 @@ void main() {
           longitude: 73.89800,
         );
 
-        final now = DateTime(2026, 12, 19, 10, 0);
+        final today = DateTime.now();
+        final now = DateTime(today.year, today.month, today.day, 10, 0);
         await provider.addPendingBill(
           PendingBillModel(
             id: 'pb_far_col',
@@ -637,9 +638,14 @@ void main() {
         );
 
         // Clear and enter 200, then select UPI mode -> live Remaining Due becomes ₹202
-        await tester.tap(
-          find.byKey(const ValueKey('make_coll_clear_amount_btn')),
+        final clearBtnFinder = find.byKey(
+          const ValueKey('make_coll_clear_amount_btn'),
         );
+        await tester.ensureVisible(clearBtnFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(clearBtnFinder);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(amountField);
         await tester.pumpAndSettle();
         await tester.enterText(amountField, '200');
         await tester.pumpAndSettle();

@@ -376,7 +376,8 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       return MarathiSearchHelper.matches(o.shopName, q) ||
           provider.formatOutletDisplay(o.shopName).toLowerCase().contains(q) ||
           o.orderNumber.toLowerCase().contains(q) ||
-          o.routeName.toLowerCase().contains(q) ||
+          MarathiSearchHelper.matches(o.routeName, q) ||
+          provider.formatOutletDisplay(o.routeName).toLowerCase().contains(q) ||
           o.salesmanName.toLowerCase().contains(q);
     }).toList();
 
@@ -478,9 +479,13 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          // 1. Inclusive date range selector
+      body: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              children: [
+                // 1. Inclusive date range selector
           Container(
             color: Colors.white,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -769,7 +774,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      r.name,
+                                      provider.formatOutletDisplay(r.name),
                                       style: const TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
@@ -881,54 +886,71 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
               ],
             ),
           ),
-
-          // 5. Orders List
-          Expanded(
-            child: filteredOrders.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24.0),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.inventory_2_outlined,
-                            size: 54,
-                            color: Color(0xFF94A3B8),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            validStaffSelection.isEmpty
-                                ? 'No Sales / Order Logins found'
-                                : 'No store orders booked by $validStaffSelection in this date range',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF475569),
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Book store orders via "Book Orders" on Overview.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF94A3B8),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                    itemCount: filteredOrders.length,
-                    itemBuilder: (context, idx) {
-                      final order = filteredOrders[idx];
-                      return _buildOrderCard(order);
-                    },
-                  ),
+              ],
+            ),
           ),
+
+          // 5. Orders List (full-height scrollable on mobile)
+          if (filteredOrders.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    24,
+                    24,
+                    MediaQuery.paddingOf(context).bottom + 24,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.inventory_2_outlined,
+                        size: 54,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        validStaffSelection.isEmpty
+                            ? 'No Sales / Order Logins found'
+                            : 'No store orders booked by $validStaffSelection in this date range',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF475569),
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Book store orders via "Book Orders" on Overview.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                4,
+                12,
+                MediaQuery.paddingOf(context).bottom + 24,
+              ),
+              sliver: SliverList.builder(
+                itemCount: filteredOrders.length,
+                itemBuilder: (context, idx) {
+                  final order = filteredOrders[idx];
+                  return _buildOrderCard(order);
+                },
+              ),
+            ),
         ],
       ),
     );
@@ -1185,7 +1207,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                       ),
                     ),
                   Text(
-                    '${order.routeName} • ${DateFormat('hh:mm a').format(order.orderDate)}',
+                    '${provider.formatOutletDisplay(order.routeName)} • ${DateFormat('hh:mm a').format(order.orderDate)}',
                     style: const TextStyle(
                       fontSize: 11,
                       color: Color(0xFF64748B),

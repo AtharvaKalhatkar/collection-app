@@ -2537,9 +2537,13 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
       (sum, o) => sum + o.totalLooseUnits,
     );
 
-    return Column(
-      children: [
-        // Filter Chips Strip (matching Image 3 pill row)
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            children: [
+              // Filter Chips Strip (matching Image 3 pill row)
         Container(
           color: Colors.white,
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
@@ -2670,10 +2674,18 @@ class _OrderDashboardScreenState extends State<OrderDashboardScreen>
           ),
           const Divider(height: 1),
         ],
+              ],
+            ),
+          ),
 
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(10),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            10,
+            10,
+            10,
+            MediaQuery.paddingOf(context).bottom + 24,
+          ),
+          sliver: SliverList.separated(
             itemCount: filteredOrders.length,
             separatorBuilder: (context, index) => const SizedBox(height: 10),
             itemBuilder: (ctx, index) {
