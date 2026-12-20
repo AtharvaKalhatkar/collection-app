@@ -20,6 +20,7 @@ import '../widgets/whatsapp_official_setup_dialog.dart';
 import '../services/bill_ocr_service.dart';
 import '../services/sms_gateway_service.dart';
 import '../services/whatsapp_cloud_service.dart';
+import '../services/whatsapp_free_service.dart';
 
 class ProfileScreen extends StatelessWidget {
   final VoidCallback? onBackToOverview;
@@ -1436,40 +1437,46 @@ class ProfileScreen extends StatelessWidget {
                     ),
                   ),
                   title: const Text(
-                    'Auto-Receipt (WhatsApp / Office SMS)',
+                    'Auto-Receipt (WhatsApp / Free Bot / SMS)',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                   ),
-                  subtitle: FutureBuilder<(WhatsAppOfficialConfig, SmsGatewayConfig)>(
+                  subtitle: FutureBuilder<(WhatsAppOfficialConfig, FreeWhatsAppConfig, SmsGatewayConfig)>(
                     future: Future.wait([
                       WhatsAppCloudService.instance.loadConfig(syncCloud: false),
+                      WhatsAppFreeService.instance.loadConfig(syncCloud: false),
                       SmsGatewayService.instance.loadConfig(),
                     ]).then(
                       (res) => (
                         res[0] as WhatsAppOfficialConfig,
-                        res[1] as SmsGatewayConfig,
+                        res[1] as FreeWhatsAppConfig,
+                        res[2] as SmsGatewayConfig,
                       ),
                     ),
                     builder: (_, snap) {
                       final wa = snap.data?.$1;
-                      final sms = snap.data?.$2;
-                      final waOn = wa != null && wa.enabled && wa.isConfigured;
-                      final smsOn = sms != null && sms.enabled;
-                      final label = (waOn && smsOn)
-                          ? 'Active • Official WhatsApp + Office SMS'
-                          : (waOn
-                                ? 'Active • Official WhatsApp auto-receipts'
-                                : (smsOn
-                                      ? 'Active • This phone is Office SMS Gateway'
-                                      : 'Configure Official WhatsApp or Free Office SIM SMS'));
+                      final freeWa = snap.data?.$2;
+                      final sms = snap.data?.$3;
+                      final active = <String>[
+                        if (wa != null && wa.enabled && wa.isConfigured)
+                          'Official WA',
+                        if (freeWa != null &&
+                            freeWa.enabled &&
+                            freeWa.isConfigured)
+                          'Free WA Bot',
+                        if (sms != null && sms.enabled) 'Office SMS',
+                      ];
+                      final label = active.isNotEmpty
+                          ? 'Active • ${active.join(" + ")}'
+                          : 'Official WhatsApp, Free WA Bot or Office SMS';
                       return Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
-                          color: (waOn || smsOn)
+                          color: active.isNotEmpty
                               ? const Color(0xFF15803D)
                               : Colors.blueGrey.shade600,
                         ),

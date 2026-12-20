@@ -1,0 +1,14 @@
+{
+  "name": "purva-free-whatsapp-bot",
+  "version": "1.0.0",
+  "description": "Free self-hosted WhatsApp Web receipt bot for Purva Enterprises & Manas Sales (Baileys)",
+  "main": "whatsapp_bot_server.js",
+  "scripts": {
+    "start": "node whatsapp_bot_server.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.16",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

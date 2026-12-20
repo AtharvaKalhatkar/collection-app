@@ -8,6 +8,7 @@ import '../providers/collection_provider.dart';
 import '../services/r2_storage_service.dart';
 import '../services/sms_gateway_service.dart';
 import '../services/whatsapp_cloud_service.dart';
+import '../services/whatsapp_free_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 
@@ -42,6 +43,11 @@ class _WhatsAppOfficialSetupDialogState
   final _smsDailyCapCtrl = TextEditingController();
   final _smsTestPhoneCtrl = TextEditingController();
 
+  final _freeWaUrlCtrl = TextEditingController();
+  final _freeWaSecretCtrl = TextEditingController();
+  final _freeWaCapCtrl = TextEditingController();
+  final _freeWaTestPhoneCtrl = TextEditingController();
+
   late int _activeTab;
   bool _loading = true;
   bool _saving = false;
@@ -64,10 +70,21 @@ class _WhatsAppOfficialSetupDialogState
   bool _smsStatusIsError = false;
   List<SmsGatewayLogEntry> _smsLogs = const [];
 
+  bool _freeWaEnabled = false;
+  bool _freeWaRelayRemote = false;
+  int _freeWaEnabledAtMs = 0;
+  int _freeWaTodaySent = 0;
+  bool _freeWaChecking = false;
+  bool _freeWaTesting = false;
+  bool _freeWaSaving = false;
+  String? _freeWaStatusMessage;
+  bool _freeWaStatusIsError = false;
+  Uint8List? _freeWaQrBytes;
+
   @override
   void initState() {
     super.initState();
-    _activeTab = widget.initialTabIndex.clamp(0, 1);
+    _activeTab = widget.initialTabIndex.clamp(0, 2);
     _loadInitial();
   }
 
@@ -76,6 +93,10 @@ class _WhatsAppOfficialSetupDialogState
       final cfg = await WhatsAppCloudService.instance.loadConfig(
         syncCloud: true,
       );
+      final freeCfg = await WhatsAppFreeService.instance.loadConfig(
+        syncCloud: true,
+      );
+      final freeToday = await WhatsAppFreeService.instance.getTodaySentCount();
       final smsCfg = await SmsGatewayService.instance.loadConfig();
       final hasSmsPerm = await SmsGatewayService.instance.hasSmsPermission();
       final todayCount = await SmsGatewayService.instance.getTodaySentCount();
@@ -98,6 +119,14 @@ class _WhatsAppOfficialSetupDialogState
         _smsHasPermission = hasSmsPerm;
         _smsTodaySent = todayCount;
         _smsLogs = logs;
+
+        _freeWaEnabled = freeCfg.enabled;
+        _freeWaRelayRemote = freeCfg.relayRemoteFromThisDevice;
+        _freeWaEnabledAtMs = freeCfg.enabledAtEpochMs;
+        _freeWaUrlCtrl.text = freeCfg.serverUrl;
+        _freeWaSecretCtrl.text = freeCfg.secretKey;
+        _freeWaCapCtrl.text = '${freeCfg.dailyCap}';
+        _freeWaTodaySent = freeToday;
       });
     } catch (e) {
       debugPrint('Receipt settings load notice: $e');
@@ -119,6 +148,10 @@ class _WhatsAppOfficialSetupDialogState
     _testPhoneCtrl.dispose();
     _smsDailyCapCtrl.dispose();
     _smsTestPhoneCtrl.dispose();
+    _freeWaUrlCtrl.dispose();
+    _freeWaSecretCtrl.dispose();
+    _freeWaCapCtrl.dispose();
+    _freeWaTestPhoneCtrl.dispose();
     super.dispose();
   }
 
@@ -314,7 +347,120 @@ class _WhatsAppOfficialSetupDialogState
     });
   }
 
+  FreeWhatsAppConfig _buildFreeWaConfigFromFields() {
+    final cap = (int.tryParse(_freeWaCapCtrl.text.trim()) ?? 90).clamp(1, 500);
+    final url = _freeWaUrlCtrl.text.trim();
+    final sec = _freeWaSecretCtrl.text.trim();
+    return FreeWhatsAppConfig(
+      enabled: _freeWaEnabled,
+      serverUrl: url.isNotEmpty ? url : 'http://localhost:8787',
+      secretKey: sec.isNotEmpty ? sec : 'purva_wa_free_2026',
+      dailyCap: cap,
+      relayRemoteFromThisDevice: _freeWaRelayRemote,
+      enabledAtEpochMs: _freeWaRelayRemote
+          ? (_freeWaEnabledAtMs > 0
+                ? _freeWaEnabledAtMs
+                : DateTime.now().millisecondsSinceEpoch)
+          : 0,
+    );
+  }
+
+  Future<void> _checkFreeWaBot() async {
+    setState(() {
+      _freeWaChecking = true;
+      _freeWaStatusMessage = null;
+      _freeWaQrBytes = null;
+    });
+    final health = await WhatsAppFreeService.instance.checkServerHealth(
+      serverUrl: _freeWaUrlCtrl.text.trim(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _freeWaChecking = false;
+      _freeWaTodaySent = health.dailySent > 0 ? health.dailySent : _freeWaTodaySent;
+      _freeWaQrBytes = health.qrBytes;
+      _freeWaStatusMessage = health.message;
+      _freeWaStatusIsError = !health.reachable;
+    });
+  }
+
+  Future<void> _sendTestFreeWa() async {
+    final phone = _freeWaTestPhoneCtrl.text.trim();
+    if (WhatsAppCloudService.normalizeIndianPhone(phone) == null) {
+      setState(() {
+        _freeWaStatusIsError = true;
+        _freeWaStatusMessage = 'Enter a valid 10-digit WhatsApp test number first.';
+      });
+      return;
+    }
+    setState(() {
+      _freeWaTesting = true;
+      _freeWaStatusMessage = null;
+    });
+    final cfg = _buildFreeWaConfigFromFields();
+    final res = await WhatsAppFreeService.instance.sendPaymentReceipt(
+      customerMobile: phone,
+      customerName: 'Test Store (Purva Check)',
+      firmName: 'Purva Enterprises',
+      billNo: 'TEST-FREE-1',
+      billTotal: 750,
+      amountCollected: 500,
+      balanceRemaining: 250,
+      paymentMode: PaymentMode.upi,
+      salesmanName: 'Office Admin',
+      collectionDate: DateTime.now(),
+      forceSendEvenIfDisabled: true,
+      configOverride: cfg,
+    );
+    final count = await WhatsAppFreeService.instance.getTodaySentCount();
+    if (!mounted) return;
+    setState(() {
+      _freeWaTesting = false;
+      _freeWaTodaySent = count;
+      if (res.sent) {
+        _freeWaStatusIsError = false;
+        _freeWaStatusMessage =
+            'Free WhatsApp test queued/sent to +${res.recipientPhone}! ID: ${res.messageId ?? "OK"}';
+      } else {
+        _freeWaStatusIsError = true;
+        _freeWaStatusMessage = res.error ?? 'Failed to reach Free WhatsApp Bot.';
+      }
+    });
+  }
+
   Future<void> _saveCurrentTab() async {
+    if (_activeTab == 2) {
+      setState(() => _freeWaSaving = true);
+      final cfg = _buildFreeWaConfigFromFields();
+      final synced = await WhatsAppFreeService.instance.saveConfig(cfg);
+      if (cfg.enabled && cfg.relayRemoteFromThisDevice && mounted) {
+        try {
+          final existingIds = context
+              .read<CollectionProvider>()
+              .collections
+              .map((c) => c.id);
+          await WhatsAppFreeService.instance.acknowledgeBaselineIds(
+            existingIds,
+          );
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            synced
+                ? (cfg.enabled
+                      ? 'Free WhatsApp Bot enabled & synced across devices!'
+                      : 'Free WhatsApp Bot settings saved.')
+                : 'Saved locally (offline — will sync later).',
+          ),
+          backgroundColor: cfg.enabled ? const Color(0xFF047857) : null,
+        ),
+      );
+      return;
+    }
+
     if (_activeTab == 1) {
       setState(() => _smsSaving = true);
       final cfg = _buildSmsConfigFromFields();
@@ -376,17 +522,21 @@ class _WhatsAppOfficialSetupDialogState
             decoration: BoxDecoration(
               color: (_activeTab == 0
                       ? const Color(0xFF25D366)
-                      : const Color(0xFF0F766E))
+                      : (_activeTab == 1
+                            ? const Color(0xFF0F766E)
+                            : const Color(0xFFD97706)))
                   .withValues(alpha: 0.14),
               borderRadius: BorderRadius.circular(9),
             ),
             child: Icon(
               _activeTab == 0
                   ? Icons.verified_outlined
-                  : Icons.sms_outlined,
+                  : (_activeTab == 1 ? Icons.sms_outlined : Icons.bolt_rounded),
               color: _activeTab == 0
                   ? const Color(0xFF15803D)
-                  : const Color(0xFF0F766E),
+                  : (_activeTab == 1
+                        ? const Color(0xFF0F766E)
+                        : const Color(0xFFB45309)),
               size: 20,
             ),
           ),
@@ -395,7 +545,9 @@ class _WhatsAppOfficialSetupDialogState
             child: Text(
               _activeTab == 0
                   ? 'Official WhatsApp Cloud API'
-                  : 'Office Mobile Auto-SMS (Free)',
+                  : (_activeTab == 1
+                        ? 'Office Mobile Auto-SMS (Free)'
+                        : 'Free WhatsApp Bot (Wi-Fi / PC)'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
@@ -420,7 +572,7 @@ class _WhatsAppOfficialSetupDialogState
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 2-Tab Selector: Official WhatsApp | Office SMS (Free)
+                    // 3-Tab Selector: Official WA | Free WA Bot | Office SMS
                     Container(
                       padding: const EdgeInsets.all(3),
                       margin: const EdgeInsets.only(bottom: 10),
@@ -431,121 +583,26 @@ class _WhatsAppOfficialSetupDialogState
                       ),
                       child: Row(
                         children: [
-                          Expanded(
-                            child: InkWell(
-                              key: const ValueKey('receipt_tab_whatsapp'),
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => setState(() => _activeTab = 0),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                  horizontal: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _activeTab == 0
-                                      ? Colors.white
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(8),
-                                  boxShadow: _activeTab == 0
-                                      ? [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(
-                                              alpha: 0.05,
-                                            ),
-                                            blurRadius: 3,
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.verified_outlined,
-                                      size: 15,
-                                      color: _activeTab == 0
-                                          ? const Color(0xFF15803D)
-                                          : const Color(0xFF64748B),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        'Official WhatsApp',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: _activeTab == 0
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
-                                          color: _activeTab == 0
-                                              ? const Color(0xFF0F172A)
-                                              : const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          _buildTabChip(
+                            index: 0,
+                            chipKey: const ValueKey('receipt_tab_whatsapp'),
+                            icon: Icons.verified_outlined,
+                            activeColor: const Color(0xFF15803D),
+                            label: 'Official WA',
                           ),
-                          Expanded(
-                            child: InkWell(
-                              key: const ValueKey('receipt_tab_sms'),
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => setState(() => _activeTab = 1),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
-                                  horizontal: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _activeTab == 1
-                                      ? Colors.white
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(8),
-                                  boxShadow: _activeTab == 1
-                                      ? [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(
-                                              alpha: 0.05,
-                                            ),
-                                            blurRadius: 3,
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.sms_outlined,
-                                      size: 15,
-                                      color: _activeTab == 1
-                                          ? const Color(0xFF0F766E)
-                                          : const Color(0xFF64748B),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        'Office SMS (Free)',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: _activeTab == 1
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
-                                          color: _activeTab == 1
-                                              ? const Color(0xFF0F172A)
-                                              : const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          _buildTabChip(
+                            index: 2,
+                            chipKey: const ValueKey('receipt_tab_free_wa'),
+                            icon: Icons.bolt_rounded,
+                            activeColor: const Color(0xFFB45309),
+                            label: 'Free WA Bot',
+                          ),
+                          _buildTabChip(
+                            index: 1,
+                            chipKey: const ValueKey('receipt_tab_sms'),
+                            icon: Icons.sms_outlined,
+                            activeColor: const Color(0xFF0F766E),
+                            label: 'Office SMS',
                           ),
                         ],
                       ),
@@ -554,7 +611,9 @@ class _WhatsAppOfficialSetupDialogState
                       child: SingleChildScrollView(
                         child: _activeTab == 0
                             ? _buildWhatsAppTab()
-                            : _buildSmsTab(),
+                            : (_activeTab == 1
+                                  ? _buildSmsTab()
+                                  : _buildFreeWhatsAppTab()),
                       ),
                     ),
                   ],
@@ -568,19 +627,86 @@ class _WhatsAppOfficialSetupDialogState
         ),
         FilledButton(
           key: ValueKey(
-            _activeTab == 0 ? 'wa_save_config_btn' : 'sms_save_config_btn',
+            _activeTab == 0
+                ? 'wa_save_config_btn'
+                : (_activeTab == 1
+                      ? 'sms_save_config_btn'
+                      : 'free_wa_save_config_btn'),
           ),
           style: FilledButton.styleFrom(
             backgroundColor: _activeTab == 0
                 ? AppTheme.primary
-                : const Color(0xFF0F766E),
+                : (_activeTab == 1
+                      ? const Color(0xFF0F766E)
+                      : const Color(0xFF047857)),
           ),
-          onPressed: (_loading || _saving || _smsSaving)
+          onPressed: (_loading || _saving || _smsSaving || _freeWaSaving)
               ? null
               : _saveCurrentTab,
-          child: Text(_activeTab == 0 ? 'Save & Sync' : 'Save SMS Setup'),
+          child: Text(
+            _activeTab == 0
+                ? 'Save & Sync'
+                : (_activeTab == 1 ? 'Save SMS Setup' : 'Save Free WA'),
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildTabChip({
+    required int index,
+    required Key chipKey,
+    required IconData icon,
+    required Color activeColor,
+    required String label,
+  }) {
+    final selected = _activeTab == index;
+    return Expanded(
+      child: InkWell(
+        key: chipKey,
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => setState(() => _activeTab = index),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+          decoration: BoxDecoration(
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.05),
+                      blurRadius: 3,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: selected ? activeColor : const Color(0xFF64748B),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: selected
+                        ? const Color(0xFF0F172A)
+                        : const Color(0xFF64748B),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1212,6 +1338,327 @@ class _WhatsAppOfficialSetupDialogState
                 ],
               ),
             ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFreeWhatsAppTab() {
+    const pcRunCmd =
+        'cd workers/free_whatsapp_bot && npm install && node whatsapp_bot_server.js';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFFDE68A)),
+          ),
+          child: const Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 18,
+                color: Color(0xFFD97706),
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Unofficial WhatsApp Web Bridge (₹0 / No Meta Fee, works on Wi-Fi). Link a SPARE secondary WhatsApp number — WhatsApp can ban unofficial numbers if abused.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF92400E),
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        SwitchListTile.adaptive(
+          key: const ValueKey('free_wa_enable_switch'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Auto-Send via Free WhatsApp Bot',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+          ),
+          subtitle: Text(
+            _freeWaEnabled
+                ? 'Active • Synced URL sends free WhatsApp receipts automatically'
+                : 'Off • Turn ON once your Office PC / Oracle bot QR is linked',
+            style: TextStyle(
+              fontSize: 11.5,
+              color: _freeWaEnabled
+                  ? const Color(0xFF047857)
+                  : Colors.blueGrey.shade600,
+            ),
+          ),
+          value: _freeWaEnabled,
+          activeTrackColor: const Color(0xFF047857),
+          onChanged: (v) => setState(() => _freeWaEnabled = v),
+        ),
+        TextField(
+          key: const ValueKey('free_wa_url_input'),
+          controller: _freeWaUrlCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Office PC / Server Bot URL',
+            hintText: 'http://192.168.1.10:8787 or https://xxx.trycloudflare.com',
+            isDense: true,
+            border: OutlineInputBorder(),
+          ),
+          style: const TextStyle(fontSize: 12.5),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              flex: 2,
+              child: TextField(
+                key: const ValueKey('free_wa_secret_input'),
+                controller: _freeWaSecretCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Bot Secret (x-purva-key)',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                key: const ValueKey('free_wa_cap_input'),
+                controller: _freeWaCapCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Daily Cap',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ],
+        ),
+        CheckboxListTile(
+          key: const ValueKey('free_wa_relay_switch'),
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _freeWaRelayRemote,
+          title: const Text(
+            'Also forward remote team payments from this PC/phone',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          subtitle: const Text(
+            'Keep ticked only on ONE Office PC/phone if bot runs locally without internet tunnel',
+            style: TextStyle(fontSize: 10.5, color: Colors.blueGrey),
+          ),
+          onChanged: (v) => setState(() => _freeWaRelayRemote = v ?? false),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('free_wa_check_btn'),
+                onPressed: _freeWaChecking ? null : _checkFreeWaBot,
+                icon: _freeWaChecking
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.qr_code_scanner_rounded, size: 16),
+                label: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Check Bot & Show QR',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: Text(
+                'Today: $_freeWaTodaySent',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF047857),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (_freeWaQrBytes != null) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFCBD5E1)),
+              ),
+              child: Column(
+                children: [
+                  Image.memory(_freeWaQrBytes!, width: 170, height: 170),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Scan with WhatsApp -> Linked Devices',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Office PC / Server Setup (One-Time)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                    ),
+                    icon: const Icon(Icons.copy, size: 14),
+                    label: const Text(
+                      'Copy Cmd',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    onPressed: () {
+                      Clipboard.setData(const ClipboardData(text: pcRunCmd));
+                      setState(() {
+                        _freeWaStatusIsError = false;
+                        _freeWaStatusMessage =
+                            'Run command copied! Or double-click workers/free_whatsapp_bot/START-WHATSAPP-BOT.bat on your Office PC.';
+                      });
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Run workers/free_whatsapp_bot/START-WHATSAPP-BOT.bat on Windows Office PC (or Node script on Oracle VM), scan QR with your spare WhatsApp number, then paste the URL above.',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF334155),
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('free_wa_test_phone_input'),
+                controller: _freeWaTestPhoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Test Receiver (10 digits)',
+                  hintText: '8390768833',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              key: const ValueKey('free_wa_send_test_btn'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF047857),
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 40),
+              ),
+              onPressed: _freeWaTesting ? null : _sendTestFreeWa,
+              icon: _freeWaTesting
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.send_rounded, size: 15),
+              label: const Text('Test', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+        ),
+        if (_freeWaStatusMessage != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: _freeWaStatusIsError
+                  ? const Color(0xFFFEF2F2)
+                  : const Color(0xFFF0FDF4),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _freeWaStatusIsError
+                    ? const Color(0xFFFECACA)
+                    : const Color(0xFFBBF7D0),
+              ),
+            ),
+            child: Text(
+              _freeWaStatusMessage!,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: _freeWaStatusIsError
+                    ? const Color(0xFF991B1B)
+                    : const Color(0xFF166534),
+              ),
+            ),
+          ),
         ],
       ],
     );

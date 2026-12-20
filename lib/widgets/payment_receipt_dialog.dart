@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/payment_mode.dart';
 import '../services/whatsapp_cloud_service.dart';
+import '../services/whatsapp_free_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 
@@ -78,6 +79,7 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
   late TextEditingController _messageController;
   bool _isCopied = false;
   WhatsAppOfficialConfig? _waConfig;
+  FreeWhatsAppConfig? _freeWaConfig;
   WhatsAppSendResult? _officialSendResult;
   bool _sendingOfficial = false;
 
@@ -90,26 +92,51 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
 
   Future<void> _loadOfficialWhatsAppStatus() async {
     final cfg = await WhatsAppCloudService.instance.loadConfig(syncCloud: false);
+    final freeCfg = await WhatsAppFreeService.instance.loadConfig(syncCloud: false);
     if (!mounted) return;
-    setState(() => _waConfig = cfg);
+    setState(() {
+      _waConfig = cfg;
+      _freeWaConfig = freeCfg;
+    });
   }
+
+  bool get _hasOfficialActive =>
+      _waConfig != null && _waConfig!.enabled && _waConfig!.isConfigured;
+
+  bool get _hasFreeBotActive =>
+      _freeWaConfig != null && _freeWaConfig!.enabled && _freeWaConfig!.isConfigured;
 
   Future<void> _sendViaOfficialApi() async {
     if (_sendingOfficial) return;
     setState(() => _sendingOfficial = true);
-    final res = await WhatsAppCloudService.instance.sendPaymentReceipt(
-      customerMobile: widget.customerMobile,
-      customerName: widget.customerName,
-      firmName: widget.firmName,
-      billNo: widget.billNo,
-      amountCollected: widget.amountCollected,
-      balanceRemaining: widget.balanceRemaining,
-      paymentMode: widget.paymentMode,
-      modeBreakdownText: widget.modeBreakdownText,
-      salesmanName: widget.salesmanName,
-      collectionDate: widget.collectionDate,
-      forceSendEvenIfDisabled: true,
-    );
+    final res = _hasOfficialActive
+        ? await WhatsAppCloudService.instance.sendPaymentReceipt(
+            customerMobile: widget.customerMobile,
+            customerName: widget.customerName,
+            firmName: widget.firmName,
+            billNo: widget.billNo,
+            amountCollected: widget.amountCollected,
+            balanceRemaining: widget.balanceRemaining,
+            paymentMode: widget.paymentMode,
+            modeBreakdownText: widget.modeBreakdownText,
+            salesmanName: widget.salesmanName,
+            collectionDate: widget.collectionDate,
+            forceSendEvenIfDisabled: true,
+          )
+        : await WhatsAppFreeService.instance.sendPaymentReceipt(
+            customerMobile: widget.customerMobile,
+            customerName: widget.customerName,
+            firmName: widget.firmName,
+            billNo: widget.billNo,
+            billTotal: widget.billTotal,
+            amountCollected: widget.amountCollected,
+            balanceRemaining: widget.balanceRemaining,
+            paymentMode: widget.paymentMode,
+            modeBreakdownText: widget.modeBreakdownText,
+            salesmanName: widget.salesmanName,
+            collectionDate: widget.collectionDate,
+            forceSendEvenIfDisabled: true,
+          );
     if (!mounted) return;
     setState(() {
       _sendingOfficial = false;
@@ -363,9 +390,7 @@ Thank you!
 
                           const SizedBox(height: 12),
 
-                          if (_waConfig != null &&
-                              _waConfig!.enabled &&
-                              _waConfig!.isConfigured) ...[
+                          if (_hasOfficialActive || _hasFreeBotActive) ...[
                             Container(
                               margin: const EdgeInsets.only(bottom: 10),
                               padding: const EdgeInsets.symmetric(
@@ -402,14 +427,14 @@ Thank you!
                                   Expanded(
                                     child: Text(
                                       _sendingOfficial
-                                          ? 'Sending Official WhatsApp receipt...'
+                                          ? 'Sending Auto-WhatsApp receipt...'
                                           : (_officialSendResult == null
-                                                ? 'Official WhatsApp auto-receipt queued for this outlet.'
+                                                ? '${_hasOfficialActive ? "Official WhatsApp" : "Free WhatsApp Bot"} auto-receipt queued for this outlet.'
                                                 : (_officialSendResult!.sent
-                                                      ? 'Official WhatsApp sent to +${_officialSendResult!.recipientPhone}'
+                                                      ? 'WhatsApp sent to +${_officialSendResult!.recipientPhone}'
                                                       : (_officialSendResult!
                                                                 .error ??
-                                                            'Official WhatsApp send failed'))),
+                                                            'Auto-WhatsApp send failed'))),
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w600,

@@ -31,6 +31,7 @@ import '../services/location_tracking_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/sms_gateway_service.dart';
 import '../services/whatsapp_cloud_service.dart';
+import '../services/whatsapp_free_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/file_download/file_download.dart';
 import '../utils/firm_details.dart';
@@ -3544,6 +3545,7 @@ class CollectionProvider extends ChangeNotifier {
         await _syncEnglishNameAliases();
       } else if (shouldPullConfigs) {
         await WhatsAppCloudService.instance.loadConfig(syncCloud: true);
+        await WhatsAppFreeService.instance.loadConfig(syncCloud: true);
         final aliasesRes = await _supabase.fetchStringListConfigWithStatus(
           _englishNameAliasesConfigId,
         );
@@ -5074,8 +5076,13 @@ class CollectionProvider extends ChangeNotifier {
         phoneForShop: (shopId) => getShopById(shopId)?.mobileNumber,
         formatShopName: formatOutletDisplay,
       );
+      await WhatsAppFreeService.instance.handleRemoteSyncedCollections(
+        newCollections: incoming,
+        phoneForShop: (shopId) => getShopById(shopId)?.mobileNumber,
+        formatShopName: formatOutletDisplay,
+      );
     } catch (e) {
-      debugPrint('Remote Auto-SMS notice: $e');
+      debugPrint('Remote Auto-receipt relay notice: $e');
     }
   }
 
@@ -5084,6 +5091,7 @@ class CollectionProvider extends ChangeNotifier {
     required String shopName,
     required String firmName,
     required String billNo,
+    double billTotal = 0.0,
     required double amountCollected,
     required double balanceRemaining,
     required PaymentMode paymentMode,
@@ -5116,6 +5124,28 @@ class CollectionProvider extends ChangeNotifier {
           collectionDate: collectionDate,
           dedupeKey: dedupeKey,
           configOverride: cfg,
+        );
+      }
+
+      final freeCfg = await WhatsAppFreeService.instance.loadConfig(
+        syncCloud: false,
+      );
+      if (freeCfg.enabled && freeCfg.isConfigured) {
+        await WhatsAppFreeService.instance.sendPaymentReceipt(
+          customerMobile: rawMobile,
+          customerName: formattedShop,
+          firmName: firmName,
+          billNo: billNo,
+          billTotal: billTotal > 0 ? billTotal : amountCollected + balanceRemaining,
+          amountCollected: amountCollected,
+          balanceRemaining: balanceRemaining,
+          paymentMode: paymentMode,
+          modeBreakdownText: modeBreakdownText,
+          salesmanName: salesmanName,
+          collectionDate: collectionDate,
+          dedupeKey: dedupeKey,
+          extraDedupeIds: extraDedupeIds,
+          configOverride: freeCfg,
         );
       }
 
@@ -5255,6 +5285,7 @@ class CollectionProvider extends ChangeNotifier {
           shopName: finalCollection.shopName,
           firmName: finalCollection.businessName,
           billNo: finalCollection.billNumber,
+          billTotal: finalCollection.billAmount,
           amountCollected: finalCollection.collectedAmount,
           balanceRemaining: finalCollection.balanceRemaining ?? 0.0,
           paymentMode: finalCollection.paymentMode,
@@ -6144,6 +6175,7 @@ class CollectionProvider extends ChangeNotifier {
         shopName: pendingBill.shopName,
         firmName: pendingBill.businessName,
         billNo: pendingBill.billNumber,
+        billTotal: pendingBill.totalAmount,
         amountCollected: amount,
         balanceRemaining: remainingAfter > 0 ? remainingAfter : 0.0,
         paymentMode: paymentMode,
@@ -6308,6 +6340,7 @@ class CollectionProvider extends ChangeNotifier {
         shopName: pendingBill.shopName,
         firmName: pendingBill.businessName,
         billNo: pendingBill.billNumber,
+        billTotal: pendingBill.totalAmount,
         amountCollected: actualCollected,
         balanceRemaining: isFullyPaid ? 0.0 : finalRemaining,
         paymentMode: validSplits.first.mode,
