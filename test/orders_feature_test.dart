@@ -2466,5 +2466,109 @@ void main() {
         expect(find.text('T SOAP SANTOOR WHITE'), findsWidgets);
       },
     );
+
+    testWidgets(
+      'ErpCatalogHierarchyPanel shows Purva multi-variant Order Screen dropdown groups (Fena, Funfoods, Emami) with drag handles on ALL variant rows and supports dragging a variant into a new group',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        OrderCatalogService.setHiddenProductIds(const []);
+        addTearDown(() {
+          OrderCatalogService.setCustomProducts(const []);
+          OrderCatalogService.setHiddenProductIds(const []);
+        });
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final firmNotifier = ValueNotifier<String>(OrderCatalogService.purva);
+        addTearDown(firmNotifier.dispose);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<CollectionProvider>.value(
+            value: provider,
+            child: MaterialApp(
+              home: Scaffold(
+                body: ErpCatalogHierarchyPanel(firmNotifier: firmNotifier),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Fena (Purva) -> 4 multi-variant Order Screen dropdown groups appear in 2. Groups
+        await tester.tap(find.text('Fena'));
+        await tester.pumpAndSettle();
+        expect(find.text('2. Groups (4)'), findsOneWidget);
+        expect(find.text('Fena Detergent Powder'), findsWidgets);
+        expect(find.text('Fena Detergent Soap'), findsWidgets);
+        expect(find.text('Nip Dishwash Bar'), findsWidgets);
+
+        // Multi-variant Fena Detergent Soap variant 0 HAS BOTH drag handle & Move button
+        final soapVar0Drag = find.byKey(
+          const ValueKey(
+            'hierarchy_product_drag_purva_fena_detergents_wash_fena_detergent_soap__0',
+          ),
+        );
+        final soapVar0Move = find.byKey(
+          const ValueKey(
+            'hierarchy_move_product_purva_fena_detergents_wash_fena_detergent_soap__0',
+          ),
+        );
+        await tester.scrollUntilVisible(
+          soapVar0Drag,
+          -200,
+          scrollable: find.descendant(
+            of: find.byKey(const ValueKey('hierarchy_products_listview')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(soapVar0Drag, findsOneWidget);
+        expect(soapVar0Move, findsOneWidget);
+
+        // Drag multi-variant Fena Soap variant 0 directly onto Drop-to-New-Group zone
+        final dropNewGroup = find.byKey(
+          const ValueKey('hierarchy_drop_new_group_zone'),
+        );
+        final g = await tester.startGesture(tester.getCenter(soapVar0Drag));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g.moveTo(tester.getCenter(dropNewGroup));
+        await tester.pump();
+        await g.up();
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byType(TextField).last, 'FENA MINI SOAP');
+        await tester.tap(find.text('Create Group'));
+        await tester.pumpAndSettle();
+
+        // FENA MINI SOAP is created in 2. Groups (now 5 groups) while Fena Detergent Soap keeps remaining variants
+        expect(find.text('2. Groups (5)'), findsOneWidget);
+        expect(find.text('FENA MINI SOAP'), findsWidgets);
+        final updatedFenaSoap = OrderCatalogService.findProductById(
+          'purva_fena_detergents_wash_fena_detergent_soap',
+        )!;
+        expect(updatedFenaSoap.variants.length, equals(3));
+
+        // Funfoods & Emami also expose their Order Screen dropdown groups (never 0!)
+        await tester.tap(find.text('Funfoods'));
+        await tester.pumpAndSettle();
+        expect(find.text('2. Groups (11)'), findsOneWidget);
+        expect(find.text('FunFoods Peanut Butter Crunchy'), findsWidgets);
+
+        await tester.tap(find.text('Emami'));
+        await tester.pumpAndSettle();
+        expect(find.text('2. Groups (15)'), findsOneWidget);
+        expect(find.text('Dermicool Regular Prickly Heat Powder'), findsWidgets);
+      },
+    );
   });
 }

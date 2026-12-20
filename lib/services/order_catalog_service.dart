@@ -2795,13 +2795,19 @@ class OrderCatalogService {
 
   /// Returns the effective Order Booking group title for a product:
   /// - Explicit [CatalogProduct.orderGroup] == [ungroupedOrderGroupMarker] -> `null` (standalone)
+  /// - Multi-variant Purva products (2+ internal variants) -> custom `orderGroup` if set, otherwise [product.name] so they appear as Order Screen dropdown groups (while Manas stays untouched)
   /// - Explicit non-empty [CatalogProduct.orderGroup] (on single-SKU items) -> that custom group name
   /// - Default single-SKU items (both Manas and Purva, including 1-variant split SKUs) -> auto-detected [manasFamilyKeyFor]
-  /// - Multi-variant Purva products (2+ internal variants) -> `null` (already carry internal pack dropdown)
   static String? effectiveOrderGroupTitle(CatalogProduct product) {
-    if (product.hasMultiVariants) return null;
     final custom = product.orderGroup?.trim() ?? '';
     if (custom == ungroupedOrderGroupMarker) return null;
+    if (product.hasMultiVariants) {
+      if (custom.isNotEmpty) return custom;
+      if (product.firm.trim().toLowerCase() == purva.toLowerCase()) {
+        return product.name.trim();
+      }
+      return null;
+    }
     if (custom.isNotEmpty &&
         custom.toUpperCase() != product.name.trim().toUpperCase()) {
       return custom;
@@ -2879,7 +2885,7 @@ class OrderProductGroup {
   });
 
   CatalogProduct get primarySku => skus.first;
-  bool get hasGroupedSkus => !primarySku.hasMultiVariants && skus.length > 1;
+  bool get hasGroupedSkus => skus.length > 1;
   bool get hasCustomOrderGroup => skus.any(
     (s) =>
         (s.orderGroup ?? '').trim().isNotEmpty &&

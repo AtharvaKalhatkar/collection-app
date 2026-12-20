@@ -306,7 +306,14 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       }
     }
     for (final sku in group.skus) {
-      if (_cart.containsKey(OrderItem.cartKeyFor(sku.id, null))) {
+      if (sku.hasMultiVariants
+          ? _cart.values.any((it) => it.productId == sku.id)
+          : _cart.containsKey(
+              OrderItem.cartKeyFor(
+                sku.id,
+                sku.hasVariants ? _activeVariantFor(sku)?.label : null,
+              ),
+            )) {
         return sku;
       }
     }
@@ -327,34 +334,61 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       return const SizedBox.shrink();
     }
 
-    final List<({String value, String label, OrderItem? cartItem})> options =
-        isGroupedManas
-        ? group.skus
-              .map(
-                (sku) => (
-                  value: sku.id,
-                  label: sku.tallyDisplayName(),
-                  cartItem:
-                      _cart[OrderItem.cartKeyFor(
-                        sku.id,
-                        sku.hasVariants ? _activeVariantFor(sku)?.label : null,
-                      )],
-                ),
+    final bool hasGroupedMultiVariants =
+        isGroupedManas && group.skus.any((s) => s.hasMultiVariants);
+    final List<({String value, String label, OrderItem? cartItem})> options;
+    if (hasGroupedMultiVariants) {
+      options = <({String value, String label, OrderItem? cartItem})>[
+        for (final sku in group.skus)
+          if (sku.hasMultiVariants)
+            for (final v in ProductPackVariant.sortMrpWise(sku.variants))
+              (
+                value: '${sku.id}\u0001${v.label}',
+                label: sku.tallyDisplayName(v),
+                cartItem: _cart[OrderItem.cartKeyFor(sku.id, v.label)],
               )
-              .toList(growable: false)
-        : ProductPackVariant.sortMrpWise(baseProduct.variants)
-              .map(
-                (v) => (
-                  value: v.label,
-                  label: baseProduct.tallyDisplayName(v),
-                  cartItem: _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)],
-                ),
-              )
-              .toList(growable: false);
+          else
+            (
+              value: sku.id,
+              label: sku.tallyDisplayName(),
+              cartItem:
+                  _cart[OrderItem.cartKeyFor(
+                    sku.id,
+                    sku.hasVariants ? _activeVariantFor(sku)?.label : null,
+                  )],
+            ),
+      ];
+    } else if (isGroupedManas) {
+      options = group.skus
+          .map(
+            (sku) => (
+              value: sku.id,
+              label: sku.tallyDisplayName(),
+              cartItem:
+                  _cart[OrderItem.cartKeyFor(
+                    sku.id,
+                    sku.hasVariants ? _activeVariantFor(sku)?.label : null,
+                  )],
+            ),
+          )
+          .toList(growable: false);
+    } else {
+      options = ProductPackVariant.sortMrpWise(baseProduct.variants)
+          .map(
+            (v) => (
+              value: v.label,
+              label: baseProduct.tallyDisplayName(v),
+              cartItem: _cart[OrderItem.cartKeyFor(baseProduct.id, v.label)],
+            ),
+          )
+          .toList(growable: false);
+    }
 
-    final String selectedValue = isGroupedManas
-        ? baseProduct.id
-        : activeVariant!.label;
+    final String selectedValue = hasGroupedMultiVariants
+        ? (baseProduct.hasMultiVariants && activeVariant != null
+              ? '${baseProduct.id}\u0001${activeVariant.label}'
+              : baseProduct.id)
+        : (isGroupedManas ? baseProduct.id : activeVariant!.label);
 
     return Container(
       height: isModal ? 38 : 32,
@@ -445,20 +479,45 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             if (val == null) return;
             setState(() {
               final String nextKey;
-              if (isGroupedManas) {
+              final CatalogProduct selectedSku;
+              if (hasGroupedMultiVariants) {
+                if (val.contains('\u0001')) {
+                  final sepIdx = val.indexOf('\u0001');
+                  final skuId = val.substring(0, sepIdx);
+                  final variantLabel = val.substring(sepIdx + 1);
+                  _selectedSkuIdByGroup[group.groupKey] = skuId;
+                  _selectedVariantLabelByProduct[skuId] = variantLabel;
+                  final chosenSku = group.skus.firstWhere(
+                    (s) => s.id == skuId,
+                    orElse: () => baseProduct,
+                  );
+                  selectedSku = chosenSku.resolveVariant(
+                    chosenSku.variantByLabel(variantLabel),
+                  );
+                  nextKey = OrderItem.cartKeyFor(skuId, variantLabel);
+                } else {
+                  _selectedSkuIdByGroup[group.groupKey] = val;
+                  selectedSku = group.skus.firstWhere(
+                    (s) => s.id == val,
+                    orElse: () => baseProduct,
+                  );
+                  nextKey = OrderItem.cartKeyFor(val, null);
+                }
+              } else if (isGroupedManas) {
                 _selectedSkuIdByGroup[group.groupKey] = val;
                 nextKey = OrderItem.cartKeyFor(val, null);
+                selectedSku = group.skus.firstWhere(
+                  (s) => s.id == val,
+                  orElse: () => baseProduct,
+                );
               } else {
                 _selectedVariantLabelByProduct[baseProduct.id] = val;
                 nextKey = OrderItem.cartKeyFor(baseProduct.id, val);
+                selectedSku = baseProduct.resolveVariant(
+                  baseProduct.variantByLabel(val),
+                );
               }
               final existing = _cart[nextKey];
-              final selectedSku = isGroupedManas
-                  ? group.skus.firstWhere(
-                      (s) => s.id == val,
-                      orElse: () => baseProduct,
-                    )
-                  : baseProduct.resolveVariant(baseProduct.variantByLabel(val));
               final upk = _isGowardhanGheeProduct(selectedSku)
                   ? _gheeUnitsPerKgFor(selectedSku)
                   : 0.0;
@@ -3372,18 +3431,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         : null;
 
                     final otherPackItems = group.hasGroupedSkus
-                        ? group.skus
-                              .where((s) => s.id != baseProduct.id)
-                              .map(
-                                (s) => _cart[OrderItem.cartKeyFor(
-                                  s.id,
-                                  s.hasVariants
-                                      ? _activeVariantFor(s)?.label
-                                      : null,
-                                )],
-                              )
-                              .whereType<OrderItem>()
-                              .toList()
+                        ? [
+                            for (final it in _cart.values)
+                              if (group.skus.any((s) => s.id == it.productId) &&
+                                  it.cartKey != cartKey)
+                                it,
+                          ]
                         : (baseProduct.hasVariants
                               ? _cart.values
                                     .where(
@@ -3394,15 +3447,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     .toList()
                               : const <OrderItem>[]);
                     final totalCartPacksForProduct = group.hasGroupedSkus
-                        ? group.skus
+                        ? _cart.values
                               .where(
-                                (s) => _cart.containsKey(
-                                  OrderItem.cartKeyFor(
-                                    s.id,
-                                    s.hasVariants
-                                        ? _activeVariantFor(s)?.label
-                                        : null,
-                                  ),
+                                (it) => group.skus.any(
+                                  (s) => s.id == it.productId,
                                 ),
                               )
                               .length

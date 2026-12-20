@@ -37,6 +37,30 @@ class _GroupBucket {
     this.isCustom = false,
     this.isPendingEmpty = false,
   });
+
+  int get skuCount => skus.fold<int>(
+        0,
+        (sum, p) => sum + (p.hasMultiVariants ? p.variants.length : 1),
+      );
+}
+
+class _DraggedCatalogItem {
+  final CatalogProduct product;
+  final ProductPackVariant? variant;
+
+  const _DraggedCatalogItem({required this.product, this.variant});
+
+  String get displayTitle =>
+      variant != null ? product.tallyDisplayName(variant) : product.name;
+
+  String? get effectiveGroupTitle =>
+      OrderCatalogService.effectiveOrderGroupTitle(product);
+
+  bool matchesProductOrVariant(CatalogProduct p, ProductPackVariant? v) {
+    if (product.id != p.id) return false;
+    if (variant == null && v == null) return true;
+    return variant?.label == v?.label;
+  }
 }
 
 class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
@@ -54,7 +78,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
 
   // Newly created empty group names scoped by Firm|Company.
   final Map<String, List<String>> _pendingEmptyGroupsByScope = {};
-  CatalogProduct? _draggingProduct;
+  _DraggedCatalogItem? _draggingItem;
 
   String get _effectiveActiveFirm => widget.firmNotifier?.value ?? _firm;
 
@@ -215,7 +239,13 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
 
     for (final og in orderGroups) {
       final isExplicitCustom = _hasExplicitCustomGroup(og);
-      if (og.skus.length > 1 || isExplicitCustom) {
+      final hasMultiPackProduct = og.skus.any((p) => p.hasMultiVariants);
+      final isExplicitUngrouped =
+          og.skus.length == 1 &&
+          (og.skus.first.orderGroup ?? '').trim() ==
+              OrderCatalogService.ungroupedOrderGroupMarker;
+      if (!isExplicitUngrouped &&
+          (og.skus.length > 1 || isExplicitCustom || hasMultiPackProduct)) {
         final normKey = og.title.trim().toUpperCase();
         seenNormKeys.add(normKey);
         groups.add(
@@ -253,39 +283,117 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     return (groups: groups, ungrouped: ungrouped);
   }
 
-  Future<void> _moveProductToGroup(
-    CollectionProvider provider,
-    CatalogProduct product,
-    String? targetGroupName,
-  ) async {
-    if (product.hasMultiVariants) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '"${product.name}" already manages internal pack variants.',
-          ),
-        ),
-      );
-      return;
-    }
-    await provider.assignProductsToOrderGroup(
-      products: [product],
-      targetGroupName: targetGroupName,
+  CatalogProduct _buildDetachedStandalone({
+    required CatalogProduct parent,
+    required ProductPackVariant variant,
+    required String orderGroup,
+    required int seedIndex,
+  }) {
+    final resolved = parent.resolveVariant(variant);
+    final skuTitle = parent.tallyDisplayName(variant);
+    return CatalogProduct(
+      id:
+          '${parent.id}__v_${DateTime.now().microsecondsSinceEpoch}_$seedIndex',
+      name: skuTitle,
+      category: parent.category,
+      subcategory: parent.subcategory,
+      company: parent.company,
+      firm: parent.firm,
+      packing: variant.label.isNotEmpty ? variant.label : parent.defaultUnit,
+      rate: resolved.rate,
+      purchaseRate: resolved.purchaseRate,
+      mrp: resolved.mrp,
+      gstPercent: resolved.gstPercent,
+      hsnCode: resolved.hsnCode,
+      defaultUnit: parent.defaultUnit,
+      code: parent.code,
+      unitsPerCase: resolved.unitsPerCase,
+      pcsPerPatti: resolved.pcsPerPatti,
+      pattiPerOuter: resolved.pattiPerOuter,
+      pcsPerOuter: resolved.pcsPerOuter,
+      pcsPerJar: resolved.pcsPerJar,
+      weightKg: parent.weightKg,
+      photoUrl: parent.photoUrl,
+      photoBase64: parent.photoBase64,
+      availability: resolved.stock > 0 ? 'In Stock' : 'Out of Stock',
+      stock: resolved.stock,
+      scheme: resolved.scheme,
+      freeProductId: resolved.freeProductId,
+      freeVariantLabel: resolved.freeVariantLabel,
+      freeProductName: resolved.freeProductName,
+      margin: resolved.margin,
+      variants: const <ProductPackVariant>[],
+      alternateUnit: parent.alternateUnit,
+      gstApplicable: parent.gstApplicable,
+      hsnSource: parent.hsnSource,
+      hsnDescription: parent.hsnDescription,
+      gstRateSource: parent.gstRateSource,
+      taxabilityType: parent.taxabilityType,
+      typeOfSupply: parent.typeOfSupply,
+      reportingUom: parent.reportingUom,
+      rateOfDuty: parent.rateOfDuty,
+      maintainInBatches: false,
+      orderGroup: orderGroup,
     );
-    if (targetGroupName != null && targetGroupName.trim().isNotEmpty) {
+  }
+
+  Future<void> _assignDraggedItemsToGroup(
+    CollectionProvider provider,
+    List<_DraggedCatalogItem> entries,
+    String? targetGroupName, {
+    bool showFeedback = true,
+  }) async {
+    if (entries.isEmpty) return;
+    final cleanTarget = targetGroupName?.trim();
+    final effectiveGroup =
+        (cleanTarget == null || cleanTarget.isEmpty)
+        ? OrderCatalogService.ungroupedOrderGroupMarker
+        : cleanTarget;
+
+    final wholeProducts = <CatalogProduct>[];
+    var seed = 0;
+    for (final entry in entries) {
+      if (entry.product.hasMultiVariants && entry.variant != null) {
+        final standalone = _buildDetachedStandalone(
+          parent: entry.product,
+          variant: entry.variant!,
+          orderGroup: effectiveGroup,
+          seedIndex: seed++,
+        );
+        await provider.detachVariantAsStandalone(
+          parent: entry.product,
+          oldVariant: entry.variant!,
+          standaloneProduct: standalone,
+        );
+      } else {
+        wholeProducts.add(entry.product);
+      }
+    }
+
+    if (wholeProducts.isNotEmpty) {
+      await provider.assignProductsToOrderGroup(
+        products: wholeProducts,
+        targetGroupName: cleanTarget,
+      );
+    }
+
+    if (cleanTarget != null && cleanTarget.isNotEmpty) {
       setState(() {
-        _removePendingEmptyGroup(targetGroupName);
-        _collapsedGroupKeys.remove(targetGroupName.trim().toUpperCase());
+        _removePendingEmptyGroup(cleanTarget);
+        _collapsedGroupKeys.remove(cleanTarget.toUpperCase());
       });
     } else {
       setState(() {
         _ungroupedCollapsed = false;
       });
     }
-    if (!mounted) return;
-    final msg = (targetGroupName == null || targetGroupName.trim().isEmpty)
-        ? 'Moved "${product.name}" to Individual / Ungrouped.'
-        : 'Moved "${product.name}" into group "${targetGroupName.trim()}".';
+    if (!mounted || !showFeedback) return;
+    final label = entries.length == 1
+        ? '"${entries.first.displayTitle}"'
+        : '${entries.length} item(s)';
+    final msg = (cleanTarget == null || cleanTarget.isEmpty)
+        ? 'Moved $label to Individual / Ungrouped.'
+        : 'Moved $label into group "$cleanTarget".';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
@@ -294,22 +402,18 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     );
   }
 
+  Future<void> _moveProductToGroup(
+    CollectionProvider provider,
+    _DraggedCatalogItem entry,
+    String? targetGroupName,
+  ) => _assignDraggedItemsToGroup(provider, [entry], targetGroupName);
+
   Future<void> _createNewGroupWithProducts(
     CollectionProvider provider,
-    List<CatalogProduct> items, {
+    List<_DraggedCatalogItem> items, {
     String suggestedName = '',
   }) async {
-    final flatItems = items.where((p) => !p.hasMultiVariants).toList();
-    if (flatItems.isEmpty) {
-      if (mounted && items.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Products with internal variants cannot be merged.'),
-          ),
-        );
-      }
-      return;
-    }
+    if (items.isEmpty) return;
     final name = await _promptTextDialog(
       title: 'Create Product Dropdown Group',
       label: 'Group Name (e.g. HARPIC PWR ORIGINAL)',
@@ -317,19 +421,17 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       confirmLabel: 'Create Group',
     );
     if (name == null || name.trim().isEmpty) return;
-    await provider.assignProductsToOrderGroup(
-      products: flatItems,
-      targetGroupName: name.trim(),
+    await _assignDraggedItemsToGroup(
+      provider,
+      items,
+      name.trim(),
+      showFeedback: false,
     );
-    setState(() {
-      _removePendingEmptyGroup(name);
-      _collapsedGroupKeys.remove(name.trim().toUpperCase());
-    });
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Added ${flatItems.length} item(s) to group "${name.trim()}".',
+            'Added ${items.length} item(s) to group "${name.trim()}".',
           ),
         ),
       );
@@ -406,16 +508,15 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
 
   Future<void> _openMoveProductDialog(
     CollectionProvider provider,
-    CatalogProduct product,
+    _DraggedCatalogItem entry,
     List<_GroupBucket> groups,
   ) async {
-    final currentGroup =
-        OrderCatalogService.effectiveOrderGroupTitle(product) ?? '';
+    final currentGroup = entry.effectiveGroupTitle ?? '';
     final choice = await showDialog<String>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
         title: Text(
-          'Move "${product.name}"',
+          'Move "${entry.displayTitle}"',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
@@ -478,7 +579,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                               ),
                             ),
                             trailing: Text(
-                              '${g.skus.length} SKUs',
+                              '${g.skuCount} SKUs',
                               style: const TextStyle(
                                 fontSize: 11,
                                 color: Color(0xFF64748B),
@@ -506,17 +607,17 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     if (choice == '__CREATE_NEW__') {
       await _createNewGroupWithProducts(
         provider,
-        [product],
+        [entry],
         suggestedName:
-            OrderCatalogService.manasFamilyKeyFor(product),
+            OrderCatalogService.manasFamilyKeyFor(entry.product),
       );
       return;
     }
     if (choice == '__UNGROUP__') {
-      await _moveProductToGroup(provider, product, null);
+      await _moveProductToGroup(provider, entry, null);
       return;
     }
-    await _moveProductToGroup(provider, product, choice);
+    await _moveProductToGroup(provider, entry, choice);
   }
 
   @override
@@ -551,8 +652,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         ? groupedData.ungrouped
         : const <CatalogProduct>[];
     final displayedProductCount = _selectedGroupKey == null
-        ? products.length
-        : groups.fold<int>(0, (s, g) => s + g.skus.length);
+        ? products.fold<int>(
+            0,
+            (s, p) => s + (p.hasMultiVariants ? p.variants.length : 1),
+          )
+        : groups.fold<int>(0, (s, g) => s + g.skuCount);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -672,10 +776,15 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                 },
               );
 
+              final totalSkuCount = products.fold<int>(
+                0,
+                (s, p) => s + (p.hasMultiVariants ? p.variants.length : 1),
+              );
+
               final groupsSidebar = _buildGroupsSidebarColumn(
                 provider: provider,
                 groups: allCompanyGroups,
-                totalProducts: products.length,
+                totalProducts: totalSkuCount,
               );
 
               final productsPane = _buildGroupedProductsPane(
@@ -847,15 +956,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                     ),
                   ),
                 for (final g in groups)
-                  DragTarget<CatalogProduct>(
+                  DragTarget<_DraggedCatalogItem>(
                     key: ValueKey('hierarchy_sidebar_group_drop_${g.normKey}'),
                     onWillAcceptWithDetails: (details) {
-                      if (details.data.hasMultiVariants) return false;
                       final currentGroup =
-                          (OrderCatalogService.effectiveOrderGroupTitle(
-                                    details.data,
-                                  ) ??
-                                  '')
+                          (details.data.effectiveGroupTitle ?? '')
                               .trim()
                               .toUpperCase();
                       return currentGroup != g.normKey;
@@ -924,7 +1029,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  '${g.skus.length}',
+                                  '${g.skuCount}',
                                   style: const TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,
@@ -1171,17 +1276,19 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                DragTarget<CatalogProduct>(
+                DragTarget<_DraggedCatalogItem>(
                   key: const ValueKey('hierarchy_drop_new_group_zone'),
-                  onWillAcceptWithDetails: (d) => !d.data.hasMultiVariants,
+                  onWillAcceptWithDetails: (_) => true,
                   onAcceptWithDetails: (d) => _createNewGroupWithProducts(
                     provider,
                     [d.data],
-                    suggestedName: OrderCatalogService.manasFamilyKeyFor(d.data),
+                    suggestedName: OrderCatalogService.manasFamilyKeyFor(
+                      d.data.product,
+                    ),
                   ),
                   builder: (_, candidateData, _) {
                     final hovered = candidateData.isNotEmpty;
-                    final dragging = _draggingProduct != null;
+                    final dragging = _draggingItem != null;
                     return AnimatedContainer(
                       duration: const Duration(milliseconds: 120),
                       height: 32,
@@ -1288,14 +1395,11 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   }) {
     final isCollapsed = _collapsedGroupKeys.contains(group.normKey);
 
-    return DragTarget<CatalogProduct>(
+    return DragTarget<_DraggedCatalogItem>(
       key: ValueKey('hierarchy_group_drop_${group.normKey}'),
       onWillAcceptWithDetails: (details) {
-        if (details.data.hasMultiVariants) return false;
         final currentGroup =
-            (OrderCatalogService.effectiveOrderGroupTitle(details.data) ?? '')
-                .trim()
-                .toUpperCase();
+            (details.data.effectiveGroupTitle ?? '').trim().toUpperCase();
         return currentGroup != group.normKey;
       },
       onAcceptWithDetails: (details) =>
@@ -1397,7 +1501,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                           border: Border.all(color: const Color(0xFFBFDBFE)),
                         ),
                         child: Text(
-                          '${group.skus.length} SKU${group.skus.length == 1 ? '' : 's'}',
+                          '${group.skuCount} SKU${group.skuCount == 1 ? '' : 's'}',
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w800,
@@ -1487,15 +1591,18 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     required List<_GroupBucket> allGroups,
   }) {
     final isCollapsed =
-        _ungroupedCollapsed && _productQuery.trim().isEmpty && _draggingProduct == null;
+        _ungroupedCollapsed &&
+        _productQuery.trim().isEmpty &&
+        _draggingItem == null;
+    final ungroupedSkuCount = ungrouped.fold<int>(
+      0,
+      (s, p) => s + (p.hasMultiVariants ? p.variants.length : 1),
+    );
 
-    return DragTarget<CatalogProduct>(
+    return DragTarget<_DraggedCatalogItem>(
       key: const ValueKey('hierarchy_ungrouped_drop'),
       onWillAcceptWithDetails: (details) {
-        if (details.data.hasMultiVariants) return false;
-        final currentGroup = OrderCatalogService.effectiveOrderGroupTitle(
-          details.data,
-        );
+        final currentGroup = details.data.effectiveGroupTitle;
         return currentGroup != null && currentGroup.isNotEmpty;
       },
       onAcceptWithDetails: (details) =>
@@ -1566,7 +1673,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         child: Text(
                           isHovered
                               ? 'Drop here to Ungroup (Make Standalone)'
-                              : 'Individual / Single Products (${ungrouped.length})',
+                              : 'Individual / Single Products ($ungroupedSkuCount)',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
@@ -1601,15 +1708,18 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                           children: [
                             for (int i = 0; i < ungrouped.length; i++) ...[
                               if (i > 0) const SizedBox(height: 5),
-                              DragTarget<CatalogProduct>(
+                              DragTarget<_DraggedCatalogItem>(
                                 onWillAcceptWithDetails: (d) =>
-                                    !d.data.hasMultiVariants &&
+                                    !d.data.product.hasMultiVariants &&
                                     !ungrouped[i].hasMultiVariants &&
-                                    d.data.id != ungrouped[i].id,
+                                    d.data.product.id != ungrouped[i].id,
                                 onAcceptWithDetails: (d) =>
                                     _createNewGroupWithProducts(
                                   provider,
-                                  [ungrouped[i], d.data],
+                                  [
+                                    _DraggedCatalogItem(product: ungrouped[i]),
+                                    d.data,
+                                  ],
                                   suggestedName:
                                       OrderCatalogService.manasFamilyKeyFor(
                                     ungrouped[i],
@@ -1646,6 +1756,197 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     );
   }
 
+  Widget _buildDragFeedback(_DraggedCatalogItem item) {
+    return Material(
+      elevation: 8,
+      borderRadius: BorderRadius.circular(8),
+      color: Colors.transparent,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEFF6FF),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppTheme.primary, width: 1.5),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.drag_indicator_rounded,
+                size: 16,
+                color: AppTheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  item.displayTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1E3A8A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUniformDraggableRow({
+    required CollectionProvider provider,
+    required Key dragKey,
+    required Key moveKey,
+    required _DraggedCatalogItem dragItem,
+    required List<_GroupBucket> allGroups,
+    required String title,
+    required String subtitle,
+    required bool showMoveIcon,
+    required VoidCallback onEdit,
+    required VoidCallback onDelete,
+  }) {
+    final p = dragItem.product;
+    final isBeingDragged =
+        _draggingItem?.matchesProductOrVariant(p, dragItem.variant) ?? false;
+
+    final gripHandle = Tooltip(
+      message: 'Drag to move into any group',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        child: Draggable<_DraggedCatalogItem>(
+          data: dragItem,
+          onDragStarted: () => setState(() => _draggingItem = dragItem),
+          onDragEnd: (_) => setState(() => _draggingItem = null),
+          onDraggableCanceled: (_, _) => setState(() => _draggingItem = null),
+          feedback: _buildDragFeedback(dragItem),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE2E8F0).withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: const Icon(
+              Icons.drag_indicator_rounded,
+              size: 18,
+              color: Color(0xFF475569),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final bodyContent = Row(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: CatalogProductImage(
+              photoBase64: p.photoBase64,
+              photoUrl: p.photoUrl,
+              iconSize: 18,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (showMoveIcon)
+          IconButton(
+            key: moveKey,
+            tooltip: 'Move to Group',
+            icon: const Icon(
+              Icons.drive_file_move_outline,
+              size: 16,
+              color: Color(0xFF0F766E),
+            ),
+            visualDensity: VisualDensity.compact,
+            onPressed: () =>
+                _openMoveProductDialog(provider, dragItem, allGroups),
+          ),
+        IconButton(
+          tooltip: 'Edit Product',
+          icon: const Icon(
+            Icons.edit_outlined,
+            size: 16,
+            color: Color(0xFF1D4ED8),
+          ),
+          visualDensity: VisualDensity.compact,
+          onPressed: onEdit,
+        ),
+        IconButton(
+          tooltip: 'Delete Product',
+          icon: const Icon(
+            Icons.delete_outline,
+            size: 16,
+            color: AppTheme.balanceDueColor,
+          ),
+          visualDensity: VisualDensity.compact,
+          onPressed: onDelete,
+        ),
+      ],
+    );
+
+    final draggableBody = LongPressDraggable<_DraggedCatalogItem>(
+      key: dragKey,
+      delay: const Duration(milliseconds: 50),
+      data: dragItem,
+      onDragStarted: () => setState(() => _draggingItem = dragItem),
+      onDragEnd: (_) => setState(() => _draggingItem = null),
+      onDraggableCanceled: (_, _) => setState(() => _draggingItem = null),
+      feedback: _buildDragFeedback(dragItem),
+      child: bodyContent,
+    );
+
+    return Opacity(
+      opacity: isBeingDragged ? 0.4 : 1.0,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppTheme.border),
+        ),
+        child: Row(
+          children: [
+            gripHandle,
+            const SizedBox(width: 6),
+            Expanded(child: draggableBody),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDraggableProductTile({
     required CollectionProvider provider,
     required CatalogProduct product,
@@ -1676,99 +1977,38 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                     : '';
                 final subtitleText =
                     '${resolved.defaultUnit} (${resolved.unitsPerCase}/CS) • ${mrpPart}Stk $stkLabel • Sale ${CurrencyFormatter.format(resolved.rate)}';
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: SizedBox(
-                          width: 36,
-                          height: 36,
-                          child: CatalogProductImage(
-                            photoBase64: p.photoBase64,
-                            photoUrl: p.photoUrl,
-                            iconSize: 18,
-                          ),
-                        ),
+                return _buildUniformDraggableRow(
+                  provider: provider,
+                  dragKey: ValueKey('hierarchy_product_drag_${p.id}__$vi'),
+                  moveKey: ValueKey('hierarchy_move_product_${p.id}__$vi'),
+                  dragItem: _DraggedCatalogItem(product: p, variant: v),
+                  allGroups: allGroups,
+                  title: skuTitle,
+                  subtitle: subtitleText,
+                  showMoveIcon: showMoveIcon,
+                  onEdit: () async {
+                    await showDialog<CatalogProduct>(
+                      context: context,
+                      builder: (_) => AddProductDialog(
+                        existingProduct: p,
+                        focusedVariantLabel: v.label,
+                        enableSchemeAndStock: true,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              skuTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                              ),
-                            ),
-                            Text(
-                              subtitleText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Edit Product',
-                        icon: const Icon(
-                          Icons.edit_outlined,
-                          size: 16,
-                          color: Color(0xFF1D4ED8),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () async {
-                          await showDialog<CatalogProduct>(
-                            context: context,
-                            builder: (_) => AddProductDialog(
-                              existingProduct: p,
-                              focusedVariantLabel: v.label,
-                              enableSchemeAndStock: true,
-                            ),
-                          );
-                          if (mounted) setState(() {});
-                        },
-                      ),
-                      IconButton(
-                        tooltip: 'Delete Product',
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          size: 16,
-                          color: AppTheme.balanceDueColor,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () async {
-                          final ok = await _confirmDeleteDialog(
-                            'Delete Product?',
-                            'Remove "$skuTitle" from catalog?',
-                          );
-                          if (ok) {
-                            await provider.deleteProductOrVariant(
-                              product: p,
-                              variant: v,
-                            );
-                          }
-                        },
-                      ),
-                    ],
-                  ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                  onDelete: () async {
+                    final ok = await _confirmDeleteDialog(
+                      'Delete Product?',
+                      'Remove "$skuTitle" from catalog?',
+                    );
+                    if (ok) {
+                      await provider.deleteProductOrVariant(
+                        product: p,
+                        variant: v,
+                      );
+                    }
+                  },
                 );
               },
             ),
@@ -1797,164 +2037,34 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     final subtitleText =
         '$packPart${p.defaultUnit} (${p.unitsPerCase}/CS) • ${mrpPart}Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}';
 
-    final cardContent = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.border),
-      ),
-      child: Row(
-        children: [
-          if (!p.hasMultiVariants) ...[
-            const Icon(
-              Icons.drag_indicator_rounded,
-              size: 18,
-              color: Color(0xFF94A3B8),
-            ),
-            const SizedBox(width: 4),
-          ],
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: SizedBox(
-              width: 36,
-              height: 36,
-              child: CatalogProductImage(
-                photoBase64: p.photoBase64,
-                photoUrl: p.photoUrl,
-                iconSize: 18,
-              ),
-            ),
+    return _buildUniformDraggableRow(
+      provider: provider,
+      dragKey: ValueKey('hierarchy_product_drag_${p.id}'),
+      moveKey: ValueKey('hierarchy_move_product_${p.id}'),
+      dragItem: _DraggedCatalogItem(product: p),
+      allGroups: allGroups,
+      title: p.name,
+      subtitle: subtitleText,
+      showMoveIcon: showMoveIcon,
+      onEdit: () async {
+        await showDialog<CatalogProduct>(
+          context: context,
+          builder: (_) => AddProductDialog(
+            existingProduct: p,
+            enableSchemeAndStock: true,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  p.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
-                ),
-                Text(
-                  subtitleText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10.5,
-                    color: Color(0xFF64748B),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (showMoveIcon && !p.hasMultiVariants)
-            IconButton(
-              key: ValueKey('hierarchy_move_product_${p.id}'),
-              tooltip: 'Move to Group',
-              icon: const Icon(
-                Icons.drive_file_move_outline,
-                size: 16,
-                color: Color(0xFF0F766E),
-              ),
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _openMoveProductDialog(provider, p, allGroups),
-            ),
-          IconButton(
-            tooltip: 'Edit Product',
-            icon: const Icon(
-              Icons.edit_outlined,
-              size: 16,
-              color: Color(0xFF1D4ED8),
-            ),
-            visualDensity: VisualDensity.compact,
-            onPressed: () async {
-              await showDialog<CatalogProduct>(
-                context: context,
-                builder: (_) => AddProductDialog(
-                  existingProduct: p,
-                  enableSchemeAndStock: true,
-                ),
-              );
-              if (mounted) setState(() {});
-            },
-          ),
-          IconButton(
-            tooltip: 'Delete Product',
-            icon: const Icon(
-              Icons.delete_outline,
-              size: 16,
-              color: AppTheme.balanceDueColor,
-            ),
-            visualDensity: VisualDensity.compact,
-            onPressed: () async {
-              final ok = await _confirmDeleteDialog(
-                'Delete Product?',
-                'Remove "${p.name}" from catalog?',
-              );
-              if (ok) {
-                await provider.deleteCustomProduct(p.id);
-              }
-            },
-          ),
-        ],
-      ),
-    );
-
-    if (p.hasMultiVariants) return cardContent;
-
-    return LongPressDraggable<CatalogProduct>(
-      key: ValueKey('hierarchy_product_drag_${p.id}'),
-      delay: const Duration(milliseconds: 50),
-      data: p,
-      onDragStarted: () => setState(() => _draggingProduct = p),
-      onDragEnd: (_) => setState(() => _draggingProduct = null),
-      onDraggableCanceled: (_, _) => setState(() => _draggingProduct = null),
-      feedback: Material(
-        elevation: 8,
-        borderRadius: BorderRadius.circular(8),
-        color: Colors.transparent,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 320),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.primary, width: 1.5),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.drag_indicator_rounded,
-                  size: 16,
-                  color: AppTheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    p.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF1E3A8A),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      childWhenDragging: Opacity(opacity: 0.4, child: cardContent),
-      child: cardContent,
+        );
+        if (mounted) setState(() {});
+      },
+      onDelete: () async {
+        final ok = await _confirmDeleteDialog(
+          'Delete Product?',
+          'Remove "${p.name}" from catalog?',
+        );
+        if (ok) {
+          await provider.deleteCustomProduct(p.id);
+        }
+      },
     );
   }
 }
