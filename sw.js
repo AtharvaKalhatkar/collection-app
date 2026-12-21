@@ -1,5 +1,5 @@
 // PWA Service Worker for Daily Collection App
-const CACHE_NAME = 'daily-collection-pwa-v1797877391';
+const CACHE_NAME = 'daily-collection-pwa-1797879815';
 const PRECACHE_ASSETS = [
   './manifest.json',
   './favicon.png',
