@@ -187,7 +187,7 @@
     <div class="boot-title">Purva Enterprises</div>
     <div class="boot-sub">Opening app...</div>
     <div class="boot-spinner"></div>
-    <button id="app-boot-retry" onclick="window.location.reload()">Slow network? Tap to Retry</button>
+    <button id="app-boot-retry" onclick="window.location.reload()">Retry opening app</button>
   </div>
 
   <!-- PWA Install Banner -->
@@ -209,6 +209,8 @@
     // Remove HTML boot splash once Flutter paints its first frame
     (function() {
       var retryTimer = setTimeout(function() {
+        var status = document.querySelector('#app-boot-splash .boot-sub');
+        if (status) status.textContent = 'Startup is taking longer than expected. You can wait or retry.';
         var btn = document.getElementById('app-boot-retry');
         if (btn) btn.style.display = 'inline-block';
       }, 15000);
@@ -259,7 +261,8 @@
           })
           .catch(function() {});
       }
-      window.addEventListener('load', function() {
+      // Check for startup fixes even while the application bundle is stalled.
+      (function() {
         var hadController = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function() {
           if (!hadController) return;
@@ -291,7 +294,7 @@
           .catch(function(err) {
             console.warn('PWA ServiceWorker registration error: ', err);
           });
-      });
+      })();
     }
 
     // PWA Install Prompt Handler

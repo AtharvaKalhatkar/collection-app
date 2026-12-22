@@ -57,7 +57,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Always prefer fresh network copy for app HTML, JS bundles, and manifests
+  // deploy.sh assigns a fresh cache name to every release. Reuse code only
+  // from this release, so a slow host cannot block every repeat visit.
+  if (url.origin === self.location.origin &&
+      /\.(?:js|mjs)$/.test(url.pathname) &&
+      !url.pathname.includes('/canvaskit/')) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(event.request);
+      if (cached) return cached;
+      const response = await fetch(event.request, { cache: 'no-cache' });
+      if (response.status === 200 && response.type === 'basic') {
+        // Finish storing the bundle before handing it to the application.
+        // Cache failure must not prevent a successful download from opening.
+        try { await cache.put(event.request, response.clone()); } catch (_) {}
+      }
+      return response;
+    })());
+    return;
+  }
+
+  // Always prefer fresh network copy for app HTML and deployment metadata
   // so deployments appear immediately without stale UI caches.
   if (url.origin === self.location.origin && isAppShellOrCodeRequest(event.request, url)) {
     event.respondWith(
