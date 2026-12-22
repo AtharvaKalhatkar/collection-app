@@ -1,4 +1,5 @@
 import '../data/tally_stock_names_data.dart';
+import '../services/order_catalog_service.dart';
 import '../utils/gowardhan_ghee_helper.dart';
 import '../utils/pack_hierarchy_helper.dart';
 
@@ -601,8 +602,9 @@ class CatalogProduct {
         : (variant.scheme.isNotEmpty
               ? (useVariantFree ? variant.freeProductName : null)
               : freeProductName);
-    final bool shouldClearFree =
-        isolateMultiVariant ? !useVariantFree : (variant.scheme.isNotEmpty && !useVariantFree);
+    final bool shouldClearFree = isolateMultiVariant
+        ? !useVariantFree
+        : (variant.scheme.isNotEmpty && !useVariantFree);
     return copyWith(
       packing: variant.label,
       unitsPerCase: variant.unitsPerCase > 0
@@ -1016,7 +1018,7 @@ class OrderItem {
 
   String get baseCartKey => cartKeyFor(productId, variantLabel);
 
-  String get displayName => formatOfficialTallyStockItemName(
+  String get displayName => OrderCatalogService.formatLineItemName(
     productId: productId,
     productName: productName,
     variantLabel: variantLabel,
@@ -1992,29 +1994,25 @@ class ParentChildComboRule {
     'children': children.map((c) => c.toJson()).toList(),
   };
 
-  factory ParentChildComboRule.fromJson(Map<String, dynamic> json) =>
-      ParentChildComboRule(
-        id: json['id'] as String? ?? '',
-        firm: json['firm'] as String? ?? 'Purva Enterprises',
-        parentProductId: json['parentProductId'] as String? ?? '',
-        parentVariantLabel: json['parentVariantLabel'] as String?,
-        parentProductName: json['parentProductName'] as String? ?? '',
-        triggerQty: ((json['triggerQty'] as num?)?.toInt() ?? 1).clamp(
-          1,
-          999999,
-        ),
-        triggerUnit:
-            (json['triggerUnit'] as String? ?? 'CS').toUpperCase() == 'PCS'
-            ? 'PCS'
-            : 'CS',
-        enabled: json['enabled'] as bool? ?? true,
-        children: (json['children'] as List<dynamic>? ?? const [])
-            .whereType<Map>()
-            .map(
-              (c) =>
-                  ParentChildComboChild.fromJson(Map<String, dynamic>.from(c)),
-            )
-            .where((c) => c.childProductId.trim().isNotEmpty)
-            .toList(),
-      );
+  factory ParentChildComboRule.fromJson(
+    Map<String, dynamic> json,
+  ) => ParentChildComboRule(
+    id: json['id'] as String? ?? '',
+    firm: json['firm'] as String? ?? 'Purva Enterprises',
+    parentProductId: json['parentProductId'] as String? ?? '',
+    parentVariantLabel: json['parentVariantLabel'] as String?,
+    parentProductName: json['parentProductName'] as String? ?? '',
+    triggerQty: ((json['triggerQty'] as num?)?.toInt() ?? 1).clamp(1, 999999),
+    triggerUnit: (json['triggerUnit'] as String? ?? 'CS').toUpperCase() == 'PCS'
+        ? 'PCS'
+        : 'CS',
+    enabled: json['enabled'] as bool? ?? true,
+    children: (json['children'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map(
+          (c) => ParentChildComboChild.fromJson(Map<String, dynamic>.from(c)),
+        )
+        .where((c) => c.childProductId.trim().isNotEmpty)
+        .toList(),
+  );
 }

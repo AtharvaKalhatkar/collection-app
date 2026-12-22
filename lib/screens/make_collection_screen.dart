@@ -1,3 +1,4 @@
+import '../utils/payment_bank_options.dart';
 import 'multi_bill_payment_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -107,19 +108,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
     setState(() {});
   }
 
-  List<String> _getBanksForSelection(String firm, PaymentMode mode) {
-    final isPurva = firm == 'Purva Enterprises';
-    switch (mode) {
-      case PaymentMode.upi:
-        return isPurva ? ['Union Bank'] : ['CC Bank', 'Current Bank'];
-      case PaymentMode.netBanking:
-        return isPurva ? ['Union Bank', 'RSBL'] : ['CC Bank', 'Current Bank'];
-      case PaymentMode.cheque:
-        return isPurva ? ['RSBL', 'Union Bank'] : ['CC Bank', 'Current Bank'];
-      case PaymentMode.cash:
-        return [];
-    }
-  }
+  List<String> _getBanksForSelection(String firm, PaymentMode mode) =>
+      paymentBanksForFirm(firm, mode);
 
   void _syncDefaultBank() {
     final available = _getBanksForSelection(_selectedBusiness, _selectedMode);

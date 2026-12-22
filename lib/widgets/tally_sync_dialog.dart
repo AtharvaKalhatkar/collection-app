@@ -72,7 +72,7 @@ class _TallySyncDialogState extends State<TallySyncDialog> with SingleTickerProv
 
   List<CollectionModel> _getFilteredCollections(CollectionProvider provider) {
     final now = DateTime.now();
-    return provider.collections.where((c) {
+    return provider.collections.forBusiness(_selectedFirm).where((c) {
       if (_selectedFirm != 'All' && c.businessName != _selectedFirm) return false;
       if (_dateRange == 'today') {
         return c.collectedAt.year == now.year &&

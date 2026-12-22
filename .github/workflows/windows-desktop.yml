@@ -24,6 +24,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.47.2'
           channel: stable
           cache: true
 
@@ -79,6 +80,23 @@ jobs:
           & $iscc "windows\installer\purva_erp_setup.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
 
+      - name: Verify Windows version and startup
+        shell: pwsh
+        run: |
+          $app = Resolve-Path "build\windows\x64\runner\Release\PurvaEnterprises.exe"
+          $version = (Get-Item $app).VersionInfo
+          Write-Host "App version: $($version.ProductVersion)"
+          if ($version.ProductVersion -notlike "1.0.2*") { throw "Unexpected Windows application version" }
+          $process = Start-Process -FilePath $app -WorkingDirectory (Split-Path $app) -PassThru
+          try {
+            Start-Sleep -Seconds 12
+            $process.Refresh()
+            if ($process.HasExited) { throw "Windows app exited during startup with code $($process.ExitCode)" }
+            Write-Host "STARTUP CHECK: PASS - application remains running"
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+
       - name: Package Windows ZIPs
         shell: pwsh
         run: |
@@ -107,6 +125,7 @@ jobs:
           retention-days: 30
 
       - name: Publish Windows ERP Release
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

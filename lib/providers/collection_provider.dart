@@ -67,6 +67,8 @@ enum SalesCancellationResult {
   notFound,
 }
 
+class _SyncYieldToLocalWrite implements Exception {}
+
 class CollectionProvider extends ChangeNotifier {
   static final Object _businessZone = Object();
   static final Object _syncZone = Object();
@@ -74,10 +76,62 @@ class CollectionProvider extends ChangeNotifier {
   bool _businessTransactionActive = false;
   final List<Future<void> Function()> _afterBusinessCommit = [];
   final Set<String> _deferredPhotoDeletes = {};
+  int _pendingBusinessWrites = 0;
+  Completer<void>? _syncReadInterrupted;
+  Timer? _saveSyncTimer;
+  bool _resumeFullSync = false;
+  bool _disposed = false;
 
-  Map<String, Object?> _businessState() {
-    List<String> rows(Iterable<dynamic> values) =>
-        values.map((v) => jsonEncode(v.toJson())).toList();
+  void _syncCheckpoint() {
+    if (_pendingBusinessWrites > 0 || _disposed) {
+      throw _SyncYieldToLocalWrite();
+    }
+  }
+
+  // Only read-only requests may be abandoned. Their late results never reach
+  // merge logic. Writes finish before yielding so uploads stay ordered.
+  Future<T> _syncRead<T>(Future<T> Function() read) async {
+    _syncCheckpoint();
+    final interrupted = _syncReadInterrupted;
+    final result = await Future.any<T>([
+      read(),
+      if (interrupted != null)
+        interrupted.future.then<T>((_) => throw _SyncYieldToLocalWrite()),
+    ]);
+    _syncCheckpoint();
+    return result;
+  }
+
+  Future<T> _syncWrite<T>(Future<T> Function() write) async {
+    _syncCheckpoint();
+    final result = await write();
+    _syncCheckpoint();
+    return result;
+  }
+
+  void _scheduleSaveSync() {
+    if (_disposed || _supabase.isTestMode) return;
+    _saveSyncTimer?.cancel();
+    _saveSyncTimer = Timer(const Duration(seconds: 1), () async {
+      if (_disposed) return;
+      if (_pendingBusinessWrites > 0 || _businessTransactionActive) {
+        _scheduleSaveSync();
+        return;
+      }
+      final full = _resumeFullSync;
+      _resumeFullSync = false;
+      await syncAllWithCloud(
+        notify: false,
+        syncShopsAndRoutes: full,
+        scopes: full ? null : const <String>{},
+      );
+    });
+  }
+
+  Map<String, Object?> _businessState({bool keysOnly = false}) {
+    List<String> rows(Iterable<dynamic> values) => keysOnly
+        ? const []
+        : values.map((v) => jsonEncode(v.toJson())).toList();
     return {
       'app_routes_v1': rows(_routes),
       'app_shops_v1': rows(_shops),
@@ -90,7 +144,7 @@ class CollectionProvider extends ChangeNotifier {
       'app_credit_notes_v1': rows(_creditNotes),
       'app_debit_notes_v1': rows(_debitNotes),
       'app_custom_products_v1': rows(_customProducts),
-      'erp_settings_v1': jsonEncode(_erpSettings.toJson()),
+      'erp_settings_v1': keysOnly ? null : jsonEncode(_erpSettings.toJson()),
       _keyDirtyRoutes: _dirtyRouteIds.toList(),
       _keyDirtyShops: _dirtyShopIds.toList(),
       _keyDirtyCollections: _dirtyCollectionIds.toList(),
@@ -121,77 +175,107 @@ class CollectionProvider extends ChangeNotifier {
         Zone.current[_syncZone] == this) {
       return action();
     }
-    final result = _businessWriteTail.then((_) async {
-      await _activeSyncFuture;
-      final before = {for (final p in OrderCatalogService.allProducts) p.id: p};
-      final keys = {
-        ..._businessState().keys,
-        InventorySyncService.journalKey,
-        InventorySyncService.deviceKey,
-        InventorySyncService.removedVariantsKey,
-      };
-      await _storage.beginBusinessTransaction(keys);
-      _businessTransactionActive = true;
-      SupabaseService.localTransactionActive = true;
-      var committed = false;
-      try {
-        final value = await runZoned(action, zoneValues: {_businessZone: this});
-        for (var i = 0; i < _customProducts.length; i++) {
-          final product = _customProducts[i];
-          if (!_dirtyProductIds.contains(product.id)) continue;
-          _customProducts[i] = await InventorySyncService.record(
-            before[product.id],
-            product,
-          );
-        }
-        OrderCatalogService.setCustomProducts(_customProducts);
-        final prefs = await SharedPreferences.getInstance();
-        await _storage.commitBusinessTransaction({
-          ..._businessState(),
-          InventorySyncService.journalKey: prefs.get(
+    _pendingBusinessWrites++;
+    final interrupted = _syncReadInterrupted;
+    if (interrupted != null && !interrupted.isCompleted) interrupted.complete();
+    final result = _businessWriteTail
+        .then((_) async {
+          await _activeSyncFuture;
+          final before = {
+            for (final p in OrderCatalogService.allProducts) p.id: p,
+          };
+          final keys = {
+            ..._businessState(keysOnly: true).keys,
             InventorySyncService.journalKey,
-          ),
-          InventorySyncService.deviceKey: prefs.get(
             InventorySyncService.deviceKey,
-          ),
-          InventorySyncService.removedVariantsKey: prefs.get(
             InventorySyncService.removedVariantsKey,
-          ),
-        });
-        committed = true;
-        return value;
-      } catch (_) {
-        await _storage.recoverBusinessTransaction();
-        await _reloadAllLocalStateFromStorage();
-        rethrow;
-      } finally {
-        _businessTransactionActive = false;
-        SupabaseService.localTransactionActive = false;
-        notifyListeners();
-        final callbacks = List<Future<void> Function()>.of(
-          _afterBusinessCommit,
-        );
-        _afterBusinessCommit.clear();
-        if (committed) {
-          for (final callback in callbacks) {
-            try {
-              await callback();
-            } catch (error) {
-              debugPrint('Post-save cleanup failed: $error');
+          };
+          await _storage.beginBusinessTransaction(keys);
+          _businessTransactionActive = true;
+          SupabaseService.localTransactionActive = true;
+          var committed = false;
+          try {
+            final value = await runZoned(
+              action,
+              zoneValues: {_businessZone: this},
+            );
+            for (var i = 0; i < _customProducts.length; i++) {
+              final product = _customProducts[i];
+              if (!_dirtyProductIds.contains(product.id) ||
+                  identical(before[product.id], product))
+                continue;
+              _customProducts[i] = await InventorySyncService.record(
+                before[product.id],
+                product,
+              );
             }
+            OrderCatalogService.setCustomProducts(_customProducts);
+            _applyCreditAdjustments();
+            final prefs = await SharedPreferences.getInstance();
+            await _storage.commitBusinessTransaction({
+              ..._businessState(),
+              InventorySyncService.journalKey: prefs.get(
+                InventorySyncService.journalKey,
+              ),
+              InventorySyncService.deviceKey: prefs.get(
+                InventorySyncService.deviceKey,
+              ),
+              InventorySyncService.removedVariantsKey: prefs.get(
+                InventorySyncService.removedVariantsKey,
+              ),
+            });
+            committed = true;
+            return value;
+          } catch (_) {
+            await _storage.recoverBusinessTransaction();
+            await _reloadAllLocalStateFromStorage();
+            rethrow;
+          } finally {
+            _businessTransactionActive = false;
+            SupabaseService.localTransactionActive = false;
+            notifyListeners();
+            final callbacks = List<Future<void> Function()>.of(
+              _afterBusinessCommit,
+            );
+            _afterBusinessCommit.clear();
+            if (committed) {
+              final photos = _deferredPhotoDeletes.toList();
+              if (photos.isNotEmpty) {
+                unawaited(
+                  _deleteUnreferencedCloudPhotos(
+                    photos,
+                    deferDuringTransaction: false,
+                  ),
+                );
+              }
+              unawaited(_runAfterBusinessCommit(callbacks));
+            }
+            _deferredPhotoDeletes.clear();
+            _scheduleSaveSync();
           }
-        }
-        _deferredPhotoDeletes.clear();
-        if (!_supabase.isTestMode) {
-          unawaited(syncAllWithCloud(notify: false, syncShopsAndRoutes: false));
-        }
-      }
-    });
+        })
+        .whenComplete(() => _pendingBusinessWrites--);
     _businessWriteTail = result.then<void>(
       (_) {},
       onError: (Object _, StackTrace _) {},
     );
     return result;
+  }
+
+  Future<void> _runAfterBusinessCommit(
+    List<Future<void> Function()> callbacks,
+  ) async {
+    // Receipt delivery is outside the local commit and must not hold the save
+    // button or the next stock edit while waiting for a remote service.
+    for (final callback in callbacks) {
+      try {
+        await _businessWriteTail;
+        if (_disposed) return;
+        await callback();
+      } catch (error) {
+        debugPrint('Post-save cleanup failed: $error');
+      }
+    }
   }
 
   final StorageService _storage;
@@ -392,9 +476,7 @@ class CollectionProvider extends ChangeNotifier {
     );
     _companySchemePercents = await _storage.loadCompanySchemes();
     OrderCatalogService.setCompanySchemePercents(_companySchemePercents);
-    _dirtyComboRulesFlag = await _storage.loadBoolFlag(
-      _keyDirtyComboRulesFlag,
-    );
+    _dirtyComboRulesFlag = await _storage.loadBoolFlag(_keyDirtyComboRulesFlag);
     _comboRules = await _storage.loadComboRules();
     OrderCatalogService.setComboRules(_comboRules);
     _dirtyPurchaseBillIds = await _storage.loadIdSet(_keyDirtyPurchaseBills);
@@ -523,6 +605,8 @@ class CollectionProvider extends ChangeNotifier {
   StreamSubscription<List<ShopModel>>? _shopsSubscription;
   StreamSubscription<List<RouteModel>>? _routesSubscription;
   RealtimeChannel? _realtimeChannel;
+  bool _realtimeConnected = false;
+  DateTime? _lastOperationalPullAt;
   Timer? _realtimeDebounceTimer;
   bool _pendingRealtimeShopRouteSync = false;
   final Set<String> _pendingRealtimeScopes = {};
@@ -2440,32 +2524,46 @@ class CollectionProvider extends ChangeNotifier {
 
   @override
   void notifyListeners() {
-    _applyCreditAdjustments();
+    if (_disposed) return;
     _invalidateCaches();
     if (_businessTransactionActive) return;
+    _applyCreditAdjustments();
     super.notifyListeners();
   }
 
   void _applyCreditAdjustments() {
+    // Index once per notification; the old nested scan was bills × invoices ×
+    // credit notes, including every intermediate notification during a save.
+    final pendingBySalesId = {
+      for (final sale in _salesBills) sale.id: sale.pendingBillId,
+    };
+    final byId = <(String, String, String), List<DebitCreditNoteModel>>{};
+    final byNumber = <(String, String, String), List<DebitCreditNoteModel>>{};
+    for (final note in _creditNotes) {
+      final firm = note.firm.trim().toLowerCase();
+      final reference = note.referencePendingBillId ?? '';
+      if (reference.isNotEmpty) {
+        // A reference may be a pending-bill id or its linked sales-bill id.
+        final ids = {reference, ?pendingBySalesId[reference]};
+        for (final id in ids) {
+          byId.putIfAbsent((firm, note.partyId, id), () => []).add(note);
+        }
+      } else {
+        final number = note.referenceBillNumber?.trim().toLowerCase();
+        if (number != null) {
+          byNumber
+              .putIfAbsent((firm, note.partyId, number), () => [])
+              .add(note);
+        }
+      }
+    }
     for (var i = 0; i < _pendingBills.length; i++) {
       final bill = _pendingBills[i];
-      final salesIds = _salesBills
-          .where((s) => s.pendingBillId == bill.id)
-          .map((s) => s.id)
-          .toSet();
-      final relatedNotes = _creditNotes
-          .where(
-            (n) =>
-                n.firm.trim().toLowerCase() ==
-                    bill.businessName.trim().toLowerCase() &&
-                n.partyId == bill.shopId &&
-                (n.referencePendingBillId == bill.id ||
-                    salesIds.contains(n.referencePendingBillId) ||
-                    ((n.referencePendingBillId ?? '').isEmpty &&
-                        n.referenceBillNumber?.trim().toLowerCase() ==
-                            bill.billNumber.trim().toLowerCase())),
-          )
-          .toList();
+      final firm = bill.businessName.trim().toLowerCase();
+      final relatedNotes = <DebitCreditNoteModel>[
+        ...?byId[(firm, bill.shopId, bill.id)],
+        ...?byNumber[(firm, bill.shopId, bill.billNumber.trim().toLowerCase())],
+      ];
       final credit = relatedNotes
           .where((n) => !n.isCancelled)
           .fold<double>(0, (sum, n) => sum + n.grandTotal);
@@ -2490,26 +2588,34 @@ class CollectionProvider extends ChangeNotifier {
   void _startAutoSyncTimer() {
     _autoSyncTimer?.cancel();
     if (_supabase.isTestMode) return;
-    // 4-minute fallback timer acts strictly as a safety net when Realtime is
-    // already delivering instant table-specific changes, preventing redundant
-    // 30s full-table polling egress.
+    // Live signals still refresh changed tables immediately. Reconcile all
+    // operational tables less often, and keep the faster disconnected fallback.
     _autoSyncTimer = Timer.periodic(const Duration(minutes: 4), (_) {
-      final hasRealtime = _realtimeChannel != null;
-      final recentlySynced =
-          _lastSyncCompletedAt != null &&
-          DateTime.now().difference(_lastSyncCompletedAt!) <
-              const Duration(minutes: 3);
-      if (hasRealtime && recentlySynced && !hasPendingCloudWrites) {
+      final shouldPull = operationalRefreshDue(
+        now: DateTime.now(),
+        lastPull: _lastOperationalPullAt,
+        realtimeConnected: _realtimeConnected,
+      );
+      if (!shouldPull && !hasPendingCloudWrites) {
         LocationTrackingService().flushPendingTimelineToCloud();
         return;
       }
       syncAllWithCloud(
         notify: false,
         syncShopsAndRoutes: false,
-        scopes: operationalSyncScopes,
+        scopes: shouldPull ? operationalSyncScopes : const {},
       );
     });
   }
+
+  @visibleForTesting
+  static bool operationalRefreshDue({
+    required DateTime now,
+    required DateTime? lastPull,
+    required bool realtimeConnected,
+  }) =>
+      lastPull == null ||
+      now.difference(lastPull) >= Duration(minutes: realtimeConnected ? 15 : 4);
 
   /// Syncs live operational tables (orders, bills, collections, dispatches)
   /// when opening field/billing screens, skipping completely if synced recently
@@ -2575,6 +2681,18 @@ class CollectionProvider extends ChangeNotifier {
 
     if (_realtimeChannel != null) return;
     final lightweight = _supabase.subscribeToLightweightChanges(
+      onConnectionChanged: (connected) {
+        final reconnect = connected && !_realtimeConnected;
+        _realtimeConnected = connected;
+        // Reconcile missed changes after a disconnect. The first connection is
+        // already inside startup sync, so it does not schedule a duplicate pull.
+        if (reconnect &&
+            _lastOperationalPullAt != null &&
+            !_isSyncing &&
+            !_disposed) {
+          unawaited(syncAllWithCloud(notify: false, syncShopsAndRoutes: true));
+        }
+      },
       onTableChanged: (signal) {
         final mappedScopes = _scopesForRealtimeSignal(signal);
         if (mappedScopes.isEmpty) {
@@ -2758,7 +2876,11 @@ class CollectionProvider extends ChangeNotifier {
     bool? syncShopsAndRoutes,
     Set<String>? scopes,
   }) async {
-    if (_businessTransactionActive) return false;
+    if (_businessTransactionActive || _pendingBusinessWrites > 0 || _disposed) {
+      _resumeFullSync = _resumeFullSync || scopes == null || scopes.isNotEmpty;
+      _scheduleSaveSync();
+      return false;
+    }
     if (_activeSyncFuture != null) {
       _pendingResyncRequested = true;
       _pendingResyncNotify = _pendingResyncNotify || notify;
@@ -2776,6 +2898,7 @@ class CollectionProvider extends ChangeNotifier {
 
     final completer = Completer<void>();
     _activeSyncFuture = completer.future;
+    _syncReadInterrupted = Completer<void>();
     bool nextNotify = notify;
     bool? nextShopsAndRoutes = syncShopsAndRoutes;
     Set<String>? nextScopes = scopes == null ? null : Set<String>.from(scopes);
@@ -2791,6 +2914,10 @@ class CollectionProvider extends ChangeNotifier {
           ),
           zoneValues: {_syncZone: this},
         );
+        if (_pendingBusinessWrites > 0 || _disposed) {
+          _resumeFullSync = true;
+          break;
+        }
         if (!_pendingResyncRequested) break;
         nextNotify = _pendingResyncNotify;
         nextShopsAndRoutes = _pendingResyncShopsAndRoutes;
@@ -2805,6 +2932,7 @@ class CollectionProvider extends ChangeNotifier {
       }
     } finally {
       _activeSyncFuture = null;
+      _syncReadInterrupted = null;
       _pendingResyncRequested = false;
       _pendingResyncNotify = false;
       _pendingResyncShopsAndRoutes = null;
@@ -2831,7 +2959,7 @@ class CollectionProvider extends ChangeNotifier {
 
     try {
       if (!_supabase.isInitialized) {
-        await _supabase.init();
+        await _syncWrite(() => _supabase.init());
       }
       if (!_supabase.isInitialized) {
         _isSyncing = false;
@@ -2841,17 +2969,21 @@ class CollectionProvider extends ChangeNotifier {
 
       bool hasDataChanged = false;
 
+      _syncCheckpoint();
+
       // 0. Flush any pending full transaction reset, or apply a newer cloud
       // reset epoch BEFORE pushing stale local outboxes back up to Supabase.
       if (_dirtyTxResetFlag) {
-        if (await _supabase.clearAllTransactions(
-          resetEpoch: _lastTxResetEpoch,
+        if (await _syncWrite(
+          () => _supabase.clearAllTransactions(resetEpoch: _lastTxResetEpoch),
         )) {
           _dirtyTxResetFlag = false;
           await _storage.saveBoolFlag(_keyDirtyTxResetFlag, false);
         }
       } else {
-        final resetRes = await _supabase.fetchTransactionResetEpochWithStatus();
+        final resetRes = await _syncRead(
+          () => _supabase.fetchTransactionResetEpochWithStatus(),
+        );
         if (resetRes.success && resetRes.items.isNotEmpty) {
           final cloudEpoch = resetRes.items.first?.toUtc();
           if (cloudEpoch != null &&
@@ -2864,13 +2996,17 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 0b. Flush any pending offline GPS/action timeline events first
       await LocationTrackingService().flushPendingTimelineToCloud();
+
+      _syncCheckpoint();
 
       // 1. Synchronize Routes & Route Outlet Ordering (Flush deletes -> Push dirty -> Pull)
       if (_locallyDeletedRouteIds.isNotEmpty) {
         final ids = _locallyDeletedRouteIds.toList();
-        if (await _supabase.deleteRoutesBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteRoutesBulk(ids))) {
           _locallyDeletedRouteIds.removeAll(ids);
           await _storage.saveDeletedRouteIds(_locallyDeletedRouteIds);
         }
@@ -2878,13 +3014,16 @@ class CollectionProvider extends ChangeNotifier {
       if (_dirtyRouteIds.isNotEmpty) {
         final pushedIds = _dirtyRouteIds.toList();
         final dirty = _routes.where((r) => pushedIds.contains(r.id)).toList();
-        if (dirty.isEmpty || await _supabase.saveRoutesBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveRoutesBulk(dirty))) {
           _dirtyRouteIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyRoutes, _dirtyRouteIds);
         }
       }
       if (wantScope(syncScopeRoutes) && (shouldSyncShops || _routes.isEmpty)) {
-        final routesRes = await _supabase.fetchRoutesWithStatus();
+        final routesRes = await _syncRead(
+          () => _supabase.fetchRoutesWithStatus(),
+        );
         if (routesRes.success &&
             (routesRes.items.isNotEmpty || _dirtyRouteIds.isEmpty)) {
           final merged = _mergeCloudEntity<RouteModel>(
@@ -2910,14 +3049,18 @@ class CollectionProvider extends ChangeNotifier {
           final orderedIds =
               _routeOutletOrders[rId] ??
               _shops.where((s) => s.routeId == rId).map((s) => s.id).toList();
-          final ok = await _supabase.saveRouteOutletOrder(rId, orderedIds);
+          final ok = await _syncWrite(
+            () => _supabase.saveRouteOutletOrder(rId, orderedIds),
+          );
           if (!ok) remainingOrders.add(rId);
         }
         _dirtyRouteOrderIds = remainingOrders;
         await _storage.saveIdSet(_keyDirtyRouteOrders, _dirtyRouteOrderIds);
       }
       if (shouldSyncShops) {
-        final orderRes = await _supabase.fetchAllRouteOutletOrdersWithStatus();
+        final orderRes = await _syncRead(
+          () => _supabase.fetchAllRouteOutletOrdersWithStatus(),
+        );
         if (orderRes.success && orderRes.items.isNotEmpty) {
           bool ordersChanged = false;
           for (final entry in orderRes.items) {
@@ -2937,10 +3080,12 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 2. Synchronize Shops (Flush deletes -> Push dirty -> Pull)
       if (_locallyDeletedShopIds.isNotEmpty) {
         final ids = _locallyDeletedShopIds.toList();
-        if (await _supabase.deleteShopsBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteShopsBulk(ids))) {
           _locallyDeletedShopIds.removeAll(ids);
           await _storage.saveDeletedShopIds(_locallyDeletedShopIds);
         }
@@ -2948,13 +3093,16 @@ class CollectionProvider extends ChangeNotifier {
       if (_dirtyShopIds.isNotEmpty) {
         final pushedIds = _dirtyShopIds.toList();
         final dirty = _shops.where((s) => pushedIds.contains(s.id)).toList();
-        if (dirty.isEmpty || await _supabase.saveShopsBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveShopsBulk(dirty))) {
           _dirtyShopIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyShops, _dirtyShopIds);
         }
       }
       if (wantScope(syncScopeRoutes) && (shouldSyncShops || _shops.isEmpty)) {
-        final shopsRes = await _supabase.fetchShopsWithStatus();
+        final shopsRes = await _syncRead(
+          () => _supabase.fetchShopsWithStatus(),
+        );
         if (shopsRes.success) {
           final cleanCloudShops = <ShopModel>[];
           for (final s in shopsRes.items) {
@@ -2983,10 +3131,12 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 3. Synchronize Collections (Flush deletes -> Push dirty -> Pull)
       if (_locallyDeletedCollectionIds.isNotEmpty) {
         final ids = _locallyDeletedCollectionIds.toList();
-        if (await _supabase.deleteCollectionsBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteCollectionsBulk(ids))) {
           _locallyDeletedCollectionIds.removeAll(ids);
           await _storage.saveDeletedCollectionIds(_locallyDeletedCollectionIds);
         }
@@ -2999,7 +3149,8 @@ class CollectionProvider extends ChangeNotifier {
         for (int i = 0; i < dirty.length; i++) {
           dirty[i] = await _offloadCollectionPhotoIfNeeded(dirty[i]);
         }
-        if (dirty.isEmpty || await _supabase.saveCollectionsBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveCollectionsBulk(dirty))) {
           _dirtyCollectionIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyCollections, _dirtyCollectionIds);
         }
@@ -3007,8 +3158,10 @@ class CollectionProvider extends ChangeNotifier {
       final pullCollections = wantScope(syncScopeCollections);
       if (pullCollections) {
         final cachedCollections = {for (final c in _collections) c.id: c};
-        final collsRes = await _supabase.fetchCollectionsIncremental(
-          cachedById: cachedCollections,
+        final collsRes = await _syncRead(
+          () => _supabase.fetchCollectionsIncremental(
+            cachedById: cachedCollections,
+          ),
         );
         if (collsRes.success) {
           final previousCollIds = {for (final c in _collections) c.id};
@@ -3034,10 +3187,14 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 4. Synchronize Pending Bills (Sync tombstones -> Flush deletes -> Push dirty -> Pull)
       final pullPendingBills = wantScope(syncScopePendingBills);
       final billTombstoneRes = pullPendingBills
-          ? await _supabase.fetchDeletedPendingBillTombstonesWithStatus()
+          ? await _syncRead(
+              () => _supabase.fetchDeletedPendingBillTombstonesWithStatus(),
+            )
           : const CloudFetchResult<String>(success: false, items: []);
       bool billTombstonesDirty = false;
       if (billTombstoneRes.success) {
@@ -3086,15 +3243,17 @@ class CollectionProvider extends ChangeNotifier {
 
       if (_locallyDeletedBillIds.isNotEmpty) {
         final ids = _locallyDeletedBillIds.toList();
-        if (await _supabase.deletePendingBillsBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deletePendingBillsBulk(ids))) {
           _locallyDeletedBillIds.removeAll(ids);
           await _storage.saveDeletedBillIds(_locallyDeletedBillIds);
           billTombstonesDirty = true;
         }
       }
       if (billTombstonesDirty && _cloudDeletedBillIds.isNotEmpty) {
-        await _supabase.saveDeletedPendingBillTombstones(
-          _cloudDeletedBillIds.toList(),
+        await _syncWrite(
+          () => _supabase.saveDeletedPendingBillTombstones(
+            _cloudDeletedBillIds.toList(),
+          ),
         );
       }
       if (_dirtyBillIds.isNotEmpty) {
@@ -3102,7 +3261,8 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _pendingBills
             .where((b) => pushedIds.contains(b.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.savePendingBillsBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.savePendingBillsBulk(dirty))) {
           _dirtyBillIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyBills, _dirtyBillIds);
         }
@@ -3110,8 +3270,8 @@ class CollectionProvider extends ChangeNotifier {
       CloudFetchResult<PendingBillModel>? billsRes;
       if (pullPendingBills) {
         final cachedBills = {for (final b in _pendingBills) b.id: b};
-        final res = await _supabase.fetchPendingBillsIncremental(
-          cachedById: cachedBills,
+        final res = await _syncRead(
+          () => _supabase.fetchPendingBillsIncremental(cachedById: cachedBills),
         );
         billsRes = res;
         if (res.success) {
@@ -3125,7 +3285,9 @@ class CollectionProvider extends ChangeNotifier {
               .map((b) => b.id)
               .toList();
           if (zombieBillCloudIds.isNotEmpty) {
-            await _supabase.deletePendingBillsBulk(zombieBillCloudIds);
+            await _syncWrite(
+              () => _supabase.deletePendingBillsBulk(zombieBillCloudIds),
+            );
           }
           final merged = _mergeCloudEntity<PendingBillModel>(
             localItems: _pendingBills,
@@ -3150,10 +3312,14 @@ class CollectionProvider extends ChangeNotifier {
         hasDataChanged = true;
       }
 
+      _syncCheckpoint();
+
       // 5. Synchronize Sales Orders (Sync tombstones -> Flush deletes -> Push dirty -> Pull & Update)
       final pullOrders = wantScope(syncScopeOrders);
       final CloudFetchResult<String> tombstoneRes = pullOrders
-          ? await _supabase.fetchDeletedOrderTombstonesWithStatus()
+          ? await _syncRead(
+              () => _supabase.fetchDeletedOrderTombstonesWithStatus(),
+            )
           : const CloudFetchResult(success: false, items: []);
       bool tombstonesDirty = false;
       if (tombstoneRes.success) {
@@ -3205,15 +3371,17 @@ class CollectionProvider extends ChangeNotifier {
 
       if (_locallyDeletedOrderIds.isNotEmpty) {
         final ids = _locallyDeletedOrderIds.toList();
-        if (await _supabase.deleteSalesOrdersBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteSalesOrdersBulk(ids))) {
           _locallyDeletedOrderIds.removeAll(ids);
           await _storage.saveIdSet(_keyDeletedOrders, _locallyDeletedOrderIds);
           tombstonesDirty = true;
         }
       }
       if (tombstonesDirty && _cloudDeletedOrderIds.isNotEmpty) {
-        await _supabase.saveDeletedOrderTombstones(
-          _cloudDeletedOrderIds.toList(),
+        await _syncWrite(
+          () => _supabase.saveDeletedOrderTombstones(
+            _cloudDeletedOrderIds.toList(),
+          ),
         );
       }
       if (_dirtyOrderIds.isNotEmpty) {
@@ -3221,13 +3389,16 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _salesOrders
             .where((o) => pushedIds.contains(o.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.saveSalesOrdersBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveSalesOrdersBulk(dirty))) {
           _dirtyOrderIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyOrders, _dirtyOrderIds);
         }
       }
       if (pullOrders) {
-        final ordersRes = await _supabase.fetchSalesOrdersWithStatus();
+        final ordersRes = await _syncRead(
+          () => _supabase.fetchSalesOrdersWithStatus(),
+        );
         if (ordersRes.success) {
           final effectiveTombstones = {
             ..._locallyDeletedOrderIds,
@@ -3239,7 +3410,9 @@ class CollectionProvider extends ChangeNotifier {
               .map((o) => o.id)
               .toList();
           if (zombieCloudIds.isNotEmpty) {
-            await _supabase.deleteSalesOrdersBulk(zombieCloudIds);
+            await _syncWrite(
+              () => _supabase.deleteSalesOrdersBulk(zombieCloudIds),
+            );
           }
           final merged = _mergeCloudEntity<SalesOrderModel>(
             localItems: _salesOrders,
@@ -3263,6 +3436,8 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 6. Synchronize Custom Products
       final effectiveDeletedProductIds = {
         ..._locallyDeletedProductIds,
@@ -3270,7 +3445,7 @@ class CollectionProvider extends ChangeNotifier {
       };
       if (_locallyDeletedProductIds.isNotEmpty) {
         final ids = _locallyDeletedProductIds.toList();
-        if (await _supabase.deleteCustomProductsBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteCustomProductsBulk(ids))) {
           _locallyDeletedProductIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedProducts,
@@ -3314,7 +3489,9 @@ class CollectionProvider extends ChangeNotifier {
             hasDataChanged = true;
           }
           if (prepared.isNotEmpty &&
-              await _supabase.saveCustomProductsBulk(prepared)) {
+              await _syncWrite(
+                () => _supabase.saveCustomProductsBulk(prepared),
+              )) {
             for (final entry in pushedRevs.entries) {
               if ((_productMutationRev[entry.key] ?? 0) == entry.value) {
                 _dirtyProductIds.remove(entry.key);
@@ -3336,7 +3513,9 @@ class CollectionProvider extends ChangeNotifier {
           (scopes != null ||
               (syncShopsAndRoutes ?? (notify || _customProducts.isEmpty)));
       if (shouldPullProducts) {
-        final productsRes = await _supabase.fetchCustomProductsWithStatus();
+        final productsRes = await _syncRead(
+          () => _supabase.fetchCustomProductsWithStatus(),
+        );
         if (productsRes.success) {
           final allDeletedProducts = {
             ...effectiveDeletedProductIds,
@@ -3370,20 +3549,21 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyHiddenProductsFlag) {
-        if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
+        if (await _syncWrite(
+          () => _supabase.saveHiddenProductIds(_hiddenProductIds.toList()),
+        )) {
           _dirtyHiddenProductsFlag = false;
           await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
         }
       } else if (shouldPullProducts) {
-        final hiddenRes = await _supabase.fetchHiddenProductIdsWithStatus();
+        final hiddenRes = await _syncRead(
+          () => _supabase.fetchHiddenProductIdsWithStatus(),
+        );
         if (hiddenRes.success) {
           final sessionBuiltInDeletes = _sessionDeletedProductIds
               .where(OrderCatalogService.isBuiltInProduct)
               .toSet();
-          final cloudHidden = {
-            ...hiddenRes.items,
-            ...sessionBuiltInDeletes,
-          };
+          final cloudHidden = {...hiddenRes.items, ...sessionBuiltInDeletes};
           if (sessionBuiltInDeletes.any(
             (id) => !hiddenRes.items.contains(id),
           )) {
@@ -3401,19 +3581,25 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyCompanySchemesFlag) {
-        if (await _supabase.saveCompanySchemes(_companySchemePercents)) {
+        if (await _syncWrite(
+          () => _supabase.saveCompanySchemes(_companySchemePercents),
+        )) {
           _dirtyCompanySchemesFlag = false;
           await _storage.saveBoolFlag(_keyDirtyCompanySchemesFlag, false);
         }
       } else if (shouldPullProducts) {
-        final csRes = await _supabase.fetchCompanySchemesWithStatus();
+        final csRes = await _syncRead(
+          () => _supabase.fetchCompanySchemesWithStatus(),
+        );
         if (csRes.success) {
           final remoteSchemes = csRes.items.isNotEmpty
               ? csRes.items.first
               : <String, double>{};
           if (!mapEquals(remoteSchemes, _companySchemePercents)) {
             _companySchemePercents = remoteSchemes;
-            OrderCatalogService.setCompanySchemePercents(_companySchemePercents);
+            OrderCatalogService.setCompanySchemePercents(
+              _companySchemePercents,
+            );
             await _storage.saveCompanySchemes(_companySchemePercents);
             hasDataChanged = true;
           }
@@ -3421,12 +3607,14 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyComboRulesFlag) {
-        if (await _supabase.saveComboRules(_comboRules)) {
+        if (await _syncWrite(() => _supabase.saveComboRules(_comboRules))) {
           _dirtyComboRulesFlag = false;
           await _storage.saveBoolFlag(_keyDirtyComboRulesFlag, false);
         }
       } else if (shouldPullProducts) {
-        final crRes = await _supabase.fetchComboRulesWithStatus();
+        final crRes = await _syncRead(
+          () => _supabase.fetchComboRulesWithStatus(),
+        );
         if (crRes.success) {
           final nextList = List<ParentChildComboRule>.from(crRes.items);
           if (jsonEncode(nextList.map((e) => e.toJson()).toList()) !=
@@ -3439,10 +3627,12 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 7. Synchronize Cash Handovers
       if (_locallyDeletedHandoverIds.isNotEmpty) {
         final ids = _locallyDeletedHandoverIds.toList();
-        if (await _supabase.deleteCashHandoversBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteCashHandoversBulk(ids))) {
           _locallyDeletedHandoverIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedHandovers,
@@ -3455,13 +3645,16 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _cashHandovers
             .where((h) => pushedIds.contains(h.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.saveCashHandoversBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveCashHandoversBulk(dirty))) {
           _dirtyHandoverIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyHandovers, _dirtyHandoverIds);
         }
       }
       if (wantScope(syncScopeCashHandovers)) {
-        final handoversRes = await _supabase.fetchCashHandoversWithStatus();
+        final handoversRes = await _syncRead(
+          () => _supabase.fetchCashHandoversWithStatus(),
+        );
         if (handoversRes.success) {
           final merged = _mergeCloudEntity<CashHandoverModel>(
             localItems: _cashHandovers,
@@ -3481,10 +3674,14 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 8. Synchronize Vehicle Collections
       if (_locallyDeletedVehicleCollectionIds.isNotEmpty) {
         final ids = _locallyDeletedVehicleCollectionIds.toList();
-        if (await _supabase.deleteVehicleCollectionsBulk(ids)) {
+        if (await _syncWrite(
+          () => _supabase.deleteVehicleCollectionsBulk(ids),
+        )) {
           _locallyDeletedVehicleCollectionIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedVehicleCollections,
@@ -3498,7 +3695,9 @@ class CollectionProvider extends ChangeNotifier {
             .where((v) => pushedIds.contains(v.id))
             .toList();
         if (dirty.isEmpty ||
-            await _supabase.saveVehicleCollectionsBulk(dirty)) {
+            await _syncWrite(
+              () => _supabase.saveVehicleCollectionsBulk(dirty),
+            )) {
           _dirtyVehicleCollectionIds.removeAll(pushedIds);
           await _storage.saveIdSet(
             _keyDirtyVehicleCollections,
@@ -3507,7 +3706,9 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
       if (wantScope(syncScopeVehicleCollections)) {
-        final vcRes = await _supabase.fetchVehicleCollectionsWithStatus();
+        final vcRes = await _syncRead(
+          () => _supabase.fetchVehicleCollectionsWithStatus(),
+        );
         if (vcRes.success) {
           final merged = _mergeCloudEntity<VehicleCollectionModel>(
             localItems: _vehicleCollections,
@@ -3530,7 +3731,7 @@ class CollectionProvider extends ChangeNotifier {
       // 8b. Synchronize ERP Purchase Bills, Sales Bills & Delivery Dispatches
       if (_locallyDeletedPurchaseBillIds.isNotEmpty) {
         final ids = _locallyDeletedPurchaseBillIds.toList();
-        if (await _supabase.deletePurchaseBillsBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deletePurchaseBillsBulk(ids))) {
           _locallyDeletedPurchaseBillIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedPurchaseBills,
@@ -3543,7 +3744,8 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _purchaseBills
             .where((b) => pushedIds.contains(b.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.savePurchaseBillsBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.savePurchaseBillsBulk(dirty))) {
           _dirtyPurchaseBillIds.removeAll(pushedIds);
           await _storage.saveIdSet(
             _keyDirtyPurchaseBills,
@@ -3552,7 +3754,9 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
       if (wantScope(syncScopePurchaseBills)) {
-        final pBillsRes = await _supabase.fetchPurchaseBillsWithStatus();
+        final pBillsRes = await _syncRead(
+          () => _supabase.fetchPurchaseBillsWithStatus(),
+        );
         if (pBillsRes.success) {
           final merged = _mergeCloudEntity<PurchaseBillModel>(
             localItems: _purchaseBills,
@@ -3574,7 +3778,7 @@ class CollectionProvider extends ChangeNotifier {
 
       if (_locallyDeletedSalesBillIds.isNotEmpty) {
         final ids = _locallyDeletedSalesBillIds.toList();
-        if (await _supabase.deleteSalesBillsBulk(ids)) {
+        if (await _syncWrite(() => _supabase.deleteSalesBillsBulk(ids))) {
           _locallyDeletedSalesBillIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedSalesBills,
@@ -3587,14 +3791,17 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _salesBills
             .where((b) => pushedIds.contains(b.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.saveSalesBillsBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveSalesBillsBulk(dirty))) {
           _dirtySalesBillIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtySalesBills, _dirtySalesBillIds);
         }
       }
       CloudFetchResult<SalesBillModel>? sBillsRes;
       if (wantScope(syncScopeSalesBills)) {
-        final res = await _supabase.fetchSalesBillsWithStatus();
+        final res = await _syncRead(
+          () => _supabase.fetchSalesBillsWithStatus(),
+        );
         sBillsRes = res;
         if (res.success) {
           final merged = _mergeCloudEntity<SalesBillModel>(
@@ -3617,7 +3824,9 @@ class CollectionProvider extends ChangeNotifier {
 
       if (_locallyDeletedDispatchIds.isNotEmpty) {
         final ids = _locallyDeletedDispatchIds.toList();
-        if (await _supabase.deleteDeliveryDispatchesBulk(ids)) {
+        if (await _syncWrite(
+          () => _supabase.deleteDeliveryDispatchesBulk(ids),
+        )) {
           _locallyDeletedDispatchIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedDispatches,
@@ -3631,13 +3840,17 @@ class CollectionProvider extends ChangeNotifier {
             .where((d) => pushedIds.contains(d.pendingBillId))
             .toList();
         if (dirty.isEmpty ||
-            await _supabase.saveDeliveryDispatchesBulk(dirty)) {
+            await _syncWrite(
+              () => _supabase.saveDeliveryDispatchesBulk(dirty),
+            )) {
           _dirtyDispatchIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyDispatches, _dirtyDispatchIds);
         }
       }
       if (wantScope(syncScopeDispatches)) {
-        final dispRes = await _supabase.fetchDeliveryDispatchesWithStatus();
+        final dispRes = await _syncRead(
+          () => _supabase.fetchDeliveryDispatchesWithStatus(),
+        );
         if (dispRes.success) {
           final merged = _mergeCloudEntity<DeliveryDispatchModel>(
             localItems: _deliveryDispatches,
@@ -3671,7 +3884,9 @@ class CollectionProvider extends ChangeNotifier {
       // 8c. Synchronize Debit & Credit Notes (Push offline dirty -> Pull cloud)
       if (_locallyDeletedCreditNoteIds.isNotEmpty) {
         final ids = _locallyDeletedCreditNoteIds.toList();
-        if (await _supabase.deleteDebitCreditNotesBulk(ids, isCredit: true)) {
+        if (await _syncWrite(
+          () => _supabase.deleteDebitCreditNotesBulk(ids, isCredit: true),
+        )) {
           _locallyDeletedCreditNoteIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedCreditNotes,
@@ -3681,7 +3896,9 @@ class CollectionProvider extends ChangeNotifier {
       }
       if (_locallyDeletedDebitNoteIds.isNotEmpty) {
         final ids = _locallyDeletedDebitNoteIds.toList();
-        if (await _supabase.deleteDebitCreditNotesBulk(ids, isCredit: false)) {
+        if (await _syncWrite(
+          () => _supabase.deleteDebitCreditNotesBulk(ids, isCredit: false),
+        )) {
           _locallyDeletedDebitNoteIds.removeAll(ids);
           await _storage.saveIdSet(
             _keyDeletedDebitNotes,
@@ -3694,7 +3911,8 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _creditNotes
             .where((n) => pushedIds.contains(n.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.saveDebitCreditNotesBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveDebitCreditNotesBulk(dirty))) {
           _dirtyCreditNoteIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyCreditNotes, _dirtyCreditNoteIds);
         }
@@ -3704,13 +3922,16 @@ class CollectionProvider extends ChangeNotifier {
         final dirty = _debitNotes
             .where((n) => pushedIds.contains(n.id))
             .toList();
-        if (dirty.isEmpty || await _supabase.saveDebitCreditNotesBulk(dirty)) {
+        if (dirty.isEmpty ||
+            await _syncWrite(() => _supabase.saveDebitCreditNotesBulk(dirty))) {
           _dirtyDebitNoteIds.removeAll(pushedIds);
           await _storage.saveIdSet(_keyDirtyDebitNotes, _dirtyDebitNoteIds);
         }
       }
       if (wantScope(syncScopeSalesBills)) {
-        final cNotesRes = await _supabase.fetchCreditNotesWithStatus();
+        final cNotesRes = await _syncRead(
+          () => _supabase.fetchCreditNotesWithStatus(),
+        );
         if (cNotesRes.success) {
           final merged = _mergeCloudEntity<DebitCreditNoteModel>(
             localItems: _creditNotes,
@@ -3728,7 +3949,9 @@ class CollectionProvider extends ChangeNotifier {
             hasDataChanged = true;
           }
         }
-        final dNotesRes = await _supabase.fetchDebitNotesWithStatus();
+        final dNotesRes = await _syncRead(
+          () => _supabase.fetchDebitNotesWithStatus(),
+        );
         if (dNotesRes.success) {
           final merged = _mergeCloudEntity<DebitCreditNoteModel>(
             localItems: _debitNotes,
@@ -3748,17 +3971,21 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 9. Synchronize Managed Vehicles, Employees, Purchase Parties & Tally Ledgers
       final shouldPullConfigs =
           wantScope(syncScopeConfigs) &&
           (scopes != null || (syncShopsAndRoutes ?? notify));
       if (_dirtyVehiclesFlag) {
-        if (await _supabase.saveManagedVehicles(_vehicles)) {
+        if (await _syncWrite(() => _supabase.saveManagedVehicles(_vehicles))) {
           _dirtyVehiclesFlag = false;
           await _storage.saveBoolFlag(_keyDirtyVehiclesFlag, false);
         }
       } else if (shouldPullConfigs) {
-        final vRes = await _supabase.fetchManagedVehiclesWithStatus();
+        final vRes = await _syncRead(
+          () => _supabase.fetchManagedVehiclesWithStatus(),
+        );
         if (vRes.success &&
             vRes.items.isNotEmpty &&
             vRes.items.join('|') != _vehicles.join('|')) {
@@ -3769,12 +3996,16 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyEmployeesFlag) {
-        if (await _supabase.saveManagedEmployees(_employees)) {
+        if (await _syncWrite(
+          () => _supabase.saveManagedEmployees(_employees),
+        )) {
           _dirtyEmployeesFlag = false;
           await _storage.saveBoolFlag(_keyDirtyEmployeesFlag, false);
         }
       } else if (shouldPullConfigs) {
-        final eRes = await _supabase.fetchManagedEmployeesWithStatus();
+        final eRes = await _syncRead(
+          () => _supabase.fetchManagedEmployeesWithStatus(),
+        );
         if (eRes.success &&
             eRes.items.isNotEmpty &&
             eRes.items.join('|') != _employees.join('|')) {
@@ -3785,12 +4016,16 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyPurchasePartiesFlag) {
-        if (await _supabase.savePurchaseParties(_purchaseParties)) {
+        if (await _syncWrite(
+          () => _supabase.savePurchaseParties(_purchaseParties),
+        )) {
           _dirtyPurchasePartiesFlag = false;
           await _storage.saveBoolFlag(_keyDirtyPurchasePartiesFlag, false);
         }
       } else if (shouldPullConfigs) {
-        final ppRes = await _supabase.fetchPurchasePartiesWithStatus();
+        final ppRes = await _syncRead(
+          () => _supabase.fetchPurchasePartiesWithStatus(),
+        );
         if (ppRes.success) {
           final nextList = List<PurchasePartyModel>.from(ppRes.items)
             ..sort(
@@ -3806,12 +4041,14 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       if (_dirtyTallyLedgersFlag) {
-        if (await _supabase.saveTallyLedgers(_tallyLedgers)) {
+        if (await _syncWrite(() => _supabase.saveTallyLedgers(_tallyLedgers))) {
           _dirtyTallyLedgersFlag = false;
           await _storage.saveBoolFlag(_keyDirtyTallyLedgersFlag, false);
         }
       } else if (shouldPullConfigs) {
-        final tlRes = await _supabase.fetchTallyLedgersWithStatus();
+        final tlRes = await _syncRead(
+          () => _supabase.fetchTallyLedgersWithStatus(),
+        );
         if (tlRes.success) {
           final nextList = List<TallyLedgerModel>.from(tlRes.items)
             ..sort(
@@ -3831,8 +4068,10 @@ class CollectionProvider extends ChangeNotifier {
       } else if (shouldPullConfigs) {
         await WhatsAppCloudService.instance.loadConfig(syncCloud: true);
         await WhatsAppFreeService.instance.loadConfig(syncCloud: true);
-        final aliasesRes = await _supabase.fetchStringListConfigWithStatus(
-          _englishNameAliasesConfigId,
+        final aliasesRes = await _syncRead(
+          () => _supabase.fetchStringListConfigWithStatus(
+            _englishNameAliasesConfigId,
+          ),
         );
         if (aliasesRes.success && aliasesRes.items.isNotEmpty) {
           try {
@@ -3862,20 +4101,63 @@ class CollectionProvider extends ChangeNotifier {
         }
       }
 
+      _syncCheckpoint();
+
       // 10. Ensure Realtime subscriptions are active
       _setupRealtimeListeners();
 
+      _syncCheckpoint();
+
+      if (scopes == null || wantScope(syncScopeConfigs)) {
+        unawaited(runZoned(_runSyncMaintenance, zoneValues: {_syncZone: null}));
+      }
+
+      if (hasDataChanged) {
+        _invalidateCaches();
+      }
+
+      _lastSyncCompletedAt = DateTime.now();
+      if ((scopes == null || scopes.containsAll(operationalSyncScopes)) &&
+          _supabase.isCloudOnline) {
+        _lastOperationalPullAt = _lastSyncCompletedAt;
+      }
+      _isSyncing = false;
+      await _storage.flushDesktopVaultNow();
+      if (hasDataChanged || notify) {
+        notifyListeners();
+      }
+      return true;
+    } on _SyncYieldToLocalWrite {
+      _resumeFullSync = true;
+      _isSyncing = false;
+      // The interrupted read cannot update local data. Dirty ids remain queued.
+      notifyListeners();
+      _scheduleSaveSync();
+      return false;
+    } catch (e) {
+      debugPrint('syncAllWithCloud notice: $e');
+      _isSyncing = false;
+      if (notify) notifyListeners();
+      return false;
+    }
+  }
+
+  bool _maintenanceRunning = false;
+
+  Future<void> _runSyncMaintenance() async {
+    if (_maintenanceRunning || _disposed || _supabase.isTestMode) return;
+    _maintenanceRunning = true;
+    try {
       // 11. Synchronize Users (throttled every 15 min on full/config syncs), Attendance & Auto-Backup
       List<UserModel> latestUsers = const [];
       final nowUsers = DateTime.now();
       final shouldSyncUsers =
-          (scopes == null || wantScope(syncScopeConfigs)) &&
           (_lastUsersSyncAt == null ||
-              nowUsers.difference(_lastUsersSyncAt!).inMinutes >= 15);
+          nowUsers.difference(_lastUsersSyncAt!).inMinutes >= 15);
       if (shouldSyncUsers) {
         try {
           latestUsers = await AuthService().loadUsers();
-          if (onUsersSynced != null) {
+          if (!_disposed && onUsersSynced != null) {
             await onUsersSynced!(latestUsers);
           }
           await AttendanceService.flushPending();
@@ -3894,35 +4176,28 @@ class CollectionProvider extends ChangeNotifier {
               ? latestUsers
               : await AuthService().loadUsers();
           _lastBackupTime = await _backupService.getLatestBackupTimeShared();
+          await _businessWriteTail;
+          if (_businessTransactionActive ||
+              _pendingBusinessWrites > 0 ||
+              _disposed) {
+            return;
+          }
+          // Maintenance runs independently of saves. Freeze one committed
+          // snapshot before the backup service performs any asynchronous work.
           await _backupService.checkAndRunAutoBackup(
-            routes: _routes,
-            shops: _shops,
-            collections: _collections,
-            pendingBills: _pendingBills,
-            users: usersForBackup,
+            routes: List.of(_routes),
+            shops: List.of(_shops),
+            collections: List.of(_collections),
+            pendingBills: List.of(_pendingBills),
+            users: List.of(usersForBackup),
           );
           _lastBackupTime = await _backupService.getLatestBackupTimeShared();
         }
       } catch (e) {
         debugPrint('Auto backup notice: $e');
       }
-
-      if (hasDataChanged) {
-        _invalidateCaches();
-      }
-
-      _lastSyncCompletedAt = DateTime.now();
-      _isSyncing = false;
-      await _storage.flushDesktopVaultNow();
-      if (hasDataChanged || notify) {
-        notifyListeners();
-      }
-      return true;
-    } catch (e) {
-      debugPrint('syncAllWithCloud notice: $e');
-      _isSyncing = false;
-      if (notify) notifyListeners();
-      return false;
+    } finally {
+      _maintenanceRunning = false;
     }
   }
 
@@ -3982,7 +4257,7 @@ class CollectionProvider extends ChangeNotifier {
       return _filteredCollectionsCache!;
     }
 
-    final filtered = _collections.where((c) {
+    final filtered = _collections.forBusiness(_filterBusiness).where((c) {
       // Date filter (matches day, month, year)
       final sameDay =
           c.collectedAt.year == date.year &&
@@ -4510,7 +4785,7 @@ class CollectionProvider extends ChangeNotifier {
   int get partialBillsCount {
     final filtered = getFilteredCollections();
     final uniquePartialBills = <String>{};
-    for (final c in filtered) {
+    for (final c in filtered.expand((r) => r.billEntries)) {
       final bill = getBillSummary(
         c.shopId,
         c.billNumber,
@@ -4538,17 +4813,17 @@ class CollectionProvider extends ChangeNotifier {
 
   // --- Per-Business Performance & Collection Metrics ---
   double getTotalCollectionForBusiness(String business, {DateTime? forDate}) {
-    return getFilteredCollections(forDate: forDate)
-        .where((c) => c.businessName == business)
-        .fold(0.0, (s, c) => s + c.collectedAmount);
+    return getFilteredCollections(
+      forDate: forDate,
+    ).forBusiness(business).fold(0.0, (s, c) => s + c.collectedAmount);
   }
 
   int getBillsCountForBusiness(String business, {DateTime? forDate}) {
     final matching = getFilteredCollections(
       forDate: forDate,
-    ).where((c) => c.businessName == business);
+    ).forBusiness(business);
     final uniqueBills = <String>{};
-    for (final c in matching) {
+    for (final c in matching.expand((r) => r.billEntries)) {
       uniqueBills.add(_billKey(c.shopId, c.businessName, c.billNumber));
     }
     return uniqueBills.length;
@@ -4576,10 +4851,8 @@ class CollectionProvider extends ChangeNotifier {
     final staff = forSalesman?.trim() ?? '';
     if (staff.isEmpty) {
       return getFilteredCollections(forDate: forDate)
-          .where(
-            (c) =>
-                c.businessName == business && c.paymentMode == PaymentMode.cash,
-          )
+          .forBusiness(business)
+          .where((c) => c.paymentMode == PaymentMode.cash)
           .fold(0.0, (s, c) => s + c.collectedAmount);
     }
     return getCashCounterSummary(
@@ -4601,7 +4874,7 @@ class CollectionProvider extends ChangeNotifier {
     final isAllBusiness = business.trim().isEmpty || business.trim() == 'All';
 
     final list = <CollectionModel>[];
-    for (final c in _collections) {
+    for (final c in _collections.forBusiness(business)) {
       if (mode != null && c.paymentMode != mode) continue;
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
@@ -4720,7 +4993,7 @@ class CollectionProvider extends ChangeNotifier {
     int totalReceipts = 0;
     int cashReceipts = 0;
 
-    for (final c in _collections) {
+    for (final c in _collections.forBusiness(business)) {
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
           c.collectedAt.day != forDate.day) {
@@ -4778,7 +5051,7 @@ class CollectionProvider extends ChangeNotifier {
 
     double collectedCash = 0.0;
     int receiptCount = 0;
-    for (final c in _collections) {
+    for (final c in _collections.forBusiness(business)) {
       if (c.paymentMode != PaymentMode.cash) continue;
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
@@ -4875,7 +5148,7 @@ class CollectionProvider extends ChangeNotifier {
 
     // Include any collector found in selected-day receipts (any mode) or reports.
     final isAllBusiness = business.trim().isEmpty || business.trim() == 'All';
-    for (final c in _collections) {
+    for (final c in _collections.forBusiness(business)) {
       if (c.collectedAt.year != forDate.year ||
           c.collectedAt.month != forDate.month ||
           c.collectedAt.day != forDate.day) {
@@ -4957,10 +5230,8 @@ class CollectionProvider extends ChangeNotifier {
 
   double getDigitalForBusiness(String business, {DateTime? forDate}) {
     return getFilteredCollections(forDate: forDate)
-        .where(
-          (c) =>
-              c.businessName == business && c.paymentMode != PaymentMode.cash,
-        )
+        .forBusiness(business)
+        .where((c) => c.paymentMode != PaymentMode.cash)
         .fold(0.0, (s, c) => s + c.collectedAmount);
   }
 
@@ -5502,16 +5773,11 @@ class CollectionProvider extends ChangeNotifier {
   /// Deletes cloud photo URLs (R2 / Supabase Storage) only if no remaining
   /// pending bill or collection still references them.
   Future<void> _deleteUnreferencedCloudPhotos(
-    Iterable<String?> candidateUrls,
-  ) async {
-    if (_businessTransactionActive) {
-      final wasEmpty = _deferredPhotoDeletes.isEmpty;
+    Iterable<String?> candidateUrls, {
+    bool deferDuringTransaction = true,
+  }) async {
+    if (_businessTransactionActive && deferDuringTransaction) {
       _deferredPhotoDeletes.addAll(candidateUrls.whereType<String>());
-      if (wasEmpty && _deferredPhotoDeletes.isNotEmpty) {
-        _afterBusinessCommit.add(
-          () => _deleteUnreferencedCloudPhotos(_deferredPhotoDeletes.toList()),
-        );
-      }
       return;
     }
     final toDelete = <String>[];
@@ -5526,7 +5792,11 @@ class CollectionProvider extends ChangeNotifier {
       }
     }
     if (toDelete.isEmpty) return;
-    await _supabase.deleteCloudPhotosByUrls(toDelete);
+    try {
+      await _supabase.deleteCloudPhotosByUrls(toDelete);
+    } catch (error) {
+      debugPrint('Cloud photo cleanup failed: $error');
+    }
   }
 
   Future<CollectionModel> _offloadCollectionPhotoIfNeeded(
@@ -6149,9 +6419,10 @@ class CollectionProvider extends ChangeNotifier {
       (c) =>
           c.hasBillAllocations &&
           c.shopId == bill.shopId &&
-          c.businessName == bill.businessName &&
           c.billAllocations.any(
-            (a) => a.billNumber.trim().toLowerCase() == targetBillNum,
+            (a) =>
+                (a.businessName ?? c.businessName) == bill.businessName &&
+                a.billNumber.trim().toLowerCase() == targetBillNum,
           ),
     )) {
       throw StateError(
@@ -6364,7 +6635,7 @@ class CollectionProvider extends ChangeNotifier {
           addUnique(b.allPhotos);
         }
       }
-      for (final c in _collections) {
+      for (final c in _billCollections) {
         if (businessName != null &&
             c.businessName.trim().toLowerCase() !=
                 businessName.trim().toLowerCase())
@@ -6388,7 +6659,7 @@ class CollectionProvider extends ChangeNotifier {
         addUnique(b.allPhotos);
       }
     }
-    for (final c in _collections) {
+    for (final c in _billCollections) {
       if (businessName != null &&
           c.businessName.trim().toLowerCase() !=
               businessName.trim().toLowerCase())
@@ -6412,7 +6683,7 @@ class CollectionProvider extends ChangeNotifier {
           addUnique(b.allPhotos);
         }
       }
-      for (final c in _collections) {
+      for (final c in _billCollections) {
         if (businessName != null &&
             c.businessName.trim().toLowerCase() !=
                 businessName.trim().toLowerCase())
@@ -6673,10 +6944,15 @@ class CollectionProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _saveSyncTimer?.cancel();
+    final interrupted = _syncReadInterrupted;
+    if (interrupted != null && !interrupted.isCompleted) interrupted.complete();
     _autoSyncTimer?.cancel();
     _realtimeDebounceTimer?.cancel();
     _realtimeChannel?.unsubscribe();
     _realtimeChannel = null;
+    _realtimeConnected = false;
     _pendingBillsSubscription?.cancel();
     _collectionsSubscription?.cancel();
     _shopsSubscription?.cancel();
@@ -6757,10 +7033,8 @@ class CollectionProvider extends ChangeNotifier {
           'A selected bill is no longer available. Refresh the bills.',
         );
       }
-      if (bills.isNotEmpty &&
-          (bill.shopId != bills.first.shopId ||
-              bill.businessName != bills.first.businessName)) {
-        throw ArgumentError('Select bills from the same outlet and firm.');
+      if (bills.isNotEmpty && bill.shopId != bills.first.shopId) {
+        throw ArgumentError('Select bills from the same outlet.');
       }
       final value = paise(entry.value);
       final due = (bill.balanceDue * 100).round();
@@ -6774,6 +7048,7 @@ class CollectionProvider extends ChangeNotifier {
       breakdown.add(
         BillPaymentAllocation(
           pendingBillId: bill.id,
+          businessName: bill.businessName,
           billNumber: bill.billNumber,
           billAmount: bill.totalAmount,
           amount: value / 100,
@@ -6807,7 +7082,7 @@ class CollectionProvider extends ChangeNotifier {
     ].join(' | ');
     final receipt = CollectionModel(
       id: receiptId,
-      businessName: first.businessName,
+      businessName: bills.map((b) => b.businessName).toSet().join(' / '),
       shopId: first.shopId,
       shopName: first.shopName,
       routeId: first.routeId,
@@ -6893,7 +7168,9 @@ class CollectionProvider extends ChangeNotifier {
     required bool bounced,
   }) => _businessWrite(() async {
     if (_currentUser != null && !_currentUser!.canAccessBillingErp) {
-      throw StateError('Only office staff can confirm cheque clearance or a bounce.');
+      throw StateError(
+        'Only office staff can confirm cheque clearance or a bounce.',
+      );
     }
     final index = _collections.indexWhere((c) => c.id == receiptId);
     if (index < 0) throw StateError('Receipt no longer exists.');
@@ -7220,12 +7497,14 @@ class CollectionProvider extends ChangeNotifier {
     DateTime? forDate,
     String? business,
   }) {
-    return getFilteredCollections(forDate: forDate).where((c) {
-      if (business != null && business.isNotEmpty && business != 'All') {
-        if (c.businessName != business) return false;
-      }
-      return c.paymentMode == mode;
-    }).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
+    return getFilteredCollections(forDate: forDate).forBusiness(business).where(
+      (c) {
+        if (business != null && business.isNotEmpty && business != 'All') {
+          if (c.businessName != business) return false;
+        }
+        return c.paymentMode == mode;
+      },
+    ).toList()..sort((a, b) => b.collectedAt.compareTo(a.collectedAt));
   }
 
   // --- Professional Report Formatter ---
@@ -8616,10 +8895,9 @@ _Daily Collection Pro Cash Verification_
       availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
       orderGroup: preservedGroup,
     );
-    await InventorySyncService.markVariantsRemoved(
-      latestParent.id,
-      [oldVariant.label],
-    );
+    await InventorySyncService.markVariantsRemoved(latestParent.id, [
+      oldVariant.label,
+    ]);
     await _bulkUpdateCatalogProducts([standaloneProduct, updatedParent]);
   }
 
@@ -11171,7 +11449,9 @@ _Daily Collection Pro Cash Verification_
           hsnCode: resolvedHsn,
           batchId: activeBatch?.id,
           batchNo: activeBatch?.batchNo,
-          schemeOffer: isFreeCombo ? 'COMBO FREE' : (resolvedProd?.scheme ?? ''),
+          schemeOffer: isFreeCombo
+              ? 'COMBO FREE'
+              : (resolvedProd?.scheme ?? ''),
           freeProductId: isFreeCombo ? null : resolvedProd?.freeProductId,
           freeVariantLabel: isFreeCombo ? null : resolvedProd?.freeVariantLabel,
           freeProductName: isFreeCombo ? null : resolvedProd?.freeProductName,

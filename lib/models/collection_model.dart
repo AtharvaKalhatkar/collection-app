@@ -34,6 +34,7 @@ class CollectionModel {
     }
     for (final allocation in billAllocations) {
       yield copyWith(
+        businessName: allocation.businessName ?? businessName,
         billNumber: allocation.billNumber,
         billAmount: allocation.billAmount,
         collectedAmount: allocation.amount,
@@ -43,6 +44,32 @@ class CollectionModel {
         clearCashDenominations: true,
       );
     }
+  }
+
+  /// A read-only report view of this receipt for a single firm. Never persist
+  /// this projection: its id still opens the complete original receipt.
+  CollectionModel? forBusiness(String? firm) {
+    if (firm == null || firm.trim().isEmpty || firm.toLowerCase() == 'all')
+      return this;
+    if (!hasBillAllocations) return businessName == firm ? this : null;
+    final matching = billAllocations
+        .where((a) => (a.businessName ?? businessName) == firm)
+        .toList();
+    if (matching.isEmpty) return null;
+    if (matching.length == billAllocations.length && businessName == firm)
+      return this;
+    return copyWith(
+      businessName: firm,
+      billNumber: matching.map((a) => a.billNumber).join(', '),
+      billAmount: matching.fold<double>(0, (s, a) => s + a.billAmount),
+      collectedAmount: matching.fold<double>(0, (s, a) => s + a.amount),
+      balanceRemaining: matching.fold<double>(
+        0,
+        (s, a) => s + a.balanceRemaining,
+      ),
+      billAllocations: matching,
+      clearCashDenominations: true,
+    );
   }
 
   final double? balanceRemaining;
@@ -59,6 +86,17 @@ class CollectionModel {
   final String salesmanName;
   final DateTime collectedAt;
   final DateTime billDate;
+
+  /// Reports use the recorded calendar day, also shown on the receipt. Legacy
+  /// cloud rows may carry a UTC suffix although clients saved wall-clock dates
+  /// without an offset. Comparing those instants with local midnight can hide
+  /// a receipt on the very date printed in its details. Do not shift history.
+  bool isCollectedInDateRange(DateTime start, DateTime end) {
+    int dayKey(DateTime date) =>
+        date.year * 10000 + date.month * 100 + date.day;
+    final day = dayKey(collectedAt);
+    return day >= dayKey(start) && day <= dayKey(end);
+  }
 
   CollectionModel({
     required this.id,
@@ -284,7 +322,8 @@ class CollectionModel {
       billNumber: json['billNumber'] as String? ?? '',
       billAmount: bill.toDouble(),
       collectedAmount:
-          (metadata?['receivedAmount'] as num?)?.toDouble() ?? collected.toDouble(),
+          (metadata?['receivedAmount'] as num?)?.toDouble() ??
+          collected.toDouble(),
       billAllocations:
           rawAllocations
               ?.map(
@@ -424,5 +463,14 @@ class CollectionModel {
       collectedAt: collectedAt ?? this.collectedAt,
       billDate: billDate ?? this.billDate,
     );
+  }
+}
+
+extension CollectionBusinessViews on Iterable<CollectionModel> {
+  Iterable<CollectionModel> forBusiness(String? firm) sync* {
+    for (final receipt in this) {
+      final view = receipt.forBusiness(firm);
+      if (view != null) yield view;
+    }
   }
 }

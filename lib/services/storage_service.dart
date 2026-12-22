@@ -22,10 +22,22 @@ class StorageService {
 
   Future<void> _restoreFromValueMap(
     SharedPreferences prefs,
-    Map<String, dynamic> values,
-  ) async {
+    Map<String, dynamic> values, {
+    Map<String, Object?>? unchangedBaseline,
+  }) async {
+    bool same(Object? a, Object? b) =>
+        a == b || (a is List && b is List && listEquals(a, b));
     for (final entry in values.entries) {
       final value = entry.value;
+      final current = prefs.get(entry.key);
+      // Changed keys must be written even if SharedPreferences' memory cache
+      // already has that value: an earlier platform write may have failed.
+      if (unchangedBaseline != null &&
+          unchangedBaseline.containsKey(entry.key) &&
+          same(unchangedBaseline[entry.key], value) &&
+          same(current, value)) {
+        continue;
+      }
       final bool ok;
       if (value == null) {
         ok = await prefs.remove(entry.key);
@@ -88,7 +100,11 @@ class StorageService {
       } catch (_) {}
     }
     if (!journalWritten) {
-      await _restoreFromValueMap(prefs, values);
+      await _restoreFromValueMap(
+        prefs,
+        values,
+        unchangedBaseline: _inMemoryTxSnapshot,
+      );
       try {
         await prefs.remove(businessJournalKey);
       } catch (_) {}
@@ -98,12 +114,12 @@ class StorageService {
       await flushDesktopVaultNow();
       return;
     }
-    await recoverBusinessTransaction();
+    await recoverBusinessTransaction(committing: true);
     _inMemoryTxSnapshot = null;
     await flushDesktopVaultNow();
   }
 
-  Future<void> recoverBusinessTransaction() async {
+  Future<void> recoverBusinessTransaction({bool committing = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(businessJournalKey);
     if (raw == null) {
@@ -116,7 +132,11 @@ class StorageService {
       return;
     }
     final values = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-    await _restoreFromValueMap(prefs, values);
+    await _restoreFromValueMap(
+      prefs,
+      values,
+      unchangedBaseline: committing ? _inMemoryTxSnapshot : null,
+    );
     if (!await prefs.remove(businessJournalKey)) {
       throw StateError('Could not finish saving transaction.');
     }
@@ -1295,7 +1315,10 @@ class StorageService {
               jsonDecode(s) as Map<String, dynamic>,
             ),
           )
-          .where((r) => r.id.trim().isNotEmpty && r.parentProductId.trim().isNotEmpty)
+          .where(
+            (r) =>
+                r.id.trim().isNotEmpty && r.parentProductId.trim().isNotEmpty,
+          )
           .toList();
     } catch (e) {
       debugPrint('LocalStorage combo rules load notice: $e');

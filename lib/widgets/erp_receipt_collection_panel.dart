@@ -271,7 +271,7 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
 
     // Receipts for selected date / all dates (respecting firm + route filters)
     final shopRouteMap = {for (final s in provider.allShops) s.id: s.routeId};
-    final receipts = provider.collections.where((c) {
+    final receipts = provider.collections.forBusiness(activeFirm ?? _firmFilter).where((c) {
       if (!_allDatesReceipts && !_isSameDay(c.collectedAt, _receiptDate)) {
         return false;
       }
@@ -1024,6 +1024,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                     customerMobile: shop?.mobileNumber ?? '',
                                     firmName: c.businessName,
                                     billNo: c.billNumber,
+                                    billAllocations: c.billAllocations,
+                                    receiptStatus: c.receiptStatus,
                                     billTotal: c.billAmount,
                                     amountCollected: c.collectedAmount,
                                     balanceRemaining:
@@ -1317,6 +1319,8 @@ class _ErpReceiptCollectionPanelState extends State<ErpReceiptCollectionPanel> {
                                       customerMobile: shop?.mobileNumber ?? '',
                                       firmName: c.businessName,
                                       billNo: c.billNumber,
+                                      billAllocations: c.billAllocations,
+                                      receiptStatus: c.receiptStatus,
                                       billTotal: c.billAmount,
                                       amountCollected: c.collectedAmount,
                                       balanceRemaining: liveBal,

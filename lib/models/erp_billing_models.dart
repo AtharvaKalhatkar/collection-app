@@ -1,5 +1,4 @@
 import 'dart:convert';
-import '../data/tally_stock_names_data.dart';
 import '../services/order_catalog_service.dart';
 import 'order_model.dart';
 
@@ -242,7 +241,7 @@ class ErpBillLineItem {
     String packing = '',
     double mrp = 0.0,
     int unitsPerCase = 0,
-  }) => formatOfficialTallyStockItemName(
+  }) => OrderCatalogService.formatLineItemName(
     productId: productId,
     productName: productName,
     variantLabel: variantLabel,

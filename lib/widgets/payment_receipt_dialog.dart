@@ -179,7 +179,7 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
         : 'PARTIAL PAYMENT';
     final allocationText = widget.billAllocations.isEmpty
         ? ''
-        : '\nBill-wise allocation:\n${widget.billAllocations.map((a) => '• ${a.billNumber}: ${CurrencyFormatter.format(a.amount)} applied; remaining at receipt: ${CurrencyFormatter.format(a.balanceRemaining)}').join('\n')}\n';
+        : '\nBill-wise allocation:\n${widget.billAllocations.map((a) => '• ${a.businessName ?? widget.firmName} • ${a.billNumber}: ${CurrencyFormatter.format(a.amount)} applied; remaining at receipt: ${CurrencyFormatter.format(a.balanceRemaining)}').join('\n')}\n';
 
     return '''*Payment Receipt ($statusHeader)*
 Dear ${widget.customerName},

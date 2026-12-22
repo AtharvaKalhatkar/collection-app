@@ -169,6 +169,7 @@ class TallyIntegrationService {
     buffer.writeln('    <DATA>');
 
     for (final col in collections) {
+      if (col.isBounced || col.collectedAmount <= 0) continue;
       final tallyDate = formatTallyDate(col.collectedAt);
       final voucherNo = xmlEscape(
         col.id.length > 16 ? col.id.substring(0, 16) : col.id,
@@ -176,7 +177,6 @@ class TallyIntegrationService {
       final partyName = xmlEscape(
         _englishLedgerName(col.shopName),
       );
-      final billNo = xmlEscape(col.billNumber.trim());
       final amount = col.collectedAmount;
       final amountStr = amount.toStringAsFixed(2);
 
@@ -229,11 +229,13 @@ class TallyIntegrationService {
       buffer.writeln('            <LEDGERNAME>$partyName</LEDGERNAME>');
       buffer.writeln('            <ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>');
       buffer.writeln('            <AMOUNT>$amountStr</AMOUNT>');
-      if (billNo.isNotEmpty) {
+      for (final entry in col.billEntries) {
+        final billNo = xmlEscape(entry.billNumber.trim());
+        if (billNo.isEmpty) continue;
         buffer.writeln('            <BILLALLOCATIONS.LIST>');
         buffer.writeln('              <NAME>$billNo</NAME>');
         buffer.writeln('              <BILLTYPE>Agst Ref</BILLTYPE>');
-        buffer.writeln('              <AMOUNT>$amountStr</AMOUNT>');
+        buffer.writeln('              <AMOUNT>${entry.collectedAmount.toStringAsFixed(2)}</AMOUNT>');
         buffer.writeln('            </BILLALLOCATIONS.LIST>');
       }
       buffer.writeln('          </ALLLEDGERENTRIES.LIST>');

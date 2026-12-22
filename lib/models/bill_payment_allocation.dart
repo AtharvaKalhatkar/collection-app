@@ -3,6 +3,7 @@
 class BillPaymentAllocation {
   final String pendingBillId;
   final String billNumber;
+  final String? businessName;
   final double billAmount;
   final double amount;
   final double balanceRemaining;
@@ -11,6 +12,7 @@ class BillPaymentAllocation {
   const BillPaymentAllocation({
     required this.pendingBillId,
     required this.billNumber,
+    this.businessName,
     required this.billAmount,
     required this.amount,
     required this.balanceRemaining,
@@ -20,6 +22,7 @@ class BillPaymentAllocation {
   Map<String, dynamic> toJson() => {
     'pendingBillId': pendingBillId,
     'billNumber': billNumber,
+    if (businessName != null) 'businessName': businessName,
     'billAmount': billAmount,
     'amount': amount,
     'balanceRemaining': balanceRemaining,
@@ -30,6 +33,7 @@ class BillPaymentAllocation {
       BillPaymentAllocation(
         pendingBillId: json['pendingBillId'] as String,
         billNumber: json['billNumber'] as String,
+        businessName: json['businessName'] as String?,
         billAmount: (json['billAmount'] as num).toDouble(),
         amount: (json['amount'] as num).toDouble(),
         balanceRemaining: (json['balanceRemaining'] as num).toDouble(),

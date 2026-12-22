@@ -39,6 +39,7 @@ class OrderCatalogService {
   // Dynamic custom products added/edited by user (stored locally & synced to Supabase)
   static final List<CatalogProduct> _customProducts = [];
   static List<CatalogProduct>? _allProductsCache;
+  static Map<String, CatalogProduct>? _productsByIdCache;
   static int _catalogRevision = 0;
   static final Map<(CatalogProduct, ProductPackVariant?), _ProductSearchCorpus>
   _searchCorpusCache = {};
@@ -134,6 +135,33 @@ class OrderCatalogService {
     return productName.trim().toLowerCase() != baseName;
   }
 
+  /// Format the name stored on the line, without replacing an edited SKU with
+  /// its bundled Tally description. Old invoices keep their own name snapshot.
+  static String formatLineItemName({
+    required String productId,
+    required String productName,
+    String? variantLabel,
+    String packing = '',
+    double mrp = 0,
+    int unitsPerCase = 0,
+  }) {
+    final product = findProductById(productId);
+    final renamed =
+        isBuiltInProductRenamed(productId, productName) ||
+        (product?.customNameLock == true && product?.name == productName);
+    final multiVariant = product?.hasMultiVariants ?? false;
+    return formatOfficialTallyStockItemName(
+      productId: productId,
+      productName: productName,
+      variantLabel: variantLabel,
+      packing: packing,
+      mrp: mrp,
+      unitsPerCase: unitsPerCase,
+      allowOfficialLookup: !renamed,
+      preserveExactName: renamed && (!multiVariant || variantLabel == null),
+    );
+  }
+
   static void _ensureBuiltInRenameCheckerRegistered() {
     CatalogProduct.builtInRenamedChecker ??= isBuiltInProductRenamed;
   }
@@ -160,6 +188,7 @@ class OrderCatalogService {
 
   static void _invalidateCatalogSearchData() {
     _allProductsCache = null;
+    _productsByIdCache = null;
     _searchCorpusCache.clear();
     _catalogRevision++;
   }
@@ -840,10 +869,7 @@ class OrderCatalogService {
           RegExp(r'(cool|lime|org|normal)(?=\d)'),
           (m) => '${m[1]} ',
         )
-        .replaceAllMapped(
-          RegExp(r'(rs|mrp)(?=\d)'),
-          (m) => '${m[1]} ',
-        )
+        .replaceAllMapped(RegExp(r'(rs|mrp)(?=\d)'), (m) => '${m[1]} ')
         .replaceAllMapped(
           RegExp(r'(\d(?:ml|g|gm|ltr|l|kg)?)(?=(?:rs|cl|new)\b)'),
           (m) => '${m[1]} ',
@@ -947,7 +973,8 @@ class OrderCatalogService {
     if (wordTokens.contains('brass')) aliases.add('brasso metal polish');
     if (wordTokens.contains('cws')) aliases.add('cold wax strips wax');
     if (wordTokens.contains('spary')) aliases.add('spray');
-    if (wordTokens.contains('raqoet')) aliases.add('racket racquet mosquito bat');
+    if (wordTokens.contains('raqoet'))
+      aliases.add('racket racquet mosquito bat');
     if (wordTokens.contains('vpr')) {
       aliases.add('vaporiser vaporizer machine liquid refill');
     }
@@ -1401,10 +1428,10 @@ class OrderCatalogService {
   static CatalogProduct? findProductById(String productId) {
     final cleanId = productId.trim();
     if (cleanId.isEmpty) return null;
-    for (final p in allProducts) {
-      if (p.id == cleanId) return p;
-    }
-    return null;
+    final index = _productsByIdCache ??= {
+      for (final product in _catalogSnapshot) product.id: product,
+    };
+    return index[cleanId];
   }
 
   static String _reservationKey(String productId, String? variantLabel) =>
@@ -2237,9 +2264,7 @@ class OrderCatalogService {
                   : base.pcsPerOuter),
         pcsPerJar: clearParentMultiTierLeak
             ? 0
-            : (syncSingleVarPackToParent &&
-                      pcsPerJar != null &&
-                      pcsPerJar >= 0
+            : (syncSingleVarPackToParent && pcsPerJar != null && pcsPerJar >= 0
                   ? pcsPerJar
                   : base.pcsPerJar),
         availability: totalVariantStock > 0 ? 'In Stock' : 'Out of Stock',
@@ -2942,20 +2967,22 @@ class OrderCatalogService {
       groupsByKey[key]!.add(p);
     }
 
-    return orderedKeys.map((key) {
-      final list = groupsByKey[key]!;
-      if (list.length > 1) {
-        list.sort(_compareGroupedManasSkus);
-      }
-      final title = list.length == 1 && !hasCustomTitle.contains(key)
-          ? list.first.name
-          : (groupTitles[key] ?? list.first.name);
-      return OrderProductGroup(
-        groupKey: key,
-        title: title,
-        skus: List<CatalogProduct>.unmodifiable(list),
-      );
-    }).toList(growable: false);
+    return orderedKeys
+        .map((key) {
+          final list = groupsByKey[key]!;
+          if (list.length > 1) {
+            list.sort(_compareGroupedManasSkus);
+          }
+          final title = list.length == 1 && !hasCustomTitle.contains(key)
+              ? list.first.name
+              : (groupTitles[key] ?? list.first.name);
+          return OrderProductGroup(
+            groupKey: key,
+            title: title,
+            skus: List<CatalogProduct>.unmodifiable(list),
+          );
+        })
+        .toList(growable: false);
   }
 }
 

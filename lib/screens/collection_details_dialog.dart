@@ -92,7 +92,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Container(
+                      Flexible(child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 4,
@@ -118,7 +118,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                             fontSize: 12,
                           ),
                         ),
-                      ),
+                      )),
                       IconButton(
                         icon: const Icon(Icons.close, size: 20),
                         visualDensity: VisualDensity.compact,
@@ -396,7 +396,7 @@ class CollectionDetailsDialog extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 6),
                         child: Text(
-                          '${allocation.billNumber}: ${CurrencyFormatter.format(allocation.amount)} applied • Remaining ${CurrencyFormatter.format(provider.getPendingBillById(allocation.pendingBillId)?.balanceDue ?? allocation.balanceRemaining)}',
+                          '${allocation.businessName ?? collection.businessName} • ${allocation.billNumber}: ${CurrencyFormatter.format(allocation.amount)} applied • Remaining ${CurrencyFormatter.format(provider.getPendingBillById(allocation.pendingBillId)?.balanceDue ?? allocation.balanceRemaining)}',
                         ),
                       ),
                     if (collection.isAwaitingClearance ||

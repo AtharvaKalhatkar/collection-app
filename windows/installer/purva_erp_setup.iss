@@ -1,7 +1,7 @@
 [Setup]
 AppId={{B7F2D9A1-4E53-4C8E-9A41-2C8B7D6E1F01}
 AppName=Purva Enterprises ERP
-AppVersion=1.0.0
+AppVersion=1.0.2
 AppPublisher=Purva Enterprises
 AppPublisherURL=https://atharvakalhatkar.github.io/collection-app/
 DefaultDirName={localappdata}\Purva Enterprises ERP

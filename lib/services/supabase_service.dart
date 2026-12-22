@@ -1098,6 +1098,7 @@ using (bucket_id = 'product-images');
   /// unlike `.stream()` which re-downloads full tables on every connect).
   RealtimeChannel? subscribeToLightweightChanges({
     required void Function(String table) onTableChanged,
+    void Function(bool connected)? onConnectionChanged,
   }) {
     if (!isInitialized) return null;
     try {
@@ -1126,6 +1127,7 @@ using (bucket_id = 'product-images');
         );
       }
       channel.subscribe((status, [error]) {
+        onConnectionChanged?.call(status == RealtimeSubscribeStatus.subscribed);
         if (status == RealtimeSubscribeStatus.subscribed) {
           _setCloudOnline(true);
         } else if (status == RealtimeSubscribeStatus.channelError ||

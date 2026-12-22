@@ -197,28 +197,13 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
 
   List<CollectionModel> _filteredRecords(CollectionProvider provider) {
     final q = _searchQuery.trim().toLowerCase();
-    final startBound = DateTime(
-      _effectiveStart.year,
-      _effectiveStart.month,
-      _effectiveStart.day,
-    );
-    final endBound = DateTime(
-      _effectiveEnd.year,
-      _effectiveEnd.month,
-      _effectiveEnd.day,
-      23,
-      59,
-      59,
-      999,
-    );
 
-    final list = provider.collections.where((c) {
+    final list = provider.collections.forBusiness(_selectedFirm).where((c) {
       if (_selectedFirm != 'ALL' && c.businessName != _selectedFirm) {
         return false;
       }
       if (!_allDates) {
-        if (c.collectedAt.isBefore(startBound) ||
-            c.collectedAt.isAfter(endBound)) {
+        if (!c.isCollectedInDateRange(_effectiveStart, _effectiveEnd)) {
           return false;
         }
       }
@@ -963,7 +948,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                   c.shopId,
                                   c.billNumber,
                                 );
-                                final due = summary != null
+                                final due = c.hasBillAllocations
+                                    ? provider.calculateTotalBalanceDue([c])
+                                    : summary != null
                                     ? summary.balanceDue
                                     : (c.balanceRemaining ?? 0.0);
                                 final firmTag =
@@ -1005,7 +992,9 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                         SizedBox(
                                           width: 115,
                                           child: Text(
-                                            '#${c.billNumber}',
+                                            c.hasBillAllocations
+                                                ? '${c.billAllocations.length} bills • ${c.billNumber}'
+                                                : '#${c.billNumber}',
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
                                               fontSize: 12,

@@ -119,10 +119,10 @@ void main() {
     }
   });
 
-  test('bills from another outlet or firm cannot share a receipt', () async {
+  test('bills from another outlet or missing bills cannot share a receipt', () async {
     await provider.addPendingBill(bill('other-outlet', 25000, shop: 'other'));
     await provider.addPendingBill(bill('other-firm', 25000, business: 'Manas Sales'));
-    for (final id in ['other-outlet', 'other-firm', 'missing']) {
+    for (final id in ['other-outlet', 'missing']) {
       await expectLater(pay(allocations: {'one': 20000, id: 20000}), throwsA(anything));
       expect(provider.collections, isEmpty);
     }
