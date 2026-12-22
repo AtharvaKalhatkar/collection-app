@@ -1,7 +1,7 @@
 // PWA Service Worker for Daily Collection App
 const CACHE_NAME = 'daily-collection-pwa-1797918791';
 const ENGINE_CACHE_NAME = 'daily-collection-engine-a804b261645ef8c1';
-const CDN_BASE = '';
+const CDN_BASE = 'https://cdn.jsdelivr.net/gh/AtharvaKalhatkar/collection-app@b30910169921828edc659a769c307d0ac99e2183';
 const PRECACHE_ASSETS = [
   './manifest.json',
   './favicon.png',
