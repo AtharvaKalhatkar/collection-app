@@ -109,6 +109,8 @@ class StorageService {
   static const String _keyTallyLedgers = 'app_tally_ledgers_v1';
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
   static const String _keyEnglishNameAliases = 'app_english_name_aliases_v1';
+  static const String _keyCompanySchemes = 'app_company_schemes_v1';
+  static const String _keyComboRules = 'app_combo_rules_v1';
   static const String _keyErpSettings = 'erp_settings_v1';
   static const String _keyTxResetEpoch = 'tx_reset_epoch_v1';
   static const String offlineVaultFormat = 'purva_erp_offline_vault_v1';
@@ -1202,6 +1204,65 @@ class StorageService {
       _afterLocalWrite();
     } catch (e) {
       debugPrint('LocalStorage tx reset epoch save notice: $e');
+    }
+  }
+
+  Future<Map<String, double>> loadCompanySchemes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = prefs.getString(_keyCompanySchemes);
+      if (jsonStr == null || jsonStr.isEmpty) return {};
+      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          if ((entry.value as num?)?.toDouble() != null &&
+              (entry.value as num).toDouble() > 0)
+            entry.key: (entry.value as num).toDouble(),
+      };
+    } catch (e) {
+      debugPrint('LocalStorage company schemes load notice: $e');
+      return {};
+    }
+  }
+
+  Future<void> saveCompanySchemes(Map<String, double> schemes) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_keyCompanySchemes, jsonEncode(schemes));
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage company schemes save notice: $e');
+    }
+  }
+
+  Future<List<ParentChildComboRule>> loadComboRules() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawList = prefs.getStringList(_keyComboRules) ?? const [];
+      return rawList
+          .map(
+            (s) => ParentChildComboRule.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            ),
+          )
+          .where((r) => r.id.trim().isNotEmpty && r.parentProductId.trim().isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('LocalStorage combo rules load notice: $e');
+      return [];
+    }
+  }
+
+  Future<void> saveComboRules(List<ParentChildComboRule> rules) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _keyComboRules,
+        rules.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+      _afterLocalWrite();
+    } catch (e) {
+      debugPrint('LocalStorage combo rules save notice: $e');
     }
   }
 

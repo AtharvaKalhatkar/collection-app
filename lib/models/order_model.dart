@@ -549,29 +549,52 @@ class CatalogProduct {
 
   CatalogProduct resolveVariant(ProductPackVariant? variant) {
     if (variant == null) return this;
-    final isolateMultiVariantPacking = variants.length > 1;
+    final isolateMultiVariant = variants.length > 1;
     final useVariantFree =
-        variant.scheme.isNotEmpty &&
+        (variant.scheme.isNotEmpty || isolateMultiVariant) &&
         variant.freeProductId != null &&
         variant.freeProductId!.isNotEmpty;
+    final String resolvedScheme = isolateMultiVariant
+        ? variant.scheme
+        : (variant.scheme.isNotEmpty ? variant.scheme : scheme);
+    final String resolvedMargin = isolateMultiVariant
+        ? variant.margin
+        : (variant.margin.isNotEmpty ? variant.margin : margin);
+    final String? resolvedFreeId = isolateMultiVariant
+        ? (useVariantFree ? variant.freeProductId : null)
+        : (variant.scheme.isNotEmpty
+              ? (useVariantFree ? variant.freeProductId : null)
+              : freeProductId);
+    final String? resolvedFreeVar = isolateMultiVariant
+        ? (useVariantFree ? variant.freeVariantLabel : null)
+        : (variant.scheme.isNotEmpty
+              ? (useVariantFree ? variant.freeVariantLabel : null)
+              : freeVariantLabel);
+    final String? resolvedFreeName = isolateMultiVariant
+        ? (useVariantFree ? variant.freeProductName : null)
+        : (variant.scheme.isNotEmpty
+              ? (useVariantFree ? variant.freeProductName : null)
+              : freeProductName);
+    final bool shouldClearFree =
+        isolateMultiVariant ? !useVariantFree : (variant.scheme.isNotEmpty && !useVariantFree);
     return copyWith(
       packing: variant.label,
       unitsPerCase: variant.unitsPerCase > 0
           ? variant.unitsPerCase
           : unitsPerCase,
-      pcsPerPatti: isolateMultiVariantPacking
+      pcsPerPatti: isolateMultiVariant
           ? variant.pcsPerPatti
           : (variant.pcsPerPatti > 0 ? variant.pcsPerPatti : pcsPerPatti),
-      pattiPerOuter: isolateMultiVariantPacking
+      pattiPerOuter: isolateMultiVariant
           ? variant.pattiPerOuter
           : (variant.pattiPerOuter > 0 ? variant.pattiPerOuter : pattiPerOuter),
-      pcsPerOuter: isolateMultiVariantPacking
+      pcsPerOuter: isolateMultiVariant
           ? variant.pcsPerOuter
           : (variant.pcsPerOuter > 0 ? variant.pcsPerOuter : pcsPerOuter),
-      pcsPerJar: isolateMultiVariantPacking
+      pcsPerJar: isolateMultiVariant
           ? variant.pcsPerJar
           : (variant.pcsPerJar > 0 ? variant.pcsPerJar : pcsPerJar),
-      margin: variant.margin.isNotEmpty ? variant.margin : margin,
+      margin: resolvedMargin,
       defaultUnit: variant.defaultUnit.isNotEmpty
           ? variant.defaultUnit
           : defaultUnit,
@@ -585,17 +608,11 @@ class CatalogProduct {
           : (variant.gstPercent > 0 ? variant.gstPercent : gstPercent),
       hsnCode: (variant.hsnCode.isNotEmpty) ? variant.hsnCode : hsnCode,
       stock: variant.stock,
-      scheme: variant.scheme.isNotEmpty ? variant.scheme : scheme,
-      freeProductId: variant.scheme.isNotEmpty
-          ? (useVariantFree ? variant.freeProductId : null)
-          : freeProductId,
-      freeVariantLabel: variant.scheme.isNotEmpty
-          ? (useVariantFree ? variant.freeVariantLabel : null)
-          : freeVariantLabel,
-      freeProductName: variant.scheme.isNotEmpty
-          ? (useVariantFree ? variant.freeProductName : null)
-          : freeProductName,
-      clearFreeProduct: variant.scheme.isNotEmpty && !useVariantFree,
+      scheme: resolvedScheme,
+      freeProductId: resolvedFreeId,
+      freeVariantLabel: resolvedFreeVar,
+      freeProductName: resolvedFreeName,
+      clearFreeProduct: shouldClearFree,
     );
   }
 
@@ -918,6 +935,8 @@ class OrderItem {
   final String? photoUrl;
   final String? photoBase64;
   final String? variantLabel;
+  final bool isFreeGift;
+  final String? comboParentKey;
 
   OrderItem({
     required this.productId,
@@ -944,20 +963,28 @@ class OrderItem {
     this.photoUrl,
     this.photoBase64,
     this.variantLabel,
+    this.isFreeGift = false,
+    this.comboParentKey,
   });
 
   static String cartKeyFor(
     String productId, [
     String? variantLabel,
     String? batchNo,
+    String? comboChildParentKey,
   ]) {
     final trimmed = variantLabel?.trim() ?? '';
     final base = trimmed.isEmpty ? productId : '${productId}__$trimmed';
     final cleanBatch = batchNo?.trim() ?? '';
-    return cleanBatch.isEmpty ? base : '$base@@$cleanBatch';
+    final withBatch = cleanBatch.isEmpty ? base : '$base@@$cleanBatch';
+    final cleanParent = comboChildParentKey?.trim() ?? '';
+    return cleanParent.isEmpty ? withBatch : '$withBatch::combo::$cleanParent';
   }
 
-  String get cartKey => cartKeyFor(productId, variantLabel);
+  String get cartKey =>
+      cartKeyFor(productId, variantLabel, null, comboParentKey);
+
+  String get baseCartKey => cartKeyFor(productId, variantLabel);
 
   String get displayName => formatOfficialTallyStockItemName(
     productId: productId,
@@ -995,6 +1022,8 @@ class OrderItem {
           photoUrl: photoUrl,
           photoBase64: null,
           variantLabel: variantLabel,
+          isFreeGift: isFreeGift,
+          comboParentKey: comboParentKey,
         );
 
   double get unitPrice => rate;
@@ -1109,6 +1138,9 @@ class OrderItem {
     'photoBase64': photoBase64,
     if (variantLabel != null && variantLabel!.isNotEmpty)
       'variantLabel': variantLabel,
+    if (isFreeGift) 'isFreeGift': true,
+    if (comboParentKey != null && comboParentKey!.isNotEmpty)
+      'comboParentKey': comboParentKey,
     'subtotal': subtotal,
   };
 
@@ -1151,6 +1183,8 @@ class OrderItem {
     photoUrl: json['photoUrl'] as String?,
     photoBase64: json['photoBase64'] as String?,
     variantLabel: json['variantLabel'] as String?,
+    isFreeGift: json['isFreeGift'] as bool? ?? false,
+    comboParentKey: json['comboParentKey'] as String?,
   );
 
   OrderItem copyWith({
@@ -1172,6 +1206,8 @@ class OrderItem {
     String? photoUrl,
     String? photoBase64,
     String? variantLabel,
+    bool? isFreeGift,
+    String? comboParentKey,
   }) => OrderItem(
     productId: productId,
     productName: productName,
@@ -1197,6 +1233,8 @@ class OrderItem {
     photoUrl: photoUrl ?? this.photoUrl,
     photoBase64: photoBase64 ?? this.photoBase64,
     variantLabel: variantLabel ?? this.variantLabel,
+    isFreeGift: isFreeGift ?? this.isFreeGift,
+    comboParentKey: comboParentKey ?? this.comboParentKey,
   );
 }
 
@@ -1713,4 +1751,240 @@ class SalesOrderModel {
       updatedAt: parsedUpdatedAt,
     );
   }
+}
+
+/// A child SKU attached to a [ParentChildComboRule] that automatically populates
+/// when a matching parent product quantity is added to a sales bill or order.
+class ParentChildComboChild {
+  final String childProductId;
+  final String? childVariantLabel;
+  final String childProductName;
+  final int childQty;
+  final String childUnit; // 'PCS' or 'CS'
+  final bool isFree;
+
+  const ParentChildComboChild({
+    required this.childProductId,
+    this.childVariantLabel,
+    required this.childProductName,
+    required this.childQty,
+    this.childUnit = 'PCS',
+    this.isFree = true,
+  });
+
+  String get childKey =>
+      OrderItem.cartKeyFor(childProductId, childVariantLabel);
+
+  ParentChildComboChild copyWith({
+    String? childProductId,
+    String? childVariantLabel,
+    bool clearChildVariantLabel = false,
+    String? childProductName,
+    int? childQty,
+    String? childUnit,
+    bool? isFree,
+  }) => ParentChildComboChild(
+    childProductId: childProductId ?? this.childProductId,
+    childVariantLabel: clearChildVariantLabel
+        ? null
+        : (childVariantLabel ?? this.childVariantLabel),
+    childProductName: childProductName ?? this.childProductName,
+    childQty: childQty ?? this.childQty,
+    childUnit: childUnit ?? this.childUnit,
+    isFree: isFree ?? this.isFree,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'childProductId': childProductId,
+    if (childVariantLabel != null && childVariantLabel!.trim().isNotEmpty)
+      'childVariantLabel': childVariantLabel!.trim(),
+    'childProductName': childProductName,
+    'childQty': childQty,
+    'childUnit': childUnit,
+    'isFree': isFree,
+  };
+
+  factory ParentChildComboChild.fromJson(Map<String, dynamic> json) =>
+      ParentChildComboChild(
+        childProductId: json['childProductId'] as String? ?? '',
+        childVariantLabel: json['childVariantLabel'] as String?,
+        childProductName: json['childProductName'] as String? ?? '',
+        childQty: ((json['childQty'] as num?)?.toInt() ?? 1).clamp(1, 999999),
+        childUnit: (json['childUnit'] as String? ?? 'PCS').toUpperCase() == 'CS'
+            ? 'CS'
+            : 'PCS',
+        isFree: json['isFree'] as bool? ?? true,
+      );
+}
+
+/// Parent -> Child combo product rule configured in Stock & Catalog.
+class ParentChildComboRule {
+  final String id;
+  final String firm;
+  final String parentProductId;
+  final String? parentVariantLabel;
+  final String parentProductName;
+  final int triggerQty;
+  final String triggerUnit; // 'PCS' or 'CS'
+  final bool enabled;
+  final List<ParentChildComboChild> children;
+
+  const ParentChildComboRule({
+    required this.id,
+    required this.firm,
+    required this.parentProductId,
+    this.parentVariantLabel,
+    required this.parentProductName,
+    this.triggerQty = 1,
+    this.triggerUnit = 'CS',
+    this.enabled = true,
+    required this.children,
+  });
+
+  bool matchesParent({
+    required String productId,
+    String? variantLabel,
+    String? ruleFirm,
+  }) {
+    if (!enabled) return false;
+    if (ruleFirm != null &&
+        ruleFirm.trim().toLowerCase() != firm.trim().toLowerCase()) {
+      return false;
+    }
+    if (parentProductId.trim() != productId.trim()) return false;
+    final pVar = (parentVariantLabel ?? '').trim().toLowerCase();
+    if (pVar.isEmpty) return true;
+    return pVar == (variantLabel ?? '').trim().toLowerCase();
+  }
+
+  /// Calculates total child units to add for [parentTotalUnits] paid units.
+  List<
+    ({
+      ParentChildComboChild child,
+      CatalogProduct? childProduct,
+      ProductPackVariant? childVariant,
+      int totalUnits,
+      int cases,
+      int units,
+      int unitsPerCase,
+    })
+  >
+  computeGrants({
+    required int parentTotalUnits,
+    required int parentUnitsPerCase,
+    required CatalogProduct? Function(String id) lookupProduct,
+  }) {
+    if (!enabled || parentTotalUnits <= 0 || triggerQty <= 0) {
+      return const [];
+    }
+    final safeParentUpc = parentUnitsPerCase > 0 ? parentUnitsPerCase : 1;
+    final triggerInParentUnits = triggerUnit.toUpperCase() == 'CS'
+        ? triggerQty * safeParentUpc
+        : triggerQty;
+    if (triggerInParentUnits <= 0) return const [];
+    final multiplier = parentTotalUnits ~/ triggerInParentUnits;
+    if (multiplier <= 0) return const [];
+
+    final out =
+        <
+          ({
+            ParentChildComboChild child,
+            CatalogProduct? childProduct,
+            ProductPackVariant? childVariant,
+            int totalUnits,
+            int cases,
+            int units,
+            int unitsPerCase,
+          })
+        >[];
+    for (final child in children) {
+      if (child.childProductId.trim().isEmpty || child.childQty <= 0) {
+        continue;
+      }
+      final prod = lookupProduct(child.childProductId);
+      final variant = prod?.variantByLabel(child.childVariantLabel);
+      final resolved = prod?.resolveVariant(variant);
+      final rawUpc = resolved?.unitsPerCase ?? 24;
+      final upc = rawUpc > 0 ? rawUpc : 1;
+      final perTriggerChildUnits = child.childUnit.toUpperCase() == 'CS'
+          ? child.childQty * upc
+          : child.childQty;
+      final total = multiplier * perTriggerChildUnits;
+      if (total <= 0) continue;
+      out.add((
+        child: child,
+        childProduct: prod,
+        childVariant: variant,
+        totalUnits: total,
+        cases: upc > 1 ? total ~/ upc : 0,
+        units: upc > 1 ? total % upc : total,
+        unitsPerCase: upc,
+      ));
+    }
+    return out;
+  }
+
+  ParentChildComboRule copyWith({
+    String? id,
+    String? firm,
+    String? parentProductId,
+    String? parentVariantLabel,
+    bool clearParentVariantLabel = false,
+    String? parentProductName,
+    int? triggerQty,
+    String? triggerUnit,
+    bool? enabled,
+    List<ParentChildComboChild>? children,
+  }) => ParentChildComboRule(
+    id: id ?? this.id,
+    firm: firm ?? this.firm,
+    parentProductId: parentProductId ?? this.parentProductId,
+    parentVariantLabel: clearParentVariantLabel
+        ? null
+        : (parentVariantLabel ?? this.parentVariantLabel),
+    parentProductName: parentProductName ?? this.parentProductName,
+    triggerQty: triggerQty ?? this.triggerQty,
+    triggerUnit: triggerUnit ?? this.triggerUnit,
+    enabled: enabled ?? this.enabled,
+    children: children ?? this.children,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'firm': firm,
+    'parentProductId': parentProductId,
+    if (parentVariantLabel != null && parentVariantLabel!.trim().isNotEmpty)
+      'parentVariantLabel': parentVariantLabel!.trim(),
+    'parentProductName': parentProductName,
+    'triggerQty': triggerQty,
+    'triggerUnit': triggerUnit,
+    'enabled': enabled,
+    'children': children.map((c) => c.toJson()).toList(),
+  };
+
+  factory ParentChildComboRule.fromJson(Map<String, dynamic> json) =>
+      ParentChildComboRule(
+        id: json['id'] as String? ?? '',
+        firm: json['firm'] as String? ?? 'Purva Enterprises',
+        parentProductId: json['parentProductId'] as String? ?? '',
+        parentVariantLabel: json['parentVariantLabel'] as String?,
+        parentProductName: json['parentProductName'] as String? ?? '',
+        triggerQty: ((json['triggerQty'] as num?)?.toInt() ?? 1).clamp(
+          1,
+          999999,
+        ),
+        triggerUnit:
+            (json['triggerUnit'] as String? ?? 'CS').toUpperCase() == 'PCS'
+            ? 'PCS'
+            : 'CS',
+        enabled: json['enabled'] as bool? ?? true,
+        children: (json['children'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map(
+              (c) =>
+                  ParentChildComboChild.fromJson(Map<String, dynamic>.from(c)),
+            )
+            .where((c) => c.childProductId.trim().isNotEmpty)
+            .toList(),
+      );
 }

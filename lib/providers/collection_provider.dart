@@ -128,6 +128,7 @@ class CollectionProvider extends ChangeNotifier {
         ..._businessState().keys,
         InventorySyncService.journalKey,
         InventorySyncService.deviceKey,
+        InventorySyncService.removedVariantsKey,
       };
       await _storage.beginBusinessTransaction(keys);
       _businessTransactionActive = true;
@@ -152,6 +153,9 @@ class CollectionProvider extends ChangeNotifier {
           ),
           InventorySyncService.deviceKey: prefs.get(
             InventorySyncService.deviceKey,
+          ),
+          InventorySyncService.removedVariantsKey: prefs.get(
+            InventorySyncService.removedVariantsKey,
           ),
         });
         committed = true;
@@ -214,6 +218,9 @@ class CollectionProvider extends ChangeNotifier {
   static const String _keyHiddenProducts = 'hidden_product_ids_v1';
   static const String _keyDirtyHiddenProductsFlag =
       'dirty_hidden_products_flag_v1';
+  static const String _keyDirtyCompanySchemesFlag =
+      'dirty_company_schemes_flag_v1';
+  static const String _keyDirtyComboRulesFlag = 'dirty_combo_rules_flag_v1';
   static const String _keyExtraCompanies = 'extra_catalog_companies_v1';
   static const String _keyExtraCategories = 'extra_catalog_categories_v1';
   static const String _keyExtraSubcategories = 'extra_catalog_subcategories_v1';
@@ -272,6 +279,10 @@ class CollectionProvider extends ChangeNotifier {
   Map<String, String> _englishNameAliases = {};
   bool _dirtyHiddenProductsFlag = false;
   Set<String> _hiddenProductIds = {};
+  bool _dirtyCompanySchemesFlag = false;
+  Map<String, double> _companySchemePercents = {};
+  bool _dirtyComboRulesFlag = false;
+  List<ParentChildComboRule> _comboRules = [];
   Set<String> _extraCompanies = {};
   Set<String> _extraCategories = {};
   Set<String> _extraSubcategories = {};
@@ -375,6 +386,16 @@ class CollectionProvider extends ChangeNotifier {
       _keyDirtyHiddenProductsFlag,
     );
     _hiddenProductIds = await _storage.loadIdSet(_keyHiddenProducts);
+    _dirtyCompanySchemesFlag = await _storage.loadBoolFlag(
+      _keyDirtyCompanySchemesFlag,
+    );
+    _companySchemePercents = await _storage.loadCompanySchemes();
+    OrderCatalogService.setCompanySchemePercents(_companySchemePercents);
+    _dirtyComboRulesFlag = await _storage.loadBoolFlag(
+      _keyDirtyComboRulesFlag,
+    );
+    _comboRules = await _storage.loadComboRules();
+    OrderCatalogService.setComboRules(_comboRules);
     _dirtyPurchaseBillIds = await _storage.loadIdSet(_keyDirtyPurchaseBills);
     _dirtySalesBillIds = await _storage.loadIdSet(_keyDirtySalesBills);
     _dirtyDispatchIds = await _storage.loadIdSet(_keyDirtyDispatches);
@@ -531,6 +552,8 @@ class CollectionProvider extends ChangeNotifier {
       _dirtyTallyLedgersFlag ||
       _dirtyEnglishNameAliasesFlag ||
       _dirtyHiddenProductsFlag ||
+      _dirtyCompanySchemesFlag ||
+      _dirtyComboRulesFlag ||
       _dirtyTxResetFlag ||
       _locallyDeletedRouteIds.isNotEmpty ||
       _locallyDeletedShopIds.isNotEmpty ||
@@ -567,6 +590,8 @@ class CollectionProvider extends ChangeNotifier {
       (_dirtyTallyLedgersFlag ? 1 : 0) +
       (_dirtyEnglishNameAliasesFlag ? 1 : 0) +
       (_dirtyHiddenProductsFlag ? 1 : 0) +
+      (_dirtyCompanySchemesFlag ? 1 : 0) +
+      (_dirtyComboRulesFlag ? 1 : 0) +
       (_dirtyTxResetFlag ? 1 : 0) +
       _locallyDeletedRouteIds.length +
       _locallyDeletedShopIds.length +
@@ -2144,6 +2169,8 @@ class CollectionProvider extends ChangeNotifier {
 
     OrderCatalogService.setCustomProducts(_customProducts);
     OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+    OrderCatalogService.setCompanySchemePercents(_companySchemePercents);
+    OrderCatalogService.setComboRules(_comboRules);
     _syncOpenOrderStockReservations();
 
     _routes.sort((a, b) => a.priority.compareTo(b.priority));
@@ -3331,11 +3358,50 @@ class CollectionProvider extends ChangeNotifier {
         final hiddenRes = await _supabase.fetchHiddenProductIdsWithStatus();
         if (hiddenRes.success) {
           final cloudHidden = hiddenRes.items.toSet();
-          if (cloudHidden.length != _hiddenProductIds.length ||
-              !_hiddenProductIds.containsAll(cloudHidden)) {
-            _hiddenProductIds = cloudHidden;
-            OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
-            await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+            if (cloudHidden.length != _hiddenProductIds.length ||
+                !_hiddenProductIds.containsAll(cloudHidden)) {
+              _hiddenProductIds = cloudHidden;
+              OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+              await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+              hasDataChanged = true;
+            }
+          }
+        }
+
+      if (_dirtyCompanySchemesFlag) {
+        if (await _supabase.saveCompanySchemes(_companySchemePercents)) {
+          _dirtyCompanySchemesFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyCompanySchemesFlag, false);
+        }
+      } else if (shouldPullProducts) {
+        final csRes = await _supabase.fetchCompanySchemesWithStatus();
+        if (csRes.success) {
+          final remoteSchemes = csRes.items.isNotEmpty
+              ? csRes.items.first
+              : <String, double>{};
+          if (!mapEquals(remoteSchemes, _companySchemePercents)) {
+            _companySchemePercents = remoteSchemes;
+            OrderCatalogService.setCompanySchemePercents(_companySchemePercents);
+            await _storage.saveCompanySchemes(_companySchemePercents);
+            hasDataChanged = true;
+          }
+        }
+      }
+
+      if (_dirtyComboRulesFlag) {
+        if (await _supabase.saveComboRules(_comboRules)) {
+          _dirtyComboRulesFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyComboRulesFlag, false);
+        }
+      } else if (shouldPullProducts) {
+        final crRes = await _supabase.fetchComboRulesWithStatus();
+        if (crRes.success) {
+          final nextList = List<ParentChildComboRule>.from(crRes.items);
+          if (jsonEncode(nextList.map((e) => e.toJson()).toList()) !=
+              jsonEncode(_comboRules.map((e) => e.toJson()).toList())) {
+            _comboRules = nextList;
+            OrderCatalogService.setComboRules(_comboRules);
+            await _storage.saveComboRules(_comboRules);
             hasDataChanged = true;
           }
         }
@@ -8264,6 +8330,86 @@ _Daily Collection Pro Cash Verification_
     }
   });
 
+  Map<String, double> get companySchemePercents =>
+      Map.unmodifiable(_companySchemePercents);
+
+  double getCompanySchemePercent(String firm, String company) =>
+      OrderCatalogService.getCompanySchemePercent(firm, company);
+
+  Future<void> setCompanySchemePercent({
+    required String firm,
+    required String company,
+    required double percent,
+  }) async {
+    final key = OrderCatalogService.companySchemeKey(firm, company);
+    final clean = percent.clamp(0.0, 100.0).toDouble();
+    final next = Map<String, double>.from(_companySchemePercents);
+    if (clean <= 0.0001) {
+      next.remove(key);
+    } else {
+      next[key] = clean;
+    }
+    _companySchemePercents = next;
+    _dirtyCompanySchemesFlag = true;
+    OrderCatalogService.setCompanySchemePercents(_companySchemePercents);
+    await _storage.saveCompanySchemes(_companySchemePercents);
+    await _storage.saveBoolFlag(_keyDirtyCompanySchemesFlag, true);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    try {
+      if (await _supabase.saveCompanySchemes(_companySchemePercents)) {
+        _dirtyCompanySchemesFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyCompanySchemesFlag, false);
+      }
+    } catch (_) {}
+  }
+
+  List<ParentChildComboRule> get comboRules => List.unmodifiable(_comboRules);
+
+  Future<void> saveComboRule(ParentChildComboRule rule) async {
+    final next = List<ParentChildComboRule>.from(_comboRules);
+    final idx = next.indexWhere((r) => r.id == rule.id);
+    if (idx != -1) {
+      next[idx] = rule;
+    } else {
+      next.insert(0, rule);
+    }
+    _comboRules = next;
+    _dirtyComboRulesFlag = true;
+    OrderCatalogService.setComboRules(_comboRules);
+    await _storage.saveComboRules(_comboRules);
+    await _storage.saveBoolFlag(_keyDirtyComboRulesFlag, true);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    try {
+      if (await _supabase.saveComboRules(_comboRules)) {
+        _dirtyComboRulesFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyComboRulesFlag, false);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> deleteComboRule(String ruleId) async {
+    final next = _comboRules.where((r) => r.id != ruleId).toList();
+    if (next.length == _comboRules.length) return;
+    _comboRules = next;
+    _dirtyComboRulesFlag = true;
+    OrderCatalogService.setComboRules(_comboRules);
+    await _storage.saveComboRules(_comboRules);
+    await _storage.saveBoolFlag(_keyDirtyComboRulesFlag, true);
+    await _storage.flushDesktopVaultNow();
+    notifyListeners();
+
+    try {
+      if (await _supabase.saveComboRules(_comboRules)) {
+        _dirtyComboRulesFlag = false;
+        await _storage.saveBoolFlag(_keyDirtyComboRulesFlag, false);
+      }
+    } catch (_) {}
+  }
+
   Future<void> deleteCustomProduct(String productId) async {
     _customProducts.removeWhere((p) => p.id == productId);
     OrderCatalogService.deleteCustomProduct(productId);
@@ -8279,17 +8425,22 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveCustomProducts(_customProducts);
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
     await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
+    await _storage.flushDesktopVaultNow();
     notifyListeners();
 
-    if (await _supabase.deleteCustomProduct(productId)) {
-      _locallyDeletedProductIds.remove(productId);
-      await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
-    }
-    if (_dirtyHiddenProductsFlag) {
-      if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
-        _dirtyHiddenProductsFlag = false;
-        await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+    try {
+      if (await _supabase.deleteCustomProduct(productId)) {
+        _locallyDeletedProductIds.remove(productId);
+        await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
       }
+    } catch (_) {}
+    if (_dirtyHiddenProductsFlag) {
+      try {
+        if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
+          _dirtyHiddenProductsFlag = false;
+          await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+        }
+      } catch (_) {}
     }
   }
 
@@ -8299,49 +8450,53 @@ _Daily Collection Pro Cash Verification_
     required CatalogProduct product,
     ProductPackVariant? variant,
   }) async {
-    if (variant == null || product.variants.length <= 1) {
-      await deleteCustomProduct(product.id);
+    final latest = OrderCatalogService.findProductById(product.id) ?? product;
+    if (variant == null || latest.variants.length <= 1) {
+      await deleteCustomProduct(latest.id);
       return;
     }
     final targetLabel = variant.label.trim().toLowerCase();
-    final remaining = product.variants
+    final remaining = latest.variants
         .where((v) => v.label.trim().toLowerCase() != targetLabel)
         .toList();
-    if (remaining.length == product.variants.length) {
+    if (remaining.length == latest.variants.length) {
       return;
     }
     if (remaining.isEmpty) {
-      await deleteCustomProduct(product.id);
+      await deleteCustomProduct(latest.id);
       return;
     }
     final primaryVar = remaining.first;
     final sumStock = remaining.fold<double>(0.0, (s, v) => s + v.stock);
     final multiLeft = remaining.length > 1;
-    final updated = product.copyWith(
+    final updated = latest.copyWith(
       variants: remaining,
       stock: sumStock,
       packing: primaryVar.label,
-      rate: primaryVar.rate > 0 ? primaryVar.rate : product.rate,
+      rate: primaryVar.rate > 0 ? primaryVar.rate : latest.rate,
       purchaseRate: primaryVar.purchaseRate > 0
           ? primaryVar.purchaseRate
-          : product.purchaseRate,
-      mrp: primaryVar.mrp > 0 ? primaryVar.mrp : product.mrp,
+          : latest.purchaseRate,
+      mrp: primaryVar.mrp > 0 ? primaryVar.mrp : latest.mrp,
       gstPercent: primaryVar.gstPercent > 0
           ? primaryVar.gstPercent
-          : product.gstPercent,
+          : latest.gstPercent,
       hsnCode: primaryVar.hsnCode.isNotEmpty
           ? primaryVar.hsnCode
-          : product.hsnCode,
+          : latest.hsnCode,
       unitsPerCase: primaryVar.unitsPerCase > 0
           ? primaryVar.unitsPerCase
-          : product.unitsPerCase,
+          : latest.unitsPerCase,
       pcsPerPatti: multiLeft ? 0 : primaryVar.pcsPerPatti,
       pattiPerOuter: multiLeft ? 0 : primaryVar.pattiPerOuter,
       pcsPerOuter: multiLeft ? 0 : primaryVar.pcsPerOuter,
       pcsPerJar: multiLeft ? 0 : primaryVar.pcsPerJar,
-      scheme: primaryVar.scheme.isNotEmpty ? primaryVar.scheme : product.scheme,
+      scheme: multiLeft
+          ? ''
+          : (primaryVar.scheme.isNotEmpty ? primaryVar.scheme : latest.scheme),
       availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
     );
+    await InventorySyncService.markVariantsRemoved(latest.id, [variant.label]);
     await addCustomProduct(updated);
   }
 
@@ -8351,17 +8506,19 @@ _Daily Collection Pro Cash Verification_
     required ProductPackVariant oldVariant,
     required CatalogProduct standaloneProduct,
   }) async {
+    final latestParent =
+        OrderCatalogService.findProductById(parent.id) ?? parent;
     final targetLabel = oldVariant.label.trim().toLowerCase();
-    final remaining = parent.variants
+    final remaining = latestParent.variants
         .where((v) => v.label.trim().toLowerCase() != targetLabel)
         .toList();
-    if (remaining.length == parent.variants.length) {
+    if (remaining.length == latestParent.variants.length) {
       await _bulkUpdateCatalogProducts([standaloneProduct]);
       return;
     }
     if (remaining.isEmpty) {
       await _bulkUpdateCatalogProducts([standaloneProduct]);
-      await deleteCustomProduct(parent.id);
+      await deleteCustomProduct(latestParent.id);
       return;
     }
     final primaryVar = remaining.first;
@@ -8370,36 +8527,44 @@ _Daily Collection Pro Cash Verification_
     // Keep a Purva product in its original group name when splitting leaves 1 variant.
     final preservedGroup =
         (!multiLeft &&
-            (parent.orderGroup ?? '').trim().isEmpty &&
-            parent.firm.trim().toLowerCase() ==
+            (latestParent.orderGroup ?? '').trim().isEmpty &&
+            latestParent.firm.trim().toLowerCase() ==
                 OrderCatalogService.purva.toLowerCase())
-        ? parent.name.trim()
-        : parent.orderGroup;
-    final updatedParent = parent.copyWith(
+        ? latestParent.name.trim()
+        : latestParent.orderGroup;
+    final updatedParent = latestParent.copyWith(
       variants: remaining,
       stock: sumStock,
       packing: primaryVar.label,
-      rate: primaryVar.rate > 0 ? primaryVar.rate : parent.rate,
+      rate: primaryVar.rate > 0 ? primaryVar.rate : latestParent.rate,
       purchaseRate: primaryVar.purchaseRate > 0
           ? primaryVar.purchaseRate
-          : parent.purchaseRate,
-      mrp: primaryVar.mrp > 0 ? primaryVar.mrp : parent.mrp,
+          : latestParent.purchaseRate,
+      mrp: primaryVar.mrp > 0 ? primaryVar.mrp : latestParent.mrp,
       gstPercent: primaryVar.gstPercent > 0
           ? primaryVar.gstPercent
-          : parent.gstPercent,
+          : latestParent.gstPercent,
       hsnCode: primaryVar.hsnCode.isNotEmpty
           ? primaryVar.hsnCode
-          : parent.hsnCode,
+          : latestParent.hsnCode,
       unitsPerCase: primaryVar.unitsPerCase > 0
           ? primaryVar.unitsPerCase
-          : parent.unitsPerCase,
+          : latestParent.unitsPerCase,
       pcsPerPatti: multiLeft ? 0 : primaryVar.pcsPerPatti,
       pattiPerOuter: multiLeft ? 0 : primaryVar.pattiPerOuter,
       pcsPerOuter: multiLeft ? 0 : primaryVar.pcsPerOuter,
       pcsPerJar: multiLeft ? 0 : primaryVar.pcsPerJar,
-      scheme: primaryVar.scheme.isNotEmpty ? primaryVar.scheme : parent.scheme,
+      scheme: multiLeft
+          ? ''
+          : (primaryVar.scheme.isNotEmpty
+                ? primaryVar.scheme
+                : latestParent.scheme),
       availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
       orderGroup: preservedGroup,
+    );
+    await InventorySyncService.markVariantsRemoved(
+      latestParent.id,
+      [oldVariant.label],
     );
     await _bulkUpdateCatalogProducts([standaloneProduct, updatedParent]);
   }
@@ -10903,12 +11068,15 @@ _Daily Collection Pro Cash Verification_
         units: targetTotalUnits % upc,
         unitsPerCase: upc,
       );
-      final effectiveRate = it.rate > 0
-          ? it.rate
-          : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate);
-      final resolvedGst = pricing.gstPercent > 0
-          ? pricing.gstPercent
-          : it.gstPercent;
+      final isFreeCombo = it.isFreeGift;
+      final effectiveRate = isFreeCombo
+          ? 0.0
+          : (it.rate > 0
+                ? it.rate
+                : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate));
+      final resolvedGst = isFreeCombo
+          ? 0.0
+          : (pricing.gstPercent > 0 ? pricing.gstPercent : it.gstPercent);
       final resolvedHsn = pricing.hsnCode.isNotEmpty
           ? pricing.hsnCode
           : (prod == null
@@ -10932,15 +11100,18 @@ _Daily Collection Pro Cash Verification_
           units: norm.units,
           mrp: pricing.mrp,
           rate: effectiveRate,
-          discountPercent: it.discountPercent.clamp(0.0, 100.0).toDouble(),
+          discountPercent: isFreeCombo
+              ? 0.0
+              : it.discountPercent.clamp(0.0, 100.0).toDouble(),
           gstPercent: resolvedGst,
           hsnCode: resolvedHsn,
           batchId: activeBatch?.id,
           batchNo: activeBatch?.batchNo,
-          schemeOffer: resolvedProd?.scheme ?? '',
-          freeProductId: resolvedProd?.freeProductId,
-          freeVariantLabel: resolvedProd?.freeVariantLabel,
-          freeProductName: resolvedProd?.freeProductName,
+          schemeOffer: isFreeCombo ? 'COMBO FREE' : (resolvedProd?.scheme ?? ''),
+          freeProductId: isFreeCombo ? null : resolvedProd?.freeProductId,
+          freeVariantLabel: isFreeCombo ? null : resolvedProd?.freeVariantLabel,
+          freeProductName: isFreeCombo ? null : resolvedProd?.freeProductName,
+          isSchemeFree: isFreeCombo,
         ),
       );
     }

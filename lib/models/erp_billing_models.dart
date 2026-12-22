@@ -5,7 +5,7 @@ import 'order_model.dart';
 
 class FreeQuantityScheme {
   static final RegExp _offerPattern = RegExp(
-    r'^\s*(?:buy\s*)?(\d+)\s*\+\s*(\d+)(?:\s*(?:free|pcs?|units?))?\s*$',
+    r'^\s*(?:buy\s*)?(\d+)\s*\+\s*(\d+)(?:\s*(?:pcs?|units?|cs|cases?|bottles?|jars?|patti|outers?))?(?:\s*free)?\s*$',
     caseSensitive: false,
   );
 

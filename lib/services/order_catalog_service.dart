@@ -48,6 +48,57 @@ class OrderCatalogService {
   // Hidden/deleted built-in or catalog product IDs (synced across devices)
   static final Set<String> _hiddenProductIds = {};
 
+  // Company-level default scheme % keyed by "firmLower::companyLower"
+  static final Map<String, double> _companySchemePercents = {};
+
+  // Parent -> Child combo product rules (synced across devices)
+  static final List<ParentChildComboRule> _comboRules = [];
+
+  static String companySchemeKey(String firm, String company) =>
+      '${firm.trim().toLowerCase()}::${company.trim().toLowerCase()}';
+
+  static void setCompanySchemePercents(Map<String, double> schemes) {
+    _companySchemePercents
+      ..clear()
+      ..addEntries(
+        schemes.entries
+            .where((e) => e.key.trim().isNotEmpty && e.value > 0)
+            .map((e) => MapEntry(e.key.trim().toLowerCase(), e.value)),
+      );
+  }
+
+  static Map<String, double> get companySchemePercents =>
+      Map.unmodifiable(_companySchemePercents);
+
+  static double getCompanySchemePercent(String firm, String company) {
+    final cleanCo = company.trim().toLowerCase();
+    if (cleanCo.isEmpty) return 0.0;
+    return _companySchemePercents[companySchemeKey(firm, company)] ?? 0.0;
+  }
+
+  static void setComboRules(Iterable<ParentChildComboRule> rules) {
+    _comboRules
+      ..clear()
+      ..addAll(rules.where((r) => r.parentProductId.trim().isNotEmpty));
+  }
+
+  static List<ParentChildComboRule> get comboRules =>
+      List.unmodifiable(_comboRules);
+
+  static List<ParentChildComboRule> findComboRulesFor({
+    required String firm,
+    required String parentProductId,
+    String? parentVariantLabel,
+  }) => _comboRules
+      .where(
+        (r) => r.matchesParent(
+          productId: parentProductId,
+          variantLabel: parentVariantLabel,
+          ruleFirm: firm,
+        ),
+      )
+      .toList(growable: false);
+
   // Live open-order stock reservations (unbilled & non-cancelled SalesOrders)
   static final Map<String, double> _reservedByProductVariant = {};
   static final Map<String, Map<String, double>> _reservedByOrder = {};
@@ -1924,7 +1975,9 @@ class OrderCatalogService {
                       gstPercent: gstPercent != null && gstPercent >= 0
                           ? gstPercent
                           : v.gstPercent,
-                      scheme: scheme ?? v.scheme,
+                      scheme: (isTargetedVariant && scheme != null)
+                          ? scheme
+                          : v.scheme,
                     );
                   }
                   return v.copyWith(
@@ -2023,9 +2076,11 @@ class OrderCatalogService {
                   gstPercent >= 0)
               ? gstPercent
               : (active.gstPercent > 0 ? active.gstPercent : base.gstPercent),
-          scheme: (editingPrimaryHeader && scheme != null)
-              ? scheme
-              : base.scheme,
+          scheme: nextVariants.length > 1
+              ? ''
+              : ((editingPrimaryHeader && scheme != null)
+                    ? scheme
+                    : base.scheme),
           availability: sumStock > 0 ? 'In Stock' : 'Out of Stock',
         );
         addCustomProduct(updated);
@@ -2127,7 +2182,9 @@ class OrderCatalogService {
         gstPercent: editingFirstVar && gstPercent != null && gstPercent >= 0
             ? gstPercent
             : base.gstPercent,
-        scheme: editingFirstVar && scheme != null ? scheme : base.scheme,
+        scheme: clearParentMultiTierLeak
+            ? ''
+            : (editingFirstVar && scheme != null ? scheme : base.scheme),
         pcsPerPatti: clearParentMultiTierLeak
             ? 0
             : (syncSingleVarPackToParent &&

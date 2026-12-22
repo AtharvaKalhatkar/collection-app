@@ -1255,6 +1255,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
   final int totalCases;
   final int totalLooseUnits;
   final int totalUnits;
+  final int totalFreeUnits;
   final Widget? leadingActions;
   final Widget primaryAction;
 
@@ -1268,6 +1269,7 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
     required this.totalCases,
     required this.totalLooseUnits,
     required this.totalUnits,
+    this.totalFreeUnits = 0,
     this.leadingActions,
     required this.primaryAction,
   });
@@ -1332,7 +1334,9 @@ class TallyLedgerSummaryFooter extends StatelessWidget {
                       border: Border.all(color: const Color(0xFF6EE7B7)),
                     ),
                     child: Text(
-                      'Qty: $totalCases CS + $totalLooseUnits UT ($totalUnits UT)',
+                      totalFreeUnits > 0
+                          ? 'Qty: $totalCases CS + $totalLooseUnits UT ($totalUnits + $totalFreeUnits Free = ${totalUnits + totalFreeUnits} UT)'
+                          : 'Qty: $totalCases CS + $totalLooseUnits UT ($totalUnits UT)',
                       style: const TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
@@ -5154,6 +5158,16 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     final ut = (int.tryParse(_utCtrl.text.trim()) ?? 0).clamp(0, 999999);
     final freeUt = (int.tryParse(_freeCtrl.text.trim()) ?? 0).clamp(0, 999999);
     final totalBillUnits = (cs * _unitsPerCase) + ut;
+    final int schemeFreeUnits = widget.isSales
+        ? FreeQuantityScheme.freeUnitsFor(_resolved.scheme, totalBillUnits)
+        : 0;
+    final int footerFreeUnits = widget.isSales ? schemeFreeUnits : freeUt;
+    final bool isCrossSchemeGift = FreeQuantityScheme.isCrossProductScheme(
+      paidProductId: widget.product.id,
+      paidVariantLabel: _variant?.label,
+      freeProductId: _resolved.freeProductId,
+      freeVariantLabel: _resolved.freeVariantLabel,
+    );
     final rawRate = double.tryParse(_rateCtrl.text.trim()) ?? 0.0;
     final disc = (double.tryParse(_discCtrl.text.trim()) ?? 0.0).clamp(
       0.0,
@@ -5362,6 +5376,40 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                         color: Color(0xFF475569),
                       ),
                     ),
+                    if (widget.isSales && _resolved.scheme.trim().isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: schemeFreeUnits > 0
+                              ? const Color(0xFFDCFCE7)
+                              : const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: schemeFreeUnits > 0
+                                ? const Color(0xFF86EFAC)
+                                : const Color(0xFFFDE68A),
+                          ),
+                        ),
+                        child: Text(
+                          schemeFreeUnits > 0
+                              ? (isCrossSchemeGift
+                                    ? 'Scheme ${_resolved.scheme}: +$schemeFreeUnits FREE (${_resolved.freeProductName ?? "Gift"})'
+                                    : 'Scheme ${_resolved.scheme}: +$schemeFreeUnits ${_resolved.defaultUnit} FREE (Total Stock: ${totalBillUnits + schemeFreeUnits})')
+                              : 'Scheme Active: ${_resolved.scheme}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: schemeFreeUnits > 0
+                                ? const Color(0xFF15803D)
+                                : const Color(0xFFB45309),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
@@ -5522,7 +5570,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      'Qty: $totalBillUnits ${_resolved.defaultUnit}${freeUt > 0 ? " + $freeUt Free" : ""} • GST ${_gstPercent.toStringAsFixed(0)}% • Net: ${CurrencyFormatter.format(lineTotal)}',
+                      'Qty: $totalBillUnits ${_resolved.defaultUnit}${footerFreeUnits > 0 ? " + $footerFreeUnits Free" : ""} • GST ${_gstPercent.toStringAsFixed(0)}% • Net: ${CurrencyFormatter.format(lineTotal)}',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,

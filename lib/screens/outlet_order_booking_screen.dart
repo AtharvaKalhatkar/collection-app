@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../models/erp_billing_models.dart';
 import '../models/order_model.dart';
 import '../models/shop_model.dart';
 import '../providers/auth_provider.dart';
@@ -54,6 +55,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
   final Map<String, double> _schemeByKey = {};
   final Map<String, double> _schemeCaseAmtByKey = {};
   final Set<String> _schemeAmtModeKeys = {};
+  final Set<String> _userOverrodeSchemeKeys = {};
+  final Set<String> _dismissedComboChildKeys = {};
   final Map<String, double> _marginByKey = {};
   final Map<String, String> _selectedVariantLabelByProduct = {};
   final Map<String, String> _selectedSkuIdByGroup = {};
@@ -186,14 +189,20 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           photoUrl: item.photoUrl,
           photoBase64: item.photoBase64,
           variantLabel: item.variantLabel,
+          isFreeGift: item.isFreeGift,
+          comboParentKey: item.comboParentKey,
         );
         _cart[cartItem.cartKey] = cartItem;
-        if (item.schemePerCase > 0) {
-          _schemeAmtModeKeys.add(cartItem.cartKey);
-          _schemeCaseAmtByKey[cartItem.cartKey] = item.schemePerCase;
-        }
-        if (item.discountPercent > 0) {
-          _schemeByKey[cartItem.cartKey] = item.discountPercent;
+        if (!item.isFreeGift) {
+          if (item.schemePerCase > 0) {
+            _schemeAmtModeKeys.add(cartItem.cartKey);
+            _schemeCaseAmtByKey[cartItem.cartKey] = item.schemePerCase;
+            _userOverrodeSchemeKeys.add(cartItem.cartKey);
+          }
+          if (item.discountPercent > 0) {
+            _schemeByKey[cartItem.cartKey] = item.discountPercent;
+            _userOverrodeSchemeKeys.add(cartItem.cartKey);
+          }
         }
         if (item.gheeMarginPerKg > 0) {
           _marginByKey[cartItem.cartKey] = item.gheeMarginPerKg;
@@ -546,7 +555,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 existing?.cases ?? 0,
                 existing?.units ?? 0,
                 discountPercent:
-                    existing?.discountPercent ?? _schemeByKey[nextKey] ?? 0.0,
+                    existing?.discountPercent ??
+                    _defaultSchemePctFor(selectedSku, nextKey),
                 schemePerCase:
                     existing?.schemePerCase ??
                     _schemeCaseAmtByKey[nextKey] ??
@@ -772,9 +782,31 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     );
   }
 
+  double _defaultSchemePctFor(CatalogProduct effective, String cartKey) {
+    if (_userOverrodeSchemeKeys.contains(cartKey)) {
+      return _schemeByKey[cartKey] ?? 0.0;
+    }
+    if (_schemeAmtModeKeys.contains(cartKey)) return 0.0;
+    if (_schemeByKey.containsKey(cartKey)) return _schemeByKey[cartKey]!;
+    return OrderCatalogService.getCompanySchemePercent(
+      effective.firm,
+      effective.company,
+    );
+  }
+
   TextEditingController _getSchemeController(String cartKey, double pct) {
     final existing = _schemeControllers[cartKey];
-    if (existing != null) return existing;
+    if (existing != null) {
+      if (!_cart.containsKey(cartKey) &&
+          !_userOverrodeSchemeKeys.contains(cartKey) &&
+          !_schemeAmtModeKeys.contains(cartKey)) {
+        final expected = _formatNumInput(pct);
+        if (existing.text != expected) {
+          existing.text = expected;
+        }
+      }
+      return existing;
+    }
     final val = _schemeAmtModeKeys.contains(cartKey)
         ? (_schemeCaseAmtByKey[cartKey] ?? 0.0)
         : pct;
@@ -1125,6 +1157,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         _schemeAmtModeKeys.remove(cartKey);
         resolvedScheme = 0.0;
       } else if (schemePerCase != null) {
+        _userOverrodeSchemeKeys.add(cartKey);
         resolvedCaseAmt = schemePerCase < 0 ? 0.0 : schemePerCase;
         if (resolvedCaseAmt > 0) {
           _schemeCaseAmtByKey[cartKey] = resolvedCaseAmt;
@@ -1138,6 +1171,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           unitsPerCase: effective.unitsPerCase,
         );
       } else if (discountPercent != null) {
+        _userOverrodeSchemeKeys.add(cartKey);
         resolvedScheme = discountPercent.clamp(0.0, 100.0).toDouble();
         resolvedCaseAmt = 0.0;
         _schemeCaseAmtByKey.remove(cartKey);
@@ -1154,8 +1188,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             : (_schemeByKey[cartKey] ?? existing?.discountPercent ?? 0.0);
       } else {
         resolvedCaseAmt = 0.0;
-        resolvedScheme =
-            _schemeByKey[cartKey] ?? existing?.discountPercent ?? 0.0;
+        resolvedScheme = _defaultSchemePctFor(effective, cartKey);
       }
 
       if (resolvedScheme > 0) {
@@ -1175,6 +1208,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
       if (norm.cases <= 0 && norm.units <= 0) {
         _cart.remove(cartKey);
+        _syncComboChildrenForParentCart(
+          parentProduct: product,
+          parentVariant: activeVariant,
+          parentEffective: effective,
+          parentCartKey: cartKey,
+          parentTotalUnits: 0,
+        );
       } else {
         _cart[cartKey] = OrderItem(
           productId: product.id,
@@ -1201,6 +1241,13 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           photoUrl: effective.photoUrl,
           photoBase64: effective.photoBase64,
           variantLabel: activeVariant?.label,
+        );
+        _syncComboChildrenForParentCart(
+          parentProduct: product,
+          parentVariant: activeVariant,
+          parentEffective: effective,
+          parentCartKey: cartKey,
+          parentTotalUnits: norm.totalUnits,
         );
       }
       final derivedKg = (isGhee && unitsPerKg > 0 && norm.totalUnits > 0)
@@ -1230,6 +1277,143 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         );
       }
     });
+  }
+
+  void _syncComboChildrenForParentCart({
+    required CatalogProduct parentProduct,
+    required ProductPackVariant? parentVariant,
+    required CatalogProduct parentEffective,
+    required String parentCartKey,
+    required int parentTotalUnits,
+  }) {
+    final existingChildren = _cart.values
+        .where((it) => it.comboParentKey == parentCartKey)
+        .toList();
+    if (parentTotalUnits <= 0) {
+      for (final c in existingChildren) {
+        _cart.remove(c.cartKey);
+      }
+      _dismissedComboChildKeys.removeWhere(
+        (k) => k.startsWith('$parentCartKey::'),
+      );
+      return;
+    }
+
+    final rules = OrderCatalogService.findComboRulesFor(
+      firm: parentEffective.firm,
+      parentProductId: parentProduct.id,
+      parentVariantLabel: parentVariant?.label,
+    );
+    final desiredByBaseKey =
+        <
+          String,
+          ({
+            ParentChildComboChild child,
+            CatalogProduct? childProduct,
+            ProductPackVariant? childVariant,
+            int totalUnits,
+            int cases,
+            int units,
+            int unitsPerCase,
+          })
+        >{};
+
+    for (final rule in rules) {
+      final grants = rule.computeGrants(
+        parentTotalUnits: parentTotalUnits,
+        parentUnitsPerCase: parentEffective.unitsPerCase,
+        lookupProduct: OrderCatalogService.findProductById,
+      );
+      for (final g in grants) {
+        final childBaseKey = OrderItem.cartKeyFor(
+          g.child.childProductId,
+          g.childVariant?.label ?? g.child.childVariantLabel,
+        );
+        if (_dismissedComboChildKeys.contains('$parentCartKey::$childBaseKey')) {
+          continue;
+        }
+        final prev = desiredByBaseKey[childBaseKey];
+        if (prev == null) {
+          desiredByBaseKey[childBaseKey] = g;
+        } else {
+          final sum = prev.totalUnits + g.totalUnits;
+          final upc = prev.unitsPerCase > 0 ? prev.unitsPerCase : 1;
+          desiredByBaseKey[childBaseKey] = (
+            child: prev.child,
+            childProduct: prev.childProduct,
+            childVariant: prev.childVariant,
+            totalUnits: sum,
+            cases: upc > 1 ? sum ~/ upc : 0,
+            units: upc > 1 ? sum % upc : sum,
+            unitsPerCase: upc,
+          );
+        }
+      }
+    }
+
+    final desiredCartKeys = <String>{};
+    for (final entry in desiredByBaseKey.entries) {
+      final g = entry.value;
+      final prod = g.childProduct;
+      final resolved = prod?.resolveVariant(g.childVariant);
+      final variantLabel = g.childVariant?.label ?? g.child.childVariantLabel;
+      final childCartKey = OrderItem.cartKeyFor(
+        prod?.id ?? g.child.childProductId,
+        variantLabel,
+        null,
+        parentCartKey,
+      );
+      desiredCartKeys.add(childCartKey);
+      final childName = prod != null
+          ? (variantLabel != null && variantLabel.isNotEmpty
+                ? '${prod.name} ($variantLabel)'
+                : prod.name)
+          : g.child.childProductName;
+      final childRate = g.child.isFree
+          ? 0.0
+          : (resolved != null
+                ? (resolved.rate > 0 ? resolved.rate : resolved.purchaseRate)
+                : 0.0);
+      final childGst = g.child.isFree ? 0.0 : (resolved?.gstPercent ?? 0.0);
+      final childSchemePct = (g.child.isFree || resolved == null)
+          ? 0.0
+          : OrderCatalogService.getCompanySchemePercent(
+              resolved.firm,
+              resolved.company,
+            );
+      _cart[childCartKey] = OrderItem(
+        productId: prod?.id ?? g.child.childProductId,
+        productName: childName,
+        company: resolved?.company ?? parentEffective.company,
+        category: resolved?.category ?? 'General',
+        subcategory: resolved?.subcategory ?? 'General',
+        packing: resolved?.packing ?? variantLabel ?? '',
+        rate: childRate,
+        gstPercent: childGst,
+        discountPercent: childSchemePct,
+        quantity: g.totalUnits,
+        unit: resolved?.defaultUnit ?? 'Pcs',
+        cases: g.cases,
+        units: g.units,
+        unitsPerCase: g.unitsPerCase,
+        pcsPerPatti: resolved?.pcsPerPatti ?? 0,
+        pattiPerOuter: resolved?.pattiPerOuter ?? 0,
+        pcsPerOuter: resolved?.effectivePcsPerOuter ?? 0,
+        pcsPerJar: resolved?.pcsPerJar ?? 0,
+        weightKg: resolved?.weightKg ?? 0.0,
+        photoUrl: resolved?.photoUrl,
+        photoBase64: resolved?.photoBase64,
+        variantLabel: variantLabel,
+        isFreeGift: g.child.isFree,
+        comboParentKey: parentCartKey,
+      );
+    }
+
+    for (final oldChild in existingChildren) {
+      if (!desiredCartKeys.contains(oldChild.cartKey)) {
+        _cart.remove(oldChild.cartKey);
+      }
+    }
   }
 
   Future<void> _openAddProduct() async {
@@ -1630,7 +1814,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           : '',
     );
     final initScheme =
-        _cart[initKey]?.discountPercent ?? _schemeByKey[initKey] ?? 0.0;
+        _cart[initKey]?.discountPercent ??
+        _defaultSchemePctFor(initProdResolved, initKey);
     final initIsAmtMode = _schemeAmtModeKeys.contains(initKey);
     final schemeModalCtrl = TextEditingController(
       text: _formatNumInput(
@@ -1697,7 +1882,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       schemeModalCtrl.text = _formatNumInput(
         isAmt
             ? (_schemeCaseAmtByKey[k] ?? existing?.schemePerCase ?? 0.0)
-            : (existing?.discountPercent ?? _schemeByKey[k] ?? 0.0),
+            : (existing?.discountPercent ?? _defaultSchemePctFor(eff, k)),
       );
       marginModalCtrl.text = _formatNumInput(
         existing?.gheeMarginPerKg ?? _marginByKey[k] ?? 0.0,
@@ -1882,8 +2067,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       dense: false,
                       activeSchemePct:
                           _cart[modalCartKey]?.discountPercent ??
-                          _schemeByKey[modalCartKey] ??
-                          0.0,
+                          _defaultSchemePctFor(prod, modalCartKey),
                       activeSchemePerCase:
                           _cart[modalCartKey]?.schemePerCase ??
                           _schemeCaseAmtByKey[modalCartKey] ??
@@ -3411,8 +3595,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     final unitsVal = cartItem?.units ?? 0;
                     final schemeVal =
                         cartItem?.discountPercent ??
-                        _schemeByKey[cartKey] ??
-                        0.0;
+                        _defaultSchemePctFor(product, cartKey);
                     final isSchemeAmtMode = _schemeAmtModeKeys.contains(
                       cartKey,
                     );
@@ -3680,6 +3863,114 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                       activeMarginPct: marginVal,
                                       variantLabelOverride:
                                           activeVariant?.label,
+                                    ),
+                                    Builder(
+                                      builder: (_) {
+                                        final paidTotal =
+                                            cartItem?.totalUnits ?? 0;
+                                        final schemeFreeUnits =
+                                            FreeQuantityScheme.freeUnitsFor(
+                                              product.scheme,
+                                              paidTotal,
+                                            );
+                                        final comboChildren = _cart.values
+                                            .where(
+                                              (c) =>
+                                                  c.comboParentKey == cartKey,
+                                            )
+                                            .toList();
+                                        if (schemeFreeUnits <= 0 &&
+                                            comboChildren.isEmpty) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 4,
+                                          ),
+                                          child: Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              if (schemeFreeUnits > 0)
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(
+                                                      0xFFDCFCE7,
+                                                    ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          5,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: const Color(
+                                                        0xFF86EFAC,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    '+$schemeFreeUnits ${product.defaultUnit} FREE (${product.scheme})',
+                                                    style: const TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: Color(0xFF15803D),
+                                                    ),
+                                                  ),
+                                                ),
+                                              for (final child in comboChildren)
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: child.isFreeGift
+                                                        ? const Color(
+                                                            0xFFECFDF5,
+                                                          )
+                                                        : const Color(
+                                                            0xFFEFF6FF,
+                                                          ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          5,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: child.isFreeGift
+                                                          ? const Color(
+                                                              0xFF6EE7B7,
+                                                            )
+                                                          : const Color(
+                                                              0xFFBFDBFE,
+                                                            ),
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    'Combo: +${child.totalUnits} ${child.unit} ${child.displayName}${child.isFreeGift ? " (FREE)" : ""}',
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: child.isFreeGift
+                                                          ? const Color(
+                                                              0xFF065F46,
+                                                            )
+                                                          : const Color(
+                                                              0xFF1D4ED8,
+                                                            ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        );
+                                      },
                                     ),
                                     const SizedBox(height: 8),
 
@@ -5390,13 +5681,45 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              item.displayName,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13.5,
-                                color: Color(0xFF0F172A),
-                              ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.displayName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13.5,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                if (item.comboParentKey != null &&
+                                    item.comboParentKey!.isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.only(top: 3),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: item.isFreeGift
+                                          ? const Color(0xFFDCFCE7)
+                                          : const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Text(
+                                      item.isFreeGift
+                                          ? 'Auto Combo Child • FREE (Tap trash to remove)'
+                                          : 'Auto Combo Child (Tap trash to remove)',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: item.isFreeGift
+                                            ? const Color(0xFF15803D)
+                                            : const Color(0xFF1D4ED8),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                           IconButton(
@@ -5412,6 +5735,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           ),
                           const SizedBox(width: 4),
                           IconButton(
+                            key: ValueKey('cart_remove_${item.cartKey}'),
                             icon: const Icon(
                               Icons.delete_outline_rounded,
                               size: 20,
@@ -5422,6 +5746,27 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             constraints: const BoxConstraints(),
                             onPressed: () {
                               setState(() {
+                                if (item.comboParentKey != null &&
+                                    item.comboParentKey!.isNotEmpty) {
+                                  _dismissedComboChildKeys.add(
+                                    '${item.comboParentKey}::${item.baseCartKey}',
+                                  );
+                                } else {
+                                  final childKeys = _cart.values
+                                      .where(
+                                        (c) =>
+                                            c.comboParentKey == item.cartKey,
+                                      )
+                                      .map((c) => c.cartKey)
+                                      .toList();
+                                  for (final ck in childKeys) {
+                                    _cart.remove(ck);
+                                  }
+                                  _dismissedComboChildKeys.removeWhere(
+                                    (k) => k.startsWith('${item.cartKey}::'),
+                                  );
+                                  _userOverrodeSchemeKeys.remove(item.cartKey);
+                                }
                                 _cart.remove(item.cartKey);
                                 _schemeByKey.remove(item.cartKey);
                                 _schemeCaseAmtByKey.remove(item.cartKey);

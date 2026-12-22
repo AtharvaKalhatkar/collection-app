@@ -117,4 +117,34 @@ void main() {
       expect(prefs.getInt('stock'), 90);
     },
   );
+
+  test(
+    'removedVariantsMetaKey strips deleted variant on merge without resurrecting it from remote',
+    () {
+      final remote = <String, dynamic>{
+        'id': 'purva_wipro_led_bulbs_wipro_safelite_night_lamp',
+        'name': 'Wipro SafeLite & Night Lamp',
+        'stock': 200,
+        'variants': [
+          {'label': '₹25 • 100 W SAFELITE', 'stock': 100, 'scheme': '25 + 2'},
+          {'label': '₹100 • WARM WHITE', 'stock': 100, 'scheme': ''},
+        ],
+      };
+      final incoming = <String, dynamic>{
+        'id': 'purva_wipro_led_bulbs_wipro_safelite_night_lamp',
+        'name': 'Wipro SafeLite & Night Lamp',
+        'stock': 100,
+        'variants': [
+          {'label': '₹25 • 100 W SAFELITE', 'stock': 100, 'scheme': '25 + 2'},
+        ],
+        InventorySyncService.removedVariantsMetaKey: ['₹100 • WARM WHITE'],
+      };
+      final merged = InventorySyncService.merge(remote, incoming);
+      expect(merged.containsKey(InventorySyncService.removedVariantsMetaKey), isFalse);
+      final mergedVariants = (merged['variants'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(mergedVariants.length, 1);
+      expect(mergedVariants.first['label'], '₹25 • 100 W SAFELITE');
+    },
+  );
 }

@@ -400,13 +400,17 @@ class _AddProductDialogState extends State<AddProductDialog> {
     _pcsPerPattiController.text = effPatti > 0 ? '$effPatti' : '';
     _outerUnitsController.text = resolvedOuterPcs > 0 ? '$resolvedOuterPcs' : '';
     _jarUnitsController.text = effJar > 0 ? '$effJar' : '';
-    _schemeController.text = v.scheme.isNotEmpty ? v.scheme : parent.scheme;
-    _marginController.text = v.margin.isNotEmpty ? v.margin : parent.margin;
+    _schemeController.text = isolateVariants
+        ? v.scheme
+        : (v.scheme.isNotEmpty ? v.scheme : parent.scheme);
+    _marginController.text = isolateVariants
+        ? v.margin
+        : (v.margin.isNotEmpty ? v.margin : parent.margin);
     if (v.freeProductId != null && v.freeProductId!.isNotEmpty) {
       _freeProductId = v.freeProductId;
       _freeVariantLabel = v.freeVariantLabel;
       _freeProductName = v.freeProductName;
-    } else if (v.scheme.isEmpty) {
+    } else if (!isolateVariants && v.scheme.isEmpty) {
       _freeProductId = parent.freeProductId;
       _freeVariantLabel = parent.freeVariantLabel;
       _freeProductName = parent.freeProductName;
@@ -1087,15 +1091,31 @@ class _AddProductDialogState extends State<AddProductDialog> {
     );
     if (confirmed != true || !mounted) return;
     setState(() => _isSaving = true);
+    var popped = false;
     try {
       final provider = Provider.of<CollectionProvider>(context, listen: false);
       await provider.deleteProductOrVariant(
         product: existing,
         variant: focusedVar,
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) {
+        popped = true;
+        Navigator.of(context).pop(existing);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Item "$deleteTitle" deleted from catalog.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.balanceDueColor,
+            content: Text('Could not delete "$deleteTitle": $e'),
+          ),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _isSaving = false);
+      if (mounted && !popped) setState(() => _isSaving = false);
     }
   }
 
@@ -1365,17 +1385,25 @@ class _AddProductDialogState extends State<AddProductDialog> {
         stock: primaryVar != null && _variants.length > 1
             ? resolvedTotalStock
             : (primaryVar != null ? primaryVar.stock : resolvedTotalStock),
-        scheme: primaryVar != null ? primaryVar.scheme : scheme,
-        freeProductId: primaryVar != null
-            ? primaryVar.freeProductId
-            : _freeProductId,
-        freeVariantLabel: primaryVar != null
-            ? primaryVar.freeVariantLabel
-            : _freeVariantLabel,
-        freeProductName: primaryVar != null
-            ? primaryVar.freeProductName
-            : _freeProductName,
-        margin: primaryVar != null ? primaryVar.margin : margin,
+        scheme: _variants.length > 1
+            ? ''
+            : (primaryVar != null ? primaryVar.scheme : scheme),
+        freeProductId: _variants.length > 1
+            ? null
+            : (primaryVar != null ? primaryVar.freeProductId : _freeProductId),
+        freeVariantLabel: _variants.length > 1
+            ? null
+            : (primaryVar != null
+                  ? primaryVar.freeVariantLabel
+                  : _freeVariantLabel),
+        freeProductName: _variants.length > 1
+            ? null
+            : (primaryVar != null
+                  ? primaryVar.freeProductName
+                  : _freeProductName),
+        margin: _variants.length > 1
+            ? ''
+            : (primaryVar != null ? primaryVar.margin : margin),
         variants: resolvedVariants,
         alternateUnit: _alternateUnit,
         gstApplicable: _gstApplicable,

@@ -82,6 +82,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
   String _sideContext = 'items';
   String _salesLedger = TallyLedgerCatalog.autoLedger;
   final List<_SalesDraftRow> _rows = [];
+  final Set<String> _dismissedComboChildKeys = {};
 
   Iterable<_SalesDraftRow> get _includedRows => _rows.where((r) => r.included);
 
@@ -114,7 +115,37 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       _selectedRouteId = existing.routeId.isNotEmpty ? existing.routeId : null;
       _selectedShop = provider.getShopById(existing.shopId);
       _notesCtrl.text = existing.notes ?? '';
-      for (final it in existing.items.where((item) => !item.isSchemeFree)) {
+      final autoExpandedKeys = <String>{};
+      for (final paid in existing.items.where((item) => !item.isSchemeFree)) {
+        final exp = FreeQuantityScheme.expandLineItem(paid);
+        for (final part in exp.skip(1)) {
+          if (part.isSchemeFree) {
+            autoExpandedKeys.add(
+              '${part.itemKey}::${part.totalUnits}::${part.schemeOffer}',
+            );
+          }
+        }
+      }
+      final remainingAuto = Map<String, int>.fromEntries(
+        autoExpandedKeys.map((k) => MapEntry(k, 1)),
+      );
+      for (final it in existing.items) {
+        if (it.isSchemeFree) {
+          final k = '${it.itemKey}::${it.totalUnits}::${it.schemeOffer}';
+          if ((remainingAuto[k] ?? 0) > 0 && it.schemeOffer != 'COMBO FREE') {
+            remainingAuto[k] = remainingAuto[k]! - 1;
+            continue;
+          }
+          _rows.add(
+            _SalesDraftRow.fromLineItem(
+              it,
+              applyCatalogSchemeWhenMissing: false,
+              isAutoChild: it.schemeOffer == 'COMBO FREE',
+              isComboFree: true,
+            ),
+          );
+          continue;
+        }
         _rows.add(
           _SalesDraftRow.fromLineItem(it, applyCatalogSchemeWhenMissing: false),
         );
@@ -623,6 +654,143 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
     await SalesInvoicePdfService.showSalesInvoicePreviewDialog(context, draft);
   }
 
+  void _syncComboChildrenForParent(_SalesDraftRow parentRow) {
+    if (parentRow.isAutoChild) return;
+    final parentKey = parentRow.itemKey;
+    final rules = OrderCatalogService.findComboRulesFor(
+      firm: _firm,
+      parentProductId: parentRow.productId,
+      parentVariantLabel: parentRow.variantLabel,
+    );
+
+    final desired =
+        <
+          String,
+          ({
+            ParentChildComboChild child,
+            CatalogProduct? childProduct,
+            ProductPackVariant? childVariant,
+            int totalUnits,
+            int cases,
+            int units,
+            int unitsPerCase,
+          })
+        >{};
+
+    if (parentRow.included && parentRow.totalUnits > 0) {
+      for (final rule in rules) {
+        final grants = rule.computeGrants(
+          parentTotalUnits: parentRow.totalUnits,
+          parentUnitsPerCase: parentRow.unitsPerCase,
+          lookupProduct: OrderCatalogService.findProductById,
+        );
+        for (final g in grants) {
+          final childBaseKey = OrderItem.cartKeyFor(
+            g.child.childProductId,
+            g.childVariant?.label ?? g.child.childVariantLabel,
+          );
+          final dismissKey = '$parentKey::$childBaseKey';
+          if (_dismissedComboChildKeys.contains(dismissKey)) continue;
+          final existing = desired[childBaseKey];
+          if (existing == null) {
+            desired[childBaseKey] = g;
+          } else {
+            final sum = existing.totalUnits + g.totalUnits;
+            final upc = existing.unitsPerCase > 0 ? existing.unitsPerCase : 1;
+            desired[childBaseKey] = (
+              child: existing.child,
+              childProduct: existing.childProduct,
+              childVariant: existing.childVariant,
+              totalUnits: sum,
+              cases: upc > 1 ? sum ~/ upc : 0,
+              units: upc > 1 ? sum % upc : sum,
+              unitsPerCase: upc,
+            );
+          }
+        }
+      }
+    }
+
+    // Remove auto-children linked to this parent that are no longer triggered
+    final toRemove = _rows
+        .where(
+          (r) =>
+              r.isAutoChild &&
+              r.comboParentRowKey == parentKey &&
+              !desired.containsKey(r.itemKey),
+        )
+        .toList();
+    for (final rem in toRemove) {
+      rem.dispose();
+      _rows.remove(rem);
+    }
+
+    int insertOffset = 1;
+    final parentIndex = _rows.indexOf(parentRow);
+    if (parentIndex == -1) return;
+
+    for (final entry in desired.entries) {
+      final g = entry.value;
+      final existingIdx = _rows.indexWhere(
+        (r) =>
+            r.isAutoChild &&
+            r.comboParentRowKey == parentKey &&
+            r.itemKey == entry.key,
+      );
+      if (existingIdx != -1) {
+        final target = _rows[existingIdx];
+        target.csCtrl.text = '${g.cases}';
+        target.utCtrl.text = '${g.units}';
+        insertOffset++;
+        continue;
+      }
+
+      final prod = g.childProduct;
+      final resolved = prod?.resolveVariant(g.childVariant);
+      final coScheme = resolved != null
+          ? OrderCatalogService.getCompanySchemePercent(_firm, resolved.company)
+          : 0.0;
+      final childRate = g.child.isFree
+          ? 0.0
+          : (resolved != null
+                ? (_rateIncludesGst && resolved.gstPercent > 0
+                      ? resolved.saleRateWithGst
+                      : resolved.rate)
+                : 0.0);
+      final childGst = g.child.isFree ? 0.0 : (resolved?.gstPercent ?? 0.0);
+
+      final childRow = _SalesDraftRow(
+        productId: prod?.id ?? g.child.childProductId,
+        productName: prod?.name ?? g.child.childProductName,
+        variantLabel: g.childVariant?.label ?? g.child.childVariantLabel,
+        company: prod?.company ?? '',
+        category: prod?.category ?? 'General',
+        subcategory: prod?.subcategory ?? 'General',
+        packing: resolved?.packing ?? g.child.childVariantLabel ?? '',
+        unit: resolved?.defaultUnit ?? 'Pcs',
+        unitsPerCase: g.unitsPerCase,
+        cases: g.cases,
+        units: g.units,
+        mrp: resolved?.mrp ?? 0.0,
+        rate: childRate,
+        originalTaxableRate: resolved?.rate ?? 0.0,
+        gstPercent: childGst,
+        discountPercent: g.child.isFree ? 0.0 : coScheme,
+        hsnCode: resolved?.hsnCode ?? '',
+        schemeOffer: g.child.isFree
+            ? 'COMBO FREE (${parentRow.productName})'
+            : '',
+        isAutoChild: true,
+        comboParentRowKey: parentKey,
+        comboParentLabel: parentRow.displayName,
+        isComboFree: g.child.isFree,
+      );
+      final safePos = (parentIndex + insertOffset).clamp(0, _rows.length);
+      _rows.insert(safePos, childRow);
+      insertOffset++;
+    }
+  }
+
   List<ErpBillLineItem> _toBillItems(Iterable<_SalesDraftRow> rows) {
     final items = <ErpBillLineItem>[];
     for (final row in rows) {
@@ -835,9 +1003,15 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       return;
     }
 
-    final existingIdx = _rows.indexWhere((r) => r.itemKey == key);
+    final existingIdx = _rows.indexWhere(
+      (r) => !r.isAutoChild && r.itemKey == key,
+    );
     final fixedGst = TallyLedgerCatalog.fixedGstForLedger(_salesLedger);
     final existingRow = existingIdx != -1 ? _rows[existingIdx] : null;
+    final defaultCompanyScheme = OrderCatalogService.getCompanySchemePercent(
+      _firm,
+      resolved.company,
+    );
     final alloc = await TallyItemAllocationDialog.show(
       context,
       product: base,
@@ -848,7 +1022,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       initialCases: existingRow?.cases,
       initialUnits: existingRow?.units ?? 0,
       initialRate: existingRow?.rate,
-      initialDiscountPercent: existingRow?.disc ?? 0.0,
+      initialDiscountPercent: existingRow?.disc ?? defaultCompanyScheme,
       initialGstPercent: existingRow?.gstPercent,
       fixedLedgerGst: fixedGst,
       isEditingRow: existingRow != null,
@@ -889,9 +1063,12 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       finalVar?.label,
       finalBatch?.batchNo,
     );
-    final replaceIdx = _rows.indexWhere((r) => r.itemKey == finalKey);
+    final replaceIdx = _rows.indexWhere(
+      (r) => !r.isAutoChild && r.itemKey == finalKey,
+    );
 
     setState(() {
+      late final _SalesDraftRow affectedRow;
       if (replaceIdx != -1) {
         final target = _rows[replaceIdx];
         target.csCtrl.text = '${alloc.cases}';
@@ -907,39 +1084,41 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         target.freeProductId = finalRes.freeProductId;
         target.freeVariantLabel = finalRes.freeVariantLabel;
         target.freeProductName = finalRes.freeProductName;
+        affectedRow = target;
       } else {
-        _rows.add(
-          _SalesDraftRow(
-            productId: base.id,
-            productName: base.name,
-            variantLabel: finalVar?.label,
-            company: base.company,
-            category: base.category,
-            subcategory: base.subcategory,
-            packing: finalRes.packing,
-            unit: finalRes.defaultUnit,
-            unitsPerCase: finalRes.unitsPerCase > 0
-                ? finalRes.unitsPerCase
-                : 24,
-            cases: alloc.cases,
-            units: alloc.units,
-            mrp: finalRes.mrp,
-            rate: alloc.rate,
-            originalTaxableRate: finalRes.rate,
-            discountPercent: alloc.discountPercent,
-            gstPercent: alloc.gstPercent,
-            hsnCode: finalRes.hsnCode.isNotEmpty
-                ? finalRes.hsnCode
-                : (base.code ?? ''),
-            batchId: finalBatch?.id,
-            batchNo: finalBatch?.batchNo,
-            schemeOffer: finalRes.scheme,
-            freeProductId: finalRes.freeProductId,
-            freeVariantLabel: finalRes.freeVariantLabel,
-            freeProductName: finalRes.freeProductName,
-          ),
+        final newRow = _SalesDraftRow(
+          productId: base.id,
+          productName: base.name,
+          variantLabel: finalVar?.label,
+          company: base.company,
+          category: base.category,
+          subcategory: base.subcategory,
+          packing: finalRes.packing,
+          unit: finalRes.defaultUnit,
+          unitsPerCase: finalRes.unitsPerCase > 0
+              ? finalRes.unitsPerCase
+              : 24,
+          cases: alloc.cases,
+          units: alloc.units,
+          mrp: finalRes.mrp,
+          rate: alloc.rate,
+          originalTaxableRate: finalRes.rate,
+          discountPercent: alloc.discountPercent,
+          gstPercent: alloc.gstPercent,
+          hsnCode: finalRes.hsnCode.isNotEmpty
+              ? finalRes.hsnCode
+              : (base.code ?? ''),
+          batchId: finalBatch?.id,
+          batchNo: finalBatch?.batchNo,
+          schemeOffer: finalRes.scheme,
+          freeProductId: finalRes.freeProductId,
+          freeVariantLabel: finalRes.freeVariantLabel,
+          freeProductName: finalRes.freeProductName,
         );
+        _rows.add(newRow);
+        affectedRow = newRow;
       }
+      _syncComboChildrenForParent(affectedRow);
     });
     _focusAndSelect(_itemSearchFocus);
   }
@@ -1003,6 +1182,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       r.gstPercent = alloc.gstPercent;
       r.batchId = alloc.batch?.id;
       r.batchNo = alloc.batch?.batchNo;
+      _syncComboChildrenForParent(r);
     });
     _focusAndSelect(_itemSearchFocus);
   }
@@ -2234,7 +2414,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                           child: DataTable(
                             headingRowHeight: 28,
                             dataRowMinHeight: 38,
-                            dataRowMaxHeight: 72,
+                            dataRowMaxHeight: 84,
                             columnSpacing: 8,
                             horizontalMargin: 6,
                             border: TableBorder.all(
@@ -2368,6 +2548,28 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   : null;
                               void deleteThisRow() {
                                 setState(() {
+                                  if (r.isAutoChild &&
+                                      r.comboParentRowKey != null) {
+                                    _dismissedComboChildKeys.add(
+                                      '${r.comboParentRowKey}::${r.itemKey}',
+                                    );
+                                  } else if (!r.isAutoChild) {
+                                    final parentK = r.itemKey;
+                                    final orphanChildren = _rows
+                                        .where(
+                                          (c) =>
+                                              c.isAutoChild &&
+                                              c.comboParentRowKey == parentK,
+                                        )
+                                        .toList();
+                                    for (final c in orphanChildren) {
+                                      c.dispose();
+                                      _rows.remove(c);
+                                    }
+                                    _dismissedComboChildKeys.removeWhere(
+                                      (k) => k.startsWith('$parentK::'),
+                                    );
+                                  }
                                   r.dispose();
                                   _rows.remove(r);
                                 });
@@ -2405,9 +2607,10 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       ),
                                       value: r.included,
                                       visualDensity: VisualDensity.compact,
-                                      onChanged: (v) => setState(
-                                        () => r.included = v ?? true,
-                                      ),
+                                      onChanged: (v) => setState(() {
+                                        r.included = v ?? true;
+                                        _syncComboChildrenForParent(r);
+                                      }),
                                     ),
                                   ),
                                   DataCell(
@@ -2439,16 +2642,33 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                             ),
                                             Text(
                                               '${r.company} • ${r.unitsPerCase} UT/CS (Tap edit)',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
                                                 fontSize: 10,
                                                 color: AppTheme.textSecondary,
                                               ),
                                             ),
-                                            if (r.freeUnits > 0)
+                                            if (r.isAutoChild)
+                                              Text(
+                                                'AUTO CHILD${r.comboParentLabel != null ? " (w/ ${r.comboParentLabel})" : ""}${r.isComboFree ? " • FREE" : ""}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: r.isComboFree
+                                                      ? const Color(0xFF15803D)
+                                                      : const Color(0xFF1D4ED8),
+                                                ),
+                                              )
+                                            else if (r.freeUnits > 0)
                                               Text(
                                                 r.isSameItemFree
                                                     ? '${r.freeUnits} FREE • Scheme ${r.schemeOffer}'
                                                     : '${r.freeUnits} FREE (${r.freeProductName ?? "Gift"}) • Scheme ${r.schemeOffer}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
                                                   fontSize: 10,
                                                   fontWeight: FontWeight.w700,
@@ -2617,7 +2837,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       controller: r.csCtrl,
                                       width: 48,
                                       focusNode: r.csFocus,
-                                      onChanged: () => setState(() {}),
+                                      onChanged: () => setState(() {
+                                        _syncComboChildrenForParent(r);
+                                      }),
                                       onFocusGained: () =>
                                           _setSideContext('items'),
                                       onAdvance: () =>
@@ -2648,7 +2870,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       controller: r.utCtrl,
                                       width: 48,
                                       focusNode: r.utFocus,
-                                      onChanged: () => setState(() {}),
+                                      onChanged: () => setState(() {
+                                        _syncComboChildrenForParent(r);
+                                      }),
                                       onFocusGained: () =>
                                           _setSideContext('items'),
                                       onAdvance: () => _focusAndSelect(
@@ -2675,15 +2899,40 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                     ),
                                   ),
                                   DataCell(
-                                    Text(
-                                      '${r.totalUnits}',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 12,
-                                        color: isOver
-                                            ? AppTheme.chequeColor
-                                            : AppTheme.textPrimary,
-                                      ),
+                                    Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          '${r.totalUnits}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12,
+                                            color: isOver
+                                                ? AppTheme.chequeColor
+                                                : AppTheme.textPrimary,
+                                          ),
+                                        ),
+                                        if (r.isComboFree && r.totalUnits > 0)
+                                          const Text(
+                                            'FREE',
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w900,
+                                              color: Color(0xFF15803D),
+                                            ),
+                                          )
+                                        else if (r.freeUnits > 0)
+                                          Text(
+                                            '+${r.freeUnits} FREE',
+                                            style: const TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w900,
+                                              color: Color(0xFF15803D),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   DataCell(
@@ -2888,7 +3137,14 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 grandTotal: roundedGrand,
                 totalCases: activeRows.fold<int>(0, (s, r) => s + r.cases),
                 totalLooseUnits: activeRows.fold<int>(0, (s, r) => s + r.units),
-                totalUnits: activeRows.fold<int>(0, (s, r) => s + r.totalUnits),
+                totalUnits: activeRows.fold<int>(
+                  0,
+                  (s, r) => s + (r.isComboFree ? 0 : r.totalUnits),
+                ),
+                totalFreeUnits: activeRows.fold<int>(
+                  0,
+                  (s, r) => s + r.freeUnits + (r.isComboFree ? r.totalUnits : 0),
+                ),
                 leadingActions: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -3053,6 +3309,10 @@ class _SalesDraftRow {
   String? freeProductId;
   String? freeVariantLabel;
   String? freeProductName;
+  bool isAutoChild;
+  String? comboParentRowKey;
+  String? comboParentLabel;
+  bool isComboFree;
   bool included = true;
   final double originalTaxableRate;
 
@@ -3090,6 +3350,10 @@ class _SalesDraftRow {
     this.freeProductId,
     this.freeVariantLabel,
     this.freeProductName,
+    this.isAutoChild = false,
+    this.comboParentRowKey,
+    this.comboParentLabel,
+    this.isComboFree = false,
   }) : originalTaxableRate = originalTaxableRate ?? rate,
        csCtrl = TextEditingController(text: '$cases'),
        utCtrl = TextEditingController(text: '$units'),
@@ -3111,17 +3375,23 @@ class _SalesDraftRow {
   factory _SalesDraftRow.fromLineItem(
     ErpBillLineItem it, {
     bool applyCatalogSchemeWhenMissing = true,
+    bool isAutoChild = false,
+    String? comboParentRowKey,
+    String? comboParentLabel,
+    bool? isComboFree,
   }) {
+    final comboFree = isComboFree ?? it.isSchemeFree;
     final product = OrderCatalogService.findProductById(it.productId);
     final resolvedCatalog = product?.resolveVariant(
       product.variantByLabel(it.variantLabel),
     );
     final productScheme =
-        !applyCatalogSchemeWhenMissing || resolvedCatalog == null
+        (comboFree || !applyCatalogSchemeWhenMissing || resolvedCatalog == null)
         ? ''
         : resolvedCatalog.scheme;
     final hasExplicitScheme = it.schemeOffer.isNotEmpty;
     final useCatalogFree =
+        !comboFree &&
         applyCatalogSchemeWhenMissing &&
         !hasExplicitScheme &&
         resolvedCatalog != null;
@@ -3138,9 +3408,9 @@ class _SalesDraftRow {
       cases: it.cases,
       units: it.units,
       mrp: it.mrp,
-      rate: it.rate,
-      gstPercent: it.gstPercent,
-      discountPercent: it.discountPercent,
+      rate: comboFree ? 0.0 : it.rate,
+      gstPercent: comboFree ? 0.0 : it.gstPercent,
+      discountPercent: comboFree ? 0.0 : it.discountPercent,
       hsnCode: it.hsnCode,
       batchId: it.batchId,
       batchNo: it.batchNo,
@@ -3154,6 +3424,10 @@ class _SalesDraftRow {
       freeProductName: hasExplicitScheme
           ? it.freeProductName
           : (useCatalogFree ? resolvedCatalog.freeProductName : null),
+      isAutoChild: isAutoChild,
+      comboParentRowKey: comboParentRowKey,
+      comboParentLabel: comboParentLabel,
+      isComboFree: comboFree,
     );
   }
 
@@ -3170,7 +3444,9 @@ class _SalesDraftRow {
   int get cases => int.tryParse(csCtrl.text.trim()) ?? 0;
   int get units => int.tryParse(utCtrl.text.trim()) ?? 0;
   int get totalUnits => (cases * (unitsPerCase > 0 ? unitsPerCase : 1)) + units;
-  int get freeUnits => FreeQuantityScheme.freeUnitsFor(schemeOffer, totalUnits);
+  int get freeUnits => isComboFree
+      ? 0
+      : FreeQuantityScheme.freeUnitsFor(schemeOffer, totalUnits);
   bool get isSameItemFree => !FreeQuantityScheme.isCrossProductScheme(
     paidProductId: productId,
     paidVariantLabel: variantLabel,
@@ -3215,16 +3491,17 @@ class _SalesDraftRow {
     cases: cases,
     units: units,
     mrp: mrp,
-    rate: taxableUnitRate(rateIncludesGst),
-    discountPercent: disc,
-    gstPercent: gstPercent,
+    rate: isComboFree ? 0.0 : taxableUnitRate(rateIncludesGst),
+    discountPercent: isComboFree ? 0.0 : disc,
+    gstPercent: isComboFree ? 0.0 : gstPercent,
     hsnCode: hsnCode,
     batchId: batchId,
     batchNo: batchNo,
-    schemeOffer: schemeOffer,
-    freeProductId: freeProductId,
-    freeVariantLabel: freeVariantLabel,
-    freeProductName: freeProductName,
+    schemeOffer: isComboFree ? 'COMBO FREE' : schemeOffer,
+    freeProductId: isComboFree ? null : freeProductId,
+    freeVariantLabel: isComboFree ? null : freeVariantLabel,
+    freeProductName: isComboFree ? null : freeProductName,
+    isSchemeFree: isComboFree,
   );
 
   void dispose() {

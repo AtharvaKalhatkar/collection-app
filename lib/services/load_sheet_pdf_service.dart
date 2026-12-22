@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../models/erp_billing_models.dart';
 import '../models/erp_settings_model.dart';
 import '../models/order_model.dart';
+import '../services/order_catalog_service.dart';
 import '../utils/file_download/file_download.dart';
 import '../utils/firm_details.dart';
 import '../utils/image_share_helper.dart';
@@ -94,12 +95,64 @@ class LoadSheetPdfService {
           unitsPerCase: it.unitsPerCase,
           totalUnits: it.totalUnits,
         );
+        if (!it.isFreeGift && it.totalUnits > 0) {
+          final prod = OrderCatalogService.findProductById(it.productId);
+          final prodVar = prod?.variantByLabel(it.variantLabel);
+          final res = prod?.resolveVariant(prodVar);
+          final scheme = res?.scheme ?? '';
+          final freeUnits = FreeQuantityScheme.freeUnitsFor(
+            scheme,
+            it.totalUnits,
+          );
+          if (freeUnits > 0 && res != null) {
+            final isCross = FreeQuantityScheme.isCrossProductScheme(
+              paidProductId: it.productId,
+              paidVariantLabel: it.variantLabel,
+              freeProductId: res.freeProductId,
+              freeVariantLabel: res.freeVariantLabel,
+            );
+            if (!isCross) {
+              accumulate(
+                productId: it.productId,
+                productName: it.productName,
+                variantLabel: it.variantLabel,
+                packing: it.packing,
+                unitsPerCase: it.unitsPerCase,
+                totalUnits: freeUnits,
+              );
+            } else {
+              final freeProd = res.freeProductId != null
+                  ? OrderCatalogService.findProductById(res.freeProductId!)
+                  : null;
+              final freeVar = freeProd?.variantByLabel(res.freeVariantLabel);
+              final freeRes = freeProd?.resolveVariant(freeVar);
+              accumulate(
+                productId: freeProd?.id ?? res.freeProductId!,
+                productName: freeProd?.name ??
+                    ((res.freeProductName ?? '').trim().isNotEmpty
+                        ? res.freeProductName!.trim()
+                        : 'Free Scheme Item'),
+                variantLabel: freeVar?.label ?? res.freeVariantLabel,
+                packing:
+                    freeRes?.packing ?? res.freeVariantLabel ?? 'Standard Pack',
+                unitsPerCase: freeRes?.unitsPerCase ?? 1,
+                totalUnits: freeUnits,
+              );
+            }
+          }
+        }
       }
     }
 
     for (final bill in bills) {
       if (bill.status.trim().toLowerCase() == 'cancelled') continue;
-      for (final it in bill.items) {
+      final alreadyHasExpandedFree = bill.items.any((x) => x.isSchemeFree);
+      final expandedItems = alreadyHasExpandedFree
+          ? bill.items
+          : bill.items
+                .expand(FreeQuantityScheme.expandLineItem)
+                .toList(growable: false);
+      for (final it in expandedItems) {
         accumulate(
           productId: it.productId,
           productName: it.productName,

@@ -219,6 +219,27 @@ class _SkuGroup {
   });
 
   int get totalToBeBilled => lines.fold<int>(0, (s, l) => s + l.toBeBilledQty);
+  int get totalFreeQty {
+    final prod = OrderCatalogService.findProductById(productId);
+    final res = prod?.resolveVariant(prod.variantByLabel(variantLabel));
+    final scheme = res?.scheme ?? '';
+    final sameItem = !FreeQuantityScheme.isCrossProductScheme(
+      paidProductId: productId,
+      paidVariantLabel: variantLabel,
+      freeProductId: res?.freeProductId,
+      freeVariantLabel: res?.freeVariantLabel,
+    );
+    if (!sameItem || scheme.isEmpty) return 0;
+    return lines.fold<int>(
+      0,
+      (s, l) =>
+          s +
+          (l.sourceItem.isFreeGift
+              ? 0
+              : FreeQuantityScheme.freeUnitsFor(scheme, l.toBeBilledQty)),
+    );
+  }
+  int get totalToBeBilledWithFree => totalToBeBilled + totalFreeQty;
   int get totalOrgQty => lines.fold<int>(0, (s, l) => s + l.orgQty);
   int get cartons => unitsPerCase > 1 ? (totalToBeBilled ~/ unitsPerCase) : 0;
   int get loose =>
@@ -274,12 +295,14 @@ class _ErpOrderBillingSheetDialogState
         );
         final prod = OrderCatalogService.findProductById(it.productId);
         final resolvedMrp = pricing.mrp > 0 ? pricing.mrp : (prod?.mrp ?? 0.0);
-        final resolvedRate = it.rate > 0
-            ? it.rate
-            : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate);
-        final resolvedGst = pricing.gstPercent > 0
-            ? pricing.gstPercent
-            : it.gstPercent;
+        final resolvedRate = it.isFreeGift
+            ? 0.0
+            : (it.rate > 0
+                  ? it.rate
+                  : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate));
+        final resolvedGst = it.isFreeGift
+            ? 0.0
+            : (pricing.gstPercent > 0 ? pricing.gstPercent : it.gstPercent);
         final upc = it.unitsPerCase > 0
             ? it.unitsPerCase
             : pricing.unitsPerCase;
@@ -619,14 +642,14 @@ class _ErpOrderBillingSheetDialogState
     }
     final skus = _buildSkuGroups(applyCompanyFilter: false);
     final over = skus
-        .where((s) => s.totalToBeBilled > s.liveStock + 0.0001)
+        .where((s) => s.totalToBeBilledWithFree > s.liveStock + 0.0001)
         .toList();
     if (over.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: const Color(0xFFDC2626),
           content: Text(
-            'Stock shortage: ${over.first.displayName} ordered ${over.first.totalToBeBilled} vs Stock ${over.first.liveStock.toInt()}. Reduce qty ("kami jaste") before billing.',
+            'Stock shortage: ${over.first.displayName} ordered ${over.first.totalToBeBilled}${over.first.totalFreeQty > 0 ? " + ${over.first.totalFreeQty} free" : ""} vs Stock ${over.first.liveStock.toInt()}. Reduce qty ("kami jaste") before billing.',
           ),
         ),
       );
@@ -692,7 +715,7 @@ class _ErpOrderBillingSheetDialogState
     final visibleSkus = _buildSkuGroups(applyCompanyFilter: true);
     final companies = _availableCompanies;
     final shortageCount = allSkus
-        .where((s) => s.totalToBeBilled > s.liveStock + 0.0001)
+        .where((s) => s.totalToBeBilledWithFree > s.liveStock + 0.0001)
         .length;
     final zeroCount = allSkus
         .where((s) => s.liveStock <= 0.0001 || s.totalToBeBilled <= 0)
@@ -1539,7 +1562,7 @@ class _ErpOrderBillingSheetDialogState
                       final isSelected =
                           activeSku != null && sku.itemKey == activeSku.itemKey;
                       final isShort =
-                          sku.totalToBeBilled > sku.liveStock + 0.0001;
+                          sku.totalToBeBilledWithFree > sku.liveStock + 0.0001;
                       final isZero = sku.liveStock <= 0.0001;
                       final stockCtrl = _skuStockCtrls[sku.itemKey];
 
@@ -1590,7 +1613,9 @@ class _ErpOrderBillingSheetDialogState
                                 align: TextAlign.right,
                               ),
                               _gridTextCell(
-                                '${sku.totalToBeBilled}',
+                                sku.totalFreeQty > 0
+                                    ? '${sku.totalToBeBilled} (+${sku.totalFreeQty} Free)'
+                                    : '${sku.totalToBeBilled}',
                                 widths[4],
                                 height: 36,
                                 align: TextAlign.right,

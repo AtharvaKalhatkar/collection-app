@@ -1067,6 +1067,8 @@ using (bucket_id = 'product-images');
     }
     if (id.startsWith('cp_') ||
         id == 'cfg_hidden_products' ||
+        id == 'cfg_company_schemes' ||
+        id == 'cfg_combo_rules' ||
         role == 'custom_product') {
       return 'app_users:products';
     }
@@ -2154,10 +2156,18 @@ using (bucket_id = 'product-images');
 
     try {
       final row = _customProductRow(product);
+      final incomingMap = Map<String, dynamic>.from(
+        jsonDecode(row['password'] as String) as Map,
+      );
+      final pendingRemoved = await InventorySyncService.pendingRemovedVariants(
+        product.id,
+      );
+      if (pendingRemoved.isNotEmpty) {
+        incomingMap[InventorySyncService.removedVariantsMetaKey] =
+            pendingRemoved.toList();
+      }
       final saved = await InventorySyncService.push(
-        incoming: Map<String, dynamic>.from(
-          jsonDecode(row['password'] as String) as Map,
-        ),
+        incoming: incomingMap,
         read: () async {
           final found = await client
               .from('app_users')
@@ -2190,6 +2200,7 @@ using (bucket_id = 'product-images');
           return changed.isNotEmpty;
         },
       );
+      await InventorySyncService.clearRemovedVariants(product.id);
       _stockAcknowledgements[product.id] = CatalogProduct.fromJson(saved);
       return true;
     } catch (e) {
@@ -2490,6 +2501,61 @@ using (bucket_id = 'product-images');
         'cfg_hidden_products',
         'Hidden Catalog Products',
         productIds,
+      );
+
+  Future<CloudFetchResult<Map<String, double>>>
+  fetchCompanySchemesWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_company_schemes');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final map = <String, double>{};
+    if (res.items.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(res.items.first);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final val = (entry.value as num?)?.toDouble() ?? 0.0;
+            if (val > 0) map[entry.key.toString()] = val;
+          }
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: [map]);
+  }
+
+  Future<bool> saveCompanySchemes(Map<String, double> schemes) =>
+      saveStringListConfig(
+        'cfg_company_schemes',
+        'Company Default Scheme Percents',
+        [jsonEncode(schemes)],
+      );
+
+  Future<CloudFetchResult<ParentChildComboRule>>
+  fetchComboRulesWithStatus() async {
+    final res = await fetchStringListConfigWithStatus('cfg_combo_rules');
+    if (!res.success) {
+      return const CloudFetchResult(success: false, items: []);
+    }
+    final items = <ParentChildComboRule>[];
+    for (final raw in res.items) {
+      try {
+        final r = ParentChildComboRule.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+        if (r.id.trim().isNotEmpty && r.parentProductId.trim().isNotEmpty) {
+          items.add(r);
+        }
+      } catch (_) {}
+    }
+    return CloudFetchResult(success: true, items: items);
+  }
+
+  Future<bool> saveComboRules(List<ParentChildComboRule> rules) =>
+      saveStringListConfig(
+        'cfg_combo_rules',
+        'Parent Child Combo Product Rules',
+        rules.map((r) => jsonEncode(r.toJson())).toList(),
       );
 
   Future<CloudFetchResult<PurchasePartyModel>>

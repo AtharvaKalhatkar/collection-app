@@ -23,6 +23,7 @@ import '../widgets/assign_routes_dialog.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/divide_sales_bill_dialog.dart';
 import '../widgets/erp_catalog_hierarchy_panel.dart';
+import '../widgets/erp_schemes_combos_panel.dart';
 import '../widgets/erp_debit_credit_note_panel.dart';
 import '../widgets/erp_order_billing_sheet_dialog.dart';
 import '../widgets/erp_purchase_order_panel.dart';
@@ -44,7 +45,7 @@ import '../widgets/tally_voucher_widgets.dart';
 
 enum _SalesSubMode { menu, orderToBill, manualBill, register, itemWise }
 
-enum _StockMasterView { summary, hierarchy, ledgers }
+enum _StockMasterView { summary, hierarchy, ledgers, schemes }
 
 /// Billing-centric Laptop ERP workspace for Office Staff & Super Admin:
 /// 1. Sales Billing (F8): Order -> Bill | Manual Bill | Sales Register
@@ -5814,6 +5815,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                 onSelected: (_) =>
                     setState(() => _stockMasterView = _StockMasterView.ledgers),
               ),
+              ChoiceChip(
+                key: const ValueKey('stock_view_schemes_chip'),
+                avatar: const Icon(Icons.card_giftcard_rounded, size: 15),
+                label: const Text(
+                  'Schemes & Combos',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                selected: _stockMasterView == _StockMasterView.schemes,
+                onSelected: (_) =>
+                    setState(() => _stockMasterView = _StockMasterView.schemes),
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -5826,6 +5838,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           else if (_stockMasterView == _StockMasterView.ledgers)
             Expanded(
               child: TallyLedgerBrowserPanel(firmNotifier: _activeFirmNotifier),
+            )
+          else if (_stockMasterView == _StockMasterView.schemes)
+            Expanded(
+              child: ErpSchemesCombosPanel(firmNotifier: _activeFirmNotifier),
             )
           else ...[
             Container(
@@ -6028,7 +6044,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   final packSuffix = packParts.isNotEmpty
                                       ? ' • ${packParts.join(' • ')}'
                                       : '';
-                                  return '${item.product.firm} • ${item.product.company} › ${item.product.category} › ${item.product.subcategory} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%$packSuffix';
+                                  final activeScheme =
+                                      resolvedPack.scheme.trim();
+                                  final schemeSuffix = activeScheme.isNotEmpty
+                                      ? ' • Scheme: $activeScheme'
+                                      : '';
+                                  return '${item.product.firm} • ${item.product.company} › ${item.product.category} › ${item.product.subcategory} • P.Rate ${item.pRate.toStringAsFixed(2)} • S.Rate ${item.sRate.toStringAsFixed(2)} • MRP ${item.mrp.toStringAsFixed(2)} • GST ${item.gst.toInt()}%$packSuffix$schemeSuffix';
                                 }(),
                                 style: const TextStyle(
                                   fontSize: 11.5,
@@ -6116,7 +6137,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                             ),
                             IconButton(
                               key: ValueKey(
-                                'delete_stock_item_${item.product.id}',
+                                'delete_stock_item_${item.product.id}_${item.variant?.label ?? "base"}',
                               ),
                               tooltip: 'Delete Item from Catalog',
                               icon: const Icon(
@@ -6202,9 +6223,12 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
     final mCtrl = TextEditingController(
       text: mrp > 0 ? mrp.toStringAsFixed(2) : '',
     );
-    final initialScheme = (variant?.scheme.isNotEmpty == true
-        ? variant!.scheme
-        : product.scheme);
+    final bool isolateMultiVariant = product.variants.length > 1;
+    final initialScheme = isolateMultiVariant
+        ? (variant?.scheme ?? '')
+        : (variant?.scheme.isNotEmpty == true
+              ? variant!.scheme
+              : product.scheme);
     final schCtrl = TextEditingController(text: initialScheme);
     final resolvedProd = product.resolveVariant(variant);
     final initOuterPcs = resolvedProd.effectivePcsPerOuter;

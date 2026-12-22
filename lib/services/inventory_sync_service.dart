@@ -8,6 +8,58 @@ import '../models/order_model.dart';
 class InventorySyncService {
   static const journalKey = 'inventory_movement_counters_v1';
   static const deviceKey = 'inventory_device_id_v1';
+  static const removedVariantsKey = 'inventory_removed_variants_v1';
+  static const removedVariantsMetaKey = '_removedVariantLabels';
+
+  static Future<void> markVariantsRemoved(
+    String productId,
+    Iterable<String> variantLabels,
+  ) async {
+    final cleanLabels = variantLabels
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (productId.trim().isEmpty || cleanLabels.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(removedVariantsKey) ?? '{}';
+    final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    final existing = <String>{
+      for (final item in (map[productId] as List? ?? const []))
+        item.toString().trim(),
+    };
+    existing.addAll(cleanLabels);
+    map[productId] = existing.toList();
+    await prefs.setString(removedVariantsKey, jsonEncode(map));
+  }
+
+  static Future<Set<String>> pendingRemovedVariants(String productId) async {
+    if (productId.trim().isEmpty) return const {};
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(removedVariantsKey);
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      return {
+        for (final item in (map[productId] as List? ?? const []))
+          if (item.toString().trim().isNotEmpty) item.toString().trim(),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static Future<void> clearRemovedVariants(String productId) async {
+    if (productId.trim().isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(removedVariantsKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final map = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      if (map.remove(productId) != null) {
+        await prefs.setString(removedVariantsKey, jsonEncode(map));
+      }
+    } catch (_) {}
+  }
 
   static Map<String, double> quantities(Map<String, dynamic> product) => {
     'stock': (product['stock'] as num?)?.toDouble() ?? 0,
@@ -63,8 +115,14 @@ class InventorySyncService {
     Map<String, dynamic>? remote,
     Map<String, dynamic> incoming,
   ) {
+    final removedVariants = <String>{
+      for (final item in (incoming[removedVariantsMetaKey] as List? ?? const []))
+        if (item.toString().trim().isNotEmpty)
+          item.toString().trim().toLowerCase(),
+    };
     final result = Map<String, dynamic>.from(incoming)
-      ..remove('_inventoryMutation');
+      ..remove('_inventoryMutation')
+      ..remove(removedVariantsMetaKey);
     final mutation = incoming['_inventoryMutation'] as Map?;
     final writers = Map<String, dynamic>.from(
       remote?['_inventoryWriters'] as Map? ?? {},
@@ -101,6 +159,7 @@ class InventorySyncService {
           ((totals[key] as num?)?.toDouble() ?? 0) -
           ((previousTotals[key] as num?)?.toDouble() ?? 0);
       if (value < -0.000001) {
+        if (removedVariants.isNotEmpty) return 0;
         throw StateError(
           'Stock conflict for ${incoming['name']}: another device used the available stock.',
         );
@@ -112,12 +171,27 @@ class InventorySyncService {
     for (final field in ['variants', 'batches']) {
       final identity = field == 'variants' ? 'label' : 'id';
       final prefix = field == 'variants' ? 'variant' : 'batch';
-      final rows = <String, Map<String, dynamic>>{
-        for (final row in (remote?[field] as List? ?? const []))
-          row[identity].toString(): Map<String, dynamic>.from(row as Map),
-        for (final row in (incoming[field] as List? ?? const []))
-          row[identity].toString(): Map<String, dynamic>.from(row as Map),
-      };
+      final rows = <String, Map<String, dynamic>>{};
+      for (final row in (remote?[field] as List? ?? const [])) {
+        final rowMap = Map<String, dynamic>.from(row as Map);
+        if (field == 'variants' &&
+            removedVariants.contains(
+              rowMap['label'].toString().trim().toLowerCase(),
+            )) {
+          continue;
+        }
+        if (field == 'batches' &&
+            removedVariants.contains(
+              (rowMap['variantLabel'] ?? '').toString().trim().toLowerCase(),
+            )) {
+          continue;
+        }
+        rows[rowMap[identity].toString()] = rowMap;
+      }
+      for (final row in (incoming[field] as List? ?? const [])) {
+        final rowMap = Map<String, dynamic>.from(row as Map);
+        rows[rowMap[identity].toString()] = rowMap;
+      }
       if (rows.isNotEmpty) {
         result[field] = rows.values
             .map(
@@ -130,6 +204,8 @@ class InventorySyncService {
               },
             )
             .toList();
+      } else if (removedVariants.isNotEmpty && field == 'variants') {
+        result.remove('variants');
       }
     }
     result['_inventoryWriters'] = writers;
