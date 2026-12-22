@@ -930,10 +930,11 @@ class SalesInvoicePdfService {
     }
     record(10, roundOffText);
 
-    const minWidths = [3, 22, 5, 5, 7, 7, 5, 9, 7, 7, 10];
-    const maxWidths = [8, 48, 12, 8, 16, 14, 10, 20, 18, 18, 24];
+    const minWidths = [3, 18, 5, 5, 9, 7, 5, 11, 9, 9, 14];
+    const maxWidths = [7, 38, 11, 7, 16, 13, 9, 20, 18, 18, 24];
     return List<int>.generate(widest.length, (index) {
-      final paddedWidth = widest[index] + 2;
+      final extraPad = (index == 4 || index >= 7) ? 4 : 2;
+      final paddedWidth = widest[index] + extraPad;
       if (paddedWidth < minWidths[index]) return minWidths[index];
       if (paddedWidth > maxWidths[index]) return maxWidths[index];
       return paddedWidth;
@@ -963,28 +964,38 @@ class SalesInvoicePdfService {
       flex: flex,
       child: pw.Container(
         padding: const pw.EdgeInsets.symmetric(horizontal: 1.5, vertical: 1.5),
+        alignment: pw.Alignment.centerRight,
         child: cvText == null
-            ? pw.Text(
-                qtyText,
-                textAlign: pw.TextAlign.right,
-                style: boldStyle,
-                maxLines: 1,
+            ? pw.FittedBox(
+                fit: pw.BoxFit.scaleDown,
+                alignment: pw.Alignment.centerRight,
+                child: pw.Text(
+                  qtyText.trim().isEmpty ? ' ' : qtyText,
+                  textAlign: pw.TextAlign.right,
+                  style: boldStyle,
+                ),
               )
             : pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.end,
                 mainAxisSize: pw.MainAxisSize.min,
                 children: [
-                  pw.Text(
-                    qtyText,
-                    textAlign: pw.TextAlign.right,
-                    style: boldStyle,
-                    maxLines: 1,
+                  pw.FittedBox(
+                    fit: pw.BoxFit.scaleDown,
+                    alignment: pw.Alignment.centerRight,
+                    child: pw.Text(
+                      qtyText.trim().isEmpty ? ' ' : qtyText,
+                      textAlign: pw.TextAlign.right,
+                      style: boldStyle,
+                    ),
                   ),
-                  pw.Text(
-                    cvText,
-                    textAlign: pw.TextAlign.right,
-                    style: smallStyle,
-                    maxLines: 1,
+                  pw.FittedBox(
+                    fit: pw.BoxFit.scaleDown,
+                    alignment: pw.Alignment.centerRight,
+                    child: pw.Text(
+                      cvText,
+                      textAlign: pw.TextAlign.right,
+                      style: smallStyle,
+                    ),
                   ),
                 ],
               ),
@@ -1005,10 +1016,18 @@ class SalesInvoicePdfService {
       vertical: 1.5,
     ),
   }) {
+    final pw.Alignment boxAlign = align == pw.TextAlign.right
+        ? pw.Alignment.centerRight
+        : (align == pw.TextAlign.center
+              ? pw.Alignment.center
+              : pw.Alignment.centerLeft);
+    final bool useScaleDown = maxLines == 1 && text.trim().isNotEmpty;
+
     return pw.Expanded(
       flex: flex,
       child: pw.Container(
         padding: padding,
+        alignment: useScaleDown ? boxAlign : null,
         decoration: pw.BoxDecoration(
           border: pw.Border(
             right: rightBorder
@@ -1019,12 +1038,22 @@ class SalesInvoicePdfService {
                 : pw.BorderSide.none,
           ),
         ),
-        child: pw.Text(
-          text,
-          textAlign: align,
-          style: style,
-          maxLines: maxLines,
-        ),
+        child: useScaleDown
+            ? pw.FittedBox(
+                fit: pw.BoxFit.scaleDown,
+                alignment: boxAlign,
+                child: pw.Text(
+                  text,
+                  textAlign: align,
+                  style: style,
+                ),
+              )
+            : pw.Text(
+                text,
+                textAlign: align,
+                style: style,
+                maxLines: maxLines,
+              ),
       ),
     );
   }

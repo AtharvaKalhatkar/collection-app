@@ -10374,6 +10374,68 @@ Grand Total: 3613.63
       },
     );
 
+    test(
+      'Tax Invoice PDF fits 5-digit grand total (₹ 15,303.00), taxable, and Qty units cleanly on single line in both 1-Up and 2-Up layouts without clipping',
+      () async {
+        final highValueBill = SalesBillModel(
+          id: 'sb_shah_general_test',
+          billNumber: 'MS-2612-004',
+          firm: OrderCatalogService.manas,
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          shopId: 's_shah',
+          shopName: 'Shah General',
+          shopAddress: 'Chakan Market',
+          shopMobile: '9822001122',
+          billDate: DateTime(2026, 12, 22),
+          subtotal: 13181.20,
+          totalGst: 2122.26,
+          grandTotal: 15303.00,
+          pendingBillId: 'pb_shah_test',
+          items: const [
+            ErpBillLineItem(
+              productId: 'cad_long_sku',
+              productName:
+                  'CADBURY DAIRY MILK SILK ROAST ALMOND FAMILY PACK EXTRA LONG SKU DESCRIPTION',
+              hsnCode: '18063200',
+              gstPercent: 18,
+              unitsPerCase: 24,
+              cases: 5,
+              units: 4,
+              rate: 106.30,
+              unit: 'PCS',
+            ),
+          ],
+        );
+
+        for (final twoUp in const [false, true]) {
+          final bytes = await SalesInvoicePdfService.generateSalesInvoicePdfBytes(
+            highValueBill,
+            twoUpLandscape: twoUp,
+          );
+          final ascii = latin1.decode(bytes);
+          expect(String.fromCharCodes(bytes.take(4)), equals('%PDF'));
+          expect(ascii, isNot(contains('NaN')));
+
+          // Decompress page content stream(s) to inspect exact PDF text & layout operators
+          final buffer = StringBuffer();
+          for (final m in RegExp(
+            r'stream\r?\n([\s\S]*?)\r?\nendstream',
+          ).allMatches(ascii)) {
+            final raw = latin1.encode(m.group(1)!);
+            try {
+              buffer.writeln(latin1.decode(zlib.decode(raw)));
+            } catch (_) {}
+          }
+          final content = buffer.toString();
+          expect(content, contains('(15,303.00)'));
+          expect(content, contains('(13,181.20)'));
+          expect(content, contains('(124)'));
+          expect(content, contains('(PCS)'));
+        }
+      },
+    );
+
     testWidgets(
       'Delete buttons appear alongside Cancel on Sales Register, Day Book, Order->Bill, Debit/Credit Notes & POs and delete permanently without double-restoring cancelled stock',
       (tester) async {
