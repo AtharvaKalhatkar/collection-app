@@ -157,6 +157,7 @@ class ProductPackVariant {
   final String? freeVariantLabel;
   final String? freeProductName;
   final String? caseNote;
+  final int? sortOrder;
 
   const ProductPackVariant({
     required this.label,
@@ -178,6 +179,7 @@ class ProductPackVariant {
     this.freeVariantLabel,
     this.freeProductName,
     this.caseNote,
+    this.sortOrder,
   });
 
   String get schemeDisplayLabel {
@@ -220,6 +222,8 @@ class ProductPackVariant {
     String? freeProductName,
     bool clearFreeProduct = false,
     String? caseNote,
+    int? sortOrder,
+    bool clearSortOrder = false,
   }) => ProductPackVariant(
     label: label ?? this.label,
     unitsPerCase: unitsPerCase ?? this.unitsPerCase,
@@ -246,6 +250,7 @@ class ProductPackVariant {
         ? null
         : (freeProductName ?? this.freeProductName),
     caseNote: caseNote ?? this.caseNote,
+    sortOrder: clearSortOrder ? null : (sortOrder ?? this.sortOrder),
   );
 
   Map<String, dynamic> toJson() => {
@@ -271,6 +276,7 @@ class ProductPackVariant {
     if (freeProductName != null && freeProductName!.isNotEmpty)
       'freeProductName': freeProductName,
     if (caseNote != null && caseNote!.isNotEmpty) 'caseNote': caseNote,
+    if (sortOrder != null) 'sortOrder': sortOrder,
   };
 
   factory ProductPackVariant.fromJson(Map<String, dynamic> json) =>
@@ -294,17 +300,26 @@ class ProductPackVariant {
         freeVariantLabel: json['freeVariantLabel'] as String?,
         freeProductName: json['freeProductName'] as String?,
         caseNote: json['caseNote'] as String?,
+        sortOrder: (json['sortOrder'] as num?)?.toInt(),
       );
 
-  /// Sorts variants MRP-wise ascending whenever at least one variant has MRP > 0
+  /// Sorts variants by custom [sortOrder] first when any variant is ranked,
+  /// otherwise MRP-wise ascending whenever at least one variant has MRP > 0
   /// (preserving original relative order on ties or when no MRPs exist).
   static List<ProductPackVariant> sortMrpWise(
     List<ProductPackVariant> variants,
   ) {
     if (variants.length <= 1) return variants;
-    if (!variants.any((v) => v.mrp > 0)) return variants;
+    final hasCustomOrder = variants.any((v) => v.sortOrder != null);
+    if (!hasCustomOrder && !variants.any((v) => v.mrp > 0)) return variants;
     final indexed = variants.asMap().entries.toList();
     indexed.sort((a, b) {
+      if (hasCustomOrder) {
+        final ar = a.value.sortOrder ?? 999999;
+        final br = b.value.sortOrder ?? 999999;
+        final rCmp = ar.compareTo(br);
+        if (rCmp != 0) return rCmp;
+      }
       final am = a.value.mrp > 0 ? a.value.mrp : double.infinity;
       final bm = b.value.mrp > 0 ? b.value.mrp : double.infinity;
       final cmp = am.compareTo(bm);
@@ -340,6 +355,8 @@ class ProductPackVariant {
 }
 
 class CatalogProduct {
+  /// Local durable stock movement counters, removed from the public cloud row.
+  final Map<String, dynamic>? inventoryMutation;
   final String id;
   final String name;
   final String category;
@@ -378,12 +395,14 @@ class CatalogProduct {
   final String rateOfDuty;
   final bool maintainInBatches;
   final String? orderGroup;
+  final int? sortOrder;
   final int pcsPerPatti;
   final int pattiPerOuter;
   final int pcsPerOuter;
   final int pcsPerJar;
 
   const CatalogProduct({
+    this.inventoryMutation,
     required this.id,
     required this.name,
     required this.category,
@@ -422,6 +441,7 @@ class CatalogProduct {
     this.rateOfDuty = '',
     this.maintainInBatches = false,
     this.orderGroup,
+    this.sortOrder,
     this.pcsPerPatti = 0,
     this.pattiPerOuter = 0,
     this.pcsPerOuter = 0,
@@ -438,6 +458,7 @@ class CatalogProduct {
       pcsPerPatti > 0 || pcsPerJar > 0 || effectivePcsPerOuter > 0;
 
   bool get hasVariants => variants.isNotEmpty;
+
   /// True only when a product bundles 2+ internal pack variants.
   /// Single-SKU records with 1 variant behave like flat SKUs for Order Grouping.
   bool get hasMultiVariants => variants.length > 1;
@@ -591,6 +612,7 @@ class CatalogProduct {
   }
 
   CatalogProduct copyWith({
+    Map<String, dynamic>? inventoryMutation,
     String? id,
     String? name,
     String? category,
@@ -633,11 +655,14 @@ class CatalogProduct {
     bool? maintainInBatches,
     String? orderGroup,
     bool clearOrderGroup = false,
+    int? sortOrder,
+    bool clearSortOrder = false,
     int? pcsPerPatti,
     int? pattiPerOuter,
     int? pcsPerOuter,
     int? pcsPerJar,
   }) => CatalogProduct(
+    inventoryMutation: inventoryMutation ?? this.inventoryMutation,
     id: id ?? this.id,
     name: name ?? this.name,
     category: category ?? this.category,
@@ -682,6 +707,7 @@ class CatalogProduct {
     rateOfDuty: rateOfDuty ?? this.rateOfDuty,
     maintainInBatches: maintainInBatches ?? this.maintainInBatches,
     orderGroup: clearOrderGroup ? null : (orderGroup ?? this.orderGroup),
+    sortOrder: clearSortOrder ? null : (sortOrder ?? this.sortOrder),
     pcsPerPatti: pcsPerPatti ?? this.pcsPerPatti,
     pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
     pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
@@ -692,6 +718,7 @@ class CatalogProduct {
     'id': id,
     'name': name,
     'category': category,
+    if (inventoryMutation != null) '_inventoryMutation': inventoryMutation,
     'subcategory': subcategory,
     'company': company,
     'firm': firm,
@@ -732,6 +759,7 @@ class CatalogProduct {
     if (maintainInBatches) 'maintainInBatches': maintainInBatches,
     if (orderGroup != null && orderGroup!.trim().isNotEmpty)
       'orderGroup': orderGroup!.trim(),
+    if (sortOrder != null) 'sortOrder': sortOrder,
     if (pcsPerPatti > 0) 'pcsPerPatti': pcsPerPatti,
     if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
     if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
@@ -739,6 +767,9 @@ class CatalogProduct {
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
+    inventoryMutation: json['_inventoryMutation'] is Map
+        ? Map<String, dynamic>.from(json['_inventoryMutation'] as Map)
+        : null,
     id: json['id'] as String,
     name: json['name'] as String,
     category: json['category'] as String? ?? 'General',
@@ -783,6 +814,7 @@ class CatalogProduct {
     rateOfDuty: json['rateOfDuty'] as String? ?? '',
     maintainInBatches: json['maintainInBatches'] as bool? ?? false,
     orderGroup: (json['orderGroup'] as String?)?.trim(),
+    sortOrder: (json['sortOrder'] as num?)?.toInt(),
     pcsPerPatti: (json['pcsPerPatti'] as num?)?.toInt() ?? 0,
     pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
     pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
@@ -1273,8 +1305,9 @@ class SalesOrderModel {
       totalQuantity: totalQuantity ?? this.totalQuantity,
       status: status ?? this.status,
       notes: notes ?? this.notes,
-      noOrderReason:
-          clearNoOrderReason ? null : (noOrderReason ?? this.noOrderReason),
+      noOrderReason: clearNoOrderReason
+          ? null
+          : (noOrderReason ?? this.noOrderReason),
       visitedOnLocation: visitedOnLocation ?? this.visitedOnLocation,
       visitDistanceMeters: visitDistanceMeters ?? this.visitDistanceMeters,
       visitLatitude: visitLatitude ?? this.visitLatitude,
@@ -1377,7 +1410,10 @@ class SalesOrderModel {
   static String firmTag(String firm) {
     if (firm == 'Purva Enterprises') return 'P';
     if (firm == 'Manas Sales') return 'M';
-    final clean = firm.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final clean = firm.trim().toUpperCase().replaceAll(
+      RegExp(r'[^A-Z0-9]'),
+      '',
+    );
     return clean.isEmpty ? 'F' : clean.substring(0, 1);
   }
 
@@ -1454,33 +1490,35 @@ class SalesOrderModel {
     final baseId = _stripSplitIdSuffix(order.id);
     final baseOrderNo = _stripSplitOrderNoSuffix(order.orderNumber);
 
-    return orderedFirms.map((f) {
-      final firmItems = byFirm[f]!;
-      final sliceAmount = firmItems.fold<double>(
-        0.0,
-        (sum, it) => sum + it.subtotal,
-      );
-      final sliceQty = firmItems.fold<int>(
-        0,
-        (sum, it) => sum + it.totalUnits,
-      );
-      final isPrimary = keepOriginalPrimaryId && f == primaryFirm;
-      return order.copyWith(
-        id: isPrimary
-            ? order.id
-            : (keepOriginalPrimaryId
-                  ? '${baseId}__${firmSlug(f)}'
-                  : '${baseId}_${firmSlug(f)}'),
-        orderNumber: isPrimary
-            ? order.orderNumber
-            : '$baseOrderNo-${firmTag(f)}',
-        firm: f,
-        items: firmItems,
-        totalAmount: sliceAmount,
-        totalQuantity: sliceQty,
-        updatedAt: order.updatedAt,
-      );
-    }).toList(growable: false);
+    return orderedFirms
+        .map((f) {
+          final firmItems = byFirm[f]!;
+          final sliceAmount = firmItems.fold<double>(
+            0.0,
+            (sum, it) => sum + it.subtotal,
+          );
+          final sliceQty = firmItems.fold<int>(
+            0,
+            (sum, it) => sum + it.totalUnits,
+          );
+          final isPrimary = keepOriginalPrimaryId && f == primaryFirm;
+          return order.copyWith(
+            id: isPrimary
+                ? order.id
+                : (keepOriginalPrimaryId
+                      ? '${baseId}__${firmSlug(f)}'
+                      : '${baseId}_${firmSlug(f)}'),
+            orderNumber: isPrimary
+                ? order.orderNumber
+                : '$baseOrderNo-${firmTag(f)}',
+            firm: f,
+            items: firmItems,
+            totalAmount: sliceAmount,
+            totalQuantity: sliceQty,
+            updatedAt: order.updatedAt,
+          );
+        })
+        .toList(growable: false);
   }
 
   /// Combines one or more firm orders from the same outlet booking session into
@@ -1507,9 +1545,7 @@ class SalesOrderModel {
       );
     }
     final first = orders.first;
-    final combinedItems = <OrderItem>[
-      for (final ord in orders) ...ord.items,
-    ];
+    final combinedItems = <OrderItem>[for (final ord in orders) ...ord.items];
     final combinedOrder = first.copyWith(
       shopAddress: resolvedAddress,
       items: combinedItems,

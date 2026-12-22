@@ -788,11 +788,8 @@ void main() {
           tester.widget<TextField>(splitUpiField).controller?.text,
           '200',
         );
-        final splitCashField = find.byKey(const ValueKey('split_cash_input'));
-        expect(
-          tester.widget<TextField>(splitCashField).controller?.text,
-          isEmpty,
-        );
+        expect(find.byKey(const ValueKey('split_mode_cash')), findsOneWidget);
+        expect(find.byKey(const ValueKey('split_cash_input')), findsNothing);
 
         final submitSplitBtn = find.byKey(
           const ValueKey('split_payment_submit_btn'),

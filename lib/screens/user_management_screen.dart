@@ -7,6 +7,8 @@ import '../providers/collection_provider.dart';
 import '../models/user_model.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
+import '../widgets/assign_routes_dialog.dart';
+import '../widgets/location_outlet_picker.dart';
 import 'live_staff_locations_screen.dart';
 
 class UserManagementScreen extends StatefulWidget {
@@ -28,6 +30,10 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
   }
 
   void _showQuickAssignRoutesDialog(BuildContext context, UserModel user) {
+    if (user.isLocation) {
+      AssignRoutesDialog.show(context, initialUser: user);
+      return;
+    }
     final auth = context.read<AuthProvider>();
     final collectionProvider = context.read<CollectionProvider>();
     final allRoutes = collectionProvider.allRoutes;
@@ -266,6 +272,7 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
     final passCtrl = TextEditingController(text: userToEdit?.actualPassword ?? 'pass123');
     UserRole selectedRole = userToEdit?.role ?? UserRole.salesman;
     List<String> assignedRouteIds = List<String>.from(userToEdit?.assignedRouteIds ?? []);
+    Set<String> assignedShopIds = Set<String>.from(userToEdit?.assignedShopIds ?? []);
     bool obscurePassword = true;
     String routeSearchQuery = '';
     final routeSearchCtrl = TextEditingController();
@@ -401,6 +408,16 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                             ],
                           ),
                         ),
+                        DropdownMenuItem(
+                          value: UserRole.location,
+                          child: Row(
+                            children: [
+                              Icon(Icons.location_on_outlined, size: 17, color: Color(0xFF0D9488)),
+                              SizedBox(width: 8),
+                              Text('Location'),
+                            ],
+                          ),
+                        ),
                       ],
                       onChanged: (newRole) {
                         if (newRole != null) {
@@ -432,6 +449,26 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                    ] else if (selectedRole == UserRole.location) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF0FDFA),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFF99F6E4)),
+                        ),
+                        child: LocationOutletPicker(
+                          routes: allRoutes,
+                          allShops: allShops,
+                          selectedShopIds: assignedShopIds,
+                          formatRouteName: collectionProvider.formatBillingDisplay,
+                          formatOutletName: collectionProvider.formatOutletDisplay,
+                          maxListHeight: 200,
+                          onSelectionChanged: (next) {
+                            setModalState(() => assignedShopIds = next);
+                          },
                         ),
                       ),
                     ] else ...[
@@ -609,7 +646,17 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                   final effectiveRoutes = selectedRole == UserRole.superAdmin ||
                           selectedRole == UserRole.office
                       ? const <String>[]
-                      : assignedRouteIds;
+                      : (selectedRole == UserRole.location
+                            ? allShops
+                                  .where((s) => assignedShopIds.contains(s.id))
+                                  .map((s) => s.routeId)
+                                  .where((id) => id.isNotEmpty)
+                                  .toSet()
+                                  .toList()
+                            : assignedRouteIds);
+                  final effectiveShops = selectedRole == UserRole.location
+                      ? assignedShopIds.toList()
+                      : const <String>[];
                   final user = UserModel(
                     id: userToEdit?.id ?? 'user_${DateTime.now().millisecondsSinceEpoch}',
                     phone: cleanPhone,
@@ -617,7 +664,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                     role: selectedRole,
                     password: cleanPass,
                     assignedRouteIds: effectiveRoutes,
-                    routeExpiresAt: effectiveRoutes.isEmpty
+                    assignedShopIds: effectiveShops,
+                    routeExpiresAt: (effectiveRoutes.isEmpty ||
+                            selectedRole == UserRole.location)
                         ? null
                         : UserModel.computeNext10PmExpiry(),
                     isActive: userToEdit?.isActive ?? true,
@@ -847,6 +896,8 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                       const SizedBox(width: 6),
                       _buildRoleFilterChip('Driver', UserRole.driver, Icons.local_shipping_outlined),
                       const SizedBox(width: 6),
+                      _buildRoleFilterChip('Location', UserRole.location, Icons.location_on_outlined),
+                      const SizedBox(width: 6),
                       _buildRoleFilterChip('Office', UserRole.office, Icons.business_center_outlined),
                     ],
                   ),
@@ -914,6 +965,10 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                         case UserRole.order:
                           badgeColor = const Color(0xFF7C3AED);
                           roleIcon = Icons.shopping_bag_rounded;
+                          break;
+                        case UserRole.location:
+                          badgeColor = const Color(0xFF0D9488);
+                          roleIcon = Icons.location_on_rounded;
                           break;
                       }
 
@@ -1087,7 +1142,17 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                                             'Full Master Access (All Routes & Firms)',
                                             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8)),
                                           )
-                                        : assignedRoutes.isEmpty
+                                        : user.isLocation
+                                            ? (user.assignedShopIds.isEmpty
+                                                  ? const Text(
+                                                      'No outlets selected yet (Tap Select to tick outlets)',
+                                                      style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8), fontStyle: FontStyle.italic),
+                                                    )
+                                                  : Text(
+                                                      '${user.assignedShopIds.length} outlet(s) selected across ${assignedRoutes.length} route(s)',
+                                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0F766E)),
+                                                    ))
+                                            : assignedRoutes.isEmpty
                                             ? Text(
                                                 user.isDriver
                                                     ? 'No route assigned (Delivery locked until assigned)'
@@ -1134,7 +1199,9 @@ class _UserManagementScreenState extends State<UserManagementScreen> {
                                     OutlinedButton.icon(
                                       icon: const Icon(Icons.edit_road_rounded, size: 14),
                                       label: Text(
-                                        assignedRoutes.isEmpty ? 'Assign' : 'Change',
+                                        user.isLocation
+                                            ? (user.assignedShopIds.isEmpty ? 'Select' : 'Outlets')
+                                            : (assignedRoutes.isEmpty ? 'Assign' : 'Change'),
                                         style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                                       ),
                                       style: OutlinedButton.styleFrom(

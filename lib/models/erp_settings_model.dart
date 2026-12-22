@@ -348,16 +348,108 @@ class ErpPrintSettings {
   }
 }
 
+/// Settings for the Tally-style Delivery Load Sheet PDF (orientation,
+/// multi-column layout, readable text size, and combining Outlets on page 1).
+class ErpLoadSheetSettings {
+  final bool landscape;
+  final int columnsPerPage;
+  final bool combineOutletsInSecondColumn;
+  final double fontSize;
+  final int rowsPerColumn;
+  final bool showCartoonFormula;
+  final bool includeItemSheetByDefault;
+  final bool includeBillingSheetByDefault;
+
+  const ErpLoadSheetSettings({
+    this.landscape = false,
+    this.columnsPerPage = 1,
+    this.combineOutletsInSecondColumn = false,
+    this.fontSize = 10.5,
+    this.rowsPerColumn = 36,
+    this.showCartoonFormula = true,
+    this.includeItemSheetByDefault = true,
+    this.includeBillingSheetByDefault = true,
+  });
+
+  ErpLoadSheetSettings copyWith({
+    bool? landscape,
+    int? columnsPerPage,
+    bool? combineOutletsInSecondColumn,
+    double? fontSize,
+    int? rowsPerColumn,
+    bool? showCartoonFormula,
+    bool? includeItemSheetByDefault,
+    bool? includeBillingSheetByDefault,
+  }) {
+    return ErpLoadSheetSettings(
+      landscape: landscape ?? this.landscape,
+      columnsPerPage: (columnsPerPage ?? this.columnsPerPage).clamp(1, 2),
+      combineOutletsInSecondColumn:
+          combineOutletsInSecondColumn ?? this.combineOutletsInSecondColumn,
+      fontSize: (fontSize ?? this.fontSize).clamp(7.5, 13.0).toDouble(),
+      rowsPerColumn: (rowsPerColumn ?? this.rowsPerColumn).clamp(10, 48),
+      showCartoonFormula: showCartoonFormula ?? this.showCartoonFormula,
+      includeItemSheetByDefault:
+          includeItemSheetByDefault ?? this.includeItemSheetByDefault,
+      includeBillingSheetByDefault:
+          includeBillingSheetByDefault ?? this.includeBillingSheetByDefault,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'loadSheetVersion': 2,
+    'landscape': landscape,
+    'columnsPerPage': columnsPerPage,
+    'combineOutletsInSecondColumn': combineOutletsInSecondColumn,
+    'fontSize': fontSize,
+    'rowsPerColumn': rowsPerColumn,
+    'showCartoonFormula': showCartoonFormula,
+    'includeItemSheetByDefault': includeItemSheetByDefault,
+    'includeBillingSheetByDefault': includeBillingSheetByDefault,
+  };
+
+  factory ErpLoadSheetSettings.fromJson(Map<String, dynamic> json) {
+    const d = ErpLoadSheetSettings();
+    // Upgrade stale pre-v2 intermediate drafts (when landscape/18-row defaults existed)
+    if ((json['loadSheetVersion'] as num?)?.toInt() != 2) {
+      return d;
+    }
+    return ErpLoadSheetSettings(
+      landscape: json['landscape'] as bool? ?? d.landscape,
+      columnsPerPage: ((json['columnsPerPage'] as num?)?.toInt() ?? d.columnsPerPage)
+          .clamp(1, 2),
+      combineOutletsInSecondColumn:
+          json['combineOutletsInSecondColumn'] as bool? ??
+          d.combineOutletsInSecondColumn,
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? d.fontSize)
+          .clamp(7.5, 13.0)
+          .toDouble(),
+      rowsPerColumn: ((json['rowsPerColumn'] as num?)?.toInt() ?? d.rowsPerColumn)
+          .clamp(10, 48),
+      showCartoonFormula:
+          json['showCartoonFormula'] as bool? ?? d.showCartoonFormula,
+      includeItemSheetByDefault:
+          json['includeItemSheetByDefault'] as bool? ??
+          d.includeItemSheetByDefault,
+      includeBillingSheetByDefault:
+          json['includeBillingSheetByDefault'] as bool? ??
+          d.includeBillingSheetByDefault,
+    );
+  }
+}
+
 /// The whole company configuration reachable from ERP > Settings.
 class ErpSettings {
   final Map<String, FirmBillProfile> firmProfiles;
   final Map<String, InvoiceSeriesConfig> salesSeries;
   final ErpPrintSettings print;
+  final ErpLoadSheetSettings loadSheet;
 
   const ErpSettings({
     required this.firmProfiles,
     required this.salesSeries,
     required this.print,
+    this.loadSheet = const ErpLoadSheetSettings(),
   });
 
   static ErpSettings get defaults => ErpSettings(
@@ -371,6 +463,7 @@ class ErpSettings {
       'manas': InvoiceSeriesConfig.defaultsFor('manas'),
     },
     print: const ErpPrintSettings(),
+    loadSheet: const ErpLoadSheetSettings(),
   );
 
   FirmBillProfile profileFor(String id) =>
@@ -391,11 +484,13 @@ class ErpSettings {
     Map<String, FirmBillProfile>? firmProfiles,
     Map<String, InvoiceSeriesConfig>? salesSeries,
     ErpPrintSettings? print,
+    ErpLoadSheetSettings? loadSheet,
   }) {
     return ErpSettings(
       firmProfiles: firmProfiles ?? this.firmProfiles,
       salesSeries: salesSeries ?? this.salesSeries,
       print: print ?? this.print,
+      loadSheet: loadSheet ?? this.loadSheet,
     );
   }
 
@@ -404,6 +499,7 @@ class ErpSettings {
     'firmProfiles': firmProfiles.map((k, v) => MapEntry(k, v.toJson())),
     'salesSeries': salesSeries.map((k, v) => MapEntry(k, v.toJson())),
     'print': print.toJson(),
+    'loadSheet': loadSheet.toJson(),
   };
 
   factory ErpSettings.fromJson(Map<String, dynamic> json) {
@@ -411,6 +507,7 @@ class ErpSettings {
     final profilesJson = json['firmProfiles'];
     final seriesJson = json['salesSeries'];
     final printJson = json['print'];
+    final loadSheetJson = json['loadSheet'];
     return ErpSettings(
       firmProfiles: {
         ...base.firmProfiles,
@@ -431,6 +528,11 @@ class ErpSettings {
       print: printJson is Map
           ? ErpPrintSettings.fromJson(Map<String, dynamic>.from(printJson))
           : base.print,
+      loadSheet: loadSheetJson is Map
+          ? ErpLoadSheetSettings.fromJson(
+              Map<String, dynamic>.from(loadSheetJson),
+            )
+          : base.loadSheet,
     );
   }
 }

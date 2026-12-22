@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../models/vehicle_collection_model.dart';
 import '../providers/collection_provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 
@@ -704,6 +705,14 @@ class _VehicleCollectionScreenState extends State<VehicleCollectionScreen> {
                                     const SnackBar(content: Text('WhatsApp slip copied!')),
                                   );
                                 } else if (val == 'delete') {
+                                  final ok = await confirmDeleteAction(
+                                    ctx,
+                                    title: 'Delete Collection Slip?',
+                                    message:
+                                        'Permanently delete slip for ${item.vehicleNo} (By ${item.employeeName})?',
+                                    confirmLabel: 'Delete Slip',
+                                  );
+                                  if (!ok) return;
                                   await provider.deleteVehicleCollection(item.id);
                                   if (ctx.mounted) {
                                     Navigator.pop(ctx);

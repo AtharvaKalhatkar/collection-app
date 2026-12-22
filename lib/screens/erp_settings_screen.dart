@@ -36,7 +36,7 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
     _tabs.addListener(() => setState(() {}));
     _draft = context.read<CollectionProvider>().erpSettings;
     _firmId = FirmDetailsHelper.profileIds.first;
@@ -206,6 +206,7 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
                 Tab(text: 'LETTERHEAD'),
                 Tab(text: 'INVOICE SERIES'),
                 Tab(text: 'PRINT'),
+                Tab(text: 'LOAD SHEET'),
               ],
             ),
           ),
@@ -217,6 +218,7 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
                 _letterheadTab(profile, series),
                 _seriesTab(),
                 _printTab(),
+                _loadSheetTab(),
               ],
             ),
           ),
@@ -568,6 +570,244 @@ class _ErpSettingsScreenState extends State<ErpSettingsScreen>
                   onChanged: (v) =>
                       updatePrint(print.copyWith(footerText: v)),
                 ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _loadSheetTab() {
+    final ls = _draft.loadSheet;
+    void updateLoadSheet(ErpLoadSheetSettings next) {
+      setState(() {
+        _draft = _draft.copyWith(loadSheet: next);
+        _dirty = true;
+      });
+    }
+
+    const fontSizes = [8.5, 9.5, 10.5, 11.5, 12.5];
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        _ConfigCard(
+          title: 'PAGE LAYOUT & COLUMNS',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'PAGE ORIENTATION',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: TallyPalette.textMuted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    key: const Key('load_sheet_orientation_landscape'),
+                    label: const Text('Landscape (Wide)'),
+                    selected: ls.landscape,
+                    onSelected: (_) =>
+                        updateLoadSheet(ls.copyWith(landscape: true)),
+                  ),
+                  ChoiceChip(
+                    key: const Key('load_sheet_orientation_portrait'),
+                    label: const Text('Portrait (Tall)'),
+                    selected: !ls.landscape,
+                    onSelected: (_) =>
+                        updateLoadSheet(ls.copyWith(landscape: false)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'COLUMNS PER PAGE',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: TallyPalette.textMuted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    key: const Key('load_sheet_cols_2'),
+                    label: const Text('2 Columns Side-by-Side'),
+                    selected: ls.columnsPerPage == 2,
+                    onSelected: (_) =>
+                        updateLoadSheet(ls.copyWith(columnsPerPage: 2)),
+                  ),
+                  ChoiceChip(
+                    key: const Key('load_sheet_cols_1'),
+                    label: const Text('1 Column Full Width'),
+                    selected: ls.columnsPerPage == 1,
+                    onSelected: (_) =>
+                        updateLoadSheet(ls.copyWith(columnsPerPage: 1)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile.adaptive(
+                  key: const Key('load_sheet_combine_outlets_switch'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Put Outlets / Billing sheet in empty 2nd column',
+                    style: TextStyle(fontSize: 13, color: TallyPalette.textDark),
+                  ),
+                  subtitle: const Text(
+                    'When Items fit in Column 1 on the last page, print the outlet billing table right next to it instead of wasting page 2.',
+                    style: TextStyle(fontSize: 11, color: TallyPalette.textMuted),
+                  ),
+                  value: ls.combineOutletsInSecondColumn,
+                  onChanged: ls.columnsPerPage == 2
+                      ? (v) => updateLoadSheet(
+                          ls.copyWith(combineOutletsInSecondColumn: v),
+                        )
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _ConfigCard(
+          title: 'READABILITY & ROW DENSITY',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'TEXT SIZE (PT)',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.5,
+                  color: TallyPalette.textMuted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final sz in fontSizes)
+                    ChoiceChip(
+                      key: Key('load_sheet_font_${sz.toStringAsFixed(1)}'),
+                      label: Text('${sz.toStringAsFixed(1)} pt'),
+                      selected: (ls.fontSize - sz).abs() < 0.05,
+                      onSelected: (_) =>
+                          updateLoadSheet(ls.copyWith(fontSize: sz)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'ROWS PER COLUMN',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: TallyPalette.textMuted,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Lower if large font wraps long product names across pages',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: TallyPalette.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('load_sheet_rows_dec'),
+                    onPressed: ls.rowsPerColumn > 10
+                        ? () => updateLoadSheet(
+                            ls.copyWith(rowsPerColumn: ls.rowsPerColumn - 1),
+                          )
+                        : null,
+                    icon: const Icon(Icons.remove_circle_outline),
+                  ),
+                  Container(
+                    key: const Key('load_sheet_rows_value'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: TallyPalette.borderSlate),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '${ls.rowsPerColumn}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: TallyPalette.textDark,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('load_sheet_rows_inc'),
+                    onPressed: ls.rowsPerColumn < 48
+                        ? () => updateLoadSheet(
+                            ls.copyWith(rowsPerColumn: ls.rowsPerColumn + 1),
+                          )
+                        : null,
+                    icon: const Icon(Icons.add_circle_outline),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _ConfigCard(
+          title: 'DEFAULT SHEET SECTIONS',
+          child: Column(
+            children: [
+              _TallySwitchRow(
+                label: 'Include Loading Item Sheet by default',
+                value: ls.includeItemSheetByDefault,
+                onChanged: (v) => updateLoadSheet(
+                  ls.copyWith(includeItemSheetByDefault: v),
+                ),
+              ),
+              _TallySwitchRow(
+                label: 'Include Loading Billing (Outlet) Sheet by default',
+                value: ls.includeBillingSheetByDefault,
+                onChanged: (v) => updateLoadSheet(
+                  ls.copyWith(includeBillingSheetByDefault: v),
+                ),
+              ),
+              _TallySwitchRow(
+                label: 'Show (1 cartoon=X) pack conversion under items',
+                value: ls.showCartoonFormula,
+                onChanged: (v) => updateLoadSheet(
+                  ls.copyWith(showCartoonFormula: v),
+                ),
+              ),
             ],
           ),
         ),

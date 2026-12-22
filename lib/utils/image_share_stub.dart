@@ -30,3 +30,16 @@ Future<void> shareOrDownloadImageImpl(
     );
   } catch (_) {}
 }
+
+Future<void> shareOrDownloadPdfImpl(
+  Uint8List pdfBytes, {
+  required String filename,
+  String title = 'Load Sheet PDF',
+}) async {
+  try {
+    await Printing.sharePdf(
+      bytes: pdfBytes,
+      filename: filename.endsWith('.pdf') ? filename : '$filename.pdf',
+    );
+  } catch (_) {}
+}

@@ -33,9 +33,66 @@ git config user.email "atharva@collectionapp.local"
 # Clean up heavy symbols files if any
 find . -name "*.symbols" -delete
 
+# Stage 1: Push asset snapshot to get immutable commit SHA for jsDelivr Cloudflare CDN
 git add -A
 if ! git diff --cached --quiet; then
-  git commit -m "Deploy Flutter Web to GitHub Pages $(date +'%Y-%m-%d %H:%M:%S')"
+  git commit -m "Deploy Flutter Web assets $(date +'%Y-%m-%d %H:%M:%S')"
+  git push origin gh-pages
+fi
+ASSET_SHA=$(git rev-parse HEAD)
+CDN_BASE="https://cdn.jsdelivr.net/gh/AtharvaKalhatkar/collection-app@${ASSET_SHA}"
+
+echo ""
+echo "⚡ Wiring Cloudflare/jsDelivr fast bootstrap (@${ASSET_SHA})..."
+python3 - "$ASSET_SHA" "$CDN_BASE" << 'PYEOF'
+import pathlib, re, sys
+
+sha, cdn_base = sys.argv[1], sys.argv[2]
+
+sw_path = pathlib.Path('sw.js')
+sw = sw_path.read_text()
+sw = re.sub(r"const CDN_BASE = '[^']*';", f"const CDN_BASE = '{cdn_base}';", sw)
+sw_path.write_text(sw)
+
+bs_path = pathlib.Path('flutter_bootstrap.js')
+bs = bs_path.read_text()
+if '_flutter.loader.load();' in bs:
+    smart_loader = f"""(async function() {{
+  var cdn = '{cdn_base}';
+  var useCdn = false;
+  try {{
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function() {{ ctrl.abort(); }}, 3500) : null;
+    var probe = await fetch(cdn + '/version.json', {{
+      mode: 'cors',
+      cache: 'force-cache',
+      signal: ctrl ? ctrl.signal : undefined
+    }});
+    if (timer) clearTimeout(timer);
+    useCdn = !!(probe && probe.ok);
+  }} catch (_) {{}}
+  var cfg = useCdn ? {{ canvasKitBaseUrl: cdn + '/canvaskit/', entrypointBaseUrl: cdn + '/' }} : {{}};
+  await _flutter.loader.load({{ config: cfg }});
+}})();"""
+    bs = bs.replace('_flutter.loader.load();', smart_loader)
+    bs_path.write_text(bs)
+PYEOF
+
+# Warm jsDelivr edge cache BEFORE publishing updated flutter_bootstrap.js + sw.js
+for attempt in 1 2 3 4 5; do
+  STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${CDN_BASE}/version.json" || echo "000")
+  if [ "$STATUS" = "200" ]; then
+    break
+  fi
+  sleep 2
+done
+curl -s --compressed --max-time 20 -o /dev/null "${CDN_BASE}/main.dart.js" || true
+curl -s --compressed --max-time 20 -o /dev/null "${CDN_BASE}/canvaskit/chromium/canvaskit.wasm" || true
+curl -s --compressed --max-time 10 -o /dev/null "${CDN_BASE}/canvaskit/chromium/canvaskit.js" || true
+
+git add -A
+if ! git diff --cached --quiet; then
+  git commit -m "Deploy Flutter Web CDN bootstrap $(date +'%Y-%m-%d %H:%M:%S')"
   git push origin gh-pages
   echo "✅ Changes pushed successfully."
 else

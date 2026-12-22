@@ -11,7 +11,6 @@ import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
 import '../utils/marathi_search_helper.dart';
-import '../utils/theme.dart';
 
 /// Return value when [ErpOrderBillingSheetDialog] completes:
 /// - [generatedBills] is non-empty if the user converted adjusted orders into
@@ -24,6 +23,7 @@ class ErpLoadSheetDialogResult {
   final List<SalesOrderModel> updatedOrders;
   final List<SalesBillModel> generatedBills;
   final bool printLoadSheetNow;
+  final bool shareLoadSheetNow;
   final bool includeItemSheet;
   final bool includeBillingSheet;
 
@@ -31,6 +31,7 @@ class ErpLoadSheetDialogResult {
     this.updatedOrders = const [],
     this.generatedBills = const [],
     this.printLoadSheetNow = false,
+    this.shareLoadSheetNow = false,
     this.includeItemSheet = true,
     this.includeBillingSheet = true,
   });
@@ -111,6 +112,7 @@ class _MutableLineState {
   int returns;
   double mrp;
   double rate;
+  final double initialRate;
   double discPercent;
   final double gstPercent;
   final int unitsPerCase;
@@ -137,7 +139,8 @@ class _MutableLineState {
     required this.gstPercent,
     required this.unitsPerCase,
     required this.unit,
-  }) : qtyCtrl = TextEditingController(text: '$toBeBilledQty'),
+  }) : initialRate = rate,
+       qtyCtrl = TextEditingController(text: '$toBeBilledQty'),
        mrpCtrl = TextEditingController(text: _fmtNum(mrp)),
        rateCtrl = TextEditingController(text: _fmtRate(rate)),
        dmgCtrl = TextEditingController(text: '$damage'),
@@ -237,6 +240,7 @@ class _ErpOrderBillingSheetDialogState
   String? _selectedOrderId;
   String? _selectedSkuKey;
   bool _busy = false;
+  bool _hasUnsavedEdits = false;
   bool _includeItemSheet = true;
   bool _includeBillingSheet = true;
 
@@ -245,6 +249,11 @@ class _ErpOrderBillingSheetDialogState
     super.initState();
     _step = widget.initialStep.clamp(0, 1);
     _orders = List<SalesOrderModel>.from(widget.orders);
+    try {
+      final ls = context.read<CollectionProvider>().erpSettings.loadSheet;
+      _includeItemSheet = ls.includeItemSheetByDefault;
+      _includeBillingSheet = ls.includeBillingSheetByDefault;
+    } catch (_) {}
     _initStateMaps();
   }
 
@@ -264,15 +273,16 @@ class _ErpOrderBillingSheetDialogState
           variantLabel: it.variantLabel,
         );
         final prod = OrderCatalogService.findProductById(it.productId);
-        final resolvedMrp = pricing.mrp > 0
-            ? pricing.mrp
-            : (prod?.mrp ?? 0.0);
+        final resolvedMrp = pricing.mrp > 0 ? pricing.mrp : (prod?.mrp ?? 0.0);
         final resolvedRate = it.rate > 0
             ? it.rate
             : (pricing.rate > 0 ? pricing.rate : pricing.purchaseRate);
-        final resolvedGst =
-            pricing.gstPercent > 0 ? pricing.gstPercent : it.gstPercent;
-        final upc = it.unitsPerCase > 0 ? it.unitsPerCase : pricing.unitsPerCase;
+        final resolvedGst = pricing.gstPercent > 0
+            ? pricing.gstPercent
+            : it.gstPercent;
+        final upc = it.unitsPerCase > 0
+            ? it.unitsPerCase
+            : pricing.unitsPerCase;
         final liveStk = OrderCatalogService.getLiveStock(
           it.productId,
           variantLabel: it.variantLabel,
@@ -355,12 +365,14 @@ class _ErpOrderBillingSheetDialogState
     if (hsn.isNotEmpty) {
       return hsn.length > 8 ? hsn.substring(0, 8) : hsn;
     }
-    final compClean =
-        item.company.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+    final compClean = item.company
+        .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
+        .toUpperCase();
     final prefix = compClean.length >= 3
         ? compClean.substring(0, 3)
         : compClean.padRight(3, 'X');
-    final numTag = (item.productId.codeUnits.fold<int>(
+    final numTag =
+        (item.productId.codeUnits.fold<int>(
               0,
               (h, c) => (h * 31 + c) & 0x7fffffff,
             ) %
@@ -393,7 +405,9 @@ class _ErpOrderBillingSheetDialogState
           variantLabel: l.sourceItem.variantLabel,
           includeOrderReservations: false,
         );
-        final prod = OrderCatalogService.findProductById(l.sourceItem.productId);
+        final prod = OrderCatalogService.findProductById(
+          l.sourceItem.productId,
+        );
         map
             .putIfAbsent(
               l.itemKey,
@@ -420,7 +434,9 @@ class _ErpOrderBillingSheetDialogState
         final aShort = a.totalToBeBilled > a.liveStock ? 0 : 1;
         final bShort = b.totalToBeBilled > b.liveStock ? 0 : 1;
         if (aShort != bShort) return aShort.compareTo(bShort);
-        return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+        return a.displayName.toLowerCase().compareTo(
+          b.displayName.toLowerCase(),
+        );
       });
     return list;
   }
@@ -445,35 +461,6 @@ class _ErpOrderBillingSheetDialogState
       line.orgQty,
     );
     _syncQtyText(line, derived);
-  }
-
-  void _autoSplitProRata(_SkuGroup sku) {
-    final avail = sku.liveStock.floor();
-    if (avail <= 0) {
-      for (final l in sku.lines) {
-        _syncQtyText(l, 0);
-      }
-      setState(() {});
-      return;
-    }
-    final totalReq = sku.lines.fold<int>(0, (s, l) => s + l.orgQty);
-    if (totalReq <= avail) {
-      for (final l in sku.lines) {
-        _syncQtyText(l, (l.orgQty - l.damage - l.returns).clamp(0, l.orgQty));
-      }
-      setState(() {});
-      return;
-    }
-    int assigned = 0;
-    for (int i = 0; i < sku.lines.length; i++) {
-      final l = sku.lines[i];
-      final int share = i == sku.lines.length - 1
-          ? (avail - assigned).clamp(0, l.orgQty)
-          : ((l.orgQty / totalReq) * avail).floor();
-      assigned += share;
-      _syncQtyText(l, share);
-    }
-    setState(() {});
   }
 
   void _removeZeroStockOrQty() {
@@ -505,13 +492,17 @@ class _ErpOrderBillingSheetDialogState
     } else if (skus.isEmpty) {
       _selectedSkuKey = null;
     }
-    setState(() {});
+    setState(() {
+      if (removed > 0) {
+        _hasUnsavedEdits = true;
+      }
+    });
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             removed > 0
-                ? 'Removed $removed zero-stock / zero-qty line(s).'
+                ? 'Removed $removed zero-stock / zero-qty line(s). Press Save to enable Generate / Share.'
                 : 'No zero-stock or zero-qty lines to remove.',
           ),
         ),
@@ -550,7 +541,43 @@ class _ErpOrderBillingSheetDialogState
     );
   }
 
-  Future<void> _saveAndGenerateLoadSheet(CollectionProvider provider) async {
+  Future<void> _saveEditsInPlace(CollectionProvider provider) async {
+    if (_selectedOrders.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Select at least 1 outlet to save changes.'),
+        ),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final updatedOrders = await _persistEditsToOrders(provider);
+      final updatedById = {for (final o in updatedOrders) o.id: o};
+      if (!mounted) return;
+      setState(() {
+        _orders = _orders
+            .map((o) => updatedById[o.id] ?? o)
+            .toList(growable: false);
+        _hasUnsavedEdits = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Saved item changes. Generate & Share Load Sheet are now enabled.',
+          ),
+          backgroundColor: Color(0xFF15803D),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _generateLoadSheet(
+    CollectionProvider provider, {
+    bool shareOnly = false,
+  }) async {
     if (_selectedOrders.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -559,22 +586,26 @@ class _ErpOrderBillingSheetDialogState
       );
       return;
     }
-    setState(() => _busy = true);
-    try {
-      final updatedOrders = await _persistEditsToOrders(provider);
-      if (!mounted) return;
-      Navigator.pop(
-        context,
-        ErpLoadSheetDialogResult(
-          updatedOrders: updatedOrders,
-          printLoadSheetNow: true,
-          includeItemSheet: _includeItemSheet,
-          includeBillingSheet: _includeBillingSheet,
+    if (_hasUnsavedEdits) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Press Save first before generating or sharing Load Sheet.',
+          ),
         ),
       );
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      return;
     }
+    Navigator.pop(
+      context,
+      ErpLoadSheetDialogResult(
+        updatedOrders: _selectedOrders,
+        printLoadSheetNow: !shareOnly,
+        shareLoadSheetNow: shareOnly,
+        includeItemSheet: _includeItemSheet,
+        includeBillingSheet: _includeBillingSheet,
+      ),
+    );
   }
 
   Future<void> _continueToBilling(CollectionProvider provider) async {
@@ -595,7 +626,7 @@ class _ErpOrderBillingSheetDialogState
         SnackBar(
           backgroundColor: const Color(0xFFDC2626),
           content: Text(
-            'Stock shortage: ${over.first.displayName} ordered ${over.first.totalToBeBilled} vs Stock ${over.first.liveStock.toInt()}. Reduce qty ("kami jaste") or click Auto Split Pro-Rata.',
+            'Stock shortage: ${over.first.displayName} ordered ${over.first.totalToBeBilled} vs Stock ${over.first.liveStock.toInt()}. Reduce qty ("kami jaste") before billing.',
           ),
         ),
       );
@@ -626,6 +657,17 @@ class _ErpOrderBillingSheetDialogState
       final bills = await provider.convertOrdersBatchToBills(
         orders: updatedOrders,
         allocatedUnitsByOrderAndItemKey: allocatedByOrder,
+        saleRateUpdateItemKeysByOrder: {
+          for (final order in updatedOrders)
+            order.id: {
+              for (final line
+                  in (_linesByOrder[order.id]?.values ??
+                      const <_MutableLineState>[]))
+                if (line.toBeBilledQty > 0 &&
+                    (line.rate - line.initialRate).abs() > 0.00005)
+                  line.itemKey,
+            },
+        },
         removeZeros: true,
         createdBy: auth.currentUser?.plainName ?? 'Office Staff',
       );
@@ -655,7 +697,8 @@ class _ErpOrderBillingSheetDialogState
     final zeroCount = allSkus
         .where((s) => s.liveStock <= 0.0001 || s.totalToBeBilled <= 0)
         .length;
-    final headerTitle = widget.titleOverride ??
+    final headerTitle =
+        widget.titleOverride ??
         'SFA AUTO ORDER BILLING & LOAD SHEET  •  ${widget.firmName.toUpperCase()}';
 
     return CallbackShortcuts(
@@ -720,7 +763,9 @@ class _ErpOrderBillingSheetDialogState
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.close, color: Colors.white),
-                          onPressed: _busy ? null : () => Navigator.pop(context),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.pop(context),
                         ),
                       ],
                     ),
@@ -904,8 +949,9 @@ class _ErpOrderBillingSheetDialogState
                             label: 'Back to Outlets',
                             color: const Color(0xFF64748B),
                             icon: Icons.arrow_back_rounded,
-                            onPressed:
-                                _busy ? null : () => setState(() => _step = 0),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() => _step = 0),
                           ),
                         if (_step == 0)
                           _sfaActionButton(
@@ -913,8 +959,9 @@ class _ErpOrderBillingSheetDialogState
                             label: 'Continue to Product(s)',
                             color: const Color(0xFFD97706),
                             icon: Icons.arrow_forward_rounded,
-                            onPressed:
-                                _busy ? null : () => setState(() => _step = 1),
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() => _step = 1),
                           ),
                         if (_step == 1)
                           _sfaActionButton(
@@ -925,13 +972,36 @@ class _ErpOrderBillingSheetDialogState
                             onPressed: _busy ? null : _removeZeroStockOrQty,
                           ),
                         _sfaActionButton(
+                          key: const ValueKey('sfa_save_edits_btn'),
+                          label: 'Save',
+                          color: _hasUnsavedEdits
+                              ? const Color(0xFF2563EB)
+                              : const Color(0xFF64748B),
+                          icon: Icons.save_rounded,
+                          onPressed: (_busy || !_hasUnsavedEdits)
+                              ? null
+                              : () => _saveEditsInPlace(provider),
+                        ),
+                        _sfaActionButton(
                           key: const ValueKey('sfa_generate_load_sheet_btn'),
-                          label: 'Save & Generate Load Sheet (PDF)',
+                          label: 'Generate Load Sheet (PDF)',
                           color: const Color(0xFF1E3A5F),
                           icon: Icons.print_rounded,
-                          onPressed: _busy
+                          onPressed: (_busy || _hasUnsavedEdits)
                               ? null
-                              : () => _saveAndGenerateLoadSheet(provider),
+                              : () => _generateLoadSheet(provider),
+                        ),
+                        _sfaActionButton(
+                          key: const ValueKey('sfa_share_load_sheet_btn'),
+                          label: 'Share Load Sheet (PDF)',
+                          color: const Color(0xFF0F766E),
+                          icon: Icons.share_rounded,
+                          onPressed: (_busy || _hasUnsavedEdits)
+                              ? null
+                              : () => _generateLoadSheet(
+                                  provider,
+                                  shareOnly: true,
+                                ),
                         ),
                         _sfaActionButton(
                           key: const ValueKey('sfa_continue_to_billing_btn'),
@@ -948,8 +1018,9 @@ class _ErpOrderBillingSheetDialogState
                         ),
                         OutlinedButton(
                           key: const ValueKey('sfa_exit_btn'),
-                          onPressed:
-                              _busy ? null : () => Navigator.pop(context),
+                          onPressed: _busy
+                              ? null
+                              : () => Navigator.pop(context),
                           child: const Text('Exit'),
                         ),
                       ],
@@ -993,61 +1064,59 @@ class _ErpOrderBillingSheetDialogState
     required Color color,
     required IconData icon,
     VoidCallback? onPressed,
-  }) =>
-      ElevatedButton.icon(
-        key: key,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: color,
-          foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-        ),
-        onPressed: onPressed,
-        icon: Icon(icon, size: 16),
-        label: Text(label),
-      );
+  }) => ElevatedButton.icon(
+    key: key,
+    style: ElevatedButton.styleFrom(
+      backgroundColor: color,
+      foregroundColor: Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+    ),
+    onPressed: onPressed,
+    icon: Icon(icon, size: 16),
+    label: Text(label),
+  );
 
   /// Renders a responsive, full-width, horizontally scrollable Excel/Tally
   /// table where headers and body cells share exact column widths and vertical borders.
   Widget _responsiveGrid({
     required List<_GridCol> cols,
     required Widget Function(List<double> colWidths) bodyBuilder,
-  }) =>
-      Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border.all(color: const Color(0xFF94A3B8)),
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final sumMin = cols.fold<double>(0.0, (s, c) => s + c.minWidth);
-            final tableWidth = math.max(constraints.maxWidth, sumMin);
-            final extra = tableWidth - sumMin;
-            final flexCount = cols.where((c) => c.expand).length;
-            final extraPerFlex = flexCount > 0 ? extra / flexCount : 0.0;
-            final colWidths = <double>[
-              for (final c in cols)
-                c.expand ? (c.minWidth + extraPerFlex) : c.minWidth,
-            ];
+  }) => Container(
+    decoration: BoxDecoration(
+      color: Colors.white,
+      border: Border.all(color: const Color(0xFF94A3B8)),
+    ),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final sumMin = cols.fold<double>(0.0, (s, c) => s + c.minWidth);
+        final tableWidth = math.max(constraints.maxWidth, sumMin);
+        final extra = tableWidth - sumMin;
+        final flexCount = cols.where((c) => c.expand).length;
+        final extraPerFlex = flexCount > 0 ? extra / flexCount : 0.0;
+        final colWidths = <double>[
+          for (final c in cols)
+            c.expand ? (c.minWidth + extraPerFlex) : c.minWidth,
+        ];
 
-            return SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: tableWidth,
-                height: constraints.maxHeight,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _gridHeaderRow(cols: cols, widths: colWidths),
-                    Expanded(child: bodyBuilder(colWidths)),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
-      );
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: tableWidth,
+            height: constraints.maxHeight,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _gridHeaderRow(cols: cols, widths: colWidths),
+                Expanded(child: bodyBuilder(colWidths)),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 
   // ===========================================================================
   // VIEW 1: Outlet Grid (Top) + Selected Outlet's Editable Order Details (Bottom)
@@ -1059,7 +1128,9 @@ class _ErpOrderBillingSheetDialogState
     );
     final activeLines =
         (_linesByOrder[activeOrder.id]?.values ?? const Iterable.empty())
-            .where((l) => !_excludedCompanies.contains(l.sourceItem.company.trim()))
+            .where(
+              (l) => !_excludedCompanies.contains(l.sourceItem.company.trim()),
+            )
             .toList();
 
     const outletCols = <_GridCol>[
@@ -1150,7 +1221,9 @@ class _ErpOrderBillingSheetDialogState
                           bold: isSelected,
                         ),
                         _gridTextCell(
-                          MarathiSearchHelper.toProperEnglishName(ord.routeName),
+                          MarathiSearchHelper.toProperEnglishName(
+                            ord.routeName,
+                          ),
                           widths[2],
                           height: 32,
                         ),
@@ -1308,8 +1381,11 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) {
                                   setState(() {
                                     line.toBeBilledQty =
-                                        (int.tryParse(v.trim()) ?? 0)
-                                            .clamp(0, 1000000);
+                                        (int.tryParse(v.trim()) ?? 0).clamp(
+                                          0,
+                                          1000000,
+                                        );
+                                    _hasUnsavedEdits = true;
                                   });
                                 },
                               ),
@@ -1323,6 +1399,7 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) => setState(() {
                                   line.mrp =
                                       double.tryParse(v.trim()) ?? line.mrp;
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1335,6 +1412,7 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) => setState(() {
                                   line.rate =
                                       double.tryParse(v.trim()) ?? line.rate;
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1348,6 +1426,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     dmg: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1361,6 +1440,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     ret: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1372,8 +1452,11 @@ class _ErpOrderBillingSheetDialogState
                                 decimal: true,
                                 onChanged: (v) => setState(() {
                                   line.discPercent =
-                                      (double.tryParse(v.trim()) ?? 0.0)
-                                          .clamp(0.0, 100.0);
+                                      (double.tryParse(v.trim()) ?? 0.0).clamp(
+                                        0.0,
+                                        100.0,
+                                      );
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1579,8 +1662,9 @@ class _ErpOrderBillingSheetDialogState
                                         ),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFF1E3A5F),
-                                          borderRadius:
-                                              BorderRadius.circular(3),
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
                                         ),
                                         child: const Text(
                                           'Set',
@@ -1629,24 +1713,6 @@ class _ErpOrderBillingSheetDialogState
                 ),
               ),
             ),
-            if (activeSku != null &&
-                activeSku.totalToBeBilled > activeSku.liveStock &&
-                activeSku.liveStock > 0) ...[
-              const SizedBox(width: 8),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.purvaPrimary,
-                  foregroundColor: Colors.white,
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => _autoSplitProRata(activeSku),
-                icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
-                label: const Text(
-                  'Auto Split Pro-Rata',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
           ],
         ),
         const SizedBox(height: 4),
@@ -1706,6 +1772,7 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) => setState(() {
                                   line.mrp =
                                       double.tryParse(v.trim()) ?? line.mrp;
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1718,6 +1785,7 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) => setState(() {
                                   line.rate =
                                       double.tryParse(v.trim()) ?? line.rate;
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1733,8 +1801,11 @@ class _ErpOrderBillingSheetDialogState
                                 onChanged: (v) {
                                   setState(() {
                                     line.toBeBilledQty =
-                                        (int.tryParse(v.trim()) ?? 0)
-                                            .clamp(0, 1000000);
+                                        (int.tryParse(v.trim()) ?? 0).clamp(
+                                          0,
+                                          1000000,
+                                        );
+                                    _hasUnsavedEdits = true;
                                   });
                                 },
                               ),
@@ -1749,6 +1820,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     dmg: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1762,6 +1834,7 @@ class _ErpOrderBillingSheetDialogState
                                     line,
                                     ret: int.tryParse(v.trim()) ?? 0,
                                   );
+                                  _hasUnsavedEdits = true;
                                 }),
                               ),
                             ),
@@ -1793,47 +1866,44 @@ class _ErpOrderBillingSheetDialogState
   Widget _gridHeaderRow({
     required List<_GridCol> cols,
     required List<double> widths,
-  }) =>
-      Container(
-        height: 30,
-        decoration: const BoxDecoration(
-          color: Color(0xFFE9D5FF),
-          border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
-        ),
-        child: Row(
-          children: [
-            for (int i = 0; i < cols.length; i++)
-              Container(
-                width: widths[i],
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                alignment: cols[i].align == TextAlign.right
-                    ? Alignment.centerRight
-                    : (cols[i].align == TextAlign.center
-                          ? Alignment.center
-                          : Alignment.centerLeft),
-                decoration: i == cols.length - 1
-                    ? null
-                    : const BoxDecoration(
-                        border: Border(
-                          right: BorderSide(color: Color(0xFFC4B5FD)),
-                        ),
-                      ),
-                child: Text(
-                  cols[i].label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: cols[i].align,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF0F172A),
+  }) => Container(
+    height: 30,
+    decoration: const BoxDecoration(
+      color: Color(0xFFE9D5FF),
+      border: Border(bottom: BorderSide(color: Color(0xFF94A3B8))),
+    ),
+    child: Row(
+      children: [
+        for (int i = 0; i < cols.length; i++)
+          Container(
+            width: widths[i],
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            alignment: cols[i].align == TextAlign.right
+                ? Alignment.centerRight
+                : (cols[i].align == TextAlign.center
+                      ? Alignment.center
+                      : Alignment.centerLeft),
+            decoration: i == cols.length - 1
+                ? null
+                : const BoxDecoration(
+                    border: Border(right: BorderSide(color: Color(0xFFC4B5FD))),
                   ),
-                ),
+            child: Text(
+              cols[i].label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: cols[i].align,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
               ),
-          ],
-        ),
-      );
+            ),
+          ),
+      ],
+    ),
+  );
 
   Widget _gridTextCell(
     String text,
@@ -1843,33 +1913,30 @@ class _ErpOrderBillingSheetDialogState
     TextAlign align = TextAlign.left,
     Color color = const Color(0xFF0F172A),
     bool isLast = false,
-  }) =>
-      Container(
-        width: width,
-        height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        alignment: align == TextAlign.right
-            ? Alignment.centerRight
-            : (align == TextAlign.center
-                  ? Alignment.center
-                  : Alignment.centerLeft),
-        decoration: isLast
-            ? null
-            : const BoxDecoration(
-                border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
-              ),
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: align,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
-            color: color,
+  }) => Container(
+    width: width,
+    height: height,
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    alignment: align == TextAlign.right
+        ? Alignment.centerRight
+        : (align == TextAlign.center ? Alignment.center : Alignment.centerLeft),
+    decoration: isLast
+        ? null
+        : const BoxDecoration(
+            border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
           ),
-        ),
-      );
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: align,
+      style: TextStyle(
+        fontSize: 11.5,
+        fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+        color: color,
+      ),
+    ),
+  );
 
   Widget _gridWidgetCell(
     double width, {
@@ -1877,19 +1944,18 @@ class _ErpOrderBillingSheetDialogState
     required Widget child,
     Alignment align = Alignment.centerRight,
     bool isLast = false,
-  }) =>
-      Container(
-        width: width,
-        height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        alignment: align,
-        decoration: isLast
-            ? null
-            : const BoxDecoration(
-                border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
-              ),
-        child: child,
-      );
+  }) => Container(
+    width: width,
+    height: height,
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    alignment: align,
+    decoration: isLast
+        ? null
+        : const BoxDecoration(
+            border: Border(right: BorderSide(color: Color(0xFFE2E8F0))),
+          ),
+    child: child,
+  );
 
   Widget _compactInput({
     Key? fieldKey,
@@ -1897,31 +1963,30 @@ class _ErpOrderBillingSheetDialogState
     bool decimal = false,
     bool bold = false,
     required ValueChanged<String> onChanged,
-  }) =>
-      SizedBox(
-        height: 26,
-        child: TextField(
-          key: fieldKey,
-          controller: ctrl,
-          keyboardType: decimal
-              ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.number,
-          inputFormatters: decimal
-              ? null
-              : [FilteringTextInputFormatter.digitsOnly],
-          textAlign: TextAlign.right,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-          ),
-          decoration: const InputDecoration(
-            isDense: true,
-            contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(),
-          ),
-          onChanged: onChanged,
-        ),
-      );
+  }) => SizedBox(
+    height: 26,
+    child: TextField(
+      key: fieldKey,
+      controller: ctrl,
+      keyboardType: decimal
+          ? const TextInputType.numberWithOptions(decimal: true)
+          : TextInputType.number,
+      inputFormatters: decimal
+          ? null
+          : [FilteringTextInputFormatter.digitsOnly],
+      textAlign: TextAlign.right,
+      style: TextStyle(
+        fontSize: 11.5,
+        fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+      ),
+      decoration: const InputDecoration(
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(),
+      ),
+      onChanged: onChanged,
+    ),
+  );
 }

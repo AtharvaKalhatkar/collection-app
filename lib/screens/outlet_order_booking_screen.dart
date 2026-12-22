@@ -330,7 +330,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     VoidCallback? onAfterSelect,
   }) {
     final bool isGroupedManas = group.hasGroupedSkus;
-    if (!isGroupedManas && (!baseProduct.hasVariants || activeVariant == null)) {
+    if (!isGroupedManas &&
+        (!baseProduct.hasVariants || activeVariant == null)) {
       return const SizedBox.shrink();
     }
 
@@ -589,7 +590,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
   List<({String code, String label, String shortLabel, int pcsPerUnit})>
   _orderUnitOptionsFor(CatalogProduct product) {
-    final upc = product.unitsPerCase > 0 ? product.unitsPerCase : 1;
     final outerPcs = product.effectivePcsPerOuter;
     final jarPcs = product.pcsPerJar;
     final pattiPcs = product.pcsPerPatti;
@@ -597,13 +597,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         ? 'PCS'
         : product.defaultUnit.trim().toUpperCase();
     return [
-      if (upc > 1)
-        (
-          code: 'CS',
-          label: 'CV ($upc PCS)',
-          shortLabel: 'CV',
-          pcsPerUnit: upc,
-        ),
       if (outerPcs > 0)
         (
           code: 'OT',
@@ -681,7 +674,6 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       pcsPerJar: pcsPerJar,
     );
     final entries = <({String code, int qty})>[
-      if (d.cases > 0) (code: 'CS', qty: d.cases),
       if (d.outers > 0) (code: 'OT', qty: d.outers),
       if (d.jars > 0) (code: 'JR', qty: d.jars),
       if (d.pattis > 0) (code: 'PT', qty: d.pattis),
@@ -689,6 +681,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     ];
     if (entries.isEmpty) {
       _lockedTiersByKey.remove(cartKey);
+      _selectedOrderUnitByKey[cartKey] = _defaultOrderUnitCode(
+        pcsPerPatti: pcsPerPatti,
+        pcsPerJar: pcsPerJar,
+        pcsPerOuter: effOuter,
+      );
       if (setQtyControllerText) {
         _setControllerText(_tierQtyControllers[cartKey], '');
       }
@@ -796,10 +793,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     return ctrl;
   }
 
-  TextEditingController _getMarginController(
-    String cartKey,
-    double marginPct,
-  ) {
+  TextEditingController _getMarginController(String cartKey, double marginPct) {
     final existing = _marginControllers[cartKey];
     if (existing != null) return existing;
     final ctrl = TextEditingController(text: _formatNumInput(marginPct));
@@ -1220,7 +1214,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           syncMarginText ||
           syncKgText ||
           kg != null ||
-          (!isMultiTier && (norm.cases != rawCases || norm.units != rawUnits))) {
+          (!isMultiTier &&
+              (norm.cases != rawCases || norm.units != rawUnits))) {
         _syncControllersForProduct(
           cartKey,
           norm.cases,
@@ -1270,7 +1265,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     double activeMarginPct = 0.0,
     String? variantLabelOverride,
   }) {
-    final variantLabel = variantLabelOverride ?? (prod.hasVariants ? prod.packing : null);
+    final variantLabel =
+        variantLabelOverride ?? (prod.hasVariants ? prod.packing : null);
     final isGhee = _isGowardhanGheeProduct(prod, variantLabel: variantLabel);
     final isMultiTier = !isGhee && prod.hasMultiTierPacking;
     final gheeUpk = isGhee
@@ -1458,10 +1454,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             ),
             child: Text(
               [
-                if (prod.pcsPerPatti > 0)
-                  '1 Pt=${prod.pcsPerPatti} PCS',
-                if (prod.pcsPerJar > 0)
-                  '1 Jr=${prod.pcsPerJar} PCS',
+                if (prod.pcsPerPatti > 0) '1 Pt=${prod.pcsPerPatti} PCS',
+                if (prod.pcsPerJar > 0) '1 Jr=${prod.pcsPerJar} PCS',
                 if (prod.effectivePcsPerOuter > 0)
                   '1 Ot=${prod.effectivePcsPerOuter} PCS',
               ].join(' • '),
@@ -1676,12 +1670,8 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
           ? _gheeUnitsPerKgFor(eff, variantLabel: av?.label)
           : 0.0;
       final isMulti = upk <= 0 && eff.hasMultiTierPacking;
-      csModalCtrl.text = (existing?.cases ?? 0) > 0
-          ? '${existing!.cases}'
-          : '';
-      utModalCtrl.text = (existing?.units ?? 0) > 0
-          ? '${existing!.units}'
-          : '';
+      csModalCtrl.text = (existing?.cases ?? 0) > 0 ? '${existing!.cases}' : '';
+      utModalCtrl.text = (existing?.units ?? 0) > 0 ? '${existing!.units}' : '';
       if (isMulti) {
         if (!_selectedOrderUnitByKey.containsKey(k)) {
           _seedTierUiState(
@@ -1695,8 +1685,11 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             setQtyControllerText: false,
           );
         }
-        tierQtyModalCtrl.text =
-            _getTierQtyController(k, eff, existing?.totalUnits ?? 0).text;
+        tierQtyModalCtrl.text = _getTierQtyController(
+          k,
+          eff,
+          existing?.totalUnits ?? 0,
+        ).text;
       } else {
         tierQtyModalCtrl.text = '';
       }
@@ -1914,6 +1907,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         keyPrefix: 'modal',
                         cartKey: modalCartKey,
                         product: prod,
+                        csCtrl: _getCsController(
+                          modalCartKey,
+                          _cart[modalCartKey]?.cases ?? 0,
+                        ),
                         qtyCtrl: tierQtyModalCtrl,
                         onTotalUnitsChanged: (nextTotalUnits) {
                           final isAmt = _schemeAmtModeKeys.contains(
@@ -1944,195 +1941,205 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         },
                       )
                     else
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'CS (${prod.unitsPerCase} UT)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: Color(0xFF64748B),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              TextField(
-                                controller: csModalCtrl,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                decoration: InputDecoration(
-                                  hintText: '0',
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 10,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'CS (${prod.unitsPerCase} UT)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                onChanged: (val) {
-                                  final newCs = (int.tryParse(val.trim()) ?? 0)
-                                      .clamp(0, 99999);
-                                  final curUt =
-                                      int.tryParse(utModalCtrl.text.trim()) ??
-                                      0;
-                                  final modalIsGhee = _isGowardhanGheeProduct(
-                                    prod,
-                                    variantLabel: activeVariant?.label,
-                                  );
-                                  final isAmt = _schemeAmtModeKeys.contains(
-                                    modalCartKey,
-                                  );
-                                  setModalState(() {
-                                    _updateCartItem(
-                                      baseProd,
-                                      variant: activeVariant,
-                                      cases: newCs,
-                                      units: curUt,
-                                      discountPercent: isAmt
-                                          ? null
-                                          : _parsePercentInput(
-                                              schemeModalCtrl.text,
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: csModalCtrl,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  decoration: InputDecoration(
+                                    hintText: '0',
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
+                                  onChanged: (val) {
+                                    final newCs =
+                                        (int.tryParse(val.trim()) ?? 0).clamp(
+                                          0,
+                                          99999,
+                                        );
+                                    final curUt =
+                                        int.tryParse(utModalCtrl.text.trim()) ??
+                                        0;
+                                    final modalIsGhee = _isGowardhanGheeProduct(
+                                      prod,
+                                      variantLabel: activeVariant?.label,
+                                    );
+                                    final isAmt = _schemeAmtModeKeys.contains(
+                                      modalCartKey,
+                                    );
+                                    setModalState(() {
+                                      _updateCartItem(
+                                        baseProd,
+                                        variant: activeVariant,
+                                        cases: newCs,
+                                        units: curUt,
+                                        discountPercent: isAmt
+                                            ? null
+                                            : _parsePercentInput(
+                                                schemeModalCtrl.text,
+                                              ),
+                                        schemePerCase: isAmt
+                                            ? _parseCaseAmountInput(
+                                                schemeModalCtrl.text,
+                                              )
+                                            : null,
+                                        syncInputs: true,
+                                      );
+                                    });
+                                    final updated = _cart[modalCartKey];
+                                    final normCsStr = (updated?.cases ?? 0) > 0
+                                        ? '${updated!.cases}'
+                                        : '';
+                                    final normUtStr = (updated?.units ?? 0) > 0
+                                        ? '${updated!.units}'
+                                        : '';
+                                    _setControllerText(csModalCtrl, normCsStr);
+                                    _setControllerText(utModalCtrl, normUtStr);
+                                    final modalUpk = modalIsGhee
+                                        ? _gheeUnitsPerKgFor(
+                                            prod,
+                                            variantLabel: activeVariant?.label,
+                                          )
+                                        : 0.0;
+                                    if (modalUpk > 0) {
+                                      final kgStr =
+                                          GowardhanGheeHelper.formatKg(
+                                            GowardhanGheeHelper.kgFromUnits(
+                                              totalUnits:
+                                                  updated?.totalUnits ?? 0,
+                                              unitsPerKg: modalUpk,
                                             ),
-                                      schemePerCase: isAmt
-                                          ? _parseCaseAmountInput(
-                                              schemeModalCtrl.text,
-                                            )
-                                          : null,
-                                      syncInputs: true,
-                                    );
-                                  });
-                                  final updated = _cart[modalCartKey];
-                                  final normCsStr = (updated?.cases ?? 0) > 0
-                                      ? '${updated!.cases}'
-                                      : '';
-                                  final normUtStr = (updated?.units ?? 0) > 0
-                                      ? '${updated!.units}'
-                                      : '';
-                                  _setControllerText(csModalCtrl, normCsStr);
-                                  _setControllerText(utModalCtrl, normUtStr);
-                                  final modalUpk = modalIsGhee
-                                      ? _gheeUnitsPerKgFor(
-                                          prod,
-                                          variantLabel: activeVariant?.label,
-                                        )
-                                      : 0.0;
-                                  if (modalUpk > 0) {
-                                    final kgStr = GowardhanGheeHelper.formatKg(
-                                      GowardhanGheeHelper.kgFromUnits(
-                                        totalUnits: updated?.totalUnits ?? 0,
-                                        unitsPerKg: modalUpk,
-                                      ),
-                                    );
-                                    _setControllerText(kgModalCtrl, kgStr);
-                                  }
-                                },
-                              ),
-                            ],
+                                          );
+                                      _setControllerText(kgModalCtrl, kgStr);
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'UT (1 ${prod.defaultUnit})',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: Color(0xFF64748B),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              TextField(
-                                controller: utModalCtrl,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                decoration: InputDecoration(
-                                  hintText: '0',
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 10,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'UT (1 ${prod.defaultUnit})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Color(0xFF64748B),
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                onChanged: (val) {
-                                  final newUt = (int.tryParse(val.trim()) ?? 0)
-                                      .clamp(0, 99999);
-                                  final curCs =
-                                      int.tryParse(csModalCtrl.text.trim()) ??
-                                      0;
-                                  final modalIsGhee = _isGowardhanGheeProduct(
-                                    prod,
-                                    variantLabel: activeVariant?.label,
-                                  );
-                                  final isAmt = _schemeAmtModeKeys.contains(
-                                    modalCartKey,
-                                  );
-                                  setModalState(() {
-                                    _updateCartItem(
-                                      baseProd,
-                                      variant: activeVariant,
-                                      cases: curCs,
-                                      units: newUt,
-                                      discountPercent: isAmt
-                                          ? null
-                                          : _parsePercentInput(
-                                              schemeModalCtrl.text,
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: utModalCtrl,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  decoration: InputDecoration(
+                                    hintText: '0',
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
+                                  onChanged: (val) {
+                                    final newUt =
+                                        (int.tryParse(val.trim()) ?? 0).clamp(
+                                          0,
+                                          99999,
+                                        );
+                                    final curCs =
+                                        int.tryParse(csModalCtrl.text.trim()) ??
+                                        0;
+                                    final modalIsGhee = _isGowardhanGheeProduct(
+                                      prod,
+                                      variantLabel: activeVariant?.label,
+                                    );
+                                    final isAmt = _schemeAmtModeKeys.contains(
+                                      modalCartKey,
+                                    );
+                                    setModalState(() {
+                                      _updateCartItem(
+                                        baseProd,
+                                        variant: activeVariant,
+                                        cases: curCs,
+                                        units: newUt,
+                                        discountPercent: isAmt
+                                            ? null
+                                            : _parsePercentInput(
+                                                schemeModalCtrl.text,
+                                              ),
+                                        schemePerCase: isAmt
+                                            ? _parseCaseAmountInput(
+                                                schemeModalCtrl.text,
+                                              )
+                                            : null,
+                                        syncInputs: true,
+                                      );
+                                    });
+                                    final updated = _cart[modalCartKey];
+                                    final normCsStr = (updated?.cases ?? 0) > 0
+                                        ? '${updated!.cases}'
+                                        : '';
+                                    final normUtStr = (updated?.units ?? 0) > 0
+                                        ? '${updated!.units}'
+                                        : '';
+                                    _setControllerText(csModalCtrl, normCsStr);
+                                    _setControllerText(utModalCtrl, normUtStr);
+                                    final modalUpk = modalIsGhee
+                                        ? _gheeUnitsPerKgFor(
+                                            prod,
+                                            variantLabel: activeVariant?.label,
+                                          )
+                                        : 0.0;
+                                    if (modalUpk > 0) {
+                                      final kgStr =
+                                          GowardhanGheeHelper.formatKg(
+                                            GowardhanGheeHelper.kgFromUnits(
+                                              totalUnits:
+                                                  updated?.totalUnits ?? 0,
+                                              unitsPerKg: modalUpk,
                                             ),
-                                      schemePerCase: isAmt
-                                          ? _parseCaseAmountInput(
-                                              schemeModalCtrl.text,
-                                            )
-                                          : null,
-                                      syncInputs: true,
-                                    );
-                                  });
-                                  final updated = _cart[modalCartKey];
-                                  final normCsStr = (updated?.cases ?? 0) > 0
-                                      ? '${updated!.cases}'
-                                      : '';
-                                  final normUtStr = (updated?.units ?? 0) > 0
-                                      ? '${updated!.units}'
-                                      : '';
-                                  _setControllerText(csModalCtrl, normCsStr);
-                                  _setControllerText(utModalCtrl, normUtStr);
-                                  final modalUpk = modalIsGhee
-                                      ? _gheeUnitsPerKgFor(
-                                          prod,
-                                          variantLabel: activeVariant?.label,
-                                        )
-                                      : 0.0;
-                                  if (modalUpk > 0) {
-                                    final kgStr = GowardhanGheeHelper.formatKg(
-                                      GowardhanGheeHelper.kgFromUnits(
-                                        totalUnits: updated?.totalUnits ?? 0,
-                                        unitsPerKg: modalUpk,
-                                      ),
-                                    );
-                                    _setControllerText(kgModalCtrl, kgStr);
-                                  }
-                                },
-                              ),
-                            ],
+                                          );
+                                      _setControllerText(kgModalCtrl, kgStr);
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                     const SizedBox(height: 10),
                     if (_isGowardhanGheeProduct(
                       prod,
@@ -2161,103 +2168,106 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           final updated = _cart[modalCartKey];
                           _setControllerText(
                             csModalCtrl,
-                            (updated?.cases ?? 0) > 0 ? '${updated!.cases}' : '',
+                            (updated?.cases ?? 0) > 0
+                                ? '${updated!.cases}'
+                                : '',
                           );
                           _setControllerText(
                             utModalCtrl,
-                            (updated?.units ?? 0) > 0 ? '${updated!.units}' : '',
+                            (updated?.units ?? 0) > 0
+                                ? '${updated!.units}'
+                                : '',
                           );
                         },
                       )
                     else
-                    Center(
-                      child: SizedBox(
-                        width: 156,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            const Text(
-                              'Scheme',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF64748B),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            SizedBox(
-                              height: 40,
-                              child: TextField(
-                                controller: schemeModalCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                    RegExp(r'^\d*\.?\d{0,2}'),
-                                  ),
-                                ],
-                                decoration: InputDecoration(
-                                  hintText: '0',
-                                  contentPadding: const EdgeInsets.only(
-                                    left: 10,
-                                    right: 4,
-                                    top: 8,
-                                    bottom: 8,
-                                  ),
-                                  suffixIconConstraints:
-                                      const BoxConstraints.tightFor(
-                                        width: 48,
-                                        height: 32,
-                                      ),
-                                  suffixIcon: _buildSchemeModeToggle(
-                                    modalCartKey,
-                                    isCaseAmtMode: _schemeAmtModeKeys.contains(
-                                      modalCartKey,
-                                    ),
-                                    keyPrefix: 'modal_scheme_mode',
-                                    height: 40,
-                                    onSelectMode: (useAmt) => _setSchemeMode(
-                                      baseProd,
-                                      activeVariant,
-                                      useCaseAmount: useAmt,
-                                      onModeChanged: () {
-                                        setModalState(() {
-                                          loadGroup(currentGroup);
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
+                      Center(
+                        child: SizedBox(
+                          width: 156,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              const Text(
+                                'Scheme',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Color(0xFF64748B),
+                                  fontWeight: FontWeight.w600,
                                 ),
-                                onChanged: (val) {
-                                  final isAmt = _schemeAmtModeKeys.contains(
-                                    modalCartKey,
-                                  );
-                                  setModalState(() {
-                                    _updateCartItem(
-                                      baseProd,
-                                      variant: activeVariant,
-                                      discountPercent: isAmt
-                                          ? null
-                                          : _parsePercentInput(val),
-                                      schemePerCase: isAmt
-                                          ? _parseCaseAmountInput(val)
-                                          : null,
-                                      syncSchemeText: true,
-                                    );
-                                  });
-                                },
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 4),
+                              SizedBox(
+                                height: 40,
+                                child: TextField(
+                                  controller: schemeModalCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.allow(
+                                      RegExp(r'^\d*\.?\d{0,2}'),
+                                    ),
+                                  ],
+                                  decoration: InputDecoration(
+                                    hintText: '0',
+                                    contentPadding: const EdgeInsets.only(
+                                      left: 10,
+                                      right: 4,
+                                      top: 8,
+                                      bottom: 8,
+                                    ),
+                                    suffixIconConstraints:
+                                        const BoxConstraints.tightFor(
+                                          width: 48,
+                                          height: 32,
+                                        ),
+                                    suffixIcon: _buildSchemeModeToggle(
+                                      modalCartKey,
+                                      isCaseAmtMode: _schemeAmtModeKeys
+                                          .contains(modalCartKey),
+                                      keyPrefix: 'modal_scheme_mode',
+                                      height: 40,
+                                      onSelectMode: (useAmt) => _setSchemeMode(
+                                        baseProd,
+                                        activeVariant,
+                                        useCaseAmount: useAmt,
+                                        onModeChanged: () {
+                                          setModalState(() {
+                                            loadGroup(currentGroup);
+                                          });
+                                        },
+                                      ),
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                  ),
+                                  onChanged: (val) {
+                                    final isAmt = _schemeAmtModeKeys.contains(
+                                      modalCartKey,
+                                    );
+                                    setModalState(() {
+                                      _updateCartItem(
+                                        baseProd,
+                                        variant: activeVariant,
+                                        discountPercent: isAmt
+                                            ? null
+                                            : _parsePercentInput(val),
+                                        schemePerCase: isAmt
+                                            ? _parseCaseAmountInput(val)
+                                            : null,
+                                        syncSchemeText: true,
+                                      );
+                                    });
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                     const SizedBox(height: 16),
 
                     ElevatedButton(
@@ -2331,7 +2341,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       shop: widget.shop,
       currentPosition: pos,
     );
-    final onLoc = dist != null ? ShopProximityHelper.isWithinRadius(dist) : null;
+    final onLoc = dist != null
+        ? ShopProximityHelper.isWithinRadius(dist)
+        : null;
     return (
       onLocation: onLoc,
       distanceMeters: dist,
@@ -2486,8 +2498,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
 
       final savedOrders = await provider.saveBookingOrdersByFirm(
         noOrderRecord,
-        existingOrdersByFirm:
-            hadPreviousOrders ? Map<String, SalesOrderModel>.of(_editingOrdersByFirm) : null,
+        existingOrdersByFirm: hadPreviousOrders
+            ? Map<String, SalesOrderModel>.of(_editingOrdersByFirm)
+            : null,
       );
 
       if (!mounted) return;
@@ -2519,7 +2532,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     if (_cart.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Cart is empty. Add at least 1 product or select a No Order reason.'),
+          content: Text(
+            'Cart is empty. Add at least 1 product or select a No Order reason.',
+          ),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -2573,15 +2588,17 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
             : null,
         status: isEditing && !existing.isNoOrder ? existing.status : 'Booked',
         visitedOnLocation: gps.onLocation ?? existing?.visitedOnLocation,
-        visitDistanceMeters: gps.distanceMeters ?? existing?.visitDistanceMeters,
+        visitDistanceMeters:
+            gps.distanceMeters ?? existing?.visitDistanceMeters,
         visitLatitude: gps.latitude ?? existing?.visitLatitude,
         visitLongitude: gps.longitude ?? existing?.visitLongitude,
       );
 
       final savedOrders = await provider.saveBookingOrdersByFirm(
         rawOrder,
-        existingOrdersByFirm:
-            hadPreviousOrders ? Map<String, SalesOrderModel>.of(_editingOrdersByFirm) : null,
+        existingOrdersByFirm: hadPreviousOrders
+            ? Map<String, SalesOrderModel>.of(_editingOrdersByFirm)
+            : null,
       );
 
       if (!mounted) return;
@@ -2683,16 +2700,16 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 final sameDayShopOrders = savedOrders.every((o) => o.isNoOrder)
                     ? savedOrders
                     : provider.salesOrders
-                        .where(
-                          (o) =>
-                              o.shopId == widget.shop.id &&
-                              !o.isCancelled &&
-                              !o.isNoOrder &&
-                              o.orderDate.year == shareDate.year &&
-                              o.orderDate.month == shareDate.month &&
-                              o.orderDate.day == shareDate.day,
-                        )
-                        .toList();
+                          .where(
+                            (o) =>
+                                o.shopId == widget.shop.id &&
+                                !o.isCancelled &&
+                                !o.isNoOrder &&
+                                o.orderDate.year == shareDate.year &&
+                                o.orderDate.month == shareDate.month &&
+                                o.orderDate.day == shareDate.day,
+                          )
+                          .toList();
                 shareOrdersPlainTextOnWhatsApp(
                   context,
                   sameDayShopOrders.length > savedOrders.length
@@ -2944,35 +2961,45 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 12),
-                                RichText(
-                                  text: TextSpan(
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFF64748B),
-                                    ),
-                                    children: [
-                                      TextSpan(
-                                        text: _totalAmount > 0
-                                            ? 'Total: '
-                                            : 'Lines: ',
-                                      ),
-                                      TextSpan(
-                                        text: _totalAmount > 0
-                                            ? _totalAmount.toStringAsFixed(0)
-                                            : '${_cart.length}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF0F172A),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
                               ],
                             ),
                           ),
                         ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0FDF4),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF86EFAC)),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          const Text(
+                            'TOTAL',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF15803D),
+                            ),
+                          ),
+                          Text(
+                            _totalAmount > 0
+                                ? CurrencyFormatter.format(_totalAmount)
+                                : '${_cart.length} lines',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF166534),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -2998,7 +3025,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           color: Colors.white,
                         ),
                         label: Text(
-                          _cart.isEmpty ? 'No Order / Cart' : 'Review (${_cart.length})',
+                          _cart.isEmpty
+                              ? 'No Order / Cart'
+                              : 'Review (${_cart.length})',
                           style: const TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 13,
@@ -3417,7 +3446,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         cartItem?.gheeMarginPerKg ??
                         _marginByKey[cartKey] ??
                         0.0;
-                    final kgVal = (isGhee && gheeUnitsPerKg > 0 && (cartItem?.totalUnits ?? 0) > 0)
+                    final kgVal =
+                        (isGhee &&
+                            gheeUnitsPerKg > 0 &&
+                            (cartItem?.totalUnits ?? 0) > 0)
                         ? GowardhanGheeHelper.kgFromUnits(
                             totalUnits: cartItem!.totalUnits,
                             unitsPerKg: gheeUnitsPerKg,
@@ -3442,21 +3474,23 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                     .where(
                                       (it) =>
                                           it.productId == baseProduct.id &&
-                                          it.variantLabel != activeVariant?.label,
+                                          it.variantLabel !=
+                                              activeVariant?.label,
                                     )
                                     .toList()
                               : const <OrderItem>[]);
                     final totalCartPacksForProduct = group.hasGroupedSkus
                         ? _cart.values
                               .where(
-                                (it) => group.skus.any(
-                                  (s) => s.id == it.productId,
-                                ),
+                                (it) =>
+                                    group.skus.any((s) => s.id == it.productId),
                               )
                               .length
                         : (baseProduct.hasVariants
                               ? _cart.values
-                                    .where((it) => it.productId == baseProduct.id)
+                                    .where(
+                                      (it) => it.productId == baseProduct.id,
+                                    )
                                     .length
                               : (cartItem != null ? 1 : 0));
 
@@ -3518,8 +3552,10 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             children: [
                               // Left Thumbnail (Tap -> Product Detail Modal)
                               InkWell(
-                                onTap: () =>
-                                    _showProductDetailSheet(productGroups, index),
+                                onTap: () => _showProductDetailSheet(
+                                  productGroups,
+                                  index,
+                                ),
                                 borderRadius: BorderRadius.circular(8),
                                 child: Container(
                                   width: 66,
@@ -3817,31 +3853,33 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                           crossAxisAlignment:
                                               CrossAxisAlignment.stretch,
                                           children: [
-                                            if (isMultiTier && tierQtyCtrl != null)
+                                            if (isMultiTier &&
+                                                tierQtyCtrl != null)
                                               _buildMultiTierOrderInputs(
                                                 keyPrefix: 'order',
                                                 cartKey: cartKey,
                                                 product: product,
+                                                csCtrl: csCtrl,
                                                 qtyCtrl: tierQtyCtrl,
-                                                onTotalUnitsChanged: (
-                                                  nextTotalUnits,
-                                                ) {
-                                                  _updateCartItem(
-                                                    baseProduct,
-                                                    variant: activeVariant,
-                                                    totalUnitsOverride:
-                                                        nextTotalUnits,
-                                                  );
-                                                },
+                                                onTotalUnitsChanged:
+                                                    (nextTotalUnits) {
+                                                      _updateCartItem(
+                                                        baseProduct,
+                                                        variant: activeVariant,
+                                                        totalUnitsOverride:
+                                                            nextTotalUnits,
+                                                        syncInputs: true,
+                                                      );
+                                                    },
                                               )
                                             else
-                                            Row(
-                                              children: [
-                                                csInput,
-                                                const SizedBox(width: 8),
-                                                utInput,
-                                              ],
-                                            ),
+                                              Row(
+                                                children: [
+                                                  csInput,
+                                                  const SizedBox(width: 8),
+                                                  utInput,
+                                                ],
+                                              ),
                                             const SizedBox(height: 8),
                                             if (isGhee &&
                                                 kgCtrl != null &&
@@ -3860,39 +3898,63 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                 marginVal: marginVal,
                                               )
                                             else
-                                            Center(
-                                              child: SizedBox(
-                                                width: 158,
-                                                child: Column(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.center,
-                                                  children: [
-                                                    const Text(
-                                                      'Scheme',
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 10.5,
-                                                        color: Color(
-                                                          0xFF64748B,
+                                              Center(
+                                                child: SizedBox(
+                                                  width: 158,
+                                                  child: Column(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      const Text(
+                                                        'Scheme',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 10.5,
+                                                          color: Color(
+                                                            0xFF64748B,
+                                                          ),
+                                                          fontWeight:
+                                                              FontWeight.w600,
                                                         ),
-                                                        fontWeight:
-                                                            FontWeight.w600,
                                                       ),
-                                                    ),
-                                                    const SizedBox(height: 3),
-                                                    schemeField,
-                                                  ],
+                                                      const SizedBox(height: 3),
+                                                      schemeField,
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
-                                            ),
                                           ],
                                         );
                                       },
                                     ),
+                                    if (cartItem != null &&
+                                        cartItem.totalUnits > 0)
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                          ),
+                                          child: Text(
+                                            CurrencyFormatter.format(
+                                              cartItem.total,
+                                            ),
+                                            key: ValueKey(
+                                              'order_card_amount_$cartKey',
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFF0F766E),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     if (otherPackItems.isNotEmpty) ...[
                                       const SizedBox(height: 6),
                                       Wrap(
@@ -3922,21 +3984,35 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                                                       _cart[nextKey];
                                                   final nextSku = group.skus
                                                       .firstWhere(
-                                                        (s) => s.id == it.productId,
-                                                        orElse: () => baseProduct,
+                                                        (s) =>
+                                                            s.id ==
+                                                            it.productId,
+                                                        orElse: () =>
+                                                            baseProduct,
                                                       );
-                                                  final upk = _isGowardhanGheeProduct(nextSku)
-                                                      ? _gheeUnitsPerKgFor(nextSku)
+                                                  final upk =
+                                                      _isGowardhanGheeProduct(
+                                                        nextSku,
+                                                      )
+                                                      ? _gheeUnitsPerKgFor(
+                                                          nextSku,
+                                                        )
                                                       : 0.0;
-                                                  final nextKg = (upk > 0 && (existing?.totalUnits ?? 0) > 0)
+                                                  final nextKg =
+                                                      (upk > 0 &&
+                                                          (existing?.totalUnits ??
+                                                                  0) >
+                                                              0)
                                                       ? GowardhanGheeHelper.kgFromUnits(
-                                                          totalUnits: existing!.totalUnits,
+                                                          totalUnits: existing!
+                                                              .totalUnits,
                                                           unitsPerKg: upk,
                                                         )
                                                       : 0.0;
                                                   final isMultiNext =
                                                       upk <= 0 &&
-                                                      nextSku.hasMultiTierPacking;
+                                                      nextSku
+                                                          .hasMultiTierPacking;
                                                   if (isMultiNext) {
                                                     _seedTierUiState(
                                                       nextKey,
@@ -4176,6 +4252,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
     required String keyPrefix,
     required String cartKey,
     required CatalogProduct product,
+    required TextEditingController csCtrl,
     required TextEditingController qtyCtrl,
     required ValueChanged<int> onTotalUnitsChanged,
   }) {
@@ -4193,6 +4270,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
         orElse: () => options.last,
       ),
     );
+    final curCases = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(0, 99999);
     final curQty = (int.tryParse(qtyCtrl.text.trim()) ?? 0).clamp(0, 99999);
     final locked = _lockedTiersByKey[cartKey] ?? const <String, int>{};
 
@@ -4200,8 +4278,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       String code,
       int qty,
       Map<String, int> extraLocked,
+      int cases,
     ) {
-      var sum = 0;
+      var sum = cases * product.unitsPerCase;
       for (final opt in options) {
         final count = opt.code == code ? qty : (extraLocked[opt.code] ?? 0);
         if (count > 0) sum += count * opt.pcsPerUnit;
@@ -4209,7 +4288,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       return sum;
     }
 
-    final totalUnits = totalUnitsFor(activeOpt.code, curQty, locked);
+    final totalUnits = totalUnitsFor(activeOpt.code, curQty, locked, curCases);
     final breakdown = totalUnits > 0
         ? PackHierarchyHelper.formatBreakdown(
             totalUnits: totalUnits,
@@ -4233,6 +4312,64 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
+                    'CS',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Color(0xFF64748B),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  SizedBox(
+                    height: 38,
+                    child: TextField(
+                      key: ValueKey('${keyPrefix}_tier_cs_input_$cartKey'),
+                      controller: csCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: InputDecoration(
+                        hintText: '0',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        filled: true,
+                        fillColor: curCases > 0
+                            ? const Color(0xFFF0FDFA)
+                            : Colors.white,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFCBD5E1),
+                          ),
+                        ),
+                      ),
+                      onChanged: (val) {
+                        final nextCases = (int.tryParse(val.trim()) ?? 0).clamp(
+                          0,
+                          99999,
+                        );
+                        onTotalUnitsChanged(
+                          totalUnitsFor(
+                            activeOpt.code,
+                            curQty,
+                            locked,
+                            nextCases,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
                     'Qty',
                     style: TextStyle(
                       fontSize: 10.5,
@@ -4247,9 +4384,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                       key: ValueKey('${keyPrefix}_tier_qty_input_$cartKey'),
                       controller: qtyCtrl,
                       keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                      ],
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 13.5,
@@ -4292,7 +4427,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         );
                         _selectedOrderUnitByKey[cartKey] = activeOpt.code;
                         onTotalUnitsChanged(
-                          totalUnitsFor(activeOpt.code, nextQty, locked),
+                          totalUnitsFor(
+                            activeOpt.code,
+                            nextQty,
+                            locked,
+                            curCases,
+                          ),
                         );
                       },
                     ),
@@ -4373,7 +4513,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         }
                         _selectedOrderUnitByKey[cartKey] = nextCode;
                         onTotalUnitsChanged(
-                          totalUnitsFor(nextCode, nextQty, updatedLocked),
+                          totalUnitsFor(
+                            nextCode,
+                            nextQty,
+                            updatedLocked,
+                            curCases,
+                          ),
                         );
                       },
                     ),
@@ -4400,7 +4545,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                     _selectedOrderUnitByKey[cartKey] = nextOpt.code;
                     _setControllerText(qtyCtrl, '');
                     onTotalUnitsChanged(
-                      totalUnitsFor(nextOpt.code, 0, updatedLocked),
+                      totalUnitsFor(nextOpt.code, 0, updatedLocked, curCases),
                     );
                   },
                   child: Container(
@@ -4441,7 +4586,12 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         _lockedTiersByKey[cartKey] = updatedLocked;
                       }
                       onTotalUnitsChanged(
-                        totalUnitsFor(activeOpt.code, curQty, updatedLocked),
+                        totalUnitsFor(
+                          activeOpt.code,
+                          curQty,
+                          updatedLocked,
+                          curCases,
+                        ),
                       );
                     },
                     child: Container(
@@ -4961,7 +5111,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          provider.formatOutletDisplay(widget.shop.name).toUpperCase(),
+                          provider
+                              .formatOutletDisplay(widget.shop.name)
+                              .toUpperCase(),
                           style: const TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w800,
@@ -5030,7 +5182,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: const Color(0xFFCBD5E1)),
+                              border: Border.all(
+                                color: const Color(0xFFCBD5E1),
+                              ),
                             ),
                             child: Row(
                               children: [
@@ -5305,9 +5459,7 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                           decoration: BoxDecoration(
                             color: const Color(0xFFEEF2FF),
                             borderRadius: BorderRadius.circular(5),
-                            border: Border.all(
-                              color: const Color(0xFFC7D2FE),
-                            ),
+                            border: Border.all(color: const Color(0xFFC7D2FE)),
                           ),
                           child: Text(
                             'Pack: ${item.tierBreakdownLabel} (= ${item.totalUnits} ${item.unit})',
@@ -5625,8 +5777,9 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (stCtx, setDlgState) {
-          final parsedEditMargin =
-              isGhee ? _parseMarginInput(marginCtrl.text) : 0.0;
+          final parsedEditMargin = isGhee
+              ? _parseMarginInput(marginCtrl.text)
+              : 0.0;
           final gheeEditRev =
               (isGhee && parsedEditMargin > 0 && resolvedMrp > 0 && gheeUpk > 0)
               ? GowardhanGheeHelper.reverseFromMarginPerKg(
@@ -5692,563 +5845,592 @@ class _OutletOrderBookingScreenState extends State<OutletOrderBookingScreen>
                 )
               : '';
           return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          title: Text(
-            item.displayName,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                gheeEditRev != null
-                    ? 'Net ₹${gheeEditRev.netBottleWithGst.toStringAsFixed(2)}/${item.unit} • Disc ${_formatPercentLabel(gheeEditRev.discountPercent)}'
-                    : (effectiveEditRate > 0
-                          ? 'Net Rate ₹${(effectiveEditNetWithGst > 0 ? effectiveEditNetWithGst : effectiveEditRate).toStringAsFixed(2)}/${item.unit}  •  1 CS = ${item.unitsPerCase} UT'
-                          : '1 CS = ${item.unitsPerCase} ${item.unit}'),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppTheme.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            title: Text(
+              item.displayName,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: csCtrl,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(
-                        labelText: 'Cases (CS)',
-                      ),
-                      onChanged: isGhee && gheeUpk > 0
-                          ? (_) {
-                              final c = int.tryParse(csCtrl.text.trim()) ?? 0;
-                              final u = int.tryParse(utCtrl.text.trim()) ?? 0;
-                              final tot = (c * item.unitsPerCase) + u;
-                              kgCtrl.text = GowardhanGheeHelper.formatKg(
-                                GowardhanGheeHelper.kgFromUnits(
-                                  totalUnits: tot,
-                                  unitsPerKg: gheeUpk,
-                                ),
-                              );
-                            }
-                          : (isMultiTier ? (_) => setDlgState(() {}) : null),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: utCtrl,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      decoration: const InputDecoration(
-                        labelText: 'Units (UT)',
-                      ),
-                      onChanged: isGhee && gheeUpk > 0
-                          ? (_) {
-                              final c = int.tryParse(csCtrl.text.trim()) ?? 0;
-                              final u = int.tryParse(utCtrl.text.trim()) ?? 0;
-                              final tot = (c * item.unitsPerCase) + u;
-                              kgCtrl.text = GowardhanGheeHelper.formatKg(
-                                GowardhanGheeHelper.kgFromUnits(
-                                  totalUnits: tot,
-                                  unitsPerKg: gheeUpk,
-                                ),
-                              );
-                            }
-                          : (isMultiTier ? (_) => setDlgState(() {}) : null),
-                    ),
-                  ),
-                ],
-              ),
-              if (isMultiTier) ...[
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (item.effectivePcsPerOuter > 0)
-                      Expanded(
-                        child: TextField(
-                          controller: outerCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          decoration: InputDecoration(
-                            labelText:
-                                'Outer (${item.effectivePcsPerOuter} UT)',
-                          ),
-                          onChanged: (_) => setDlgState(() {}),
-                        ),
-                      ),
-                    if (item.effectivePcsPerOuter > 0 && item.pcsPerJar > 0)
-                      const SizedBox(width: 8),
-                    if (item.pcsPerJar > 0)
-                      Expanded(
-                        child: TextField(
-                          controller: jarCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          decoration: InputDecoration(
-                            labelText: 'Jar (${item.pcsPerJar} UT)',
-                          ),
-                          onChanged: (_) => setDlgState(() {}),
-                        ),
-                      ),
-                    if ((item.effectivePcsPerOuter > 0 || item.pcsPerJar > 0) &&
-                        item.pcsPerPatti > 0)
-                      const SizedBox(width: 8),
-                    if (item.pcsPerPatti > 0)
-                      Expanded(
-                        child: TextField(
-                          controller: pattiCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          decoration: InputDecoration(
-                            labelText: 'Patti (${item.pcsPerPatti} UT)',
-                          ),
-                          onChanged: (_) => setDlgState(() {}),
-                        ),
-                      ),
-                  ],
-                ),
-                if (editTotalUnits > 0) ...[
-                  const SizedBox(height: 6),
                   Text(
-                    editBreakdown.isNotEmpty
-                        ? '= $editTotalUnits ${item.unit} ($editBreakdown)'
-                        : '= $editTotalUnits ${item.unit}',
+                    gheeEditRev != null
+                        ? 'Net ₹${gheeEditRev.netBottleWithGst.toStringAsFixed(2)}/${item.unit} • Disc ${_formatPercentLabel(gheeEditRev.discountPercent)}'
+                        : (effectiveEditRate > 0
+                              ? 'Net Rate ₹${(effectiveEditNetWithGst > 0 ? effectiveEditNetWithGst : effectiveEditRate).toStringAsFixed(2)}/${item.unit}  •  1 CS = ${item.unitsPerCase} UT'
+                              : '1 CS = ${item.unitsPerCase} ${item.unit}'),
                     style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F766E),
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
                     ),
                   ),
-                ],
-              ],
-              const SizedBox(height: 10),
-              if (isGhee) ...[
-                Row(
-                  children: [
-                    if (gheeUpk > 0)
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
                       Expanded(
                         child: TextField(
-                          controller: kgCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
+                          controller: csCtrl,
+                          keyboardType: TextInputType.number,
                           inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                              RegExp(r'^\d*\.?\d{0,3}'),
-                            ),
+                            FilteringTextInputFormatter.digitsOnly,
                           ],
-                          decoration: InputDecoration(
-                            labelText:
-                                'KG (${GowardhanGheeHelper.formatUnitsPerKg(gheeUpk)} UT/kg)',
-                            suffixText: 'kg',
+                          decoration: const InputDecoration(
+                            labelText: 'Cases (CS)',
                           ),
-                          onChanged: (v) {
-                            final conv = GowardhanGheeHelper.unitsFromKg(
-                              kg: _parseKgInput(v),
-                              unitsPerKg: gheeUpk,
-                              unitsPerCase: item.unitsPerCase,
-                            );
-                            csCtrl.text = '${conv.cases}';
-                            utCtrl.text = '${conv.units}';
-                          },
-                        ),
-                      ),
-                    if (gheeUpk > 0) const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: marginCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [
-                          FilteringTextInputFormatter.allow(
-                            RegExp(r'^\d*\.?\d{0,2}'),
-                          ),
-                        ],
-                        decoration: const InputDecoration(
-                          labelText: 'Margin (₹/kg)',
-                          prefixText: '₹',
-                          suffixText: '/kg',
-                        ),
-                        onChanged: (_) => setDlgState(() {}),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'Std ₹/kg:',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF64748B),
-                      ),
-                    ),
-                    for (final preset in GowardhanGheeHelper.standardMarginsPerKg)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(6),
-                        onTap: () {
-                          final active = (parsedEditMargin - preset).abs() < 0.01;
-                          final nextVal = active ? 0.0 : preset;
-                          setDlgState(() {
-                            marginCtrl.text = _formatNumInput(nextVal);
-                          });
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: (parsedEditMargin - preset).abs() < 0.01
-                                ? const Color(0xFFFEF3C7)
-                                : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: (parsedEditMargin - preset).abs() < 0.01
-                                  ? const Color(0xFFB45309)
-                                  : const Color(0xFFCBD5E1),
-                            ),
-                          ),
-                          child: Text(
-                            '₹${preset.round()}',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: (parsedEditMargin - preset).abs() < 0.01
-                                  ? const Color(0xFFB45309)
-                                  : const Color(0xFF334155),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ] else
-              Center(
-                child: SizedBox(
-                  width: 156,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      const Text(
-                        'Scheme',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.textSecondary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      SizedBox(
-                        height: 40,
-                        child: TextField(
-                          controller: schemeCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          inputFormatters: [
-                            FilteringTextInputFormatter.allow(
-                              RegExp(r'^\d*\.?\d{0,2}'),
-                            ),
-                          ],
-                          decoration: InputDecoration(
-                            hintText: editCaseAmt && itemCaseSaleVal > 0
-                                ? '${itemCaseSaleVal.round()}'
-                                : '0',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.only(
-                              left: 10,
-                              right: 4,
-                              top: 8,
-                              bottom: 8,
-                            ),
-                            suffixIconConstraints:
-                                const BoxConstraints.tightFor(
-                                  width: 48,
-                                  height: 32,
-                                ),
-                            suffixIcon: _buildSchemeModeToggle(
-                              item.cartKey,
-                              isCaseAmtMode: editCaseAmt,
-                              keyPrefix: 'edit_scheme_mode',
-                              height: 40,
-                              onSelectMode: (useAmt) {
-                                if (useAmt == editCaseAmt) return;
-                                if (useAmt && itemCaseSaleVal <= 0) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Sale Rate is ₹0 — enter Scheme % instead.',
-                                      ),
-                                      behavior: SnackBarBehavior.floating,
-                                      duration: Duration(seconds: 2),
+                          onChanged: isGhee && gheeUpk > 0
+                              ? (_) {
+                                  final c =
+                                      int.tryParse(csCtrl.text.trim()) ?? 0;
+                                  final u =
+                                      int.tryParse(utCtrl.text.trim()) ?? 0;
+                                  final tot = (c * item.unitsPerCase) + u;
+                                  kgCtrl.text = GowardhanGheeHelper.formatKg(
+                                    GowardhanGheeHelper.kgFromUnits(
+                                      totalUnits: tot,
+                                      unitsPerKg: gheeUpk,
                                     ),
                                   );
-                                  return;
                                 }
-                                setDlgState(() {
-                                  if (useAmt) {
-                                    final pct = _parsePercentInput(
-                                      schemeCtrl.text,
-                                    );
-                                    final amt = pct > 0
-                                        ? double.parse(
-                                            OrderItem.caseSchemeFromDiscountPercent(
-                                              discountPercent: pct,
-                                              rate: item.rate,
-                                              gstPercent: item.gstPercent,
-                                              unitsPerCase: item.unitsPerCase,
-                                            ).toStringAsFixed(2),
-                                          )
-                                        : 0.0;
-                                    editCaseAmt = true;
-                                    schemeCtrl.text = _formatNumInput(amt);
-                                  } else {
-                                    final amt = _parseCaseAmountInput(
-                                      schemeCtrl.text,
-                                    );
-                                    final pct =
-                                        OrderItem.discountPercentForCaseScheme(
-                                          schemePerCase: amt,
-                                          rate: item.rate,
-                                          gstPercent: item.gstPercent,
-                                          unitsPerCase: item.unitsPerCase,
-                                        );
-                                    editCaseAmt = false;
-                                    schemeCtrl.text = _formatNumInput(pct);
-                                  }
-                                });
-                              },
-                            ),
+                              : (isMultiTier
+                                    ? (_) => setDlgState(() {})
+                                    : null),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: utCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          decoration: const InputDecoration(
+                            labelText: 'Units (UT)',
                           ),
+                          onChanged: isGhee && gheeUpk > 0
+                              ? (_) {
+                                  final c =
+                                      int.tryParse(csCtrl.text.trim()) ?? 0;
+                                  final u =
+                                      int.tryParse(utCtrl.text.trim()) ?? 0;
+                                  final tot = (c * item.unitsPerCase) + u;
+                                  kgCtrl.text = GowardhanGheeHelper.formatKg(
+                                    GowardhanGheeHelper.kgFromUnits(
+                                      totalUnits: tot,
+                                      unitsPerKg: gheeUpk,
+                                    ),
+                                  );
+                                }
+                              : (isMultiTier
+                                    ? (_) => setDlgState(() {})
+                                    : null),
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
-            ],
-          ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dlgCtx);
-                setState(() {
-                  _cart.remove(item.cartKey);
-                  _schemeByKey.remove(item.cartKey);
-                  _schemeCaseAmtByKey.remove(item.cartKey);
-                  _marginByKey.remove(item.cartKey);
-                  _lockedTiersByKey.remove(item.cartKey);
-                  _setControllerText(_tierQtyControllers[item.cartKey], '');
-                  _syncControllersForProduct(
-                    item.cartKey,
-                    0,
-                    0,
-                    discountPercent: 0.0,
-                    schemePerCase: 0.0,
-                    marginPercent: 0.0,
-                    kg: 0.0,
-                    syncSchemeText: true,
-                    syncMarginText: true,
-                    syncKgText: true,
-                  );
-                });
-              },
-              child: const Text(
-                'Remove',
-                style: TextStyle(color: AppTheme.balanceDueColor),
+                  if (isMultiTier) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (item.effectivePcsPerOuter > 0)
+                          Expanded(
+                            child: TextField(
+                              controller: outerCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: InputDecoration(
+                                labelText:
+                                    'Outer (${item.effectivePcsPerOuter} UT)',
+                              ),
+                              onChanged: (_) => setDlgState(() {}),
+                            ),
+                          ),
+                        if (item.effectivePcsPerOuter > 0 && item.pcsPerJar > 0)
+                          const SizedBox(width: 8),
+                        if (item.pcsPerJar > 0)
+                          Expanded(
+                            child: TextField(
+                              controller: jarCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: InputDecoration(
+                                labelText: 'Jar (${item.pcsPerJar} UT)',
+                              ),
+                              onChanged: (_) => setDlgState(() {}),
+                            ),
+                          ),
+                        if ((item.effectivePcsPerOuter > 0 ||
+                                item.pcsPerJar > 0) &&
+                            item.pcsPerPatti > 0)
+                          const SizedBox(width: 8),
+                        if (item.pcsPerPatti > 0)
+                          Expanded(
+                            child: TextField(
+                              controller: pattiCtrl,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              decoration: InputDecoration(
+                                labelText: 'Patti (${item.pcsPerPatti} UT)',
+                              ),
+                              onChanged: (_) => setDlgState(() {}),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (editTotalUnits > 0) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        editBreakdown.isNotEmpty
+                            ? '= $editTotalUnits ${item.unit} ($editBreakdown)'
+                            : '= $editTotalUnits ${item.unit}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F766E),
+                        ),
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 10),
+                  if (isGhee) ...[
+                    Row(
+                      children: [
+                        if (gheeUpk > 0)
+                          Expanded(
+                            child: TextField(
+                              controller: kgCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.allow(
+                                  RegExp(r'^\d*\.?\d{0,3}'),
+                                ),
+                              ],
+                              decoration: InputDecoration(
+                                labelText:
+                                    'KG (${GowardhanGheeHelper.formatUnitsPerKg(gheeUpk)} UT/kg)',
+                                suffixText: 'kg',
+                              ),
+                              onChanged: (v) {
+                                final conv = GowardhanGheeHelper.unitsFromKg(
+                                  kg: _parseKgInput(v),
+                                  unitsPerKg: gheeUpk,
+                                  unitsPerCase: item.unitsPerCase,
+                                );
+                                csCtrl.text = '${conv.cases}';
+                                utCtrl.text = '${conv.units}';
+                              },
+                            ),
+                          ),
+                        if (gheeUpk > 0) const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: marginCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'^\d*\.?\d{0,2}'),
+                              ),
+                            ],
+                            decoration: const InputDecoration(
+                              labelText: 'Margin (₹/kg)',
+                              prefixText: '₹',
+                              suffixText: '/kg',
+                            ),
+                            onChanged: (_) => setDlgState(() {}),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Std ₹/kg:',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                        for (final preset
+                            in GowardhanGheeHelper.standardMarginsPerKg)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () {
+                              final active =
+                                  (parsedEditMargin - preset).abs() < 0.01;
+                              final nextVal = active ? 0.0 : preset;
+                              setDlgState(() {
+                                marginCtrl.text = _formatNumInput(nextVal);
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: (parsedEditMargin - preset).abs() < 0.01
+                                    ? const Color(0xFFFEF3C7)
+                                    : const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color:
+                                      (parsedEditMargin - preset).abs() < 0.01
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFFCBD5E1),
+                                ),
+                              ),
+                              child: Text(
+                                '₹${preset.round()}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color:
+                                      (parsedEditMargin - preset).abs() < 0.01
+                                      ? const Color(0xFFB45309)
+                                      : const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ] else
+                    Center(
+                      child: SizedBox(
+                        width: 156,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            const Text(
+                              'Scheme',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SizedBox(
+                              height: 40,
+                              child: TextField(
+                                controller: schemeCtrl,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.allow(
+                                    RegExp(r'^\d*\.?\d{0,2}'),
+                                  ),
+                                ],
+                                decoration: InputDecoration(
+                                  hintText: editCaseAmt && itemCaseSaleVal > 0
+                                      ? '${itemCaseSaleVal.round()}'
+                                      : '0',
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.only(
+                                    left: 10,
+                                    right: 4,
+                                    top: 8,
+                                    bottom: 8,
+                                  ),
+                                  suffixIconConstraints:
+                                      const BoxConstraints.tightFor(
+                                        width: 48,
+                                        height: 32,
+                                      ),
+                                  suffixIcon: _buildSchemeModeToggle(
+                                    item.cartKey,
+                                    isCaseAmtMode: editCaseAmt,
+                                    keyPrefix: 'edit_scheme_mode',
+                                    height: 40,
+                                    onSelectMode: (useAmt) {
+                                      if (useAmt == editCaseAmt) return;
+                                      if (useAmt && itemCaseSaleVal <= 0) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Sale Rate is ₹0 — enter Scheme % instead.',
+                                            ),
+                                            behavior: SnackBarBehavior.floating,
+                                            duration: Duration(seconds: 2),
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      setDlgState(() {
+                                        if (useAmt) {
+                                          final pct = _parsePercentInput(
+                                            schemeCtrl.text,
+                                          );
+                                          final amt = pct > 0
+                                              ? double.parse(
+                                                  OrderItem.caseSchemeFromDiscountPercent(
+                                                    discountPercent: pct,
+                                                    rate: item.rate,
+                                                    gstPercent: item.gstPercent,
+                                                    unitsPerCase:
+                                                        item.unitsPerCase,
+                                                  ).toStringAsFixed(2),
+                                                )
+                                              : 0.0;
+                                          editCaseAmt = true;
+                                          schemeCtrl.text = _formatNumInput(
+                                            amt,
+                                          );
+                                        } else {
+                                          final amt = _parseCaseAmountInput(
+                                            schemeCtrl.text,
+                                          );
+                                          final pct =
+                                              OrderItem.discountPercentForCaseScheme(
+                                                schemePerCase: amt,
+                                                rate: item.rate,
+                                                gstPercent: item.gstPercent,
+                                                unitsPerCase: item.unitsPerCase,
+                                              );
+                                          editCaseAmt = false;
+                                          schemeCtrl.text = _formatNumInput(
+                                            pct,
+                                          );
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _bookingBlue,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () {
-                final newCs = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(
-                  0,
-                  99999,
-                );
-                final newOuters = (int.tryParse(outerCtrl.text.trim()) ?? 0)
-                    .clamp(0, 99999);
-                final newJars = (int.tryParse(jarCtrl.text.trim()) ?? 0)
-                    .clamp(0, 99999);
-                final newPattis = (int.tryParse(pattiCtrl.text.trim()) ?? 0)
-                    .clamp(0, 99999);
-                final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(
-                  0,
-                  99999,
-                );
-                final double newMargin = isGhee
-                    ? _parseMarginInput(marginCtrl.text)
-                    : 0.0;
-                final newGheeRev =
-                    (isGhee && newMargin > 0 && resolvedMrp > 0 && gheeUpk > 0)
-                    ? GowardhanGheeHelper.reverseFromMarginPerKg(
-                        mrp: resolvedMrp,
-                        catalogRate: fallbackCatalogRate,
-                        gstPercent: item.gstPercent,
-                        unitsPerKg: gheeUpk,
-                        marginPerKg: newMargin,
-                      )
-                    : null;
-                final double newRate = isGhee
-                    ? (newGheeRev?.rate ?? fallbackCatalogRate)
-                    : item.rate;
-                final double newCaseAmt = !isGhee && editCaseAmt
-                    ? _parseCaseAmountInput(schemeCtrl.text)
-                    : 0.0;
-                final double newSch = isGhee
-                    ? (newGheeRev?.discountPercent ?? 0.0)
-                    : (editCaseAmt
-                          ? OrderItem.discountPercentForCaseScheme(
-                              schemePerCase: newCaseAmt,
-                              rate: item.rate,
-                              gstPercent: item.gstPercent,
-                              unitsPerCase: item.unitsPerCase,
-                            )
-                          : _parsePercentInput(schemeCtrl.text));
-                final int rawNormCs;
-                final int rawNormUt;
-                if (isMultiTier) {
-                  final tot = PackHierarchyHelper.totalUnitsFromTiers(
-                    cases: newCs,
-                    outers: newOuters,
-                    jars: newJars,
-                    pattis: newPattis,
-                    units: newUt,
-                    unitsPerCase: item.unitsPerCase,
-                    pcsPerPatti: item.pcsPerPatti,
-                    pattiPerOuter: item.pattiPerOuter,
-                    pcsPerOuter: item.pcsPerOuter,
-                    pcsPerJar: item.pcsPerJar,
-                  );
-                  final upc = item.unitsPerCase > 0 ? item.unitsPerCase : 1;
-                  rawNormCs = tot ~/ upc;
-                  rawNormUt = tot % upc;
-                } else {
-                  rawNormCs = newCs;
-                  rawNormUt = newUt;
-                }
-                final norm = OrderItem.normalizeCaseAndUnits(
-                  cases: rawNormCs,
-                  units: rawNormUt,
-                  unitsPerCase: item.unitsPerCase,
-                );
-                final updatedKg = (isGhee && gheeUpk > 0)
-                    ? GowardhanGheeHelper.kgFromUnits(
-                        totalUnits: norm.totalUnits,
-                        unitsPerKg: gheeUpk,
-                      )
-                    : 0.0;
-                final saveDecomp = isMultiTier
-                    ? PackHierarchyHelper.decomposeTotalUnits(
-                        totalUnits: norm.totalUnits,
-                        unitsPerCase: item.unitsPerCase,
-                        pcsPerPatti: item.pcsPerPatti,
-                        pattiPerOuter: item.pattiPerOuter,
-                        pcsPerOuter: item.pcsPerOuter,
-                        pcsPerJar: item.pcsPerJar,
-                      )
-                    : (
-                        cases: norm.cases,
-                        outers: 0,
-                        jars: 0,
-                        pattis: 0,
-                        units: norm.units,
-                      );
-                Navigator.pop(dlgCtx);
-                setState(() {
-                  if (isGhee) {
-                    if (newMargin > 0) {
-                      _marginByKey[item.cartKey] = newMargin;
-                    } else {
-                      _marginByKey.remove(item.cartKey);
-                    }
-                  }
-                  if (editCaseAmt && !isGhee) {
-                    _schemeAmtModeKeys.add(item.cartKey);
-                    if (newCaseAmt > 0) {
-                      _schemeCaseAmtByKey[item.cartKey] = newCaseAmt;
-                    } else {
-                      _schemeCaseAmtByKey.remove(item.cartKey);
-                    }
-                  } else {
-                    _schemeAmtModeKeys.remove(item.cartKey);
-                    _schemeCaseAmtByKey.remove(item.cartKey);
-                  }
-                  if (newSch > 0) {
-                    _schemeByKey[item.cartKey] = newSch;
-                  } else {
-                    _schemeByKey.remove(item.cartKey);
-                  }
-                  if (norm.cases == 0 && norm.units == 0) {
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dlgCtx);
+                  setState(() {
                     _cart.remove(item.cartKey);
-                  } else {
-                    _cart[item.cartKey] = item.copyWith(
-                      rate: newRate > 0 ? newRate : item.rate,
-                      cases: norm.cases,
-                      units: norm.units,
-                      quantity: norm.totalUnits,
-                      discountPercent: newSch,
-                      schemePerCase: newCaseAmt,
-                      gheeMarginPerKg: newMargin,
-                    );
-                  }
-                  if (isMultiTier) {
-                    _seedTierUiState(
+                    _schemeByKey.remove(item.cartKey);
+                    _schemeCaseAmtByKey.remove(item.cartKey);
+                    _marginByKey.remove(item.cartKey);
+                    _lockedTiersByKey.remove(item.cartKey);
+                    _setControllerText(_tierQtyControllers[item.cartKey], '');
+                    _syncControllersForProduct(
                       item.cartKey,
-                      norm.totalUnits,
+                      0,
+                      0,
+                      discountPercent: 0.0,
+                      schemePerCase: 0.0,
+                      marginPercent: 0.0,
+                      kg: 0.0,
+                      syncSchemeText: true,
+                      syncMarginText: true,
+                      syncKgText: true,
+                    );
+                  });
+                },
+                child: const Text(
+                  'Remove',
+                  style: TextStyle(color: AppTheme.balanceDueColor),
+                ),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _bookingBlue,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () {
+                  final newCs = (int.tryParse(csCtrl.text.trim()) ?? 0).clamp(
+                    0,
+                    99999,
+                  );
+                  final newOuters = (int.tryParse(outerCtrl.text.trim()) ?? 0)
+                      .clamp(0, 99999);
+                  final newJars = (int.tryParse(jarCtrl.text.trim()) ?? 0)
+                      .clamp(0, 99999);
+                  final newPattis = (int.tryParse(pattiCtrl.text.trim()) ?? 0)
+                      .clamp(0, 99999);
+                  final newUt = (int.tryParse(utCtrl.text.trim()) ?? 0).clamp(
+                    0,
+                    99999,
+                  );
+                  final double newMargin = isGhee
+                      ? _parseMarginInput(marginCtrl.text)
+                      : 0.0;
+                  final newGheeRev =
+                      (isGhee &&
+                          newMargin > 0 &&
+                          resolvedMrp > 0 &&
+                          gheeUpk > 0)
+                      ? GowardhanGheeHelper.reverseFromMarginPerKg(
+                          mrp: resolvedMrp,
+                          catalogRate: fallbackCatalogRate,
+                          gstPercent: item.gstPercent,
+                          unitsPerKg: gheeUpk,
+                          marginPerKg: newMargin,
+                        )
+                      : null;
+                  final double newRate = isGhee
+                      ? (newGheeRev?.rate ?? fallbackCatalogRate)
+                      : item.rate;
+                  final double newCaseAmt = !isGhee && editCaseAmt
+                      ? _parseCaseAmountInput(schemeCtrl.text)
+                      : 0.0;
+                  final double newSch = isGhee
+                      ? (newGheeRev?.discountPercent ?? 0.0)
+                      : (editCaseAmt
+                            ? OrderItem.discountPercentForCaseScheme(
+                                schemePerCase: newCaseAmt,
+                                rate: item.rate,
+                                gstPercent: item.gstPercent,
+                                unitsPerCase: item.unitsPerCase,
+                              )
+                            : _parsePercentInput(schemeCtrl.text));
+                  final int rawNormCs;
+                  final int rawNormUt;
+                  if (isMultiTier) {
+                    final tot = PackHierarchyHelper.totalUnitsFromTiers(
+                      cases: newCs,
+                      outers: newOuters,
+                      jars: newJars,
+                      pattis: newPattis,
+                      units: newUt,
                       unitsPerCase: item.unitsPerCase,
                       pcsPerPatti: item.pcsPerPatti,
                       pattiPerOuter: item.pattiPerOuter,
                       pcsPerOuter: item.pcsPerOuter,
                       pcsPerJar: item.pcsPerJar,
                     );
+                    final upc = item.unitsPerCase > 0 ? item.unitsPerCase : 1;
+                    rawNormCs = tot ~/ upc;
+                    rawNormUt = tot % upc;
+                  } else {
+                    rawNormCs = newCs;
+                    rawNormUt = newUt;
                   }
-                  _syncControllersForProduct(
-                    item.cartKey,
-                    saveDecomp.cases,
-                    saveDecomp.units,
-                    discountPercent: newSch,
-                    schemePerCase: newCaseAmt,
-                    marginPercent: newMargin,
-                    kg: updatedKg,
-                    syncSchemeText: true,
-                    syncMarginText: true,
-                    syncKgText: true,
+                  final norm = OrderItem.normalizeCaseAndUnits(
+                    cases: rawNormCs,
+                    units: rawNormUt,
+                    unitsPerCase: item.unitsPerCase,
                   );
-                });
-              },
-              child: const Text('Update'),
-            ),
-          ],
-        );
+                  final updatedKg = (isGhee && gheeUpk > 0)
+                      ? GowardhanGheeHelper.kgFromUnits(
+                          totalUnits: norm.totalUnits,
+                          unitsPerKg: gheeUpk,
+                        )
+                      : 0.0;
+                  final saveDecomp = isMultiTier
+                      ? PackHierarchyHelper.decomposeTotalUnits(
+                          totalUnits: norm.totalUnits,
+                          unitsPerCase: item.unitsPerCase,
+                          pcsPerPatti: item.pcsPerPatti,
+                          pattiPerOuter: item.pattiPerOuter,
+                          pcsPerOuter: item.pcsPerOuter,
+                          pcsPerJar: item.pcsPerJar,
+                        )
+                      : (
+                          cases: norm.cases,
+                          outers: 0,
+                          jars: 0,
+                          pattis: 0,
+                          units: norm.units,
+                        );
+                  Navigator.pop(dlgCtx);
+                  setState(() {
+                    if (isGhee) {
+                      if (newMargin > 0) {
+                        _marginByKey[item.cartKey] = newMargin;
+                      } else {
+                        _marginByKey.remove(item.cartKey);
+                      }
+                    }
+                    if (editCaseAmt && !isGhee) {
+                      _schemeAmtModeKeys.add(item.cartKey);
+                      if (newCaseAmt > 0) {
+                        _schemeCaseAmtByKey[item.cartKey] = newCaseAmt;
+                      } else {
+                        _schemeCaseAmtByKey.remove(item.cartKey);
+                      }
+                    } else {
+                      _schemeAmtModeKeys.remove(item.cartKey);
+                      _schemeCaseAmtByKey.remove(item.cartKey);
+                    }
+                    if (newSch > 0) {
+                      _schemeByKey[item.cartKey] = newSch;
+                    } else {
+                      _schemeByKey.remove(item.cartKey);
+                    }
+                    if (norm.cases == 0 && norm.units == 0) {
+                      _cart.remove(item.cartKey);
+                    } else {
+                      _cart[item.cartKey] = item.copyWith(
+                        rate: newRate > 0 ? newRate : item.rate,
+                        cases: norm.cases,
+                        units: norm.units,
+                        quantity: norm.totalUnits,
+                        discountPercent: newSch,
+                        schemePerCase: newCaseAmt,
+                        gheeMarginPerKg: newMargin,
+                      );
+                    }
+                    if (isMultiTier) {
+                      _seedTierUiState(
+                        item.cartKey,
+                        norm.totalUnits,
+                        unitsPerCase: item.unitsPerCase,
+                        pcsPerPatti: item.pcsPerPatti,
+                        pattiPerOuter: item.pattiPerOuter,
+                        pcsPerOuter: item.pcsPerOuter,
+                        pcsPerJar: item.pcsPerJar,
+                      );
+                    }
+                    _syncControllersForProduct(
+                      item.cartKey,
+                      saveDecomp.cases,
+                      saveDecomp.units,
+                      discountPercent: newSch,
+                      schemePerCase: newCaseAmt,
+                      marginPercent: newMargin,
+                      kg: updatedKg,
+                      syncSchemeText: true,
+                      syncMarginText: true,
+                      syncKgText: true,
+                    );
+                  });
+                },
+                child: const Text('Update'),
+              ),
+            ],
+          );
         },
       ),
     ).then((_) {

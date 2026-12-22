@@ -5,20 +5,28 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import '../models/cash_handover_model.dart';
+import '../models/collection_model.dart';
+import '../models/payment_mode.dart';
 import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
+import '../widgets/cash_counter_card.dart';
+import 'collection_details_dialog.dart';
 
 class CashHandoverScreen extends StatefulWidget {
   final DateTime? initialDate;
   final String? initialBusiness;
+  final String? initialStaffName;
+  final bool isSubmitReportFlow;
 
   const CashHandoverScreen({
     super.key,
     this.initialDate,
     this.initialBusiness,
+    this.initialStaffName,
+    this.isSubmitReportFlow = false,
   });
 
   @override
@@ -26,11 +34,9 @@ class CashHandoverScreen extends StatefulWidget {
 }
 
 class _CashHandoverScreenState extends State<CashHandoverScreen> {
-  static const String _allStaffValue = '__all_staff__';
-
   late DateTime _selectedDate;
   String _selectedBusiness = 'All';
-  String _selectedStaffName = _allStaffValue;
+  String _selectedStaffName = '';
   bool _initializedDefaultStaff = false;
   final TextEditingController _receivedByController =
       TextEditingController(text: 'Office / Owner');
@@ -52,6 +58,8 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
   /// Set when a handover for this date/firm/staff already exists, so saving
   /// again updates it instead of creating a duplicate.
   String? _existingHandoverId;
+  CashHandoverModel? _loadedHandover;
+  bool _prefilledFromReceipts = false;
 
   @override
   void initState() {
@@ -81,32 +89,67 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
           currentUser.isSuperAdmin ||
           currentUser.isOffice ||
           currentUser.isAkashUser;
-      if (!canSelectAny) {
+      final explicitStaff = widget.initialStaffName?.trim() ?? '';
+      if (explicitStaff.isNotEmpty) {
+        _selectedStaffName = explicitStaff;
+      } else if (!canSelectAny) {
         _selectedStaffName = currentUser.plainName;
       } else {
-        _selectedStaffName = _allStaffValue;
+        final provider = context.read<CollectionProvider>();
+        final staffUsers = auth?.users ?? UserModel.getInitialUsers();
+        final breakdown = provider.getCashCounterStaffBreakdown(
+          forDate: _selectedDate,
+          business: _selectedBusiness,
+          staffUsers: staffUsers,
+        );
+        _selectedStaffName = breakdown.isNotEmpty
+            ? breakdown.first.staffName
+            : (currentUser?.plainName ?? '');
       }
     }
     _loadExistingHandoverIfAny();
   }
 
   String? get _effectiveStaffFilter =>
-      _selectedStaffName == _allStaffValue ? null : _selectedStaffName;
+      _selectedStaffName.trim().isEmpty ? null : _selectedStaffName.trim();
 
   String get _effectiveStaffDisplay =>
-      _selectedStaffName == _allStaffValue ? 'All Staff' : _selectedStaffName;
+      _selectedStaffName.trim().isEmpty ? 'Staff' : _selectedStaffName.trim();
+
+  void _applyReceiptDenominationSummary(CollectionProvider provider) {
+    final summary = provider.getCollectedCashDenominationsSummary(
+      forDate: _selectedDate,
+      business: _selectedBusiness,
+      forStaffName: _effectiveStaffFilter,
+    );
+    _noteControllers[500]?.text = summary.count500.toString();
+    _noteControllers[200]?.text = summary.count200.toString();
+    _noteControllers[100]?.text = summary.count100.toString();
+    _noteControllers[50]?.text = summary.count50.toString();
+    _noteControllers[20]?.text = summary.count20.toString();
+    _noteControllers[10]?.text = summary.count10.toString();
+    _coinsController.text = summary.coinsAmount == summary.coinsAmount.roundToDouble()
+        ? summary.coinsAmount.toInt().toString()
+        : summary.coinsAmount.toStringAsFixed(2);
+    _prefilledFromReceipts = summary.receiptCountWithNotes > 0;
+  }
 
   void _loadExistingHandoverIfAny() {
     final provider = context.read<CollectionProvider>();
-    final existing = provider.getLatestHandoverForDate(
-      _selectedDate,
-      business: _selectedBusiness,
-      forSalesman: _effectiveStaffFilter,
-    );
+    final staff = _effectiveStaffFilter;
+    final existing = staff != null
+        ? provider.getLatestReportForStaff(
+            _selectedDate,
+            staffName: staff,
+            business: _selectedBusiness,
+          )
+        : null;
     if (!mounted) return;
     setState(() {
+      _loadedHandover = existing;
       if (existing != null) {
         _existingHandoverId = existing.id;
+        _prefilledFromReceipts = false;
         _noteControllers[500]?.text = existing.count500.toString();
         _noteControllers[200]?.text = existing.count200.toString();
         _noteControllers[100]?.text = existing.count100.toString();
@@ -118,10 +161,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         _remarksController.text = existing.remarks ?? '';
       } else {
         _existingHandoverId = null;
-        for (final c in _noteControllers.values) {
-          c.text = '0';
-        }
-        _coinsController.text = '0';
+        _applyReceiptDenominationSummary(provider);
         _receivedByController.text = 'Office / Owner';
         _remarksController.text = '';
       }
@@ -239,6 +279,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     if (!mounted) return;
     setState(() {
       _existingHandoverId = handover.id;
+      _loadedHandover = handover;
       _isSaving = false;
     });
 
@@ -250,7 +291,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Cash Handover (${handover.salesmanName}) saved: ${CurrencyFormatter.format(handover.totalCounted)}',
+                'Daily Report (${handover.salesmanName}) submitted: ${CurrencyFormatter.format(handover.totalCounted)}',
               ),
             ),
           ],
@@ -323,7 +364,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'Handover History',
+                    'Saved Reports',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
                   const Divider(height: 16),
@@ -331,7 +372,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                     child: handovers.isEmpty
                         ? Center(
                             child: Text(
-                              'No saved handovers yet',
+                              'No saved reports yet',
                               style: TextStyle(color: Colors.blueGrey.shade400),
                             ),
                           )
@@ -341,11 +382,33 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                             separatorBuilder: (context, index) => const Divider(height: 1),
                             itemBuilder: (_, idx) {
                               final h = handovers[idx];
-                              final dateStr = DateFormat('dd MMM yyyy, hh:mm a').format(h.createdAt);
+                              final reportDayStr = DateFormat('dd MMM yyyy').format(h.date);
                               final isMatch = h.isMatched;
 
+                              final parts = <String>[
+                                if (h.count500 > 0) '500×${h.count500}',
+                                if (h.count200 > 0) '200×${h.count200}',
+                                if (h.count100 > 0) '100×${h.count100}',
+                                if (h.count50 > 0) '50×${h.count50}',
+                                if (h.count20 > 0) '20×${h.count20}',
+                                if (h.count10 > 0) '10×${h.count10}',
+                                if (h.coinsAmount > 0)
+                                  'Coins ₹${h.coinsAmount.toStringAsFixed(0)}',
+                              ];
+                              final denomLine = parts.isNotEmpty
+                                  ? '\nNotes: ${parts.join(' • ')}'
+                                  : '';
                               return ListTile(
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  setState(() {
+                                    _selectedDate = h.date;
+                                    _selectedBusiness = h.businessName;
+                                    _selectedStaffName = h.salesmanName;
+                                  });
+                                  _loadExistingHandoverIfAny();
+                                },
                                 leading: CircleAvatar(
                                   backgroundColor: isMatch
                                       ? const Color(0xFF10B981).withValues(alpha: 0.15)
@@ -366,13 +429,18 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        CurrencyFormatter.format(h.totalCounted),
+                                        '${h.salesmanName} • $reportDayStr',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                       ),
                                     ),
                                     const SizedBox(width: 8),
+                                    Text(
+                                      CurrencyFormatter.format(h.totalCounted),
+                                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: AppTheme.primary),
+                                    ),
+                                    const SizedBox(width: 6),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                       decoration: BoxDecoration(
@@ -381,7 +449,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                       ),
                                       child: Text(
                                         isMatch
-                                            ? 'MATCHED'
+                                            ? 'MATCH'
                                             : (h.hasShortage
                                                 ? '-${CurrencyFormatter.format(h.variance.abs())}'
                                                 : '+${CurrencyFormatter.format(h.variance)}'),
@@ -397,7 +465,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                                 subtitle: Padding(
                                   padding: const EdgeInsets.only(top: 4.0),
                                   child: Text(
-                                    '$dateStr • ${h.businessName}\nBrought By: ${h.salesmanName}  •  To: ${h.receivedByName}',
+                                    '${h.businessName == "All" ? "Both Firms" : h.businessName}$denomLine',
                                     style: TextStyle(fontSize: 11, color: Colors.blueGrey.shade600),
                                   ),
                                 ),
@@ -426,6 +494,147 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     );
   }
 
+  void _showModeBillsSheet(
+    BuildContext context,
+    CollectionProvider provider,
+    PaymentMode mode,
+  ) {
+    final bills = provider.getStaffCollectionsForReport(
+      forDate: _selectedDate,
+      business: _selectedBusiness,
+      forStaffName: _effectiveStaffFilter,
+      mode: mode,
+    );
+    final total = bills.fold<double>(0.0, (s, c) => s + c.collectedAmount);
+    final dateStr = DateFormat('dd MMM yyyy').format(_selectedDate);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.9,
+        builder: (_, scrollCtrl) => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${mode.label} Bills • $_effectiveStaffDisplay ($dateStr)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    CurrencyFormatter.format(total),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900,
+                      color: AppTheme.cashColor,
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 16),
+              Expanded(
+                child: bills.isEmpty
+                    ? Center(
+                        child: Text(
+                          'No ${mode.label} bills on $dateStr',
+                          style: TextStyle(color: Colors.blueGrey.shade500),
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: scrollCtrl,
+                        itemCount: bills.length,
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (_, idx) {
+                          final item = bills[idx];
+                          final timeStr = DateFormat('hh:mm a').format(item.collectedAt);
+                          final notesText = item.paymentMode == PaymentMode.cash
+                              ? formatCashDenominationsSummary(item.cashDenominations)
+                              : '';
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            title: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    provider.formatOutletDisplay(item.shopName),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  CurrencyFormatter.format(item.collectedAmount),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 14,
+                                    color: AppTheme.cashColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            subtitle: Text(
+                              'Bill #${item.billNumber} • ${item.businessName} • $timeStr'
+                              '${notesText.isNotEmpty ? '\n$notesText' : ''}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.blueGrey.shade600,
+                              ),
+                            ),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              showDialog(
+                                context: context,
+                                builder: (_) => CollectionDetailsDialog(
+                                  collection: item,
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<CollectionProvider>();
@@ -448,23 +657,47 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
       staffUsers: staffUsers,
     );
     final dropdownStaffValue =
-        (_selectedStaffName == _allStaffValue ||
-            staffBreakdown.any((s) => s.staffName == _selectedStaffName))
+        staffBreakdown.any((s) => s.staffName == _selectedStaffName)
         ? _selectedStaffName
-        : _allStaffValue;
+        : (staffBreakdown.isNotEmpty ? staffBreakdown.first.staffName : null);
+
+    if (canSelectAnyStaff &&
+        dropdownStaffValue != null &&
+        dropdownStaffValue != _selectedStaffName) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _selectedStaffName = dropdownStaffValue);
+        _loadExistingHandoverIfAny();
+      });
+    }
 
     final cashSummary = _getCashSummary(provider);
+    final modeBreakdown = provider.getStaffCollectionModeBreakdown(
+      forDate: _selectedDate,
+      business: _selectedBusiness,
+      forStaffName: _effectiveStaffFilter,
+    );
+    final receiptNotesSummary = provider.getCollectedCashDenominationsSummary(
+      forDate: _selectedDate,
+      business: _selectedBusiness,
+      forStaffName: _effectiveStaffFilter,
+    );
     final expectedCash = cashSummary.netCashInHand;
     final totalCounted = _calculateTotalCounted();
     final variance = totalCounted - expectedCash;
     final isMatch = variance.abs() <= 0.01;
     final isShortage = variance < -0.01;
     final dateStr = DateFormat('dd MMM yyyy').format(_selectedDate);
+    final isSubmitMode = widget.isSubmitReportFlow || !canSelectAnyStaff;
+    final canEditCounts = isSubmitMode;
+    final loadedReport = _loadedHandover;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Cash Counter'),
+        title: Text(
+          isSubmitMode ? 'Submit Report' : 'Staff Reports',
+        ),
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
@@ -474,14 +707,15 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.history_rounded),
-            tooltip: 'Handover History',
+            tooltip: 'Saved Reports',
             onPressed: () => _showHistoryModal(context),
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Reset Counts',
-            onPressed: _clearAllCounts,
-          ),
+          if (canEditCounts)
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              tooltip: 'Reset Counts',
+              onPressed: _clearAllCounts,
+            ),
         ],
       ),
       body: SingleChildScrollView(
@@ -579,19 +813,13 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                           key: const ValueKey('cash_counter_staff_dropdown'),
                           isExpanded: true,
                           value: dropdownStaffValue,
+                          hint: const Text('Select Staff'),
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.bold,
                             color: Color(0xFF0F172A),
                           ),
                           items: [
-                            const DropdownMenuItem<String>(
-                              value: _allStaffValue,
-                              child: Text(
-                                'All Staff',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
                             for (final entry in staffBreakdown)
                               DropdownMenuItem<String>(
                                 value: entry.staffName,
@@ -609,7 +837,213 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                         ),
                       ),
                     ),
+                    if (staffBreakdown.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 32,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final entry in staffBreakdown)
+                              Builder(
+                                builder: (_) {
+                                  final hasRep =
+                                      provider.getLatestReportForStaff(
+                                        _selectedDate,
+                                        staffName: entry.staffName,
+                                        business: _selectedBusiness,
+                                      ) !=
+                                      null;
+                                  final selected =
+                                      dropdownStaffValue == entry.staffName;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ChoiceChip(
+                                      key: ValueKey(
+                                        'cash_counter_chip_${entry.staffName}',
+                                      ),
+                                      avatar: hasRep
+                                          ? const Icon(
+                                              Icons.check_circle,
+                                              size: 14,
+                                              color: Color(0xFF059669),
+                                            )
+                                          : null,
+                                      label: Text(
+                                        '${entry.staffName} • ${CurrencyFormatter.format(entry.cashCollected)}',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      selected: selected,
+                                      visualDensity: VisualDensity.compact,
+                                      onSelected: (_) {
+                                        setState(
+                                          () => _selectedStaffName =
+                                              entry.staffName,
+                                        );
+                                        _loadExistingHandoverIfAny();
+                                      },
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // Total Collection Summary Card (Cash + UPI + Cheque + Bank)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$_effectiveStaffDisplay • $dateStr',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.2,
+                            color: Color(0xFF1E293B),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: loadedReport != null
+                              ? const Color(0xFFECFDF5)
+                              : const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: loadedReport != null
+                                ? const Color(0xFF6EE7B7)
+                                : const Color(0xFFFCD34D),
+                          ),
+                        ),
+                        child: Text(
+                          loadedReport != null
+                              ? 'SUBMITTED ${DateFormat('hh:mm a').format(loadedReport.createdAt)}'
+                              : 'NOT SUBMITTED',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: loadedReport != null
+                                ? const Color(0xFF047857)
+                                : const Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(
+                        CurrencyFormatter.format(modeBreakdown.totalCollected),
+                        key: const ValueKey('report_total_collected_value'),
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${modeBreakdown.totalReceipts} receipts',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (loadedReport != null &&
+                      _selectedBusiness != 'All' &&
+                      loadedReport.businessName != _selectedBusiness)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Showing report submitted under ${loadedReport.businessName == "All" ? "Both Firms" : loadedReport.businessName}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1D4ED8),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _buildModeStatBadge(
+                        'Cash',
+                        modeBreakdown.cashCollected,
+                        AppTheme.cashColor,
+                        badgeKey: const ValueKey('report_cash_mode_badge'),
+                        onTap: () => _showModeBillsSheet(
+                          context,
+                          provider,
+                          PaymentMode.cash,
+                        ),
+                      ),
+                      _buildModeStatBadge(
+                        'UPI',
+                        modeBreakdown.upiCollected,
+                        AppTheme.upiColor,
+                        badgeKey: const ValueKey('report_upi_mode_badge'),
+                        onTap: () => _showModeBillsSheet(
+                          context,
+                          provider,
+                          PaymentMode.upi,
+                        ),
+                      ),
+                      _buildModeStatBadge(
+                        'Cheque',
+                        modeBreakdown.chequeCollected,
+                        AppTheme.chequeColor,
+                        badgeKey: const ValueKey('report_cheque_mode_badge'),
+                        onTap: () => _showModeBillsSheet(
+                          context,
+                          provider,
+                          PaymentMode.cheque,
+                        ),
+                      ),
+                      _buildModeStatBadge(
+                        'NEFT/Bank',
+                        modeBreakdown.neftCollected,
+                        AppTheme.netBankingColor,
+                        badgeKey: const ValueKey('report_neft_mode_badge'),
+                        onTap: () => _showModeBillsSheet(
+                          context,
+                          provider,
+                          PaymentMode.netBanking,
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -713,26 +1147,43 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                cashSummary.handedOverCash > 0.01
-                                    ? 'System (-${CurrencyFormatter.format(cashSummary.handedOverCash)})'
-                                    : 'System Cash',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
-                              ),
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  CurrencyFormatter.format(expectedCash),
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                          child: InkWell(
+                            onTap: () => _showModeBillsSheet(
+                              context,
+                              provider,
+                              PaymentMode.cash,
+                            ),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        cashSummary.handedOverCash > 0.01
+                                            ? 'System (-${CurrencyFormatter.format(cashSummary.handedOverCash)})'
+                                            : 'System Cash',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.open_in_new_rounded, size: 11, color: Colors.white.withValues(alpha: 0.8)),
+                                  ],
                                 ),
-                              ),
-                            ],
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    CurrencyFormatter.format(expectedCash),
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         Container(
@@ -779,11 +1230,34 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             const SizedBox(height: 16),
 
             // Denomination Counter Heading
-            const Text(
-              'Cash Notes',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Cash Notes',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                  ),
+                ),
+                if (canEditCounts && receiptNotesSummary.receiptCountWithNotes > 0)
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() => _applyReceiptDenominationSummary(provider));
+                    },
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    ),
+                    icon: const Icon(Icons.sync_rounded, size: 14),
+                    label: Text(
+                      _prefilledFromReceipts
+                          ? 'From ${receiptNotesSummary.receiptCountWithNotes} receipts'
+                          : 'Fill from receipts',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 10),
 
@@ -796,102 +1270,19 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
               ),
               child: Column(
                 children: [
-                  _buildNoteRow(500, const Color(0xFF065F46)),
+                  _buildNoteRow(500, const Color(0xFF065F46), editable: canEditCounts),
                   const Divider(height: 1),
-                  _buildNoteRow(200, const Color(0xFFC2410C)),
+                  _buildNoteRow(200, const Color(0xFFC2410C), editable: canEditCounts),
                   const Divider(height: 1),
-                  _buildNoteRow(100, const Color(0xFF4338CA)),
+                  _buildNoteRow(100, const Color(0xFF4338CA), editable: canEditCounts),
                   const Divider(height: 1),
-                  _buildNoteRow(50, const Color(0xFF0284C7)),
+                  _buildNoteRow(50, const Color(0xFF0284C7), editable: canEditCounts),
                   const Divider(height: 1),
-                  _buildNoteRow(20, const Color(0xFF0D9488)),
+                  _buildNoteRow(20, const Color(0xFF0D9488), editable: canEditCounts),
                   const Divider(height: 1),
-                  _buildNoteRow(10, const Color(0xFF78350F)),
+                  _buildNoteRow(10, const Color(0xFF78350F), editable: canEditCounts),
                   const Divider(height: 1),
-                  _buildCoinsRow(),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Handover Details Section
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Sign-off',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: InputDecorator(
-                          decoration: InputDecoration(
-                            labelText: 'Staff',
-                            labelStyle: const TextStyle(fontSize: 12),
-                            filled: true,
-                            fillColor: Colors.grey.shade50,
-                            prefixIcon: const Icon(Icons.person_outline, size: 18),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: Colors.grey.shade300),
-                            ),
-                          ),
-                          child: Text(
-                            _effectiveStaffDisplay,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _receivedByController,
-                          decoration: InputDecoration(
-                            labelText: 'Received By',
-                            labelStyle: const TextStyle(fontSize: 12),
-                            prefixIcon: const Icon(Icons.assignment_ind_outlined, size: 18),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: Colors.grey.shade300),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _remarksController,
-                    decoration: InputDecoration(
-                      labelText: 'Notes',
-                      hintText: 'Optional note',
-                      hintStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400),
-                      labelStyle: const TextStyle(fontSize: 12),
-                      prefixIcon: const Icon(Icons.note_alt_outlined, size: 18),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(color: Colors.grey.shade300),
-                      ),
-                    ),
-                  ),
+                  _buildCoinsRow(editable: canEditCounts),
                 ],
               ),
             ),
@@ -917,31 +1308,42 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
             child: Row(
               children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    icon: _isSaving
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Icon(Icons.save_rounded, size: 18),
-                    label: Text(
-                      _isSaving ? 'Saving...' : 'Save',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
+                if (isSubmitMode) ...[
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const ValueKey('cash_counter_submit_btn'),
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.fact_check_rounded, size: 17),
+                      label: Text(
+                        _isSaving
+                            ? 'Saving...'
+                            : (_existingHandoverId != null
+                                  ? 'Update Report'
+                                  : 'Submit Report'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primary,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 48),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: _isSaving ? null : _saveHandover,
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 48),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                    onPressed: _isSaving ? null : _saveHandover,
                   ),
-                ),
-                const SizedBox(width: 10),
+                  const SizedBox(width: 10),
+                ],
                 Expanded(
                   child: ElevatedButton.icon(
                     icon: const Icon(Icons.share, size: 18),
@@ -968,7 +1370,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     );
   }
 
-  Widget _buildNoteRow(int note, Color badgeColor) {
+  Widget _buildNoteRow(int note, Color badgeColor, {bool editable = true}) {
     final count = _getNoteCount(note);
     final subtotal = note * count;
 
@@ -1001,22 +1403,28 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _buildStepperButton(
-                icon: Icons.remove,
-                onPressed: () => _updateNoteCount(note, -1),
-              ),
-              const SizedBox(width: 4),
+              if (editable) ...[
+                _buildStepperButton(
+                  icon: Icons.remove,
+                  onPressed: () => _updateNoteCount(note, -1),
+                ),
+                const SizedBox(width: 4),
+              ],
               SizedBox(
                 width: 48,
                 height: 36,
                 child: TextField(
+                  key: ValueKey('cash_note_input_$note'),
                   controller: _noteControllers[note],
+                  readOnly: !editable,
                   keyboardType: TextInputType.number,
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   decoration: InputDecoration(
                     contentPadding: EdgeInsets.zero,
+                    filled: !editable,
+                    fillColor: !editable ? const Color(0xFFF8FAFC) : null,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(6),
                       borderSide: BorderSide(color: Colors.grey.shade300),
@@ -1025,11 +1433,13 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
                   onChanged: (_) => setState(() {}),
                 ),
               ),
-              const SizedBox(width: 4),
-              _buildStepperButton(
-                icon: Icons.add,
-                onPressed: () => _updateNoteCount(note, 1),
-              ),
+              if (editable) ...[
+                const SizedBox(width: 4),
+                _buildStepperButton(
+                  icon: Icons.add,
+                  onPressed: () => _updateNoteCount(note, 1),
+                ),
+              ],
             ],
           ),
 
@@ -1057,7 +1467,7 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
     );
   }
 
-  Widget _buildCoinsRow() {
+  Widget _buildCoinsRow({bool editable = true}) {
     final coins = _getCoinsAmount();
 
     return Padding(
@@ -1087,13 +1497,17 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             width: 100,
             height: 36,
             child: TextField(
+              key: const ValueKey('cash_coins_input'),
               controller: _coinsController,
+              readOnly: !editable,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               textAlign: TextAlign.center,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
               decoration: InputDecoration(
                 prefixText: '₹ ',
                 prefixStyle: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
+                filled: !editable,
+                fillColor: !editable ? const Color(0xFFF8FAFC) : null,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(6),
@@ -1121,6 +1535,53 @@ class _CashHandoverScreenState extends State<CashHandoverScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildModeStatBadge(
+    String label,
+    double amount,
+    Color color, {
+    Key? badgeKey,
+    VoidCallback? onTap,
+  }) {
+    return InkWell(
+      key: badgeKey,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$label: ',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+            Text(
+              CurrencyFormatter.format(amount),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            if (onTap != null) ...[
+              const SizedBox(width: 3),
+              Icon(Icons.chevron_right_rounded, size: 14, color: color),
+            ],
+          ],
+        ),
       ),
     );
   }

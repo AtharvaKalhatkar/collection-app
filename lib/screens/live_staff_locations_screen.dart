@@ -44,6 +44,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
 
   late TabController _tabController;
   late final MapController _mapController;
+  late final MapZoomLabelController _zoomLabelCtrl;
 
   DateTime _selectedDate = DateTime.now();
   String? _selectedStaffName;
@@ -127,6 +128,12 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
   void initState() {
     super.initState();
     _mapController = MapController();
+    _zoomLabelCtrl = MapZoomLabelController(
+      mapController: _mapController,
+      onBucketChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..syncInitial(12.5);
     _tabController = TabController(
       length: 3,
       vsync: this,
@@ -168,6 +175,7 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
 
   @override
   void dispose() {
+    _zoomLabelCtrl.dispose();
     _livePollTimer?.cancel();
     _midnightResetTimer?.cancel();
     cancelSmoothMapAnimation(_mapController);
@@ -1631,76 +1639,30 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
                   ],
                 ),
 
-              // Restored full-size Outlet Pins with visible shop name labels
+              // Fixed center-anchored Outlet Pins (never drift on zoom; decluttered until zoomed in)
               if (_showOutletsOnMap && displayShops.isNotEmpty)
                 MarkerLayer(
                   markers: displayShops.map((shop) {
                     final pos = _getShopLatLng(shop);
                     final isSelected = _selectedShop?.id == shop.id;
-                    return Marker(
+                    return buildFixedOutletMarker(
                       point: pos,
-                      width: 118,
-                      height: 50,
-                      alignment: Alignment.bottomCenter,
-                      child: GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _selectedShop = shop;
-                            _selectedStaffUser = null;
-                          });
-                          _safeMoveMap(pos, 15.5);
-                        },
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? const Color(0xFFDC2626)
-                                    : Colors.white,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? Colors.red.shade900
-                                      : _tealAccent,
-                                  width: 1.2,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(color: Colors.black26, blurRadius: 3),
-                                ],
-                              ),
-                              child: Text(
-                                provider.formatOutletDisplay(shop.name),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: isSelected
-                                      ? Colors.white
-                                      : AppTheme.textPrimary,
-                                ),
-                              ),
-                            ),
-                            Icon(
-                              Icons.location_on_rounded,
-                              size: isSelected ? 26 : 22,
-                              color: isSelected
-                                  ? const Color(0xFFDC2626)
-                                  : _tealAccent,
-                            ),
-                          ],
-                        ),
-                      ),
+                      name: provider.formatOutletDisplay(shop.name),
+                      isSelected: isSelected,
+                      baseColor: _tealAccent,
+                      showLabel: _zoomLabelCtrl.showZoomedLabels || isSelected,
+                      onTap: () {
+                        setState(() {
+                          _selectedShop = shop;
+                          _selectedStaffUser = null;
+                        });
+                        _safeMoveMap(pos, 15.5);
+                      },
                     );
                   }).toList(),
                 ),
 
-              // Live Staff Beacons
+              // Center-anchored Live Staff Beacons (dot stays fixed on GPS at any zoom)
               MarkerLayer(
                 markers: liveStaffUsers.map((user) {
                   final pos = ll.LatLng(user.latitude!, user.longitude!);
@@ -1712,91 +1674,114 @@ class _LiveStaffLocationsScreenState extends State<LiveStaffLocationsScreen>
 
                   return Marker(
                     point: pos,
-                    width: 116,
-                    height: 70,
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          _selectedStaffUser = user;
-                          _selectedShop = null;
-                        });
-                        _safeMoveMap(pos, 15.5);
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+                    width: 148,
+                    height: 98,
+                    alignment: Alignment.center,
+                    child: SizedBox(
+                      width: 148,
+                      height: 98,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        clipBehavior: Clip.none,
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                            decoration: BoxDecoration(
-                              color: isSelected ? _primaryBlue : Colors.white,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: isSelected ? _primaryBlue : (isOnline ? color : Colors.grey.shade400),
-                                width: 1.4,
-                              ),
-                              boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: isOnline ? const Color(0xFF22C55E) : Colors.grey,
+                          Positioned(
+                            bottom: 72,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                setState(() {
+                                  _selectedStaffUser = user;
+                                  _selectedShop = null;
+                                });
+                                _safeMoveMap(pos, 15.5);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? _primaryBlue : Colors.white.withValues(alpha: 0.96),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isSelected ? _primaryBlue : (isOnline ? color : Colors.grey.shade400),
+                                    width: 1.5,
                                   ),
+                                  boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
                                 ),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    user.plainName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: isSelected ? Colors.white : AppTheme.textPrimary,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: isOnline ? const Color(0xFF22C55E) : Colors.grey,
+                                      ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        user.plainName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: isSelected ? Colors.white : AppTheme.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
-                          const SizedBox(height: 3),
-                          SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                if (isOnline || isSelected)
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: color.withValues(alpha: 0.22),
+                          Center(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                setState(() {
+                                  _selectedStaffUser = user;
+                                  _selectedShop = null;
+                                });
+                                _safeMoveMap(pos, 15.5);
+                              },
+                              child: SizedBox(
+                                width: 42,
+                                height: 42,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    if (isOnline || isSelected)
+                                      Container(
+                                        width: 42,
+                                        height: 42,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: color.withValues(alpha: 0.24),
+                                        ),
+                                      ),
+                                    Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(
+                                        color: color,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: Colors.white, width: 2.5),
+                                        boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 5)],
+                                      ),
+                                      child: Icon(
+                                        user.isDriver
+                                            ? Icons.local_shipping_rounded
+                                            : (user.isLocation
+                                                  ? Icons.location_on_rounded
+                                                  : Icons.two_wheeler_rounded),
+                                        color: Colors.white,
+                                        size: 16,
+                                      ),
                                     ),
-                                  ),
-                                Container(
-                                  width: 28,
-                                  height: 28,
-                                  decoration: BoxDecoration(
-                                    color: color,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.white, width: 2),
-                                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 4)],
-                                  ),
-                                  child: Icon(
-                                    user.isDriver
-                                        ? Icons.local_shipping_rounded
-                                        : Icons.two_wheeler_rounded,
-                                    color: Colors.white,
-                                    size: 15,
-                                  ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                         ],

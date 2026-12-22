@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/order_model.dart';
 import '../providers/collection_provider.dart';
 import '../services/order_catalog_service.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/theme.dart';
 
 /// Shared Batch & Rate Manager dialog for products whose Purchase / Sale rate
@@ -392,6 +393,14 @@ class _ProductBatchManagerDialogState extends State<ProductBatchManagerDialog> {
                                   ),
                                   visualDensity: VisualDensity.compact,
                                   onPressed: () async {
+                                    final ok = await confirmDeleteAction(
+                                      context,
+                                      title: 'Delete Batch?',
+                                      message:
+                                          'Permanently delete batch "${b.batchNo}" from "${prod.name}"?',
+                                      confirmLabel: 'Delete Batch',
+                                    );
+                                    if (!ok || !context.mounted) return;
                                     await provider.deleteProductBatch(
                                       productId: prod.id,
                                       batchId: b.id,

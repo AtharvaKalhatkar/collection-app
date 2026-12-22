@@ -85,6 +85,16 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
   Iterable<_SalesDraftRow> get _includedRows => _rows.where((r) => r.included);
 
+  Set<String> get _correctedSaleRateItemKeys => {
+    for (final row in _includedRows)
+      if (row.totalUnits > 0 &&
+          (RatePrecision.round(row.taxableUnitRate(_rateIncludesGst)) -
+                      RatePrecision.round(row.originalTaxableRate))
+                  .abs() >
+              0.00005)
+        row.itemKey,
+  };
+
   @override
   void initState() {
     super.initState();
@@ -735,7 +745,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         context,
         title: 'Accept Sales Voucher?',
         message:
-            'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\nPress Enter to Save now, or Preview first.',
+            'Invoice #${_billNoCtrl.text.trim()} • ${CurrencyFormatter.format(roundedGrand)} (${activeRows.length} items)\n${_correctedSaleRateItemKeys.isEmpty ? "" : "Corrected sale rates will become the item defaults.\n"}Press Enter to Save now, or Preview first.',
       );
     } finally {
       _acceptDialogOpen = false;
@@ -915,6 +925,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             units: alloc.units,
             mrp: finalRes.mrp,
             rate: alloc.rate,
+            originalTaxableRate: finalRes.rate,
             discountPercent: alloc.discountPercent,
             gstPercent: alloc.gstPercent,
             hsnCode: finalRes.hsnCode.isNotEmpty
@@ -1120,6 +1131,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
         result = await provider.updateSalesBill(
           existingBill: existing,
           updatedDraft: draftUpdate,
+          saleRateUpdateItemKeys: _correctedSaleRateItemKeys,
         );
       } else if (widget.sourceOrder != null) {
         result = await provider.convertOrderToBill(
@@ -1130,6 +1142,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
           roundOff: roundOff,
           notes: _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim(),
           createdBy: createdBy,
+          saleRateUpdateItemKeys: _correctedSaleRateItemKeys,
         );
       } else {
         final s = shop!;
@@ -1160,6 +1173,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                 : _notesCtrl.text.trim(),
             createdBy: createdBy,
           ),
+          saleRateUpdateItemKeys: _correctedSaleRateItemKeys,
         );
       }
 
@@ -1441,10 +1455,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
             children: [
               // Accounting F8: SALES Voucher Header Ribbon
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 3,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: const BoxDecoration(
                   color: Color(0xFF0F766E),
                   borderRadius: BorderRadius.vertical(top: Radius.circular(2)),
@@ -1781,7 +1792,8 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                       final matching = provider
                                           .allBillingCustomers
                                           .where(
-                                            (s) => val == null || s.routeId == val,
+                                            (s) =>
+                                                val == null || s.routeId == val,
                                           );
                                       if (matching.isNotEmpty) {
                                         _selectedShop = matching.first;
@@ -1922,9 +1934,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                             ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: const Color(0xFF0F766E),
-                              side: const BorderSide(
-                                color: Color(0xFF5EEAD4),
-                              ),
+                              side: const BorderSide(color: Color(0xFF5EEAD4)),
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               padding: const EdgeInsets.symmetric(
@@ -2678,6 +2688,9 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
                                   ),
                                   DataCell(
                                     TallyGridNumField(
+                                      key: ValueKey(
+                                        'sales_item_rate_${r.itemKey}',
+                                      ),
                                       controller: r.rateCtrl,
                                       width: 64,
                                       decimal: true,
@@ -2814,10 +2827,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
 
               // Narration Strip (Classic Voucher Bottom Field)
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 3,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: const BoxDecoration(
                   color: Color(0xFFFAFAFC),
                   border: Border(top: BorderSide(color: Color(0xFFCBD5E1))),
@@ -3008,9 +3018,7 @@ class _ErpSalesInvoiceBuilderState extends State<ErpSalesInvoiceBuilder>
       return provider
           .formatBillingDisplay(a.shop.name)
           .toLowerCase()
-          .compareTo(
-            provider.formatBillingDisplay(b.shop.name).toLowerCase(),
-          );
+          .compareTo(provider.formatBillingDisplay(b.shop.name).toLowerCase());
     });
     return scored.take(60).map((e) => e.shop).toList();
   }
@@ -3046,6 +3054,7 @@ class _SalesDraftRow {
   String? freeVariantLabel;
   String? freeProductName;
   bool included = true;
+  final double originalTaxableRate;
 
   final TextEditingController csCtrl;
   final TextEditingController utCtrl;
@@ -3071,6 +3080,7 @@ class _SalesDraftRow {
     required int units,
     required this.mrp,
     required double rate,
+    double? originalTaxableRate,
     required this.gstPercent,
     double discountPercent = 0.0,
     this.hsnCode = '',
@@ -3080,7 +3090,8 @@ class _SalesDraftRow {
     this.freeProductId,
     this.freeVariantLabel,
     this.freeProductName,
-  }) : csCtrl = TextEditingController(text: '$cases'),
+  }) : originalTaxableRate = originalTaxableRate ?? rate,
+       csCtrl = TextEditingController(text: '$cases'),
        utCtrl = TextEditingController(text: '$units'),
        rateCtrl = TextEditingController(
          text: rate > 0 ? RatePrecision.format(rate) : '0',

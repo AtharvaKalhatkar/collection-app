@@ -371,7 +371,9 @@ class LocationTrackingService {
               ? 'Visited ${nearbyShop.name}'
               : (user.isDriver
                   ? 'Delivery vehicle route'
-                  : (user.isOrder ? 'Sales & Order beat' : 'Field route active')),
+                  : (user.isOrder
+                      ? 'Sales & Order beat'
+                      : (user.isLocation ? 'Location beat' : 'Field route active'))),
           shopName: nearbyShop?.name,
           routeName: nearbyShop?.routeName,
         );

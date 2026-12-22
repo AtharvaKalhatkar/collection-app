@@ -187,7 +187,7 @@
     <div class="boot-title">Purva Enterprises</div>
     <div class="boot-sub">Opening app...</div>
     <div class="boot-spinner"></div>
-    <button id="app-boot-retry" onclick="window.location.reload()">Slow network? Tap to Retry</button>
+    <button id="app-boot-retry" onclick="window.location.reload()">Retry opening app</button>
   </div>
 
   <!-- PWA Install Banner -->
@@ -208,11 +208,17 @@
   <script>
     // Remove HTML boot splash once Flutter paints its first frame
     (function() {
+      window.__flutterFirstFramePainted = false;
       var retryTimer = setTimeout(function() {
+        if (window.__flutterFirstFramePainted) return;
+        var status = document.querySelector('#app-boot-splash .boot-sub');
+        if (status) status.textContent = 'Startup is taking longer than expected. You can wait or retry.';
         var btn = document.getElementById('app-boot-retry');
         if (btn) btn.style.display = 'inline-block';
-      }, 15000);
+      }, 20000);
       window.addEventListener('flutter-first-frame', function() {
+        window.__flutterFirstFramePainted = true;
+        try { sessionStorage.removeItem('app_sw_ctrl_reloaded'); } catch (_) {}
         clearTimeout(retryTimer);
         var splash = document.getElementById('app-boot-splash');
         if (splash) {
@@ -229,11 +235,15 @@
       document.addEventListener(evt, function(e) { e.preventDefault(); }, { passive: false });
     });
 
-    // Register PWA Service Worker & auto-refresh mobile PWA when a new deploy lands
+    // Register PWA Service Worker & handle updates WITHOUT wiping persistent CanvasKit cache
+    // or aborting an active initial boot download.
     if ('serviceWorker' in navigator) {
       var reloadingForUpdate = false;
       function triggerAppReload() {
         if (reloadingForUpdate) return;
+        // Never kill an active first-boot download before Flutter paints frame 1;
+        // the new version will cleanly take over on next open or when ready.
+        if (!window.__flutterFirstFramePainted) return;
         reloadingForUpdate = true;
         window.location.reload();
       }
@@ -247,11 +257,15 @@
             var prev = null;
             try { prev = localStorage.getItem('app_deploy_signature_v1'); } catch (_) {}
             try { localStorage.setItem('app_deploy_signature_v1', sig); } catch (_) {}
-            if (prev && prev !== sig) {
+            if (prev && prev !== sig && window.__flutterFirstFramePainted) {
               Promise.resolve(
                 'caches' in window
                   ? caches.keys().then(function(ks) {
-                      return Promise.all(ks.map(function(k) { return caches.delete(k); }));
+                      return Promise.all(
+                        ks
+                          .filter(function(k) { return k.indexOf('daily-collection-engine-') !== 0; })
+                          .map(function(k) { return caches.delete(k); })
+                      );
                     })
                   : null
               ).finally(triggerAppReload);
@@ -259,11 +273,20 @@
           })
           .catch(function() {});
       }
-      window.addEventListener('load', function() {
+      (function() {
         var hadController = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function() {
-          if (!hadController) return;
-          triggerAppReload();
+          if (!hadController || reloadingForUpdate) return;
+          // Allow one clean reload if a newer Service Worker takes over before first frame
+          // (so slow legacy SW/bootstrap is upgraded immediately), but never loop.
+          try {
+            if (!window.__flutterFirstFramePainted && sessionStorage.getItem('app_sw_ctrl_reloaded') === '1') {
+              return;
+            }
+            sessionStorage.setItem('app_sw_ctrl_reloaded', '1');
+          } catch (_) {}
+          reloadingForUpdate = true;
+          window.location.reload();
         });
         navigator.serviceWorker.getRegistrations()
           .then(function(regs) {
@@ -291,7 +314,7 @@
           .catch(function(err) {
             console.warn('PWA ServiceWorker registration error: ', err);
           });
-      });
+      })();
     }
 
     // PWA Install Prompt Handler

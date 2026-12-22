@@ -13,6 +13,7 @@ import '../services/order_catalog_service.dart';
 import '../services/sales_invoice_pdf_service.dart';
 import '../services/supabase_service.dart';
 import '../services/tally_integration_service.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
@@ -1559,9 +1560,10 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         .where((r) => r.isNotEmpty)
         .toSet()
         .join(', ');
-    bool includeItem = true;
-    bool includeBilling = true;
-    final confirmed = await showDialog<bool>(
+    final lsCfg = context.read<CollectionProvider>().erpSettings.loadSheet;
+    bool includeItem = lsCfg.includeItemSheetByDefault;
+    bool includeBilling = lsCfg.includeBillingSheetByDefault;
+    final action = await showDialog<String>(
       context: context,
       builder: (dlgCtx) => StatefulBuilder(
         builder: (_, setDlgState) => AlertDialog(
@@ -1598,8 +1600,15 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dlgCtx, false),
+              onPressed: () => Navigator.pop(dlgCtx, null),
               child: const Text('Cancel'),
+            ),
+            OutlinedButton.icon(
+              onPressed: (!includeItem && !includeBilling)
+                  ? null
+                  : () => Navigator.pop(dlgCtx, 'share'),
+              icon: const Icon(Icons.share_rounded, size: 16),
+              label: const Text('Share PDF'),
             ),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
@@ -1608,7 +1617,7 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
               ),
               onPressed: (!includeItem && !includeBilling)
                   ? null
-                  : () => Navigator.pop(dlgCtx, true),
+                  : () => Navigator.pop(dlgCtx, 'print'),
               icon: const Icon(Icons.print_rounded, size: 16),
               label: const Text('Print Load Sheet'),
             ),
@@ -1616,7 +1625,8 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         ),
       ),
     );
-    if (confirmed == true && mounted) {
+    if (!mounted) return;
+    if (action == 'print') {
       await LoadSheetPdfService.previewOrPrintLoadSheet(
         context,
         firmName: _activeFirm,
@@ -1624,6 +1634,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
         includeItemSheet: includeItem,
         includeBillingSheet: includeBilling,
         routeLabel: routes.isEmpty ? null : routes,
+        settingsOverride: lsCfg,
+      );
+    } else if (action == 'share') {
+      await LoadSheetPdfService.shareLoadSheetPdf(
+        context,
+        firmName: _activeFirm,
+        bills: activeBills,
+        includeItemSheet: includeItem,
+        includeBillingSheet: includeBilling,
+        routeLabel: routes.isEmpty ? null : routes,
+        settingsOverride: lsCfg,
       );
     }
   }
@@ -1669,17 +1690,18 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            'Load Sheet saved changes on ${res.updatedOrders.length} order(s).',
+            'Load Sheet generated for ${res.updatedOrders.length} order(s).',
           ),
           backgroundColor: const Color(0xFF1E3A5F),
         ),
       );
+      final routes = res.updatedOrders
+          .map((o) => MarathiSearchHelper.toEnglishDisplay(o.routeName).trim())
+          .where((r) => r.isNotEmpty)
+          .toSet()
+          .join(', ');
+      final lsCfg = context.read<CollectionProvider>().erpSettings.loadSheet;
       if (res.printLoadSheetNow) {
-        final routes = res.updatedOrders
-            .map((o) => MarathiSearchHelper.toEnglishDisplay(o.routeName).trim())
-            .where((r) => r.isNotEmpty)
-            .toSet()
-            .join(', ');
         await LoadSheetPdfService.previewOrPrintLoadSheet(
           context,
           firmName: _activeFirm,
@@ -1687,6 +1709,17 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
           includeItemSheet: res.includeItemSheet,
           includeBillingSheet: res.includeBillingSheet,
           routeLabel: routes.isEmpty ? null : routes,
+          settingsOverride: lsCfg,
+        );
+      } else if (res.shareLoadSheetNow) {
+        await LoadSheetPdfService.shareLoadSheetPdf(
+          context,
+          firmName: _activeFirm,
+          orders: res.updatedOrders,
+          includeItemSheet: res.includeItemSheet,
+          includeBillingSheet: res.includeBillingSheet,
+          routeLabel: routes.isEmpty ? null : routes,
+          settingsOverride: lsCfg,
         );
       }
     }
@@ -1998,6 +2031,14 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                       ),
                     ),
                     onPressed: () async {
+                      final ok = await confirmDeleteAction(
+                        context,
+                        title: 'Remove Zero-Stock Items?',
+                        message:
+                            'Remove $zeroLineCount zero-stock line(s) from the selected booked order(s)? Orders with no remaining items will be cancelled.',
+                        confirmLabel: 'Remove Zeros',
+                      );
+                      if (!ok || !mounted) return;
                       final targetIds = selectedOrders.isNotEmpty
                           ? selectedOrders.map((o) => o.id).toList()
                           : orders
@@ -2423,8 +2464,18 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   isWide: isWide,
                                   isTabular: isTabular,
                                   onToggle: toggleRowSelection,
-                                  onRemoveZeros: () => provider
-                                      .removeZeroStockItemsFromOrder(ord.id),
+                                  onRemoveZeros: () async {
+                                    final ok = await confirmDeleteAction(
+                                      context,
+                                      title: 'Remove Zero-Stock Items?',
+                                      message:
+                                          'Remove $zeroItems zero-stock item(s) from order #${ord.orderNumber}?',
+                                      confirmLabel: 'Remove Zeros',
+                                    );
+                                    if (!ok || !mounted) return;
+                                    await provider
+                                        .removeZeroStockItemsFromOrder(ord.id);
+                                  },
                                   onCancelOrder: () =>
                                       confirmAndCancelOrders([ord]),
                                   onDeleteOrder: () =>

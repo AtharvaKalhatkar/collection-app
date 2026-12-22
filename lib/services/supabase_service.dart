@@ -16,6 +16,7 @@ import '../models/cash_handover_model.dart';
 import '../models/vehicle_collection_model.dart';
 import '../utils/image_compress_helper.dart';
 import 'r2_storage_service.dart';
+import 'inventory_sync_service.dart';
 
 class CloudFetchResult<T> {
   final bool success;
@@ -24,6 +25,11 @@ class CloudFetchResult<T> {
 }
 
 class SupabaseService {
+  /// Local transactions must commit before any cloud write becomes visible.
+  static bool localTransactionActive = false;
+  final Map<String, CatalogProduct> _stockAcknowledgements = {};
+  CatalogProduct? takeStockAcknowledgement(String id) =>
+      _stockAcknowledgements.remove(id);
   static final SupabaseService _instance = SupabaseService._internal();
   factory SupabaseService() => _instance;
   SupabaseService._internal();
@@ -191,6 +197,7 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> _ensureReady() async {
+    if (localTransactionActive) return false;
     if (_isTestEnvironment) return false;
     if (!_isInitialized) await init();
     return _isInitialized;
@@ -615,9 +622,10 @@ using (bucket_id = 'product-images');
       if (testPhotoUploader != null) {
         url = await testPhotoUploader!('pending_${bill.id}_$i', compressed);
       } else {
-        final safeId = bill.id
-            .trim()
-            .replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+        final safeId = bill.id.trim().replaceAll(
+          RegExp(r'[^a-zA-Z0-9_-]'),
+          '_',
+        );
         final nonce = DateTime.now().millisecondsSinceEpoch;
         final path = 'pending_bills/${safeId}_${i}_$nonce.jpg';
         url = await _uploadCloudPhoto(
@@ -699,7 +707,8 @@ using (bucket_id = 'product-images');
     );
   }
 
-  Future<CloudFetchResult<DateTime?>> fetchTransactionResetEpochWithStatus() async {
+  Future<CloudFetchResult<DateTime?>>
+  fetchTransactionResetEpochWithStatus() async {
     final res = await fetchStringListConfigWithStatus('cfg_tx_reset_epoch');
     if (!res.success) {
       return const CloudFetchResult(success: false, items: []);
@@ -715,11 +724,9 @@ using (bucket_id = 'product-images');
   }
 
   Future<bool> saveTransactionResetEpoch(DateTime epoch) =>
-      saveStringListConfig(
-        'cfg_tx_reset_epoch',
-        'Transaction Reset Epoch',
-        [epoch.toUtc().toIso8601String()],
-      );
+      saveStringListConfig('cfg_tx_reset_epoch', 'Transaction Reset Epoch', [
+        epoch.toUtc().toIso8601String(),
+      ]);
 
   Stream<List<PendingBillModel>>? streamPendingBills() {
     if (!isInitialized) return null;
@@ -783,7 +790,8 @@ using (bucket_id = 'product-images');
         if (cached.allPhotos.isEmpty) {
           final lastEmptyCheck = _emptyPendingPhotoCheckedAt[id];
           if (lastEmptyCheck == null ||
-              now.difference(lastEmptyCheck) >= _emptyPendingPhotoRetryCooldown) {
+              now.difference(lastEmptyCheck) >=
+                  _emptyPendingPhotoRetryCooldown) {
             needPhotoIds.add(id);
           }
         }
@@ -817,7 +825,8 @@ using (bucket_id = 'product-images');
                   .where((s) => s.isNotEmpty)
                   .toList();
               final single = (m['photoBase64'] as String?)?.trim();
-              if ((list?.isNotEmpty ?? false) || (single?.isNotEmpty ?? false)) {
+              if ((list?.isNotEmpty ?? false) ||
+                  (single?.isNotEmpty ?? false)) {
                 foundWithPhotos.add(id);
                 _emptyPendingPhotoCheckedAt.remove(id);
               }
@@ -1277,9 +1286,7 @@ using (bucket_id = 'product-images');
           .timeout(const Duration(seconds: 20));
       await saveDeletedOrderTombstones(const []);
       await saveDeletedPendingBillTombstones(const []);
-      await saveTransactionResetEpoch(
-        (resetEpoch ?? DateTime.now()).toUtc(),
-      );
+      await saveTransactionResetEpoch((resetEpoch ?? DateTime.now()).toUtc());
       _setCloudOnline(true);
       debugPrint(
         'Successfully cleared all cloud bills, orders, and transactions',
@@ -1323,6 +1330,8 @@ using (bucket_id = 'product-images');
     'order',
     'order_man',
     'orderman',
+    'location',
+    'loc',
     'user',
   };
 
@@ -2067,10 +2076,7 @@ using (bucket_id = 'product-images');
     }
     if (!await _ensureReady()) return;
     try {
-      await client.storage.from(productImagesBucket).remove([
-        jpgPath,
-        pngPath,
-      ]);
+      await client.storage.from(productImagesBucket).remove([jpgPath, pngPath]);
     } catch (_) {}
   }
 
@@ -2147,7 +2153,44 @@ using (bucket_id = 'product-images');
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('app_users').upsert(_customProductRow(product));
+      final row = _customProductRow(product);
+      final saved = await InventorySyncService.push(
+        incoming: Map<String, dynamic>.from(
+          jsonDecode(row['password'] as String) as Map,
+        ),
+        read: () async {
+          final found = await client
+              .from('app_users')
+              .select('password')
+              .eq('id', row['id'])
+              .maybeSingle()
+              .timeout(const Duration(seconds: 12));
+          return found?['password'] as String?;
+        },
+        compareAndSwap: (expected, replacement) async {
+          if (expected == null) {
+            try {
+              await client
+                  .from('app_users')
+                  .insert({...row, 'password': replacement})
+                  .timeout(const Duration(seconds: 12));
+              return true;
+            } on PostgrestException catch (e) {
+              if (e.code == '23505') return false;
+              rethrow;
+            }
+          }
+          final changed = await client
+              .from('app_users')
+              .update({...row, 'password': replacement})
+              .eq('id', row['id'])
+              .eq('password', expected)
+              .select('id')
+              .timeout(const Duration(seconds: 12));
+          return changed.isNotEmpty;
+        },
+      );
+      _stockAcknowledgements[product.id] = CatalogProduct.fromJson(saved);
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -2156,12 +2199,17 @@ using (bucket_id = 'product-images');
     }
   }
 
-  Future<bool> saveCustomProductsBulk(List<CatalogProduct> products) =>
-      _upsertChunked(
-        'app_users',
-        products.map(_customProductRow).toList(),
-        errorLabel: 'custom products',
-      );
+  Future<bool> saveCustomProductsBulk(List<CatalogProduct> products) async {
+    if (products.isEmpty) return true;
+    var success = true;
+    const batchSize = 6;
+    for (var i = 0; i < products.length; i += batchSize) {
+      final slice = products.skip(i).take(batchSize).toList();
+      final results = await Future.wait(slice.map(saveCustomProduct));
+      if (results.any((ok) => !ok)) success = false;
+    }
+    return success;
+  }
 
   Future<bool> deleteCustomProduct(String productId) async {
     if (!await _ensureReady()) return false;

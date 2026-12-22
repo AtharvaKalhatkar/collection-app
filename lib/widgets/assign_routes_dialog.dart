@@ -8,21 +8,28 @@ import '../providers/collection_provider.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/quick_alert.dart';
 import '../utils/theme.dart';
+import 'location_outlet_picker.dart';
 
-/// Route-assignment dialog for Super Admin, Office, and the designated Akash account.
-/// Supports assigning different routes cleanly per individual login.
+/// Route-assignment & Location-outlet assignment dialog for Super Admin, Office,
+/// and the designated Akash account.
 class AssignRoutesDialog extends StatefulWidget {
   final UserModel? initialUser;
+  final UserRole? initialRole;
 
-  const AssignRoutesDialog({super.key, this.initialUser});
+  const AssignRoutesDialog({super.key, this.initialUser, this.initialRole});
 
-  static Future<void> show(BuildContext context, {UserModel? initialUser}) async {
+  static Future<void> show(
+    BuildContext context, {
+    UserModel? initialUser,
+    UserRole? initialRole,
+  }) async {
     final currentUser = context.read<AuthProvider>().currentUser;
     if (currentUser == null || !currentUser.canAssignRoutes) return;
 
     await showDialog<void>(
       context: context,
-      builder: (_) => AssignRoutesDialog(initialUser: initialUser),
+      builder: (_) =>
+          AssignRoutesDialog(initialUser: initialUser, initialRole: initialRole),
     );
   }
 
@@ -34,6 +41,7 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
   UserRole? _roleFilter;
   String? _selectedUserId;
   late List<String> _selectedRoutes;
+  late Set<String> _selectedShopIds;
   String _routeQuery = '';
   bool _isSaving = false;
   final TextEditingController _routeSearchCtrl = TextEditingController();
@@ -46,11 +54,26 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
       _selectedUserId = widget.initialUser!.id;
       _roleFilter = widget.initialUser!.role;
       _selectedRoutes = List<String>.from(widget.initialUser!.assignedRouteIds);
+      _selectedShopIds = Set<String>.from(widget.initialUser!.assignedShopIds);
+    } else if (widget.initialRole != null) {
+      _roleFilter = widget.initialRole;
+      final roleMatches =
+          assignable.where((u) => u.role == widget.initialRole).toList();
+      if (roleMatches.isNotEmpty) {
+        _selectedUserId = roleMatches.first.id;
+        _selectedRoutes = List<String>.from(roleMatches.first.assignedRouteIds);
+        _selectedShopIds = Set<String>.from(roleMatches.first.assignedShopIds);
+      } else {
+        _selectedRoutes = [];
+        _selectedShopIds = {};
+      }
     } else if (assignable.isNotEmpty) {
       _selectedUserId = assignable.first.id;
       _selectedRoutes = List<String>.from(assignable.first.assignedRouteIds);
+      _selectedShopIds = Set<String>.from(assignable.first.assignedShopIds);
     } else {
       _selectedRoutes = [];
+      _selectedShopIds = {};
     }
   }
 
@@ -72,10 +95,12 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
           return 2;
         case UserRole.order:
           return 3;
-        case UserRole.office:
+        case UserRole.location:
           return 4;
-        case UserRole.superAdmin:
+        case UserRole.office:
           return 5;
+        case UserRole.superAdmin:
+          return 6;
       }
     }
 
@@ -101,6 +126,8 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
         return const Color(0xFF0284C7);
       case UserRole.order:
         return const Color(0xFF7C3AED);
+      case UserRole.location:
+        return const Color(0xFF0D9488);
     }
   }
 
@@ -118,6 +145,8 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
         return Icons.local_shipping_outlined;
       case UserRole.order:
         return Icons.shopping_bag_outlined;
+      case UserRole.location:
+        return Icons.location_on_outlined;
     }
   }
 
@@ -125,6 +154,7 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
     setState(() {
       _selectedUserId = user?.id;
       _selectedRoutes = List<String>.from(user?.assignedRouteIds ?? []);
+      _selectedShopIds = Set<String>.from(user?.assignedShopIds ?? []);
     });
   }
 
@@ -133,6 +163,25 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
     try {
       final auth = context.read<AuthProvider>();
       final provider = context.read<CollectionProvider>();
+      if (user.isLocation) {
+        final nextShops = _selectedShopIds.toList();
+        final nextRoutes = provider.allShops
+            .where((s) => _selectedShopIds.contains(s.id))
+            .map((s) => s.routeId)
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+        final updated = user.copyWith(
+          assignedRouteIds: nextRoutes,
+          assignedShopIds: nextShops,
+          clearRouteExpiry: true,
+        );
+        await auth.saveUser(updated);
+        if (auth.currentUser != null) {
+          provider.setCurrentUser(auth.currentUser);
+        }
+        return true;
+      }
       final nextRoutes = List<String>.from(_selectedRoutes);
       final updated = user.copyWith(
         assignedRouteIds: nextRoutes,
@@ -185,17 +234,42 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: AppTheme.manasLight,
+              color: (selectedUser?.isLocation == true ||
+                      _roleFilter == UserRole.location)
+                  ? const Color(0xFFCCFBF1)
+                  : AppTheme.manasLight,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.manasBorder),
+              border: Border.all(
+                color: (selectedUser?.isLocation == true ||
+                        _roleFilter == UserRole.location)
+                    ? const Color(0xFF99F6E4)
+                    : AppTheme.manasBorder,
+              ),
             ),
-            child: const Icon(Icons.alt_route_rounded, color: AppTheme.manasPrimary, size: 20),
+            child: Icon(
+              (selectedUser?.isLocation == true ||
+                      _roleFilter == UserRole.location)
+                  ? Icons.location_on_outlined
+                  : Icons.alt_route_rounded,
+              color: (selectedUser?.isLocation == true ||
+                      _roleFilter == UserRole.location)
+                  ? const Color(0xFF0D9488)
+                  : AppTheme.manasPrimary,
+              size: 20,
+            ),
           ),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Text(
-              'Assign Routes',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: AppTheme.primary),
+              (selectedUser?.isLocation == true ||
+                      _roleFilter == UserRole.location)
+                  ? 'Assign Location Outlets'
+                  : 'Assign Routes',
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 17,
+                color: AppTheme.primary,
+              ),
             ),
           ),
         ],
@@ -215,6 +289,8 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                 child: Row(
                   children: [
                     _buildRoleChip('All', null),
+                    const SizedBox(width: 6),
+                    _buildRoleChip('Location', UserRole.location),
                     const SizedBox(width: 6),
                     _buildRoleChip('Sales & Coll', UserRole.salesman),
                     const SizedBox(width: 6),
@@ -277,9 +353,11 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              u.assignedRouteIds.isEmpty
-                                  ? (u.isDriver ? 'None' : 'All')
-                                  : '${u.assignedRouteIds.length}',
+                              u.isLocation
+                                  ? '${u.assignedShopIds.length} shops'
+                                  : (u.assignedRouteIds.isEmpty
+                                        ? (u.isDriver ? 'None' : 'All')
+                                        : '${u.assignedRouteIds.length}'),
                               style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: color),
                             ),
                           ),
@@ -296,6 +374,18 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                 ),
               const SizedBox(height: 12),
 
+              if (selectedUser?.isLocation == true)
+                LocationOutletPicker(
+                  routes: allRoutes,
+                  allShops: provider.allShops,
+                  selectedShopIds: _selectedShopIds,
+                  formatRouteName: provider.formatBillingDisplay,
+                  formatOutletName: provider.formatOutletDisplay,
+                  onSelectionChanged: (next) {
+                    setState(() => _selectedShopIds = next);
+                  },
+                )
+              else ...[
               // 3. Route Header & Bulk Controls
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -411,6 +501,7 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                         },
                       ),
               ),
+              ],
             ],
           ),
         ),
@@ -432,7 +523,9 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                     if (ok) {
                       QuickAlert.success(
                         context,
-                        'Saved ${_selectedRoutes.isEmpty ? (target.isDriver ? "0 routes" : "All Routes") : "${_selectedRoutes.length} route(s)"} for ${target.plainName}',
+                        target.isLocation
+                            ? 'Saved ${_selectedShopIds.length} outlet(s) for ${target.plainName}'
+                            : 'Saved ${_selectedRoutes.isEmpty ? (target.isDriver ? "0 routes" : "All Routes") : "${_selectedRoutes.length} route(s)"} for ${target.plainName}',
                       );
                       final currIdx = filteredStaff.indexWhere((u) => u.id == target.id);
                       final next = filteredStaff[(currIdx + 1) % filteredStaff.length];
@@ -442,7 +535,11 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
             child: const Text('Save & Next'),
           ),
         ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.manasPrimary),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: selectedUser?.isLocation == true
+                ? const Color(0xFF0D9488)
+                : AppTheme.manasPrimary,
+          ),
           onPressed: (selectedUser == null || _isSaving)
               ? null
               : () async {
@@ -453,7 +550,9 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                   if (ok) {
                     QuickAlert.success(
                       context,
-                      'Assigned ${_selectedRoutes.isEmpty ? (target.isDriver ? "0 routes" : "All Routes") : "${_selectedRoutes.length} route(s)"} to ${target.plainName}',
+                      target.isLocation
+                          ? 'Saved ${_selectedShopIds.length} outlet(s) for ${target.plainName}'
+                          : 'Assigned ${_selectedRoutes.isEmpty ? (target.isDriver ? "0 routes" : "All Routes") : "${_selectedRoutes.length} route(s)"} to ${target.plainName}',
                     );
                   }
                 },
@@ -463,7 +562,7 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                 )
-              : const Text('Save Routes'),
+              : Text(selectedUser?.isLocation == true ? 'Save Outlets' : 'Save Routes'),
         ),
       ],
     );
@@ -492,9 +591,11 @@ class _AssignRoutesDialogState extends State<AssignRoutesDialog> {
           if (candidates.isNotEmpty) {
             _selectedUserId = candidates.first.id;
             _selectedRoutes = List<String>.from(candidates.first.assignedRouteIds);
+            _selectedShopIds = Set<String>.from(candidates.first.assignedShopIds);
           } else {
             _selectedUserId = null;
             _selectedRoutes = [];
+            _selectedShopIds = {};
           }
         });
       },

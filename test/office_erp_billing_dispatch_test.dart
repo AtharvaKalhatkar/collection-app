@@ -1024,10 +1024,17 @@ void main() {
           equals(['pb_disp_1']),
         );
 
-        // Delete inside popup -> immediately returns bill to Unassigned queue
+        // Delete inside popup -> asks second confirmation, then returns bill to Unassigned queue
         await tester.tap(
           find.byKey(const ValueKey('popup_unassign_dispatch_pb_disp_1')),
         );
+        await tester.pumpAndSettle();
+        expect(find.text('Remove from Driver?'), findsOneWidget);
+        expect(
+          collection.getDispatchedBillsForDriver(driver).map((b) => b.id),
+          equals(['pb_disp_1']),
+        );
+        await tester.tap(find.byKey(const ValueKey('confirm_delete_ok_btn')));
         await tester.pumpAndSettle();
         expect(collection.getDispatchedBillsForDriver(driver), isEmpty);
         await tester.tap(find.text('Done'));

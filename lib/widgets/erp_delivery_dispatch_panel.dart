@@ -8,6 +8,7 @@ import '../models/user_model.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_provider.dart';
 import '../services/sales_invoice_pdf_service.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
@@ -1307,6 +1308,19 @@ class _ErpDeliveryDispatchPanelState extends State<ErpDeliveryDispatchPanel> {
                                                   visualDensity:
                                                       VisualDensity.compact,
                                                   onPressed: () async {
+                                                    final ok =
+                                                        await confirmDeleteAction(
+                                                      context,
+                                                      title:
+                                                          'Remove from Driver?',
+                                                      message:
+                                                          'Remove Bill ${bill != null ? "#${bill.billNumber}" : ""} from Driver and return it to Assign queue?',
+                                                      confirmLabel: 'Remove',
+                                                    );
+                                                    if (!ok ||
+                                                        !context.mounted) {
+                                                      return;
+                                                    }
                                                     await provider
                                                         .unassignDispatch(
                                                           d.pendingBillId,

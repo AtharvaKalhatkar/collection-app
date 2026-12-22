@@ -16,7 +16,14 @@ import 'camera/camera_stub_controller.dart'
 /// - Tap to focus with authentic yellow animated reticle
 /// - Flash toggle [Off / On / Auto] and Camera flip [🔄]
 class InAppBillCameraScreen extends StatefulWidget {
-  const InAppBillCameraScreen({super.key});
+  final bool cameraOnly;
+  final bool singlePhoto;
+
+  const InAppBillCameraScreen({
+    super.key,
+    this.cameraOnly = false,
+    this.singlePhoto = false,
+  });
 
   @override
   State<InAppBillCameraScreen> createState() => _InAppBillCameraScreenState();
@@ -67,6 +74,7 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
           if (mounted) Navigator.pop(context, null);
         }
       } catch (e) {
+        if (!mounted) return;
         setState(() {
           _isInitializing = false;
           _initError = 'Camera error: $e';
@@ -86,7 +94,8 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
       if (mounted) {
         setState(() {
           _isInitializing = false;
-          _initError = 'Could not access camera. Please allow camera permissions in your browser.';
+          _initError =
+              'Could not access camera. Please allow camera permissions in your browser.';
         });
       }
     }
@@ -128,7 +137,12 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
 
     try {
       final b64 = await _cameraHelper.capturePhotoBase64();
+      if (!mounted) return;
       if (b64 != null && b64.isNotEmpty) {
+        if (widget.singlePhoto) {
+          Navigator.pop(context, <String>[b64]);
+          return;
+        }
         setState(() {
           _capturedPhotos.add(b64);
           _isCapturing = false;
@@ -139,7 +153,7 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
       }
     } catch (e) {
       debugPrint('Capture error: $e');
-      setState(() => _isCapturing = false);
+      if (mounted) setState(() => _isCapturing = false);
     }
   }
 
@@ -242,7 +256,9 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF1E293B),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           title: const Text(
             'Discard Photos?',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
@@ -254,18 +270,26 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Keep Snapping', style: TextStyle(color: Color(0xFF25D366))),
+              child: const Text(
+                'Keep Snapping',
+                style: TextStyle(color: Color(0xFF25D366)),
+              ),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFFE11D48),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
               onPressed: () {
                 Navigator.pop(ctx);
                 Navigator.pop(context, null);
               },
-              child: const Text('Discard', style: TextStyle(color: Colors.white)),
+              child: const Text(
+                'Discard',
+                style: TextStyle(color: Colors.white),
+              ),
             ),
           ],
         ),
@@ -334,11 +358,18 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                                   width: 64,
                                   height: 64,
                                   decoration: BoxDecoration(
-                                    border: Border.all(color: Colors.amberAccent, width: 1.8),
+                                    border: Border.all(
+                                      color: Colors.amberAccent,
+                                      width: 1.8,
+                                    ),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: const Center(
-                                    child: Icon(Icons.add, size: 14, color: Colors.amberAccent),
+                                    child: Icon(
+                                      Icons.add,
+                                      size: 14,
+                                      color: Colors.amberAccent,
+                                    ),
                                   ),
                                 ),
                               );
@@ -374,14 +405,21 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                         shape: BoxShape.circle,
                         border: Border.all(color: Colors.white24, width: 1),
                       ),
-                      child: const Icon(Icons.close, color: Colors.white, size: 22),
+                      child: const Icon(
+                        Icons.close,
+                        color: Colors.white,
+                        size: 22,
+                      ),
                     ),
                   ),
 
                   // Middle Photo Count Badge (if photos captured)
                   if (_capturedPhotos.isNotEmpty)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFF25D366).withValues(alpha: 0.95),
                         borderRadius: BorderRadius.circular(20),
@@ -396,7 +434,11 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.check_circle_rounded, color: Colors.white, size: 16),
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            color: Colors.white,
+                            size: 16,
+                          ),
                           const SizedBox(width: 6),
                           Text(
                             '${_capturedPhotos.length} photo${_capturedPhotos.length > 1 ? 's' : ''} added',
@@ -424,7 +466,11 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.white24, width: 1),
                           ),
-                          child: const Icon(Icons.flip_camera_ios_rounded, color: Colors.white, size: 20),
+                          child: const Icon(
+                            Icons.flip_camera_ios_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -433,7 +479,10 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                       GestureDetector(
                         onTap: _toggleFlash,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.55),
                             borderRadius: BorderRadius.circular(22),
@@ -451,8 +500,8 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                                 _cameraHelper.flashMode == 'on'
                                     ? Icons.flash_on_rounded
                                     : _cameraHelper.flashMode == 'auto'
-                                        ? Icons.flash_auto_rounded
-                                        : Icons.flash_off_rounded,
+                                    ? Icons.flash_auto_rounded
+                                    : Icons.flash_off_rounded,
                                 color: _cameraHelper.flashMode == 'on'
                                     ? Colors.amberAccent
                                     : Colors.white,
@@ -487,7 +536,12 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                 left: 0,
                 right: 0,
                 child: Container(
-                  padding: const EdgeInsets.only(top: 14, bottom: 22, left: 16, right: 16),
+                  padding: const EdgeInsets.only(
+                    top: 14,
+                    bottom: 22,
+                    left: 16,
+                    right: 16,
+                  ),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.bottomCenter,
@@ -511,42 +565,50 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           // Gallery Button
-                          GestureDetector(
-                            onTap: _pickFromGallery,
-                            child: Container(
-                              width: 50,
-                              height: 50,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.18),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white38, width: 1.5),
-                              ),
-                              child: const Icon(
-                                Icons.photo_library_rounded,
-                                color: Colors.white,
-                                size: 22,
+                          if (!widget.cameraOnly)
+                            GestureDetector(
+                              onTap: _pickFromGallery,
+                              child: Container(
+                                width: 50,
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.18),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white38,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.photo_library_rounded,
+                                  color: Colors.white,
+                                  size: 22,
+                                ),
                               ),
                             ),
-                          ),
 
                           // Device Native Camera Button (zero lag, hardware camera)
-                          GestureDetector(
-                            onTap: _openSystemCamera,
-                            child: Container(
-                              width: 50,
-                              height: 50,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.18),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white38, width: 1.5),
-                              ),
-                              child: const Icon(
-                                Icons.camera_alt_outlined,
-                                color: Colors.white,
-                                size: 22,
+                          if (!widget.cameraOnly)
+                            GestureDetector(
+                              onTap: _openSystemCamera,
+                              child: Container(
+                                width: 50,
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.18),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white38,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.camera_alt_outlined,
+                                  color: Colors.white,
+                                  size: 22,
+                                ),
                               ),
                             ),
-                          ),
 
                           // WhatsApp Shutter Button (Outer ring + Inner circle)
                           GestureDetector(
@@ -556,7 +618,10 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                               height: 80,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 3.5),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 3.5,
+                                ),
                                 boxShadow: [
                                   BoxShadow(
                                     color: Colors.black.withValues(alpha: 0.5),
@@ -597,7 +662,9 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                                 width: 56,
                                 height: 56,
                                 decoration: const BoxDecoration(
-                                  color: Color(0xFF25D366), // WhatsApp primary green
+                                  color: Color(
+                                    0xFF25D366,
+                                  ), // WhatsApp primary green
                                   shape: BoxShape.circle,
                                   boxShadow: [
                                     BoxShadow(
@@ -620,7 +687,10 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                                       top: 2,
                                       right: 3,
                                       child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 2,
+                                        ),
                                         decoration: const BoxDecoration(
                                           color: Colors.white,
                                           shape: BoxShape.circle,
@@ -649,7 +719,10 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(alpha: 0.18),
                                   shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white38, width: 1.5),
+                                  border: Border.all(
+                                    color: Colors.white38,
+                                    width: 1.5,
+                                  ),
                                 ),
                                 child: const Icon(
                                   Icons.flip_camera_ios_rounded,
@@ -664,7 +737,10 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
 
                       // "PHOTO" Mode indicator
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.18),
                           borderRadius: BorderRadius.circular(14),
@@ -672,7 +748,11 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.circle, size: 7, color: Color(0xFF25D366)),
+                            const Icon(
+                              Icons.circle,
+                              size: 7,
+                              color: Color(0xFF25D366),
+                            ),
                             const SizedBox(width: 6),
                             Text(
                               _capturedPhotos.isEmpty
@@ -740,7 +820,11 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                         )
                       : Container(
                           color: Colors.grey.shade900,
-                          child: const Icon(Icons.image, color: Colors.white54, size: 24),
+                          child: const Icon(
+                            Icons.image,
+                            color: Colors.white54,
+                            size: 24,
+                          ),
                         ),
                 ),
               ),
@@ -760,10 +844,7 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                       color: Color(0xFFE11D48), // Rose red
                       shape: BoxShape.circle,
                       boxShadow: [
-                        BoxShadow(
-                          color: Colors.black45,
-                          blurRadius: 4,
-                        ),
+                        BoxShadow(color: Colors.black45, blurRadius: 4),
                       ],
                     ),
                     child: const Icon(
@@ -779,7 +860,10 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                 bottom: 3,
                 left: 4,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1.5,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.75),
                     borderRadius: BorderRadius.circular(4),
@@ -814,35 +898,61 @@ class _InAppBillCameraScreenState extends State<InAppBillCameraScreen> {
                 color: Colors.white.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.videocam_off_rounded, size: 48, color: Colors.orangeAccent),
+              child: const Icon(
+                Icons.videocam_off_rounded,
+                size: 48,
+                color: Colors.orangeAccent,
+              ),
             ),
             const SizedBox(height: 16),
             const Text(
               'Camera Access Needed',
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
-              _initError ?? 'Please allow camera permission in your browser or choose a saved photo from gallery.',
+              _initError ?? 'Please allow camera permission in your browser.',
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white70, fontSize: 13),
             ),
             const SizedBox(height: 24),
             ElevatedButton.icon(
-              icon: const Icon(Icons.photo_library_rounded, size: 20),
-              label: const Text('Choose Photo from Gallery', style: TextStyle(fontWeight: FontWeight.bold)),
+              icon: Icon(
+                widget.cameraOnly
+                    ? Icons.camera_alt
+                    : Icons.photo_library_rounded,
+                size: 20,
+              ),
+              label: Text(
+                widget.cameraOnly
+                    ? 'Retry Camera'
+                    : 'Choose Photo from Gallery',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF25D366),
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 14,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
-              onPressed: _pickFromGallery,
+              onPressed: widget.cameraOnly ? _initCamera : _pickFromGallery,
             ),
             const SizedBox(height: 12),
             TextButton(
               onPressed: () => Navigator.pop(context, null),
-              child: const Text('Cancel & Go Back', style: TextStyle(color: Colors.white60)),
+              child: const Text(
+                'Cancel & Go Back',
+                style: TextStyle(color: Colors.white60),
+              ),
             ),
           ],
         ),

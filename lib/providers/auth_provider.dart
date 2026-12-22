@@ -50,7 +50,12 @@ class AuthProvider extends ChangeNotifier {
 
     for (int i = 0; i < _users.length; i++) {
       final u = _users[i];
-      if (u.isSuperAdmin || u.isOffice || u.assignedRouteIds.isEmpty) continue;
+      if (u.isSuperAdmin ||
+          u.isOffice ||
+          u.isLocation ||
+          u.assignedRouteIds.isEmpty) {
+        continue;
+      }
       final shouldExpire = u.isRoutesExpiredAt(ref) ||
           (isProdAfter10Pm && u.routeExpiresAt == null);
       if (shouldExpire) {
@@ -70,6 +75,7 @@ class AuthProvider extends ChangeNotifier {
     if (_currentUser != null &&
         !_currentUser!.isSuperAdmin &&
         !_currentUser!.isOffice &&
+        !_currentUser!.isLocation &&
         _currentUser!.assignedRouteIds.isNotEmpty) {
       final cur = _currentUser!;
       final shouldExpireCurrent = cur.isRoutesExpiredAt(ref) ||

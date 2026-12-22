@@ -24,9 +24,11 @@ import '../widgets/fullscreen_image_viewer.dart';
 import '../widgets/nearby_proximity_trigger.dart';
 import '../utils/firm_details.dart';
 import '../services/location_tracking_service.dart';
+import '../widgets/route_guidance_bar.dart';
 import '../widgets/smooth_map_controls.dart';
 import '../widgets/split_payment_sheet.dart';
 import '../widgets/pending_bill_photo_attach_sheet.dart';
+import 'cash_handover_screen.dart';
 
 class DriverDashboardScreen extends StatefulWidget {
   const DriverDashboardScreen({super.key});
@@ -44,8 +46,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   late final MapController _mapController;
+  late final MapZoomLabelController _zoomLabelCtrl;
   ShopModel? _selectedMapShop;
   SmoothMapStyle _mapStyle = SmoothMapStyle.street;
+  bool _isRouteActive = false;
+  final Set<String> _visitedRouteShopIds = {};
+  int _initialRouteTotalCount = 0;
 
   ll.LatLng _getShopLatLng(ShopModel shop) {
     final resolved = ShopProximityHelper.resolveShopCoordinates(shop);
@@ -78,6 +84,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   void initState() {
     super.initState();
     _mapController = MapController();
+    _zoomLabelCtrl = MapZoomLabelController(
+      mapController: _mapController,
+      onBucketChanged: () {
+        if (mounted) setState(() {});
+      },
+    )..syncInitial(13.0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         final auth = context.read<AuthProvider>();
@@ -92,6 +104,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
   @override
   void dispose() {
+    _zoomLabelCtrl.dispose();
     cancelSmoothMapAnimation(_mapController);
     _mapController.dispose();
     _searchCtrl.dispose();
@@ -224,6 +237,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         bill: bill,
         splits: res.legs,
         collectionDate: DateTime.now(),
+        chequeDate: res.chequeDate,
+        chequePhotoBase64: res.chequePhotoBase64,
+        remarks: res.note,
         cashDenominations: res.cashDenominations,
         collectorName: currentUser.plainName,
       );
@@ -232,6 +248,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         pendingBill: bill,
         splits: res.legs,
         collectionDate: DateTime.now(),
+        chequeDate: res.chequeDate,
+        chequePhotoBase64: res.chequePhotoBase64,
+        remarks: res.note,
         cashDenominations: res.cashDenominations,
         collectorName: currentUser.plainName,
       );
@@ -530,6 +549,19 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
           if (MediaQuery.sizeOf(context).width >= 430) ...[
             IconButton(
+              key: const ValueKey('driver_appbar_submit_report_btn'),
+              tooltip: 'Submit Report',
+              padding: const EdgeInsets.all(4),
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(
+                Icons.fact_check_outlined,
+                size: 20,
+                color: Color(0xFF047857),
+              ),
+              onPressed: () => _openSubmitReportScreen(context, user),
+            ),
+            IconButton(
               tooltip: 'Payment QR',
               padding: const EdgeInsets.all(4),
               constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -599,7 +631,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               tooltip: 'More Options',
               icon: const Icon(Icons.more_vert, color: AppTheme.primary),
               onSelected: (val) async {
-                if (val == 'qr') {
+                if (val == 'submit_report') {
+                  _openSubmitReportScreen(context, user);
+                } else if (val == 'qr') {
                   PaymentQrDialog.show(context);
                 } else if (val == 'bank') {
                   FirmDetailsHelper.showQuickShareModal(context);
@@ -608,9 +642,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     context: context,
                     builder: (ctx) => AlertDialog(
                       title: const Text('Logout Driver?'),
-                      content: const Text(
-                        'Log out of your Driver account?',
-                      ),
+                      content: const Text('Log out of your Driver account?'),
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(ctx, false),
@@ -636,10 +668,28 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               },
               itemBuilder: (_) => const [
                 PopupMenuItem(
+                  value: 'submit_report',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.fact_check_outlined,
+                        size: 18,
+                        color: Color(0xFF047857),
+                      ),
+                      SizedBox(width: 8),
+                      Text('Submit Report'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
                   value: 'qr',
                   child: Row(
                     children: [
-                      Icon(Icons.qr_code_2_rounded, size: 18, color: AppTheme.primary),
+                      Icon(
+                        Icons.qr_code_2_rounded,
+                        size: 18,
+                        color: AppTheme.primary,
+                      ),
                       SizedBox(width: 8),
                       Text('Payment QR'),
                     ],
@@ -649,7 +699,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   value: 'bank',
                   child: Row(
                     children: [
-                      Icon(Icons.account_balance_outlined, size: 18, color: AppTheme.primary),
+                      Icon(
+                        Icons.account_balance_outlined,
+                        size: 18,
+                        color: AppTheme.primary,
+                      ),
                       SizedBox(width: 8),
                       Text('Bank Details'),
                     ],
@@ -659,9 +713,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   value: 'logout',
                   child: Row(
                     children: [
-                      Icon(Icons.logout, size: 18, color: AppTheme.balanceDueColor),
+                      Icon(
+                        Icons.logout,
+                        size: 18,
+                        color: AppTheme.balanceDueColor,
+                      ),
                       SizedBox(width: 8),
-                      Text('Logout', style: TextStyle(color: AppTheme.balanceDueColor)),
+                      Text(
+                        'Logout',
+                        style: TextStyle(color: AppTheme.balanceDueColor),
+                      ),
                     ],
                   ),
                 ),
@@ -864,7 +925,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     List<PendingBillModel> routePendingBills = const [],
   }) {
     final effectiveSubTab =
-        (!_userPickedBillSubTab && bills.isEmpty && routePendingBills.isNotEmpty)
+        (!_userPickedBillSubTab &&
+            bills.isEmpty &&
+            routePendingBills.isNotEmpty)
         ? 1
         : _billSubTab;
     final activeList = effectiveSubTab == 1 ? routePendingBills : bills;
@@ -873,12 +936,12 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
 
     return Column(
       children: [
-    NearbyProximityTrigger(
-      auth: context.read<AuthProvider>(),
-      provider: context.read<CollectionProvider>(),
-      hintWhenNearby: 'GPS active • Nearby first',
-      hintWhenOffline: 'GPS off • Refresh for nearby',
-    ),
+        NearbyProximityTrigger(
+          auth: context.read<AuthProvider>(),
+          provider: context.read<CollectionProvider>(),
+          hintWhenNearby: 'GPS active • Nearby first',
+          hintWhenOffline: 'GPS off • Refresh for nearby',
+        ),
         if (routePendingBills.isNotEmpty || effectiveSubTab == 1)
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -970,9 +1033,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           ),
         ),
         Expanded(
-          child: ValueListenableBuilder<
-            ({double latitude, double longitude})?
-          >(
+          child: ValueListenableBuilder<({double latitude, double longitude})?>(
             valueListenable: LocationTrackingService().livePositionNotifier,
             builder: (ctx, livePos, _) {
               final provider = ctx.read<CollectionProvider>();
@@ -982,455 +1043,491 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 currentPosition: livePos,
               );
               return sortedActiveList.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.done_all_rounded,
-                          size: 54,
-                          color: Colors.green.shade400,
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'No Pending Bills on this Route',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'All bills on your assigned route are settled!',
-                          style: TextStyle(
-                            color: Colors.blueGrey.shade600,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: sortedActiveList.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (ctx, idx) {
-                    final provider = ctx.watch<CollectionProvider>();
-                    final bill = sortedActiveList[idx];
-                    final distanceMeters = ShopProximityHelper.distanceMeters(
-                      shop: provider.getShopById(bill.shopId),
-                      currentPosition: livePos,
-                    );
-                    final isNearby = ShopProximityHelper.isWithinRadius(
-                      distanceMeters,
-                    );
-                    final salesBill = provider.getSalesBillForPendingBill(bill);
-                    final billPhotos = _collectPhotosForDriverBill(
-                      provider,
-                      bill,
-                    );
-                    final dateStr = DateFormat(
-                      'dd MMM yyyy',
-                    ).format(bill.invoiceDate);
-
-                    return Card(
-                      elevation: 0,
-                      color: isNearby
-                          ? ShopProximityHelper.nearbyFillColor
-                          : null,
-                      clipBehavior: Clip.antiAlias,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(
-                          color: isNearby
-                              ? ShopProximityHelper.nearbyBorderColor
-                              : Colors.blueGrey.shade200,
-                          width: isNearby ? 1.4 : 1.0,
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24.0),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.done_all_rounded,
+                              size: 54,
+                              color: Colors.green.shade400,
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'No Pending Bills on this Route',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'All bills on your assigned route are settled!',
+                              style: TextStyle(
+                                color: Colors.blueGrey.shade600,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: InkWell(
-                        key: ValueKey('driver_bill_card_${bill.id}'),
-                        onTap: () => _showDriverBillDetailSheet(
-                          context,
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: sortedActiveList.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (ctx, idx) {
+                        final provider = ctx.watch<CollectionProvider>();
+                        final bill = sortedActiveList[idx];
+                        final distanceMeters =
+                            ShopProximityHelper.distanceMeters(
+                              shop: provider.getShopById(bill.shopId),
+                              currentPosition: livePos,
+                            );
+                        final isNearby = ShopProximityHelper.isWithinRadius(
+                          distanceMeters,
+                        );
+                        final salesBill = provider.getSalesBillForPendingBill(
                           bill,
-                          isDeliveryFlow: !isRoutePendingMode,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                                Row(
+                        );
+                        final billPhotos = _collectPhotosForDriverBill(
+                          provider,
+                          bill,
+                        );
+                        final dateStr = DateFormat(
+                          'dd MMM yyyy',
+                        ).format(bill.invoiceDate);
+
+                        return Card(
+                          elevation: 0,
+                          color: isNearby
+                              ? ShopProximityHelper.nearbyFillColor
+                              : null,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: isNearby
+                                  ? ShopProximityHelper.nearbyBorderColor
+                                  : Colors.blueGrey.shade200,
+                              width: isNearby ? 1.4 : 1.0,
+                            ),
+                          ),
+                          child: InkWell(
+                            key: ValueKey('driver_bill_card_${bill.id}'),
+                            onTap: () => _showDriverBillDetailSheet(
+                              context,
+                              bill,
+                              isDeliveryFlow: !isRoutePendingMode,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(14.0),
+                              child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (billPhotos.isNotEmpty) ...[
-                                    InkWell(
-                                      key: ValueKey(
-                                        'driver_bill_photo_thumb_${bill.id}',
-                                      ),
-                                      borderRadius: BorderRadius.circular(8),
-                                      onTap: () => _openDriverPhotoViewer(
-                                        context,
-                                        billPhotos,
-                                        bill: bill,
-                                        outletName: provider.formatOutletDisplay(
-                                          bill.shopName,
-                                        ),
-                                      ),
-                                      child: Stack(
-                                        children: [
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                            child: Container(
-                                              width: 52,
-                                              height: 52,
-                                              color: const Color(0xFFF1F5F9),
-                                              child: _buildDriverPhotoWidget(
-                                                billPhotos.first,
-                                                width: 52,
-                                                height: 52,
-                                                fit: BoxFit.cover,
-                                              ),
-                                            ),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (billPhotos.isNotEmpty) ...[
+                                        InkWell(
+                                          key: ValueKey(
+                                            'driver_bill_photo_thumb_${bill.id}',
                                           ),
-                                          if (billPhotos.length > 1)
-                                            Positioned(
-                                              top: 2,
-                                              left: 2,
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 4,
-                                                      vertical: 1,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: const Color(
-                                                    0xFF0F172A,
-                                                  ),
-                                                  borderRadius:
-                                                      BorderRadius.circular(4),
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          onTap: () => _openDriverPhotoViewer(
+                                            context,
+                                            billPhotos,
+                                            bill: bill,
+                                            outletName: provider
+                                                .formatOutletDisplay(
+                                                  bill.shopName,
                                                 ),
-                                                child: Text(
-                                                  '${billPhotos.length}P',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 9,
-                                                    fontWeight: FontWeight.w800,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          Positioned(
-                                            bottom: 2,
-                                            right: 2,
-                                            child: Container(
-                                              padding: const EdgeInsets.all(2),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(
-                                                  alpha: 0.65,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              ),
-                                              child: const Icon(
-                                                Icons.zoom_in,
-                                                size: 11,
-                                                color: Colors.white,
-                                              ),
-                                            ),
                                           ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                  ],
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (isNearby) ...[
-                                          NearbyStoreBadge(
-                                            distanceMeters: distanceMeters!,
-                                          ),
-                                          const SizedBox(height: 5),
-                                        ],
-                                        Text(
-                                          provider.formatOutletDisplay(
-                                            bill.shopName,
-                                          ),
-                                          style: const TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.blueGrey.shade600,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 5),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFEFF6FF),
-                                            borderRadius: BorderRadius.circular(
-                                              6,
-                                            ),
-                                            border: Border.all(
-                                              color: const Color(0xFFBFDBFE),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
+                                          child: Stack(
                                             children: [
-                                              const Icon(
-                                                Icons.receipt_long_outlined,
-                                                size: 13,
-                                                color: Color(0xFF1D4ED8),
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: Container(
+                                                  width: 52,
+                                                  height: 52,
+                                                  color: const Color(
+                                                    0xFFF1F5F9,
+                                                  ),
+                                                  child:
+                                                      _buildDriverPhotoWidget(
+                                                        billPhotos.first,
+                                                        width: 52,
+                                                        height: 52,
+                                                        fit: BoxFit.cover,
+                                                      ),
+                                                ),
                                               ),
-                                              const SizedBox(width: 4),
-                                              Flexible(
-                                                child: Text(
-                                                  salesBill != null
-                                                      ? '${salesBill.items.length} items • ${salesBill.totalUnits} UT'
-                                                      : (billPhotos.isNotEmpty
-                                                            ? (billPhotos.length > 1
-                                                                  ? '${billPhotos.length} Photos'
-                                                                  : 'Photo Bill')
-                                                            : 'View Bill'),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: Color(0xFF1D4ED8),
+                                              if (billPhotos.length > 1)
+                                                Positioned(
+                                                  top: 2,
+                                                  left: 2,
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 4,
+                                                          vertical: 1,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                        0xFF0F172A,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      '${billPhotos.length}P',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 9,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              Positioned(
+                                                bottom: 2,
+                                                right: 2,
+                                                child: Container(
+                                                  padding: const EdgeInsets.all(
+                                                    2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.black
+                                                        .withValues(
+                                                          alpha: 0.65,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          4,
+                                                        ),
+                                                  ),
+                                                  child: const Icon(
+                                                    Icons.zoom_in,
+                                                    size: 11,
+                                                    color: Colors.white,
                                                   ),
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ),
+                                        const SizedBox(width: 10),
                                       ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        CurrencyFormatter.format(
-                                          bill.balanceDue,
-                                        ),
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w900,
-                                          color: Color(0xFFDC2626),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (isNearby) ...[
+                                              NearbyStoreBadge(
+                                                distanceMeters: distanceMeters!,
+                                              ),
+                                              const SizedBox(height: 5),
+                                            ],
+                                            Text(
+                                              provider.formatOutletDisplay(
+                                                bill.shopName,
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              'Bill #${bill.billNumber} • $dateStr • ${bill.businessName}',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.blueGrey.shade600,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 5),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 8,
+                                                    vertical: 3,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEFF6FF),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: const Color(
+                                                    0xFFBFDBFE,
+                                                  ),
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                    Icons.receipt_long_outlined,
+                                                    size: 13,
+                                                    color: Color(0xFF1D4ED8),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Flexible(
+                                                    child: Text(
+                                                      salesBill != null
+                                                          ? '${salesBill.items.length} items • ${salesBill.totalUnits} UT'
+                                                          : (billPhotos
+                                                                    .isNotEmpty
+                                                                ? (billPhotos.length >
+                                                                          1
+                                                                      ? '${billPhotos.length} Photos'
+                                                                      : 'Photo Bill')
+                                                                : 'View Bill'),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: Color(
+                                                          0xFF1D4ED8,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                      Text(
-                                        'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.blueGrey.shade500,
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            CurrencyFormatter.format(
+                                              bill.balanceDue,
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w900,
+                                              color: Color(0xFFDC2626),
+                                            ),
+                                          ),
+                                          Text(
+                                            'Due of ${CurrencyFormatter.format(bill.totalAmount)}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.blueGrey.shade500,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (!isRoutePendingMode)
+                                        ElevatedButton.icon(
+                                          key: ValueKey(
+                                            'driver_delivered_btn_${bill.id}',
+                                          ),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(
+                                              0xFF0F766E,
+                                            ),
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 11,
+                                              vertical: 9,
+                                            ),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.task_alt_rounded,
+                                            size: 16,
+                                          ),
+                                          label: const Text(
+                                            'Delivered',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 12.5,
+                                            ),
+                                          ),
+                                          onPressed: () =>
+                                              _showDeliveredActionSheet(
+                                                context,
+                                                bill,
+                                              ),
                                         ),
+                                      ElevatedButton.icon(
+                                        key: ValueKey(
+                                          'driver_paid_btn_${bill.id}',
+                                        ),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(
+                                            0xFF10B981,
+                                          ),
+                                          foregroundColor: Colors.white,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 11,
+                                            vertical: 9,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                          ),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.payments_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          isRoutePendingMode
+                                              ? 'Collect'
+                                              : 'Paid',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 12.5,
+                                          ),
+                                        ),
+                                        onPressed: () =>
+                                            _showCollectPaymentDialog(
+                                              context,
+                                              bill,
+                                              isDeliveryFlow:
+                                                  !isRoutePendingMode,
+                                            ),
+                                      ),
+                                      if (!isRoutePendingMode)
+                                        OutlinedButton.icon(
+                                          key: ValueKey(
+                                            'driver_pending_btn_${bill.id}',
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: const Color(
+                                              0xFFD97706,
+                                            ),
+                                            side: const BorderSide(
+                                              color: Color(0xFFF59E0B),
+                                              width: 1.4,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 11,
+                                              vertical: 9,
+                                            ),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.schedule_send_outlined,
+                                            size: 16,
+                                          ),
+                                          label: const Text(
+                                            'Pending',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 12.5,
+                                            ),
+                                          ),
+                                          onPressed: () => _confirmMarkPending(
+                                            context,
+                                            bill,
+                                          ),
+                                        ),
+                                      IconButton.outlined(
+                                        key: ValueKey(
+                                          'driver_attach_photo_btn_${bill.id}',
+                                        ),
+                                        tooltip: 'Upload Signed Bill / Chitti',
+                                        icon: Icon(
+                                          billPhotos.isNotEmpty
+                                              ? Icons.add_a_photo_outlined
+                                              : Icons.camera_alt_outlined,
+                                          size: 18,
+                                          color: const Color(0xFF1D4ED8),
+                                        ),
+                                        onPressed: () async {
+                                          await PendingBillPhotoAttachSheet.show(
+                                            context,
+                                            bill: bill,
+                                          );
+                                          if (mounted) setState(() {});
+                                        },
+                                      ),
+                                      IconButton.outlined(
+                                        tooltip: 'Show QR',
+                                        icon: const Icon(
+                                          Icons.qr_code_2_rounded,
+                                          size: 18,
+                                          color: AppTheme.primary,
+                                        ),
+                                        onPressed: () => PaymentQrDialog.show(
+                                          context,
+                                          initialFirm: bill.businessName,
+                                        ),
+                                      ),
+                                      IconButton.outlined(
+                                        tooltip: 'Send Bank Details',
+                                        icon: const Icon(
+                                          Icons.chat_bubble_outline,
+                                          size: 18,
+                                          color: Color(0xFF10B981),
+                                        ),
+                                        onPressed: () {
+                                          final p = context
+                                              .read<CollectionProvider>();
+                                          final shop = p.shops.firstWhere(
+                                            (s) => s.id == bill.shopId,
+                                            orElse: () => ShopModel(
+                                              id: bill.shopId,
+                                              name: bill.shopName,
+                                              routeId: bill.routeId,
+                                              routeName: bill.routeName,
+                                              mobileNumber: '',
+                                              address: '',
+                                            ),
+                                          );
+                                          FirmDetailsHelper.showQuickShareModal(
+                                            context,
+                                            defaultFirm: bill.businessName,
+                                            recipientMobile: shop.mobileNumber,
+                                            recipientName: bill.shopName,
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  if (!isRoutePendingMode)
-                                    ElevatedButton.icon(
-                                      key: ValueKey(
-                                        'driver_delivered_btn_${bill.id}',
-                                      ),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(
-                                          0xFF0F766E,
-                                        ),
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 11,
-                                          vertical: 9,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                        ),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.task_alt_rounded,
-                                        size: 16,
-                                      ),
-                                      label: const Text(
-                                        'Delivered',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12.5,
-                                        ),
-                                      ),
-                                      onPressed: () =>
-                                          _showDeliveredActionSheet(
-                                            context,
-                                            bill,
-                                          ),
-                                    ),
-                                  ElevatedButton.icon(
-                                    key: ValueKey('driver_paid_btn_${bill.id}'),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF10B981),
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 11,
-                                        vertical: 9,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.payments_outlined,
-                                      size: 16,
-                                    ),
-                                    label: Text(
-                                      isRoutePendingMode ? 'Collect' : 'Paid',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12.5,
-                                      ),
-                                    ),
-                                    onPressed: () => _showCollectPaymentDialog(
-                                      context,
-                                      bill,
-                                      isDeliveryFlow: !isRoutePendingMode,
-                                    ),
-                                  ),
-                                  if (!isRoutePendingMode)
-                                    OutlinedButton.icon(
-                                      key: ValueKey(
-                                        'driver_pending_btn_${bill.id}',
-                                      ),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(
-                                          0xFFD97706,
-                                        ),
-                                        side: const BorderSide(
-                                          color: Color(0xFFF59E0B),
-                                          width: 1.4,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 11,
-                                          vertical: 9,
-                                        ),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                        ),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.schedule_send_outlined,
-                                        size: 16,
-                                      ),
-                                      label: const Text(
-                                        'Pending',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12.5,
-                                        ),
-                                      ),
-                                      onPressed: () =>
-                                          _confirmMarkPending(context, bill),
-                                    ),
-                                  IconButton.outlined(
-                                    key: ValueKey(
-                                      'driver_attach_photo_btn_${bill.id}',
-                                    ),
-                                    tooltip: 'Upload Signed Bill / Chitti',
-                                    icon: Icon(
-                                      billPhotos.isNotEmpty
-                                          ? Icons.add_a_photo_outlined
-                                          : Icons.camera_alt_outlined,
-                                      size: 18,
-                                      color: const Color(0xFF1D4ED8),
-                                    ),
-                                    onPressed: () async {
-                                      await PendingBillPhotoAttachSheet.show(
-                                        context,
-                                        bill: bill,
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
-                                  IconButton.outlined(
-                                    tooltip: 'Show QR',
-                                    icon: const Icon(
-                                      Icons.qr_code_2_rounded,
-                                      size: 18,
-                                      color: AppTheme.primary,
-                                    ),
-                                    onPressed: () => PaymentQrDialog.show(
-                                      context,
-                                      initialFirm: bill.businessName,
-                                    ),
-                                  ),
-                                  IconButton.outlined(
-                                    tooltip: 'Send Bank Details',
-                                    icon: const Icon(
-                                      Icons.chat_bubble_outline,
-                                      size: 18,
-                                      color: Color(0xFF10B981),
-                                    ),
-                                    onPressed: () {
-                                      final p = context
-                                          .read<CollectionProvider>();
-                                      final shop = p.shops.firstWhere(
-                                        (s) => s.id == bill.shopId,
-                                        orElse: () => ShopModel(
-                                          id: bill.shopId,
-                                          name: bill.shopName,
-                                          routeId: bill.routeId,
-                                          routeName: bill.routeName,
-                                          mobileNumber: '',
-                                          address: '',
-                                        ),
-                                      );
-                                      FirmDetailsHelper.showQuickShareModal(
-                                        context,
-                                        defaultFirm: bill.businessName,
-                                        recipientMobile: shop.mobileNumber,
-                                        recipientName: bill.shopName,
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     );
-                  },
-                );
             },
           ),
         ),
@@ -1590,7 +1687,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     const SizedBox(width: 6),
                     IconButton.outlined(
                       tooltip: 'Send Bank Details',
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(
@@ -1609,7 +1709,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     const SizedBox(width: 4),
                     IconButton.outlined(
                       tooltip: 'Show QR',
-                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      constraints: const BoxConstraints(
+                        minWidth: 34,
+                        minHeight: 34,
+                      ),
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                       icon: const Icon(
@@ -1629,7 +1732,68 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     );
   }
 
+  void _openSubmitReportScreen(BuildContext context, UserModel user) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CashHandoverScreen(
+          initialDate: DateTime.now(),
+          initialBusiness: 'All',
+          initialStaffName: user.plainName,
+          isSubmitReportFlow: true,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubmitReportCard(
+    BuildContext context,
+    CollectionProvider provider,
+    UserModel user,
+    double total,
+  ) {
+    final existing = provider.getLatestReportForStaff(
+      DateTime.now(),
+      staffName: user.plainName,
+      business: 'All',
+    );
+    final submitted = existing != null;
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        key: const ValueKey('driver_submit_report_btn'),
+        onPressed: () => _openSubmitReportScreen(context, user),
+        icon: Icon(
+          submitted ? Icons.verified_rounded : Icons.fact_check_rounded,
+          size: 18,
+        ),
+        label: Text(
+          submitted
+              ? 'Submitted • ${CurrencyFormatter.format(existing.totalCounted)}'
+              : 'Submit Report (${CurrencyFormatter.format(total)})',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: submitted
+              ? const Color(0xFF047857)
+              : AppTheme.primary,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildCollectionsTab(List<CollectionModel> collections, double total) {
+    final auth = context.read<AuthProvider>();
+    final user = auth.currentUser!;
+    final provider = context.watch<CollectionProvider>();
+
     if (collections.isEmpty) {
       return Center(
         child: Padding(
@@ -1652,6 +1816,11 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 'Deliver pending bills and tap "Collect Payment" to record receipts.',
                 style: TextStyle(color: Colors.blueGrey.shade600, fontSize: 13),
               ),
+              const SizedBox(height: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: _buildSubmitReportCard(context, provider, user, total),
+              ),
             ],
           ),
         ),
@@ -1668,59 +1837,69 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     return Column(
       children: [
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
           color: Colors.white,
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Total Collected Today',
-                      style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Total Collected Today',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.blueGrey,
+                          ),
+                        ),
+                        Text(
+                          CurrencyFormatter.format(total),
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF10B981),
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      CurrencyFormatter.format(total),
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: Color(0xFF10B981),
-                      ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
                     ),
-                  ],
-                ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          'Cash: ${CurrencyFormatter.format(cash)}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          'UPI: ${CurrencyFormatter.format(upi)}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0284C7),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      'Cash: ${CurrencyFormatter.format(cash)}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    Text(
-                      'UPI: ${CurrencyFormatter.format(upi)}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF0284C7),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              const SizedBox(height: 10),
+              _buildSubmitReportCard(context, provider, user, total),
             ],
           ),
         ),
@@ -1838,6 +2017,37 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       );
     }
 
+    final provider = context.watch<CollectionProvider>();
+    return ValueListenableBuilder<({double latitude, double longitude})?>(
+      valueListenable: LocationTrackingService().livePositionNotifier,
+      builder: (context, livePos, _) {
+        final effectiveLat = livePos?.latitude ?? user.latitude;
+        final effectiveLng = livePos?.longitude ?? user.longitude;
+        final hasLiveGps = effectiveLat != null &&
+            effectiveLng != null &&
+            effectiveLat != 0.0 &&
+            effectiveLng != 0.0;
+        final ({double latitude, double longitude})? effectivePos = hasLiveGps
+            ? (latitude: effectiveLat, longitude: effectiveLng)
+            : null;
+        final ll.LatLng activeInitialPos = hasLiveGps
+            ? ll.LatLng(effectiveLat, effectiveLng)
+            : initialPos;
+
+        final routePlan = _isRouteActive
+            ? RouteGuidanceHelper.buildPlan(
+                candidates: displayShops,
+                getCoords: _getShopLatLng,
+                livePosition: effectivePos,
+                visitedShopIds: _visitedRouteShopIds,
+                formatShopName: provider.formatOutletDisplay,
+              )
+            : null;
+        final stopNumByShopId = <String, int>{
+          if (routePlan != null)
+            for (final st in routePlan.stops) st.shop.id: st.stepNumber,
+        };
+
     return Stack(
       children: [
         SmoothGoogleMapSurface(
@@ -1847,7 +2057,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
           child: FlutterMap(
             mapController: _mapController,
             options: MapOptions(
-              initialCenter: initialPos,
+              initialCenter: activeInitialPos,
               initialZoom: 13.0,
               minZoom: 6.0,
               maxZoom: 20.0,
@@ -1861,6 +2071,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             ),
             children: [
               buildSmoothMapTileLayer(style: _mapStyle),
+              if (routePlan != null && !routePlan.isEmpty)
+                PolylineLayer(
+                  polylines: RouteGuidanceHelper.buildPolylines(routePlan),
+                ),
               MarkerLayer(
                 markers: [
                   ...displayShops.map((shop) {
@@ -1869,134 +2083,47 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     final shopBills = deliveryBills
                         .where((b) => b.shopId == shop.id)
                         .toList();
+                    final distM = ShopProximityHelper.distanceMeters(
+                      shop: shop,
+                      currentPosition: effectivePos,
+                    );
+                    final isNearby = ShopProximityHelper.isWithinRadius(distM);
+                    final stopNum = stopNumByShopId[shop.id];
+                    final isNextStop = stopNum == 1;
 
-                    return Marker(
+                    return buildFixedOutletMarker(
                       point: pos,
-                      width: 118,
-                      height: 48,
-                      alignment: Alignment.bottomCenter,
-                      child: GestureDetector(
-                        onTap: () {
-                          setState(() => _selectedMapShop = shop);
-                          smoothAnimatedMapMove(
-                            controller: _mapController,
-                            vsync: this,
-                            destLocation: pos,
-                            destZoom: 15.0,
-                            minZoom: 6.0,
-                          );
-                        },
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? const Color(0xFF0F172A)
-                                    : Colors.white,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? const Color(0xFF38BDF8)
-                                      : const Color(0xFF0284C7),
-                                  width: isSelected ? 2.0 : 1.2,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Colors.black26,
-                                    blurRadius: 4,
-                                    offset: Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.storefront,
-                                    size: 12,
-                                    color: isSelected
-                                        ? const Color(0xFF38BDF8)
-                                        : const Color(0xFF0284C7),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Flexible(
-                                    child: Text(
-                                      shop.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        color: isSelected
-                                            ? Colors.white
-                                            : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                  ),
-                                  if (shopBills.isNotEmpty) ...[
-                                    const SizedBox(width: 3),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFDC2626),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        '${shopBills.length}',
-                                        style: const TextStyle(
-                                          fontSize: 8.5,
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              Icons.location_on,
-                              size: isSelected ? 24 : 21,
-                              color: isSelected
-                                  ? const Color(0xFF0284C7)
-                                  : Colors.redAccent,
-                            ),
-                          ],
-                        ),
-                      ),
+                      name: provider.formatOutletDisplay(shop.name),
+                      isSelected: isSelected,
+                      isNearby: isNearby,
+                      isCompleted: _isRouteActive &&
+                          _visitedRouteShopIds.contains(shop.id),
+                      badgeCount: shopBills.length,
+                      routeStopNumber: stopNum,
+                      isActiveRouteStop: isNextStop,
+                      baseColor: shopBills.isNotEmpty
+                          ? const Color(0xFFDC2626)
+                          : const Color(0xFF0284C7),
+                      showLabel: _zoomLabelCtrl.showZoomedLabels ||
+                          isNearby ||
+                          isNextStop ||
+                          displayShops.length <= 12,
+                      onTap: () {
+                        setState(() => _selectedMapShop = shop);
+                        smoothAnimatedMapMove(
+                          controller: _mapController,
+                          vsync: this,
+                          destLocation: pos,
+                          destZoom: 15.0,
+                          minZoom: 6.0,
+                        );
+                      },
                     );
                   }),
-                  // Driver GPS marker
-                  if (user.latitude != null && user.longitude != null)
-                    Marker(
-                      point: ll.LatLng(user.latitude!, user.longitude!),
-                      width: 36,
-                      height: 36,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1A73E8),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2.5),
-                          boxShadow: const [
-                            BoxShadow(color: Colors.black38, blurRadius: 6),
-                          ],
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.navigation,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
+                  if (hasLiveGps)
+                    buildFixedLiveLocationMarker(
+                      ll.LatLng(effectiveLat, effectiveLng),
+                      isNavigationArrow: true,
                     ),
                 ],
               ),
@@ -2016,41 +2143,80 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A).withValues(alpha: 0.9),
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: const [
-                          BoxShadow(color: Colors.black26, blurRadius: 4),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.local_shipping,
-                            size: 14,
-                            color: Color(0xFF38BDF8),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
                           ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'Assigned Outlets (${displayShops.length})',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A).withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black26, blurRadius: 4),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.local_shipping,
+                                size: 14,
+                                color: Color(0xFF38BDF8),
                               ),
-                            ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '${displayShops.length} Stops',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                        if (displayShops.isNotEmpty)
+                          StartRoutePillButton(
+                            isActive: _isRouteActive,
+                            remainingStops: routePlan?.stops.length ?? 0,
+                            onPressed: () {
+                              if (_isRouteActive) {
+                                setState(() {
+                                  _isRouteActive = false;
+                                  _visitedRouteShopIds.clear();
+                                  _initialRouteTotalCount = 0;
+                                });
+                                return;
+                              }
+                              final initial = RouteGuidanceHelper.buildPlan(
+                                candidates: displayShops,
+                                getCoords: _getShopLatLng,
+                                livePosition: effectivePos,
+                                formatShopName: provider.formatOutletDisplay,
+                              );
+                              setState(() {
+                                _isRouteActive = true;
+                                _visitedRouteShopIds.clear();
+                                _initialRouteTotalCount = initial.stops.length;
+                                _selectedMapShop = initial.nextStop?.shop;
+                              });
+                              if (initial.nextStop != null) {
+                                smoothAnimatedMapMove(
+                                  controller: _mapController,
+                                  vsync: this,
+                                  destLocation: initial.nextStop!.coords,
+                                  destZoom: 15.0,
+                                  minZoom: 6.0,
+                                );
+                              }
+                            },
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -2203,7 +2369,115 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                     },
                   ),
                 ),
-                if (_selectedMapShop != null) ...[
+                if (_isRouteActive && routePlan != null) ...[
+                  const SizedBox(height: 10),
+                  RouteGuidanceBottomCard(
+                    plan: routePlan,
+                    totalPlannedCount: _initialRouteTotalCount > 0
+                        ? _initialRouteTotalCount
+                        : displayShops.length,
+                    formatShopName: provider.formatOutletDisplay,
+                    onFitRoute: () {
+                      if (routePlan.stops.isEmpty) return;
+                      final bounds = LatLngBounds.fromPoints([
+                        routePlan.origin,
+                        for (final st in routePlan.stops) st.coords,
+                      ]);
+                      try {
+                        _mapController.fitCamera(
+                          CameraFit.bounds(
+                            bounds: bounds,
+                            padding: const EdgeInsets.all(56),
+                            maxZoom: 16.0,
+                          ),
+                        );
+                      } catch (_) {}
+                    },
+                    onStopRoute: () => setState(() {
+                      _isRouteActive = false;
+                      _visitedRouteShopIds.clear();
+                      _initialRouteTotalCount = 0;
+                    }),
+                    onOpenStepsSheet: () => showRouteItinerarySheet(
+                      context,
+                      plan: routePlan,
+                      formatShopName: provider.formatOutletDisplay,
+                      onSelectStop: (stop) {
+                        setState(() => _selectedMapShop = stop.shop);
+                        smoothAnimatedMapMove(
+                          controller: _mapController,
+                          vsync: this,
+                          destLocation: stop.coords,
+                          destZoom: 16.0,
+                          minZoom: 6.0,
+                        );
+                      },
+                    ),
+                    secondaryAction: routePlan.nextStop != null
+                        ? OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF15803D),
+                              side: const BorderSide(color: Color(0xFF86EFAC)),
+                              backgroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            icon: const Icon(Icons.payments_rounded, size: 15),
+                            label: const Text(
+                              'Bills',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: () {
+                              final nextShop = routePlan.nextStop!.shop;
+                              final shopBills = deliveryBills
+                                  .where((b) => b.shopId == nextShop.id)
+                                  .toList();
+                              if (shopBills.length == 1) {
+                                _showCollectPaymentDialog(
+                                  context,
+                                  shopBills.first,
+                                );
+                              } else {
+                                setState(() {
+                                  _searchCtrl.text = nextShop.name;
+                                  _searchQuery = nextShop.name;
+                                  _currentTab = 0;
+                                });
+                              }
+                            },
+                          )
+                        : null,
+                    onMarkDoneNext: () {
+                      final doneStop = routePlan.nextStop;
+                      if (doneStop == null) return;
+                      setState(() {
+                        _visitedRouteShopIds.add(doneStop.shop.id);
+                      });
+                      final nextPlan = RouteGuidanceHelper.buildPlan(
+                        candidates: displayShops,
+                        getCoords: _getShopLatLng,
+                        livePosition: (
+                          latitude: doneStop.coords.latitude,
+                          longitude: doneStop.coords.longitude,
+                        ),
+                        visitedShopIds: _visitedRouteShopIds,
+                        formatShopName: provider.formatOutletDisplay,
+                      );
+                      setState(() => _selectedMapShop = nextPlan.nextStop?.shop);
+                      if (nextPlan.nextStop != null) {
+                        smoothAnimatedMapMove(
+                          controller: _mapController,
+                          vsync: this,
+                          destLocation: nextPlan.nextStop!.coords,
+                          destZoom: 15.5,
+                          minZoom: 6.0,
+                        );
+                      }
+                    },
+                  ),
+                ] else if (_selectedMapShop != null) ...[
                   const SizedBox(height: 10),
                   Card(
                     margin: EdgeInsets.zero,
@@ -2430,6 +2704,8 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
         ),
       ],
     );
+      },
+    );
   }
 
   List<String> _collectPhotosForDriverBill(
@@ -2452,6 +2728,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     addAllUnique(
       provider.getPhotosForBill(
         bill.billNumber,
+        businessName: bill.businessName,
         shopId: bill.shopId,
         shopName: bill.shopName,
       ),
@@ -3084,7 +3361,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
-                          icon: const Icon(Icons.add_a_photo_outlined, size: 18),
+                          icon: const Icon(
+                            Icons.add_a_photo_outlined,
+                            size: 18,
+                          ),
                           label: const Text(
                             'Upload Signed Bill / Chitti Photo',
                             style: TextStyle(fontWeight: FontWeight.w700),
@@ -3119,12 +3399,18 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                 backgroundColor: const Color(0xFF0F766E),
                                 foregroundColor: Colors.white,
                                 minimumSize: const Size(0, 46),
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 11,
+                                ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                               ),
-                              icon: const Icon(Icons.task_alt_rounded, size: 17),
+                              icon: const Icon(
+                                Icons.task_alt_rounded,
+                                size: 17,
+                              ),
                               label: const FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
@@ -3147,7 +3433,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               backgroundColor: const Color(0xFF10B981),
                               foregroundColor: Colors.white,
                               minimumSize: const Size(0, 46),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 11,
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(10),
                               ),
@@ -3158,7 +3447,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                               child: Text(
                                 isDeliveryFlow ? 'Paid' : 'Collect',
                                 maxLines: 1,
-                                style: const TextStyle(fontWeight: FontWeight.bold),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                             onPressed: () {
@@ -3182,7 +3473,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                                   width: 1.5,
                                 ),
                                 minimumSize: const Size(0, 46),
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 11,
+                                ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
                                 ),

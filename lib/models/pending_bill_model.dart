@@ -1,4 +1,6 @@
 class PendingBillModel {
+  /// Derived from active credit notes; never stored as a Supabase column.
+  final double creditAdjustment;
   final String id;
   final String businessName;
   final String routeId;
@@ -17,6 +19,7 @@ class PendingBillModel {
   final DateTime createdAt;
 
   PendingBillModel({
+    this.creditAdjustment = 0,
     required this.id,
     required this.businessName,
     required this.routeId,
@@ -33,16 +36,20 @@ class PendingBillModel {
     this.photoPath,
     this.status = 'pending',
     DateTime? createdAt,
-  })  : photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
-            ? List.unmodifiable(photosBase64)
-            : (photoBase64 != null && photoBase64.isNotEmpty ? List.unmodifiable([photoBase64]) : const []),
-        photoBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
-            ? photosBase64.first
-            : photoBase64,
-        createdAt = createdAt ?? DateTime.now();
+  }) : photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
+           ? List.unmodifiable(photosBase64)
+           : (photoBase64 != null && photoBase64.isNotEmpty
+                 ? List.unmodifiable([photoBase64])
+                 : const []),
+       photoBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
+           ? photosBase64.first
+           : photoBase64,
+       createdAt = createdAt ?? DateTime.now();
 
+  double get receivableAmount =>
+      (totalAmount - creditAdjustment).clamp(0.0, double.infinity);
   double get balanceDue =>
-      (totalAmount - collectedAmount) > 0 ? (totalAmount - collectedAmount) : 0.0;
+      (receivableAmount - collectedAmount).clamp(0.0, double.infinity);
 
   String get firmName => businessName;
   DateTime get billDate => invoiceDate;
@@ -55,12 +62,13 @@ class PendingBillModel {
       (totalAmount > 0 && balanceDue <= 0.50) ||
       (totalAmount <= 0.001 && collectedAmount > 0.001);
 
-  bool get isPartial =>
-      !isPaid && collectedAmount > 0 && balanceDue > 0.50;
+  bool get isPartial => !isPaid && collectedAmount > 0 && balanceDue > 0.50;
 
   List<String> get allPhotos => photosBase64.isNotEmpty
       ? photosBase64
-      : (photoBase64 != null && photoBase64!.isNotEmpty ? [photoBase64!] : const []);
+      : (photoBase64 != null && photoBase64!.isNotEmpty
+            ? [photoBase64!]
+            : const []);
 
   bool get hasPhoto => allPhotos.isNotEmpty;
   int get photosCount => allPhotos.length;
@@ -78,7 +86,8 @@ class PendingBillModel {
       'billNumber': billNumber,
       'totalAmount': totalAmount,
       'collectedAmount': collectedAmount,
-      'photoBase64': null, // Avoid duplicating large base64 strings in Firestore and local storage
+      'photoBase64':
+          null, // Avoid duplicating large base64 strings in Firestore and local storage
       'photosBase64': allPhotos,
       'photoPath': photoPath,
       'status': status,
@@ -88,7 +97,10 @@ class PendingBillModel {
 
   factory PendingBillModel.fromJson(Map<String, dynamic> json) {
     final rawList = json['photosBase64'] as List<dynamic>?;
-    final parsedPhotos = rawList?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList();
+    final parsedPhotos = rawList
+        ?.map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
     final singlePhoto = json['photoBase64'] as String?;
 
     return PendingBillModel(
@@ -118,6 +130,7 @@ class PendingBillModel {
   }
 
   PendingBillModel copyWith({
+    double? creditAdjustment,
     String? id,
     String? businessName,
     String? routeId,
@@ -138,9 +151,11 @@ class PendingBillModel {
   }) {
     final newPhotos = clearPhoto
         ? const <String>[]
-        : (photosBase64 ?? (photoBase64 != null ? [photoBase64] : this.photosBase64));
+        : (photosBase64 ??
+              (photoBase64 != null ? [photoBase64] : this.photosBase64));
 
     return PendingBillModel(
+      creditAdjustment: creditAdjustment ?? this.creditAdjustment,
       id: id ?? this.id,
       businessName: businessName ?? this.businessName,
       routeId: routeId ?? this.routeId,
@@ -152,7 +167,11 @@ class PendingBillModel {
       billNumber: billNumber ?? this.billNumber,
       totalAmount: totalAmount ?? this.totalAmount,
       collectedAmount: collectedAmount ?? this.collectedAmount,
-      photoBase64: clearPhoto ? null : (newPhotos.isNotEmpty ? newPhotos.first : (photoBase64 ?? this.photoBase64)),
+      photoBase64: clearPhoto
+          ? null
+          : (newPhotos.isNotEmpty
+                ? newPhotos.first
+                : (photoBase64 ?? this.photoBase64)),
       photosBase64: newPhotos,
       photoPath: clearPhoto ? null : (photoPath ?? this.photoPath),
       status: status ?? this.status,

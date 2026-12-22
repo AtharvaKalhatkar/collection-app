@@ -11,4 +11,14 @@ class ImageShareHelper {
   }) async {
     await shareOrDownloadImageImpl(imageBytes, filename: filename, title: title);
   }
+
+  /// Shares a PDF file using the native system / Web Share sheet (WhatsApp,
+  /// Gmail, etc.) or downloads it when Web Share files API is unavailable.
+  static Future<void> shareOrDownloadPdf(
+    Uint8List pdfBytes, {
+    required String filename,
+    String title = 'Load Sheet PDF',
+  }) async {
+    await shareOrDownloadPdfImpl(pdfBytes, filename: filename, title: title);
+  }
 }

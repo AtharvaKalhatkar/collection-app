@@ -1,3 +1,4 @@
+import '../models/bill_payment_allocation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -9,6 +10,8 @@ import '../utils/currency_formatter.dart';
 import '../utils/theme.dart';
 
 class PaymentReceiptDialog extends StatefulWidget {
+  final List<BillPaymentAllocation> billAllocations;
+  final String receiptStatus;
   final String customerName;
   final String customerMobile;
   final String firmName;
@@ -23,6 +26,8 @@ class PaymentReceiptDialog extends StatefulWidget {
 
   const PaymentReceiptDialog({
     super.key,
+    this.billAllocations = const [],
+    this.receiptStatus = 'received',
     required this.customerName,
     required this.customerMobile,
     required this.firmName,
@@ -38,6 +43,8 @@ class PaymentReceiptDialog extends StatefulWidget {
 
   static Future<void> show(
     BuildContext context, {
+    List<BillPaymentAllocation> billAllocations = const [],
+    String receiptStatus = 'received',
     required String customerName,
     required String customerMobile,
     required String firmName,
@@ -56,6 +63,8 @@ class PaymentReceiptDialog extends StatefulWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (_) => PaymentReceiptDialog(
+        billAllocations: billAllocations,
+        receiptStatus: receiptStatus,
         customerName: customerName,
         customerMobile: customerMobile,
         firmName: firmName,
@@ -91,8 +100,12 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
   }
 
   Future<void> _loadOfficialWhatsAppStatus() async {
-    final cfg = await WhatsAppCloudService.instance.loadConfig(syncCloud: false);
-    final freeCfg = await WhatsAppFreeService.instance.loadConfig(syncCloud: false);
+    final cfg = await WhatsAppCloudService.instance.loadConfig(
+      syncCloud: false,
+    );
+    final freeCfg = await WhatsAppFreeService.instance.loadConfig(
+      syncCloud: false,
+    );
     if (!mounted) return;
     setState(() {
       _waConfig = cfg;
@@ -104,7 +117,9 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
       _waConfig != null && _waConfig!.enabled && _waConfig!.isConfigured;
 
   bool get _hasFreeBotActive =>
-      _freeWaConfig != null && _freeWaConfig!.enabled && _freeWaConfig!.isConfigured;
+      _freeWaConfig != null &&
+      _freeWaConfig!.enabled &&
+      _freeWaConfig!.isConfigured;
 
   Future<void> _sendViaOfficialApi() async {
     if (_sendingOfficial) return;
@@ -151,9 +166,20 @@ class _PaymentReceiptDialogState extends State<PaymentReceiptDialog> {
   }
 
   String _generateReceiptText() {
-    final dateStr = DateFormat('dd/MM/yyyy, hh:mm a').format(widget.collectionDate);
+    final dateStr = DateFormat(
+      'dd/MM/yyyy, hh:mm a',
+    ).format(widget.collectionDate);
     final isSettled = widget.balanceRemaining <= 0.01;
-    final statusHeader = isSettled ? 'FULLY PAID' : 'PARTIAL PAYMENT';
+    final statusHeader = widget.receiptStatus == 'awaiting_clearance'
+        ? 'CHEQUE AWAITING CLEARANCE'
+        : widget.receiptStatus == 'bounced'
+        ? 'CHEQUE BOUNCED — REVERSED'
+        : isSettled
+        ? 'FULLY PAID'
+        : 'PARTIAL PAYMENT';
+    final allocationText = widget.billAllocations.isEmpty
+        ? ''
+        : '\nBill-wise allocation:\n${widget.billAllocations.map((a) => '• ${a.billNumber}: ${CurrencyFormatter.format(a.amount)} applied; remaining at receipt: ${CurrencyFormatter.format(a.balanceRemaining)}').join('\n')}\n';
 
     return '''*Payment Receipt ($statusHeader)*
 Dear ${widget.customerName},
@@ -164,18 +190,24 @@ Payment received with thanks:
 • Balance Remaining: ${CurrencyFormatter.format(widget.balanceRemaining <= 0 ? 0 : widget.balanceRemaining)}
 • Collected By: ${widget.salesmanName}
 • Date: $dateStr
-
+$allocationText
 Thank you!
 -${widget.firmName}''';
   }
 
   Future<void> _sendWhatsApp() async {
     final cleanPhone = widget.customerMobile.replaceAll(RegExp(r'[^0-9]'), '');
-    final formattedPhone = cleanPhone.length == 10 ? '91$cleanPhone' : cleanPhone;
+    final formattedPhone = cleanPhone.length == 10
+        ? '91$cleanPhone'
+        : cleanPhone;
     final text = Uri.encodeComponent(_messageController.text.trim());
 
-    final webUrl = Uri.parse('https://api.whatsapp.com/send?phone=$formattedPhone&text=$text');
-    final appUrl = Uri.parse('whatsapp://send?phone=$formattedPhone&text=$text');
+    final webUrl = Uri.parse(
+      'https://api.whatsapp.com/send?phone=$formattedPhone&text=$text',
+    );
+    final appUrl = Uri.parse(
+      'whatsapp://send?phone=$formattedPhone&text=$text',
+    );
 
     try {
       if (await canLaunchUrl(appUrl)) {
@@ -228,10 +260,7 @@ Thank you!
     return Align(
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 520,
-          maxHeight: maxSheetHeight,
-        ),
+        constraints: BoxConstraints(maxWidth: 520, maxHeight: maxSheetHeight),
         child: Container(
           decoration: const BoxDecoration(
             color: Colors.white,
@@ -271,10 +300,16 @@ Thank you!
                               Container(
                                 padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                                  color: const Color(
+                                    0xFF10B981,
+                                  ).withValues(alpha: 0.12),
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(Icons.check_circle, color: Color(0xFF059669), size: 24),
+                                child: const Icon(
+                                  Icons.check_circle,
+                                  color: Color(0xFF059669),
+                                  size: 24,
+                                ),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
@@ -291,7 +326,10 @@ Thank you!
                                     ),
                                     Text(
                                       'Send 2-way receipt confirmation to customer',
-                                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey.shade600,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -316,19 +354,28 @@ Thank you!
                             child: Column(
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
                                       child: Text(
                                         widget.customerName,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 14,
+                                        ),
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                     Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
                                       decoration: BoxDecoration(
-                                        color: isFullyPaid ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                                        color: isFullyPaid
+                                            ? const Color(0xFFDCFCE7)
+                                            : const Color(0xFFFEF3C7),
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
@@ -336,7 +383,9 @@ Thank you!
                                         style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.bold,
-                                          color: isFullyPaid ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                                          color: isFullyPaid
+                                              ? const Color(0xFF15803D)
+                                              : const Color(0xFFB45309),
                                         ),
                                       ),
                                     ),
@@ -348,26 +397,38 @@ Thank you!
                                     alignment: Alignment.centerLeft,
                                     child: Text(
                                       'Phone: ${widget.customerMobile}',
-                                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey.shade600,
+                                      ),
                                     ),
                                   ),
                                 ],
                                 const Divider(height: 16),
                                 Row(
                                   children: [
-                                    Expanded(child: _buildSummaryItem('Bill No', widget.billNo)),
+                                    Expanded(
+                                      child: _buildSummaryItem(
+                                        'Bill No',
+                                        widget.billNo,
+                                      ),
+                                    ),
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: _buildSummaryItem(
                                         'Bill Total',
-                                        CurrencyFormatter.format(widget.billTotal),
+                                        CurrencyFormatter.format(
+                                          widget.billTotal,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: _buildSummaryItem(
                                         'Received',
-                                        CurrencyFormatter.format(widget.amountCollected),
+                                        CurrencyFormatter.format(
+                                          widget.amountCollected,
+                                        ),
                                         highlight: true,
                                       ),
                                     ),
@@ -398,13 +459,15 @@ Thank you!
                                 vertical: 8,
                               ),
                               decoration: BoxDecoration(
-                                color: _officialSendResult == null ||
+                                color:
+                                    _officialSendResult == null ||
                                         _officialSendResult!.sent
                                     ? const Color(0xFFF0FDF4)
                                     : const Color(0xFFFEF2F2),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: _officialSendResult == null ||
+                                  color:
+                                      _officialSendResult == null ||
                                           _officialSendResult!.sent
                                       ? const Color(0xFFBBF7D0)
                                       : const Color(0xFFFECACA),
@@ -418,7 +481,8 @@ Thank you!
                                         ? Icons.error_outline
                                         : Icons.verified_rounded,
                                     size: 16,
-                                    color: _officialSendResult != null &&
+                                    color:
+                                        _officialSendResult != null &&
                                             !_officialSendResult!.sent
                                         ? const Color(0xFFDC2626)
                                         : const Color(0xFF15803D),
@@ -438,7 +502,8 @@ Thank you!
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w600,
-                                        color: _officialSendResult != null &&
+                                        color:
+                                            _officialSendResult != null &&
                                                 !_officialSendResult!.sent
                                             ? const Color(0xFF991B1B)
                                             : const Color(0xFF166534),
@@ -482,7 +547,8 @@ Thank you!
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
                                       child: Text(
@@ -501,11 +567,21 @@ Thank you!
                                       onTap: () => _copyMessage(),
                                       child: Row(
                                         children: [
-                                          Icon(_isCopied ? Icons.check : Icons.copy, size: 13, color: AppTheme.primary),
+                                          Icon(
+                                            _isCopied
+                                                ? Icons.check
+                                                : Icons.copy,
+                                            size: 13,
+                                            color: AppTheme.primary,
+                                          ),
                                           const SizedBox(width: 4),
                                           Text(
                                             _isCopied ? 'Copied' : 'Copy',
-                                            style: const TextStyle(fontSize: 11.5, color: AppTheme.primary, fontWeight: FontWeight.bold),
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color: AppTheme.primary,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -517,7 +593,11 @@ Thank you!
                                   controller: _messageController,
                                   minLines: 3,
                                   maxLines: 5,
-                                  style: const TextStyle(fontSize: 12, height: 1.35, fontFamily: 'monospace'),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 1.35,
+                                    fontFamily: 'monospace',
+                                  ),
                                   decoration: const InputDecoration(
                                     isDense: true,
                                     border: InputBorder.none,
@@ -552,14 +632,19 @@ Thank you!
                                   fit: BoxFit.scaleDown,
                                   child: Text(
                                     'WhatsApp',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
                                 ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF25D366),
                                   foregroundColor: Colors.white,
                                   minimumSize: const Size(0, 44),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
                                 ),
                                 onPressed: _sendWhatsApp,
                               ),
@@ -572,14 +657,19 @@ Thank you!
                                   fit: BoxFit.scaleDown,
                                   child: Text(
                                     'SMS',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                    ),
                                   ),
                                 ),
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: const Color(0xFF0F172A),
                                   side: BorderSide(color: Colors.grey.shade400),
                                   minimumSize: const Size(0, 44),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
                                 ),
                                 onPressed: _sendSms,
                               ),
@@ -593,12 +683,17 @@ Thank you!
                             backgroundColor: const Color(0xFF0F172A),
                             foregroundColor: Colors.white,
                             minimumSize: const Size.fromHeight(46),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
                           onPressed: () => Navigator.pop(context),
                           child: const Text(
                             'Done / Skip',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14.5,
+                            ),
                           ),
                         ),
                       ],
@@ -613,7 +708,11 @@ Thank you!
     );
   }
 
-  Widget _buildSummaryItem(String label, String value, {bool highlight = false}) {
+  Widget _buildSummaryItem(
+    String label,
+    String value, {
+    bool highlight = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -632,7 +731,9 @@ Thank you!
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.bold,
-              color: highlight ? const Color(0xFF059669) : const Color(0xFF0F172A),
+              color: highlight
+                  ? const Color(0xFF059669)
+                  : const Color(0xFF0F172A),
             ),
           ),
         ),

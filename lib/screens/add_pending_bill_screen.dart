@@ -9,6 +9,7 @@ import '../models/route_model.dart';
 import '../models/shop_model.dart';
 import '../providers/collection_provider.dart';
 import '../utils/theme.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import '../widgets/fullscreen_image_viewer.dart';
 import '../utils/image_compress_helper.dart';
@@ -473,6 +474,14 @@ class _AddPendingBillScreenState extends State<AddPendingBillScreen> {
                       Expanded(
                         child: OutlinedButton(
                           onPressed: () async {
+                            final ok = await confirmDeleteAction(
+                              ctx,
+                              title: 'Clear Gemini API Key?',
+                              message:
+                                  'Remove saved Gemini Vision API key and switch back to the on-device scanner?',
+                              confirmLabel: 'Clear Key',
+                            );
+                            if (!ok) return;
                             await BillOcrService.saveApiKey('');
                             if (ctx.mounted) Navigator.pop(ctx);
                             if (mounted) {

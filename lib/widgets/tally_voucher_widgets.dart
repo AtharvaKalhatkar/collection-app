@@ -5029,7 +5029,7 @@ class _TallyItemAllocationDialogState extends State<TallyItemAllocationDialog> {
     _csCtrl = TextEditingController(text: csInitialText);
     _utCtrl = TextEditingController(text: '${widget.initialUnits}');
     _freeCtrl = TextEditingController(text: '${widget.initialFreeUnits}');
-    _rateCtrl = TextEditingController(text: defaultRate.toStringAsFixed(2));
+    _rateCtrl = TextEditingController(text: RatePrecision.format(defaultRate));
     _discCtrl = TextEditingController(
       text: widget.initialDiscountPercent == 0
           ? '0'

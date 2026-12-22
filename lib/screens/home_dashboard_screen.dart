@@ -8,6 +8,7 @@ import '../providers/collection_provider.dart';
 import '../providers/auth_provider.dart';
 import '../models/payment_mode.dart';
 import '../models/user_model.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import 'add_pending_bill_screen.dart';
 import 'pending_bills_list_screen.dart';
@@ -26,6 +27,7 @@ import 'all_orders_screen.dart';
 import '../widgets/tally_sync_dialog.dart';
 import '../utils/firm_details.dart';
 import '../widgets/clean_ui.dart';
+import '../widgets/cash_counter_card.dart';
 import '../services/location_tracking_service.dart';
 import '../services/supabase_service.dart';
 import '../utils/shop_proximity_helper.dart';
@@ -195,7 +197,8 @@ class HomeDashboardScreen extends StatelessWidget {
                               subtitle: Padding(
                                 padding: const EdgeInsets.only(top: 2.0),
                                 child: Text(
-                                  'Bill No: ${item.billNumber}${item.bankName != null && item.bankName!.trim().isNotEmpty ? " • ${item.bankName!.trim()}" : ""} • ${provider.formatOutletDisplay(item.routeName)} • $timeStr',
+                                  'Bill No: ${item.billNumber}${item.bankName != null && item.bankName!.trim().isNotEmpty ? " • ${item.bankName!.trim()}" : ""}${item.chequeNumber != null ? " • Cheque ${item.chequeNumber}" : ""}${item.chequeDate != null ? " • Cheque date ${DateFormat('dd MMM yyyy').format(item.chequeDate!)}" : ""} • ${provider.formatOutletDisplay(item.routeName)} • $timeStr'
+                                  '${item.paymentMode == PaymentMode.cash && item.cashDenominations?.isNotEmpty == true ? "\n${formatCashDenominationsSummary(item.cashDenominations)}" : ""}',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Colors.blueGrey.shade600,
@@ -667,7 +670,16 @@ class HomeDashboardScreen extends StatelessWidget {
                   );
                 }
               } else if (val == 'reset') {
-                provider.resetToSample();
+                final ok = await confirmDeleteAction(
+                  context,
+                  title: 'Reset Local App Data?',
+                  message:
+                      'This will clear local cached data and reload fresh data. Are you sure you want to continue?',
+                  confirmLabel: 'Reset Data',
+                );
+                if (!ok || !context.mounted) return;
+                await provider.resetToSample();
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('Data reset done')),
                 );
@@ -861,84 +873,94 @@ class HomeDashboardScreen extends StatelessWidget {
                       children: [
                         // Compact Segmented Firm Pill
                         Expanded(
-                          child: ValueListenableBuilder<({double latitude, double longitude})?>(
-                            valueListenable:
-                                LocationTrackingService().livePositionNotifier,
-                            builder: (ctx, livePos, _) {
-                              final crossFirm =
-                                  ShopProximityHelper.computeCrossFirmFlags(
-                                    allBills: provider.pendingBills,
-                                    candidateShops: [
-                                      for (final b in provider.pendingBills)
-                                        if (!b.isPaid &&
-                                            b.balanceDue > 0.50 &&
-                                            (provider.filterBusiness == null ||
-                                                b.firmName ==
-                                                    provider.filterBusiness) &&
-                                            provider.getShopById(b.shopId) !=
-                                                null)
-                                          provider.getShopById(b.shopId)!,
-                                    ],
-                                    allShops: provider.allShops,
-                                    currentPosition: livePos,
+                          child:
+                              ValueListenableBuilder<
+                                ({double latitude, double longitude})?
+                              >(
+                                valueListenable: LocationTrackingService()
+                                    .livePositionNotifier,
+                                builder: (ctx, livePos, _) {
+                                  final crossFirm =
+                                      ShopProximityHelper.computeCrossFirmFlags(
+                                        allBills: provider.pendingBills,
+                                        candidateShops: [
+                                          for (final b in provider.pendingBills)
+                                            if (!b.isPaid &&
+                                                b.balanceDue > 0.50 &&
+                                                (provider.filterBusiness ==
+                                                        null ||
+                                                    b.firmName ==
+                                                        provider
+                                                            .filterBusiness) &&
+                                                provider.getShopById(
+                                                      b.shopId,
+                                                    ) !=
+                                                    null)
+                                              provider.getShopById(b.shopId)!,
+                                        ],
+                                        allShops: provider.allShops,
+                                        currentPosition: livePos,
+                                      );
+                                  final showPurvaRedDot =
+                                      provider.filterBusiness ==
+                                          'Manas Sales' &&
+                                      crossFirm.hasPurvaAlertDot;
+                                  final showManasRedDot =
+                                      provider.filterBusiness ==
+                                          'Purva Enterprises' &&
+                                      crossFirm.hasManasAlertDot;
+                                  return Container(
+                                    padding: const EdgeInsets.all(3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.subtleSurface,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: AppTheme.border,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        _buildFirmTabPill(
+                                          label: 'All',
+                                          isSelected:
+                                              provider.filterBusiness == null,
+                                          activeColor: AppTheme.primary,
+                                          onTap: () =>
+                                              provider.setFilterBusiness(null),
+                                        ),
+                                        _buildFirmTabPill(
+                                          label: 'Purva',
+                                          isSelected:
+                                              provider.filterBusiness ==
+                                              'Purva Enterprises',
+                                          activeColor: AppTheme.purvaPrimary,
+                                          showAlertDot: showPurvaRedDot,
+                                          alertDotKey: const ValueKey(
+                                            'overview_purva_red_dot',
+                                          ),
+                                          onTap: () =>
+                                              provider.setFilterBusiness(
+                                                'Purva Enterprises',
+                                              ),
+                                        ),
+                                        _buildFirmTabPill(
+                                          label: 'Manas',
+                                          isSelected:
+                                              provider.filterBusiness ==
+                                              'Manas Sales',
+                                          activeColor: AppTheme.manasPrimary,
+                                          showAlertDot: showManasRedDot,
+                                          alertDotKey: const ValueKey(
+                                            'overview_manas_red_dot',
+                                          ),
+                                          onTap: () => provider
+                                              .setFilterBusiness('Manas Sales'),
+                                        ),
+                                      ],
+                                    ),
                                   );
-                              final showPurvaRedDot =
-                                  provider.filterBusiness == 'Manas Sales' &&
-                                  crossFirm.hasPurvaAlertDot;
-                              final showManasRedDot =
-                                  provider.filterBusiness ==
-                                      'Purva Enterprises' &&
-                                  crossFirm.hasManasAlertDot;
-                              return Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.subtleSurface,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: AppTheme.border),
-                                ),
-                                child: Row(
-                                  children: [
-                                    _buildFirmTabPill(
-                                      label: 'All',
-                                      isSelected:
-                                          provider.filterBusiness == null,
-                                      activeColor: AppTheme.primary,
-                                      onTap: () =>
-                                          provider.setFilterBusiness(null),
-                                    ),
-                                    _buildFirmTabPill(
-                                      label: 'Purva',
-                                      isSelected:
-                                          provider.filterBusiness ==
-                                          'Purva Enterprises',
-                                      activeColor: AppTheme.purvaPrimary,
-                                      showAlertDot: showPurvaRedDot,
-                                      alertDotKey: const ValueKey(
-                                        'overview_purva_red_dot',
-                                      ),
-                                      onTap: () => provider.setFilterBusiness(
-                                        'Purva Enterprises',
-                                      ),
-                                    ),
-                                    _buildFirmTabPill(
-                                      label: 'Manas',
-                                      isSelected:
-                                          provider.filterBusiness ==
-                                          'Manas Sales',
-                                      activeColor: AppTheme.manasPrimary,
-                                      showAlertDot: showManasRedDot,
-                                      alertDotKey: const ValueKey(
-                                        'overview_manas_red_dot',
-                                      ),
-                                      onTap: () => provider.setFilterBusiness(
-                                        'Manas Sales',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
+                                },
+                              ),
                         ),
                         const SizedBox(width: 8),
 
@@ -1409,9 +1431,11 @@ class HomeDashboardScreen extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
         children: [
-          if (routeIds.isEmpty)
-            _buildCollectionNoRouteState()
-          else ...[
+          if (routeIds.isEmpty) ...[
+            _buildCollectionNoRouteState(),
+            const SizedBox(height: 14),
+            _buildCollectionSubmitReportBanner(context, provider, currentUser),
+          ] else ...[
             _buildCollectionRouteHeader(
               context: context,
               provider: provider,
@@ -1430,6 +1454,8 @@ class HomeDashboardScreen extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             _buildPrimaryCtaRow(context, provider, heroColor),
+            const SizedBox(height: 10),
+            _buildCollectionSubmitReportBanner(context, provider, currentUser),
             const SizedBox(height: 20),
             CleanSectionHeader(
               title: isToday ? 'Recent Collections' : 'Receipts ($dateStr)',
@@ -2258,6 +2284,60 @@ class HomeDashboardScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildCollectionSubmitReportBanner(
+    BuildContext context,
+    CollectionProvider provider,
+    UserModel currentUser,
+  ) {
+    final existing = provider.getLatestReportForStaff(
+      provider.selectedDate,
+      staffName: currentUser.plainName,
+      business: provider.filterBusiness ?? 'All',
+    );
+    final submitted = existing != null;
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        key: const ValueKey('collection_submit_report_btn'),
+        icon: Icon(
+          submitted ? Icons.verified_rounded : Icons.fact_check_rounded,
+          size: 18,
+        ),
+        label: Text(
+          submitted
+              ? 'Report Submitted • ${CurrencyFormatter.format(existing.totalCounted)}'
+              : 'Submit Report',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: submitted
+              ? const Color(0xFF047857)
+              : AppTheme.manasPrimary,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        onPressed: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CashHandoverScreen(
+                initialDate: provider.selectedDate,
+                initialBusiness: provider.filterBusiness ?? 'All',
+                initialStaffName: currentUser.plainName,
+                isSubmitReportFlow: true,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildPrimaryCtaRow(
     BuildContext context,
     CollectionProvider provider,
@@ -2422,17 +2502,28 @@ class HomeDashboardScreen extends StatelessWidget {
         },
       ),
       _HomeToolSpec(
-        title: 'Cash Counter',
+        title: currentUser?.isCollection == true
+            ? 'Submit Report'
+            : 'Staff Reports',
         icon: Icons.payments_rounded,
         color: AppTheme.manasPrimary,
         trailingValue: CurrencyFormatter.format(provider.totalCash),
         onTap: () {
+          final isFieldCollector =
+              currentUser != null &&
+              !currentUser.isSuperAdmin &&
+              !currentUser.isOffice &&
+              !currentUser.isAkashUser;
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => CashHandoverScreen(
                 initialDate: provider.selectedDate,
                 initialBusiness: provider.filterBusiness,
+                initialStaffName: isFieldCollector
+                    ? currentUser.plainName
+                    : null,
+                isSubmitReportFlow: isFieldCollector,
               ),
             ),
           );
@@ -2489,13 +2580,23 @@ class HomeDashboardScreen extends StatelessWidget {
           },
         ),
       ],
-      if (canAssign)
+      if (canAssign) ...[
         _HomeToolSpec(
           title: 'Assign Routes',
           icon: Icons.alt_route_rounded,
           color: AppTheme.manasPrimary,
           onTap: () => AssignRoutesDialog.show(context),
         ),
+        _HomeToolSpec(
+          title: 'Location Outlets',
+          icon: Icons.add_location_alt_outlined,
+          color: const Color(0xFF0D9488),
+          onTap: () => AssignRoutesDialog.show(
+            context,
+            initialRole: UserRole.location,
+          ),
+        ),
+      ],
       if (canTally) ...[
         _HomeToolSpec(
           title: 'Billing & Dispatch',
@@ -2750,7 +2851,8 @@ class HomeDashboardScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Bill #${visible[i].billNumber} • ${visible[i].paymentMode.displayName}',
+                            'Bill #${visible[i].billNumber} • ${visible[i].paymentMode.displayName}'
+                            '${visible[i].paymentMode == PaymentMode.cash && visible[i].cashDenominations?.isNotEmpty == true ? " • ${formatCashDenominationsSummary(visible[i].cashDenominations)}" : ""}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -3361,7 +3463,8 @@ void _showPaymentAlertsSheet(
                                         Wrap(
                                           spacing: 6,
                                           runSpacing: 4,
-                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
                                           children: [
                                             Text(
                                               timeStr,
@@ -3413,7 +3516,8 @@ void _showPaymentAlertsSheet(
                                                 child: Text(
                                                   coll.bankName!.trim(),
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: TextStyle(
                                                     fontSize: 9.5,
                                                     fontWeight: FontWeight.w800,

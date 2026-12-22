@@ -1,3 +1,4 @@
+import 'multi_bill_payment_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -22,6 +23,8 @@ import '../services/location_tracking_service.dart';
 import '../utils/shop_proximity_helper.dart';
 import '../widgets/nearby_proximity_trigger.dart';
 import '../widgets/pending_bill_photo_attach_sheet.dart';
+import '../widgets/cash_counter_card.dart';
+import '../widgets/cheque_photo_button.dart';
 
 class MakeCollectionScreen extends StatefulWidget {
   final String? initialPendingBillId;
@@ -60,6 +63,49 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
 
   String? _selectedBank;
   DateTime? _chequeDate;
+  String? _chequePhotoBase64;
+  bool _readingCheque = false;
+  late final Map<int, TextEditingController> _cashCountCtrls;
+  bool _updatingCashFromCounter = false;
+
+  void _selectPendingBill(String? id) {
+    if (id != _selectedPendingBillId) {
+      _chequePhotoBase64 = null;
+      _chequeDate = null;
+      _readingCheque = false;
+      _chequeNoController.clear();
+      _bankNameController.clear();
+      _clearCashCounterCounts();
+    }
+    _selectedPendingBillId = id;
+  }
+
+  void _clearCashCounterCounts() {
+    for (final controller in _cashCountCtrls.values) {
+      controller.clear();
+    }
+  }
+
+  void _handleCollectedAmountChanged() {
+    if (_updatingCashFromCounter) return;
+    _clearCashCounterCounts();
+  }
+
+  Map<int, int> _cashCounts() => extractCashDenominationCounts(_cashCountCtrls);
+
+  int get _cashCounterTotal => sumCashDenominations(_cashCounts());
+
+  void _updateAmountFromCashCounts() {
+    final total = _cashCounterTotal;
+    _updatingCashFromCounter = true;
+    if (total > 0) {
+      _collectedAmountController.text = total.toString();
+    } else {
+      _collectedAmountController.clear();
+    }
+    _updatingCashFromCounter = false;
+    setState(() {});
+  }
 
   List<String> _getBanksForSelection(String firm, PaymentMode mode) {
     final isPurva = firm == 'Purva Enterprises';
@@ -122,6 +168,11 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   @override
   void initState() {
     super.initState();
+    _cashCountCtrls = {
+      for (final denomination in kCashDenominations)
+        denomination: TextEditingController(),
+    };
+    _collectedAmountController.addListener(_handleCollectedAmountChanged);
     if (widget.initialBusiness != null) {
       _selectedBusiness = widget.initialBusiness!;
     }
@@ -138,6 +189,10 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
 
   @override
   void dispose() {
+    _collectedAmountController.removeListener(_handleCollectedAmountChanged);
+    for (final controller in _cashCountCtrls.values) {
+      controller.dispose();
+    }
     _collectedAmountController.dispose();
     _chequeNoController.dispose();
     _bankNameController.dispose();
@@ -396,7 +451,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                           _selectedBusiness =
                                               added.businessName;
                                           _selectedRouteId = added.routeId;
-                                          _selectedPendingBillId = added.id;
+                                          _selectPendingBill(added.id);
                                           _collectedAmountController.text =
                                               _formatEditableAmount(
                                                 added.balanceDue,
@@ -512,18 +567,22 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                                 child: Text(
                                                   'Bill #${b.billNumber}${showAllRoutes ? ' • ${b.routeName}' : ''}',
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: TextStyle(
                                                     fontSize: 12,
-                                                    color:
-                                                        Colors.blueGrey.shade700,
+                                                    color: Colors
+                                                        .blueGrey
+                                                        .shade700,
                                                     fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
                                               ),
                                               const SizedBox(width: 8),
                                               Text(
-                                                CurrencyFormatter.format(b.totalAmount),
+                                                CurrencyFormatter.format(
+                                                  b.totalAmount,
+                                                ),
                                                 style: TextStyle(
                                                   fontSize: 11,
                                                   color:
@@ -567,7 +626,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                     onTap: () {
                                       setState(() {
                                         _selectedRouteId = b.routeId;
-                                        _selectedPendingBillId = b.id;
+                                        _selectPendingBill(b.id);
                                         _collectedAmountController.text =
                                             _formatEditableAmount(b.balanceDue);
                                         _persistRoute(b.routeId);
@@ -590,6 +649,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
   }
 
   Future<void> _saveCollection() async {
+    if (_readingCheque || _isSaving) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -640,6 +700,31 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
       return;
     }
 
+    final cashCounts = _cashCounts();
+    if (_selectedMode == PaymentMode.cash) {
+      if (cashCounts.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Enter cash note or coin counts before saving'),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+        return;
+      }
+      final countedTotal = sumCashDenominations(cashCounts);
+      if ((countedTotal - amount).abs() > 0.50) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Cash count (${CurrencyFormatter.format(countedTotal.toDouble())}) must match cash amount (${CurrencyFormatter.format(amount)})',
+            ),
+            backgroundColor: AppTheme.error,
+          ),
+        );
+        return;
+      }
+    }
+
     setState(() => _isSaving = true);
 
     try {
@@ -657,6 +742,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
         chequeNumber: _selectedMode == PaymentMode.cheque
             ? _chequeNoController.text.trim()
             : null,
+        chequePhotoBase64: _selectedMode == PaymentMode.cheque
+            ? _chequePhotoBase64
+            : null,
         bankName: _selectedMode == PaymentMode.cheque
             ? (typedChqBank.isNotEmpty ? typedChqBank : fallbackBank)
             : (_selectedMode != PaymentMode.cash ? fallbackBank : null),
@@ -667,6 +755,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
             : null,
         remarks: _selectedMode == PaymentMode.cheque && _chequeDate != null
             ? 'Cheque Date: ${DateFormat('dd MMM yyyy').format(_chequeDate!)}'
+            : null,
+        cashDenominations: _selectedMode == PaymentMode.cash
+            ? Map.unmodifiable(cashCounts)
             : null,
       );
 
@@ -769,6 +860,22 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Collect'),
+        actions: [
+          TextButton.icon(
+            key: const ValueKey('open_multi_bill_payment'),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => MultiBillPaymentScreen(
+                  initialBusiness: _selectedBusiness,
+                  initialBillId: _selectedPendingBillId,
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.playlist_add_check),
+            label: const Text('Multiple bills'),
+          ),
+        ],
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.pop(context),
@@ -787,7 +894,8 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
             if (provider.isBillAwaitingDelivery(b)) return false;
             return !b.isPaid && b.balanceDue > 0.50;
           }).toList();
-          final nearbyBillsWithDist = <({PendingBillModel bill, double meters})>[];
+          final nearbyBillsWithDist =
+              <({PendingBillModel bill, double meters})>[];
           for (final b in allOpenBills) {
             final d = ShopProximityHelper.distanceMeters(
               shop: provider.getShopById(b.shopId),
@@ -803,18 +911,22 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
             if (aSame != bSame) return aSame ? -1 : 1;
             return a.meters.compareTo(b.meters);
           });
-          final nearbyBills = [for (final item in nearbyBillsWithDist) item.bill];
+          final nearbyBills = [
+            for (final item in nearbyBillsWithDist) item.bill,
+          ];
           final nearbyRouteIds = <String>{
             for (final item in nearbyBillsWithDist) item.bill.routeId,
             for (final r in routes)
-              if (provider.getShopsForRoute(r.id).any(
-                (s) => ShopProximityHelper.isWithinRadius(
-                  ShopProximityHelper.distanceMeters(
-                    shop: s,
-                    currentPosition: livePos,
-                  ),
-                ),
-              ))
+              if (provider
+                  .getShopsForRoute(r.id)
+                  .any(
+                    (s) => ShopProximityHelper.isWithinRadius(
+                      ShopProximityHelper.distanceMeters(
+                        shop: s,
+                        currentPosition: livePos,
+                      ),
+                    ),
+                  ))
                 r.id,
           };
           final sortedRoutes = nearbyRouteIds.isEmpty
@@ -883,12 +995,12 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
               _selectedBusiness = targetFirm;
               if (matchingBill != null) {
                 _selectedRouteId = matchingBill.routeId;
-                _selectedPendingBillId = matchingBill.id;
+                _selectPendingBill(matchingBill.id);
                 _collectedAmountController.text = _formatEditableAmount(
                   matchingBill.balanceDue,
                 );
               } else {
-                _selectedPendingBillId = null;
+                _selectPendingBill(null);
                 _collectedAmountController.clear();
               }
               _syncDefaultBank();
@@ -950,7 +1062,11 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                             ],
                           ),
                           const SizedBox(height: 8),
-                          for (int ni = 0; ni < nearbyBills.take(4).length; ni++) ...[
+                          for (
+                            int ni = 0;
+                            ni < nearbyBills.take(4).length;
+                            ni++
+                          ) ...[
                             if (ni > 0) const SizedBox(height: 6),
                             Builder(
                               builder: (ctx) {
@@ -966,7 +1082,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                   onTap: () => setState(() {
                                     _selectedBusiness = nb.businessName;
                                     _selectedRouteId = nb.routeId;
-                                    _selectedPendingBillId = nb.id;
+                                    _selectPendingBill(nb.id);
                                     _collectedAmountController.text =
                                         _formatEditableAmount(nb.balanceDue);
                                     _syncDefaultBank();
@@ -1255,7 +1371,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           }
                           setState(() {
                             _selectedRouteId = val;
-                            _selectedPendingBillId = null;
+                            _selectPendingBill(null);
                             _collectedAmountController.clear();
                           });
                         },
@@ -1322,7 +1438,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           borderRadius: BorderRadius.circular(8),
                           onTap: () => setState(() {
                             _selectedRouteId = nb.routeId;
-                            _selectedPendingBillId = nb.id;
+                            _selectPendingBill(nb.id);
                             _collectedAmountController.text =
                                 _formatEditableAmount(nb.balanceDue);
                             _persistRoute(nb.routeId);
@@ -1755,6 +1871,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                             ? selectedBill.allPhotos
                             : provider.getPhotosForBill(
                                 selectedBill.billNumber,
+                                businessName: selectedBill.businessName,
                                 shopId: selectedBill.shopId,
                                 shopName: selectedBill.shopName,
                               );
@@ -1909,6 +2026,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       builder: (ctx) {
                         final previousPayments = provider.getCollectionsForBill(
                           selectedBill.billNumber,
+                          businessName: selectedBill.businessName,
                           shopId: selectedBill.shopId,
                           shopName: selectedBill.shopName,
                         );
@@ -2356,14 +2474,12 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           bgColor = const Color(0xFFF0FDF4);
                           borderColor = const Color(0xFF86EFAC);
                           accentColor = const Color(0xFF15803D);
-                          title =
-                              'Full Settlement (${_selectedMode.label})';
+                          title = 'Full Settlement (${_selectedMode.label})';
                         } else {
                           bgColor = const Color(0xFFFFFBEB);
                           borderColor = const Color(0xFFFCD34D);
                           accentColor = const Color(0xFFB45309);
-                          title =
-                              'Partial Payment (${_selectedMode.label})';
+                          title = 'Partial Payment (${_selectedMode.label})';
                         }
                         return Container(
                           key: const ValueKey('make_coll_live_due_card'),
@@ -2481,6 +2597,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           child: InkWell(
                             onTap: () {
                               setState(() {
+                                if (_selectedMode != mode) {
+                                  _clearCashCounterCounts();
+                                }
                                 _selectedMode = mode;
                                 _syncDefaultBank();
                               });
@@ -2528,6 +2647,23 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                       );
                     }).toList(),
                   ),
+
+                  // Cash Counter for Cash Mode
+                  if (_selectedMode == PaymentMode.cash) ...[
+                    const SizedBox(height: 14),
+                    CashCounterCard(
+                      cardKey: const ValueKey('make_coll_cash_counter'),
+                      totalKey: const ValueKey('make_coll_cash_counter_total'),
+                      fieldKeyPrefix: 'make_coll_cash_denomination_count_',
+                      controllers: _cashCountCtrls,
+                      cashAmount:
+                          double.tryParse(
+                            _collectedAmountController.text.trim(),
+                          ) ??
+                          0.0,
+                      onChanged: _updateAmountFromCashCounts,
+                    ),
+                  ],
 
                   // Bank Selection & Specific Details for Non-Cash Modes
                   if (_selectedMode != PaymentMode.cash) ...[
@@ -3027,12 +3163,33 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     ],
 
                     // Cheque Specific: Cheque Number, Bank Name & Cheque Date (only when Cheque amt > 0)
-                    if (_selectedMode == PaymentMode.cheque &&
-                        (double.tryParse(
-                                  _collectedAmountController.text.trim(),
-                                ) ??
-                                0.0) >
-                            0) ...[
+                    if (_selectedMode == PaymentMode.cheque) ...[
+                      const SizedBox(height: 10),
+                      ChequePhotoButton(
+                        key: ValueKey('cheque_scan_$_selectedPendingBillId'),
+                        onBusyChanged: (busy) =>
+                            setState(() => _readingCheque = busy),
+                        onScanned: (photo, result) => setState(() {
+                          _chequePhotoBase64 = photo;
+                          if (result.chequeNumber != null)
+                            _chequeNoController.text = result.chequeNumber!;
+                          if (result.bankName != null)
+                            _bankNameController.text = result.bankName!;
+                          if (result.chequeDate != null)
+                            _chequeDate = result.chequeDate;
+                          if (result.amount != null &&
+                              result.amount! > 0 &&
+                              _collectedAmountController.text.trim().isEmpty) {
+                            _collectedAmountController.text = result.amount!
+                                .toStringAsFixed(2);
+                          }
+                        }),
+                      ),
+                      if (_chequePhotoBase64 != null)
+                        const Text(
+                          'Cheque photo attached. Verify details before saving.',
+                          style: TextStyle(fontSize: 12),
+                        ),
                       const SizedBox(height: 10),
                       TextFormField(
                         controller: _chequeNoController,
@@ -3170,7 +3327,7 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                           borderRadius: BorderRadius.circular(10),
                         ),
                       ),
-                      onPressed: _isSaving
+                      onPressed: _isSaving || _readingCheque
                           ? null
                           : () async {
                               final typedAmt = double.tryParse(
@@ -3183,13 +3340,16 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                   selectedBill.shopName,
                                 ),
                                 prefillFullCash: false,
+                                showCashCounter: true,
                                 initialAmount:
                                     (typedAmt != null && typedAmt > 0)
                                     ? typedAmt
                                     : null,
                                 initialMode: _selectedMode,
                               );
-                              if (res == null || res.totalPaid <= 0 || !mounted) {
+                              if (res == null ||
+                                  res.totalPaid <= 0 ||
+                                  !mounted) {
                                 return;
                               }
                               setState(() => _isSaving = true);
@@ -3200,10 +3360,13 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                                       splits: res.legs,
                                       collectionDate: _collectionDate,
                                       chequeDate: res.chequeDate,
+                                      chequePhotoBase64: res.chequePhotoBase64,
+                                      cashDenominations: res.cashDenominations,
                                       remarks: res.note,
                                     );
                                 if (context.mounted) {
-                                  if (mounted) setState(() => _isSaving = false);
+                                  if (mounted)
+                                    setState(() => _isSaving = false);
                                   if (_selectedRouteId != null) {
                                     _persistRoute(_selectedRouteId!);
                                   }
@@ -3305,7 +3468,9 @@ class _MakeCollectionScreenState extends State<MakeCollectionScreen> {
                     ),
                     elevation: 2,
                   ),
-                  onPressed: _isSaving ? null : _saveCollection,
+                  onPressed: _isSaving || _readingCheque
+                      ? null
+                      : _saveCollection,
                 );
               },
             ),

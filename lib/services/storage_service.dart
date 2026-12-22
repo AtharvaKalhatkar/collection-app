@@ -16,6 +16,65 @@ import '../models/purchase_order_model.dart';
 import '../models/location_timeline_entry.dart';
 
 class StorageService {
+  static const businessJournalKey = 'business_transaction_journal_v1';
+  static bool businessTransactionActive = false;
+
+  Future<void> beginBusinessTransaction(Set<String> keys) async {
+    final prefs = await SharedPreferences.getInstance();
+    final values = {for (final key in keys) key: prefs.get(key)};
+    if (!await prefs.setString(businessJournalKey, jsonEncode(values))) {
+      throw StateError(
+        'Could not safely start the save. Check available storage.',
+      );
+    }
+    businessTransactionActive = true;
+  }
+
+  /// One durable post-image is the commit point. Startup replays it if any
+  /// subsequent individual preference write is interrupted.
+  Future<void> commitBusinessTransaction(Map<String, Object?> values) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(businessJournalKey, jsonEncode(values))) {
+      throw StateError('Could not commit the save. Check available storage.');
+    }
+    await recoverBusinessTransaction();
+    await flushDesktopVaultNow();
+  }
+
+  Future<void> recoverBusinessTransaction() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(businessJournalKey);
+    if (raw == null) return;
+    final values = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    for (final entry in values.entries) {
+      final value = entry.value;
+      final bool ok;
+      if (value == null) {
+        ok = await prefs.remove(entry.key);
+      } else if (value is String) {
+        ok = await prefs.setString(entry.key, value);
+      } else if (value is List) {
+        ok = await prefs.setStringList(entry.key, value.cast<String>());
+      } else if (value is bool) {
+        ok = await prefs.setBool(entry.key, value);
+      } else if (value is int) {
+        ok = await prefs.setInt(entry.key, value);
+      } else if (value is double) {
+        ok = await prefs.setDouble(entry.key, value);
+      } else {
+        throw StateError('Invalid transaction journal entry: ${entry.key}');
+      }
+      if (!ok) {
+        throw StateError('Could not restore saved transaction: ${entry.key}');
+      }
+    }
+    if (!await prefs.remove(businessJournalKey)) {
+      throw StateError('Could not finish saving transaction.');
+    }
+    businessTransactionActive = false;
+    _afterLocalWrite();
+  }
+
   static const String _keyRoutes = 'app_routes_v1';
   static const String _keyShops = 'app_shops_v1';
   static const String _keyCollections = 'app_collections_v1';
@@ -49,8 +108,7 @@ class StorageService {
   static const String _keyPurchaseParties = 'app_purchase_parties_v1';
   static const String _keyTallyLedgers = 'app_tally_ledgers_v1';
   static const String _keyLocationTimeline = 'app_location_timeline_v1';
-  static const String _keyEnglishNameAliases =
-      'app_english_name_aliases_v1';
+  static const String _keyEnglishNameAliases = 'app_english_name_aliases_v1';
   static const String _keyErpSettings = 'erp_settings_v1';
   static const String _keyTxResetEpoch = 'tx_reset_epoch_v1';
   static const String offlineVaultFormat = 'purva_erp_offline_vault_v1';
@@ -73,6 +131,7 @@ class StorageService {
       desktopOfflineStore.ensureRestoredToPrefs();
 
   Future<void> flushDesktopVaultNow() async {
+    if (businessTransactionActive) return;
     await desktopOfflineStore.flushNow();
     await desktopOfflineStore.archiveBillsNow();
   }
@@ -84,6 +143,7 @@ class StorageService {
       desktopOfflineStore.createManualTallyBackupNow(forceSnapshot: true);
 
   void _afterLocalWrite() {
+    if (businessTransactionActive) return;
     desktopOfflineStore.scheduleMirror();
   }
 
@@ -122,7 +182,9 @@ class StorageService {
   ) async {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map) {
-      throw const FormatException('Backup file does not contain a JSON object.');
+      throw const FormatException(
+        'Backup file does not contain a JSON object.',
+      );
     }
     final rawEntries = decoded['entries'];
     if (rawEntries is! Map) {
@@ -206,15 +268,18 @@ class StorageService {
     return Uint8List.fromList(utf8.encode(jsonStr));
   }
 
-  Future<({
-    int restoredKeys,
-    int salesBills,
-    int purchaseBills,
-    int orders,
-    int collections,
-    int pendingBills,
-    int products,
-  })> restoreOfflineVaultJsonBytes(Uint8List bytes) async {
+  Future<
+    ({
+      int restoredKeys,
+      int salesBills,
+      int purchaseBills,
+      int orders,
+      int collections,
+      int pendingBills,
+      int products,
+    })
+  >
+  restoreOfflineVaultJsonBytes(Uint8List bytes) async {
     final raw = utf8.decode(bytes);
     final decoded = jsonDecode(raw);
     if (decoded is! Map) {
@@ -238,10 +303,7 @@ class StorageService {
       await prefs.clear();
       Future<void> saveRawList(String key, Object? list) async {
         if (list is! List) return;
-        await prefs.setStringList(
-          key,
-          list.map((e) => jsonEncode(e)).toList(),
-        );
+        await prefs.setStringList(key, list.map((e) => jsonEncode(e)).toList());
         restored++;
       }
 
@@ -260,7 +322,10 @@ class StorageService {
       await saveRawList(_keyPurchaseParties, decoded['purchaseParties']);
       await saveRawList(_keyTallyLedgers, decoded['tallyLedgers']);
       if (decoded['erpSettings'] is Map) {
-        await prefs.setString(_keyErpSettings, jsonEncode(decoded['erpSettings']));
+        await prefs.setString(
+          _keyErpSettings,
+          jsonEncode(decoded['erpSettings']),
+        );
         restored++;
       }
       if (decoded['users'] is List) {
@@ -281,7 +346,8 @@ class StorageService {
     return (
       restoredKeys: restored,
       salesBills: (prefs.getStringList(_keySalesBills) ?? const []).length,
-      purchaseBills: (prefs.getStringList(_keyPurchaseBills) ?? const []).length,
+      purchaseBills:
+          (prefs.getStringList(_keyPurchaseBills) ?? const []).length,
       orders: (prefs.getStringList(_keySalesOrders) ?? const []).length,
       collections: (prefs.getStringList(_keyCollections) ?? const []).length,
       pendingBills: (prefs.getStringList(_keyPendingBills) ?? const []).length,
@@ -392,7 +458,8 @@ class StorageService {
 
   Future<String> loadSalesmanRole() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keySalesmanRole) ?? 'Field Collection & Sales Officer';
+    return prefs.getString(_keySalesmanRole) ??
+        'Field Collection & Sales Officer';
   }
 
   Future<void> saveSalesmanRole(String role) async {
@@ -438,7 +505,10 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keyCollections) ?? [];
     return rawList
-        .map((s) => CollectionModel.fromJson(jsonDecode(s) as Map<String, dynamic>))
+        .map(
+          (s) =>
+              CollectionModel.fromJson(jsonDecode(s) as Map<String, dynamic>),
+        )
         .toList();
   }
 
@@ -476,7 +546,10 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keyPendingBills) ?? [];
     return rawList
-        .map((s) => PendingBillModel.fromJson(jsonDecode(s) as Map<String, dynamic>))
+        .map(
+          (s) =>
+              PendingBillModel.fromJson(jsonDecode(s) as Map<String, dynamic>),
+        )
         .toList();
   }
 
@@ -574,7 +647,10 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keySalesOrders) ?? [];
     return rawList
-        .map((s) => SalesOrderModel.fromJson(jsonDecode(s) as Map<String, dynamic>))
+        .map(
+          (s) =>
+              SalesOrderModel.fromJson(jsonDecode(s) as Map<String, dynamic>),
+        )
         .toList();
   }
 
@@ -732,7 +808,10 @@ class StorageService {
   }
 
   Future<List<DeliveryDispatchModel>> loadDeliveryDispatches() =>
-      _loadJsonEntityList(_keyDeliveryDispatches, DeliveryDispatchModel.fromJson);
+      _loadJsonEntityList(
+        _keyDeliveryDispatches,
+        DeliveryDispatchModel.fromJson,
+      );
 
   Future<void> saveDeliveryDispatches(List<DeliveryDispatchModel> list) =>
       _saveJsonEntityList(_keyDeliveryDispatches, list, (d) => d.toJson());
@@ -742,7 +821,9 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keyCustomProducts) ?? [];
     return rawList
-        .map((s) => CatalogProduct.fromJson(jsonDecode(s) as Map<String, dynamic>))
+        .map(
+          (s) => CatalogProduct.fromJson(jsonDecode(s) as Map<String, dynamic>),
+        )
         .toList();
   }
 
@@ -750,9 +831,14 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     // Never duplicate inline base64 in localStorage when a cloud photoUrl already exists
     final urlCompact = products
-        .map((p) => (p.photoUrl != null && p.photoUrl!.trim().isNotEmpty && p.photoBase64 != null)
-            ? p.copyWith(clearPhotoBase64: true)
-            : p)
+        .map(
+          (p) =>
+              (p.photoUrl != null &&
+                  p.photoUrl!.trim().isNotEmpty &&
+                  p.photoBase64 != null)
+              ? p.copyWith(clearPhotoBase64: true)
+              : p,
+        )
         .toList();
     try {
       final rawList = urlCompact.map((p) => jsonEncode(p.toJson())).toList();
@@ -769,7 +855,9 @@ class StorageService {
             keptInline++;
             trimmed.add(p);
           } else {
-            trimmed.add(p.photoBase64 != null ? p.copyWith(clearPhotoBase64: true) : p);
+            trimmed.add(
+              p.photoBase64 != null ? p.copyWith(clearPhotoBase64: true) : p,
+            );
           }
         }
         final ordered = trimmed.reversed.toList();
@@ -782,7 +870,11 @@ class StorageService {
         try {
           // Quota fallback 2: Strip all inline base64 so 700+ SKU names, stock, schemes, margins, and URLs are NEVER dropped
           final lightweight = urlCompact
-              .map((p) => p.photoBase64 != null ? p.copyWith(clearPhotoBase64: true) : p)
+              .map(
+                (p) => p.photoBase64 != null
+                    ? p.copyWith(clearPhotoBase64: true)
+                    : p,
+              )
               .map((p) => jsonEncode(p.toJson()))
               .toList();
           await prefs.setStringList(_keyCustomProducts, lightweight);
@@ -799,7 +891,10 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keyCashHandovers) ?? [];
     return rawList
-        .map((s) => CashHandoverModel.fromJson(jsonDecode(s) as Map<String, dynamic>))
+        .map(
+          (s) =>
+              CashHandoverModel.fromJson(jsonDecode(s) as Map<String, dynamic>),
+        )
         .toList();
   }
 
@@ -820,7 +915,11 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final rawList = prefs.getStringList(_keyVehicleCollections) ?? [];
     return rawList
-        .map((s) => VehicleCollectionModel.fromJson(jsonDecode(s) as Map<String, dynamic>))
+        .map(
+          (s) => VehicleCollectionModel.fromJson(
+            jsonDecode(s) as Map<String, dynamic>,
+          ),
+        )
         .toList();
   }
 
@@ -941,7 +1040,9 @@ class StorageService {
     final all = rawList
         .map((s) {
           try {
-            return LocationTimelineEntry.fromJson(jsonDecode(s) as Map<String, dynamic>);
+            return LocationTimelineEntry.fromJson(
+              jsonDecode(s) as Map<String, dynamic>,
+            );
           } catch (_) {
             return null;
           }
@@ -955,13 +1056,19 @@ class StorageService {
     return todayOnly;
   }
 
-  Future<void> saveLocationTimeline(List<LocationTimelineEntry> timeline) async {
+  Future<void> saveLocationTimeline(
+    List<LocationTimelineEntry> timeline,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
     try {
       final now = DateTime.now();
-      final todayOnly = timeline.where((e) => _isSameDay(e.timestamp, now)).toList();
+      final todayOnly = timeline
+          .where((e) => _isSameDay(e.timestamp, now))
+          .toList();
       // Keep most recent 500 today entries locally
-      final boundedList = todayOnly.length > 500 ? todayOnly.sublist(0, 500) : todayOnly;
+      final boundedList = todayOnly.length > 500
+          ? todayOnly.sublist(0, 500)
+          : todayOnly;
       final rawList = boundedList.map((e) => jsonEncode(e.toJson())).toList();
       await prefs.setStringList(_keyLocationTimeline, rawList);
       _afterLocalWrite();
@@ -972,8 +1079,11 @@ class StorageService {
   }
 
   /// Returns `true` if a new entry was inserted, or `false` if deduplicated or not from today.
-  Future<bool> addLocationTimelineEntry(LocationTimelineEntry entry,
-      {int minDuplicateSeconds = 60, double minMovedDegrees = 0.0001}) async {
+  Future<bool> addLocationTimelineEntry(
+    LocationTimelineEntry entry, {
+    int minDuplicateSeconds = 60,
+    double minMovedDegrees = 0.0001,
+  }) async {
     if (!_isSameDay(entry.timestamp, DateTime.now())) {
       return false;
     }
@@ -1084,7 +1194,10 @@ class StorageService {
       if (epoch == null) {
         await prefs.remove(_keyTxResetEpoch);
       } else {
-        await prefs.setString(_keyTxResetEpoch, epoch.toUtc().toIso8601String());
+        await prefs.setString(
+          _keyTxResetEpoch,
+          epoch.toUtc().toIso8601String(),
+        );
       }
       _afterLocalWrite();
     } catch (e) {

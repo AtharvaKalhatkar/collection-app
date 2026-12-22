@@ -328,7 +328,10 @@ Thank you!
         return true;
       };
 
-      final enabledAt = DateTime.now();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final enabledAt = DateTime.fromMillisecondsSinceEpoch(
+        (nowMs ~/ 10000) * 10000 + 2000,
+      );
       await SmsGatewayService.instance.saveConfig(
         SmsGatewayConfig(
           enabled: true,
@@ -541,7 +544,10 @@ Thank you!
         return http.Response('not found', 404);
       });
 
-      final enabledAt = DateTime.now();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final enabledAt = DateTime.fromMillisecondsSinceEpoch(
+        (nowMs ~/ 10000) * 10000 + 2000,
+      );
       await WhatsAppFreeService.instance.saveConfig(
         FreeWhatsAppConfig(
           enabled: true,

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../models/payment_mode.dart';
 import '../models/pending_bill_model.dart';
 import '../utils/currency_formatter.dart';
+import 'cash_counter_card.dart';
+import 'cheque_camera_capture.dart';
+import '../services/cheque_ocr_service.dart';
 import 'payment_qr_dialog.dart';
 
 /// Represents a single mode leg in a split or single-mode bill receipt
@@ -22,12 +24,14 @@ class SplitPaymentResult {
   legs;
   final Map<int, int>? cashDenominations;
   final DateTime? chequeDate;
+  final String? chequePhotoBase64;
   final String? note;
 
   const SplitPaymentResult({
     required this.legs,
     this.cashDenominations,
     this.chequeDate,
+    this.chequePhotoBase64,
     this.note,
   });
 
@@ -61,6 +65,7 @@ class SplitPaymentEntryForm extends StatefulWidget {
   final double? initialAmount;
   final PaymentMode? initialMode;
   final bool showCashCounter;
+  final bool showCashCounterOnCash;
   final bool compact;
   final String submitLabel;
   final ValueChanged<SplitPaymentResult> onSubmit;
@@ -76,6 +81,7 @@ class SplitPaymentEntryForm extends StatefulWidget {
     this.initialAmount,
     this.initialMode,
     this.showCashCounter = false,
+    this.showCashCounterOnCash = false,
     this.compact = false,
     this.submitLabel = 'Save Receipt',
     required this.onSubmit,
@@ -93,17 +99,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     PaymentMode.netBanking,
     PaymentMode.cheque,
   ];
-  static const List<int> _cashDenominations = [
-    500,
-    200,
-    100,
-    50,
-    20,
-    10,
-    5,
-    2,
-    1,
-  ];
+  static const List<int> _cashDenominations = kCashDenominations;
 
   late TextEditingController _cashCtrl;
   late TextEditingController _upiCtrl;
@@ -117,6 +113,8 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   final Set<PaymentMode> _selectedModes = {};
   String? _selectedBank;
   DateTime? _chequeDate;
+  String? _chequePhotoBase64;
+  bool _isReadingCheque = false;
   bool _updatingCashFromCounter = false;
 
   @override
@@ -168,6 +166,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
       _noteCtrl.clear();
       _selectedBank = null;
       _chequeDate = null;
+      _chequePhotoBase64 = null;
       _clearCashCounterCounts();
       _applyInitialPrefill();
     }
@@ -232,16 +231,9 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   double get _chequeAmt => _val(_chequeCtrl);
   double get _totalReceiving => _cashAmt + _upiAmt + _bankAmt + _chequeAmt;
 
-  Map<int, int> _cashCounts() => {
-    for (final denomination in _cashDenominations)
-      if ((int.tryParse(_cashCountCtrls[denomination]!.text.trim()) ?? 0) > 0)
-        denomination: int.parse(_cashCountCtrls[denomination]!.text.trim()),
-  };
+  Map<int, int> _cashCounts() => extractCashDenominationCounts(_cashCountCtrls);
 
-  int get _cashCounterTotal => _cashCounts().entries.fold<int>(
-    0,
-    (total, entry) => total + entry.key * entry.value,
-  );
+  int get _cashCounterTotal => sumCashDenominations(_cashCounts());
 
   TextEditingController _controllerFor(PaymentMode mode) {
     switch (mode) {
@@ -296,6 +288,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         _chequeNoCtrl.clear();
         _chequeBankCtrl.clear();
         _chequeDate = null;
+        _chequePhotoBase64 = null;
       }
       if (_upiAmt <= 0.001 && _bankAmt <= 0.001) {
         _refNoCtrl.clear();
@@ -349,10 +342,13 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   }
 
   void _submit() {
+    if (_isReadingCheque) return;
     final total = _totalReceiving;
-    if (widget.showCashCounter && _cashAmt > 0.001) {
-      final counts = _cashCounts();
-      if (counts.isEmpty) {
+    final counts = _cashCounts();
+    if ((widget.showCashCounter ||
+            (widget.showCashCounterOnCash && counts.isNotEmpty)) &&
+        _cashAmt > 0.001) {
+      if (widget.showCashCounter && counts.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Enter cash note or coin counts before saving'),
@@ -454,13 +450,70 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
     widget.onSubmit(
       SplitPaymentResult(
         legs: legs,
-        cashDenominations: widget.showCashCounter && _cashAmt > 0.001
-            ? Map.unmodifiable(_cashCounts())
+        cashDenominations:
+            (widget.showCashCounter || widget.showCashCounterOnCash) &&
+                _cashAmt > 0.001 &&
+                counts.isNotEmpty
+            ? Map.unmodifiable(counts)
             : null,
         chequeDate: _chequeAmt > 0.001 ? _chequeDate : null,
+        chequePhotoBase64: _chequeAmt > 0.001 ? _chequePhotoBase64 : null,
         note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
       ),
     );
+  }
+
+  Future<void> _scanChequePhoto() async {
+    if (_isReadingCheque) return;
+    setState(() => _isReadingCheque = true);
+    try {
+      final photo = await captureChequePhoto(context);
+      if (photo == null || !mounted) return;
+      setState(() {
+        _chequePhotoBase64 = photo;
+        _isReadingCheque = true;
+      });
+      final extracted = await ChequeOcrService.extract(photo);
+      if (!mounted) return;
+      setState(() {
+        if (extracted.chequeNumber != null) {
+          _chequeNoCtrl.text = extracted.chequeNumber!;
+        }
+        if (extracted.bankName != null) {
+          _chequeBankCtrl.text = extracted.bankName!;
+        }
+        if (extracted.chequeDate != null) _chequeDate = extracted.chequeDate;
+        if (extracted.amount != null &&
+            extracted.amount! > 0 &&
+            _chequeAmt <= 0) {
+          _chequeCtrl.text = extracted.amount!.toStringAsFixed(
+            extracted.amount! % 1 == 0 ? 0 : 2,
+          );
+        }
+        _isReadingCheque = false;
+      });
+      final found = extracted.hasAnyField;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            found
+                ? 'Cheque details extracted. Please verify before saving.'
+                : 'Cheque photo saved. Enter details manually and verify before saving.',
+          ),
+          backgroundColor: found
+              ? const Color(0xFF15803D)
+              : const Color(0xFFD97706),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isReadingCheque = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not scan cheque photo: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isReadingCheque = false);
+    }
   }
 
   @override
@@ -474,7 +527,8 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         ? (widget.balanceDue - _totalReceiving)
         : 0.0;
     final needsOnlineBankOrRef = _upiAmt > 0 || _bankAmt > 0;
-    final hasChequeAmt = _chequeAmt > 0;
+    final hasChequeAmt =
+        _chequeAmt > 0 || _selectedModes.contains(PaymentMode.cheque);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -581,8 +635,15 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
             children: [
               ActionChip(
                 key: const ValueKey('split_preset_full_cash'),
-                avatar: const Icon(Icons.money, size: 15, color: Color(0xFF15803D)),
-                label: const Text('Full Cash', style: TextStyle(fontSize: 11.5)),
+                avatar: const Icon(
+                  Icons.money,
+                  size: 15,
+                  color: Color(0xFF15803D),
+                ),
+                label: const Text(
+                  'Full Cash',
+                  style: TextStyle(fontSize: 11.5),
+                ),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() {
                   _cashCtrl.text = _fmtInit(widget.balanceDue);
@@ -593,8 +654,15 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
               ),
               ActionChip(
                 key: const ValueKey('split_preset_full_upi'),
-                avatar: const Icon(Icons.qr_code_2, size: 15, color: Color(0xFF0284C7)),
-                label: const Text('Full UPI / Online', style: TextStyle(fontSize: 11.5)),
+                avatar: const Icon(
+                  Icons.qr_code_2,
+                  size: 15,
+                  color: Color(0xFF0284C7),
+                ),
+                label: const Text(
+                  'Full UPI / Online',
+                  style: TextStyle(fontSize: 11.5),
+                ),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() {
                   _cashCtrl.clear();
@@ -606,8 +674,15 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
               if (widget.allowZeroCredit)
                 ActionChip(
                   key: const ValueKey('split_preset_credit'),
-                  avatar: const Icon(Icons.schedule_outlined, size: 15, color: Color(0xFFD97706)),
-                  label: const Text('Credit (₹0 Now)', style: TextStyle(fontSize: 11.5)),
+                  avatar: const Icon(
+                    Icons.schedule_outlined,
+                    size: 15,
+                    color: Color(0xFFD97706),
+                  ),
+                  label: const Text(
+                    'Credit (₹0 Now)',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() {
                     _cashCtrl.clear();
@@ -627,6 +702,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                   _chequeNoCtrl.clear();
                   _chequeBankCtrl.clear();
                   _chequeDate = null;
+                  _chequePhotoBase64 = null;
                 }),
               ),
             ],
@@ -679,6 +755,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
               ),
             ],
           ),
+          if (widget.showCashCounterOnCash && _cashAmt > 0.001) ...[
+            const SizedBox(height: 10),
+            _buildCashCounter(),
+          ],
         ],
         if (needsOnlineBankOrRef) ...[
           const SizedBox(height: 6),
@@ -733,6 +813,29 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
         ],
         if (hasChequeAmt) ...[
           const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const ValueKey('split_cheque_scan_button'),
+            onPressed: _isReadingCheque ? null : _scanChequePhoto,
+            icon: _isReadingCheque
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.document_scanner_outlined, size: 16),
+            label: Text(
+              _isReadingCheque
+                  ? 'Reading cheque…'
+                  : (_chequePhotoBase64 == null
+                        ? 'Capture cheque photo'
+                        : 'Retake cheque photo'),
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -861,7 +964,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                       'Receiving:',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -883,7 +989,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                       'Remaining Due:',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -947,7 +1056,7 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                onPressed: _submit,
+                onPressed: _isReadingCheque ? null : _submit,
                 icon: const Icon(Icons.check_circle_outline, size: 17),
                 label: Text(
                   widget.submitLabel,
@@ -963,205 +1072,10 @@ class _SplitPaymentEntryFormState extends State<SplitPaymentEntryForm> {
   }
 
   Widget _buildCashCounter() {
-    final counts = _cashCounts();
-    final matchesAmount = (_cashCounterTotal - _cashAmt).abs() <= 0.50;
-
-    return Container(
-      key: const ValueKey('split_cash_counter'),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFCBD5E1)),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.price_check_outlined,
-                color: Color(0xFF15803D),
-                size: 19,
-              ),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Cash counter',
-                      style: TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  const Text(
-                    'COUNTED',
-                    style: TextStyle(
-                      color: Color(0xFF64748B),
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  Text(
-                    CurrencyFormatter.format(_cashCounterTotal.toDouble()),
-                    key: const ValueKey('split_cash_counter_total'),
-                    style: const TextStyle(
-                      color: Color(0xFF15803D),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final itemWidth = constraints.maxWidth >= 420
-                  ? (constraints.maxWidth - 8) / 2
-                  : constraints.maxWidth;
-              return Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final denomination in _cashDenominations)
-                    SizedBox(
-                      width: itemWidth,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                CurrencyFormatter.format(
-                                  denomination.toDouble(),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Color(0xFF0F172A),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: 58,
-                              child: TextField(
-                                key: ValueKey(
-                                  'cash_denomination_count_$denomination',
-                                ),
-                                controller: _cashCountCtrls[denomination],
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                textAlign: TextAlign.center,
-                                onChanged: (_) => _updateCashFromCounts(),
-                                decoration: InputDecoration(
-                                  hintText: '0',
-                                  isDense: true,
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 5,
-                                    vertical: 9,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(7),
-                                    borderSide: const BorderSide(
-                                      color: Color(0xFFCBD5E1),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 68,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  CurrencyFormatter.format(
-                                    (denomination * (counts[denomination] ?? 0))
-                                        .toDouble(),
-                                  ),
-                                  textAlign: TextAlign.end,
-                                  style: const TextStyle(
-                                    color: Color(0xFF334155),
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Cash amount',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xFF475569),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                CurrencyFormatter.format(_cashAmt),
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          if (_cashAmt > 0.001 && (counts.isEmpty || !matchesAmount)) ...[
-            const SizedBox(height: 4),
-            const Text(
-              'Counted notes must match cash amount.',
-              style: TextStyle(
-                color: Color(0xFFB45309),
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ],
-      ),
+    return CashCounterCard(
+      controllers: _cashCountCtrls,
+      cashAmount: _cashAmt,
+      onChanged: _updateCashFromCounts,
     );
   }
 

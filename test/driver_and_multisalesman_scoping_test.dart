@@ -1,9 +1,19 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
 import 'package:daily_collection_app/models/pending_bill_model.dart';
+import 'package:daily_collection_app/models/route_model.dart';
+import 'package:daily_collection_app/models/shop_model.dart';
+import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/cash_handover_screen.dart';
+import 'package:daily_collection_app/screens/driver_dashboard_screen.dart';
+import 'package:daily_collection_app/screens/home_dashboard_screen.dart';
 import 'package:daily_collection_app/utils/firm_details.dart';
 
 void main() {
@@ -324,5 +334,279 @@ void main() {
       expect(manas.formattedShareText.contains('CBIN0284624'), isTrue);
       expect(manas.formattedShareText.contains('20261103000188-qrp@cbin'), isTrue);
     });
+  });
+
+  group('Driver & Collection Submit Report + Super Admin Review Tests', () {
+    testWidgets(
+      'Driver submits Submit Report with note denominations and Super Admin selects driver to inspect full report & Collection login also sees Submit Report',
+      (tester) async {
+        final now = DateTime.now();
+        final r1 = RouteModel(id: 'r_pabal', name: 'Pabal Road');
+        final s1 = ShopModel(
+          id: 's_sid',
+          name: 'Siddheshwar Medical',
+          address: 'Main Road',
+          mobileNumber: '9822001122',
+          routeId: r1.id,
+          routeName: r1.name,
+        );
+        final umeshDriver = UserModel(
+          id: 'u_umesh',
+          phone: '9922001122',
+          name: 'Umesh',
+          role: UserRole.driver,
+          password: 'pass',
+          assignedRouteIds: [r1.id],
+        );
+        final collectionStaff = UserModel(
+          id: 'u_col1',
+          phone: '9822112233',
+          name: 'Collection 1',
+          role: UserRole.collection,
+          password: 'pass',
+          assignedRouteIds: [r1.id],
+        );
+        final superAdmin = UserModel.getInitialUsers().firstWhere(
+          (u) => u.isSuperAdmin,
+        );
+
+        final cCash = CollectionModel(
+          id: 'col_umesh_1',
+          businessName: 'Manas Sales',
+          shopId: s1.id,
+          shopName: s1.name,
+          routeId: r1.id,
+          routeName: r1.name,
+          billNumber: 'M-101',
+          billAmount: 1200,
+          collectedAmount: 1200,
+          paymentMode: PaymentMode.cash,
+          cashDenominations: const {500: 2, 200: 1},
+          collectedAt: now,
+          salesmanName: 'Umesh',
+        );
+        final cUpi = CollectionModel(
+          id: 'col_umesh_2',
+          businessName: 'Manas Sales',
+          shopId: s1.id,
+          shopName: s1.name,
+          routeId: r1.id,
+          routeName: r1.name,
+          billNumber: 'M-102',
+          billAmount: 500,
+          collectedAmount: 500,
+          paymentMode: PaymentMode.upi,
+          collectedAt: now,
+          salesmanName: 'Umesh',
+        );
+        final billForUmesh = PendingBillModel(
+          id: 'pb_umesh_1',
+          businessName: 'Manas Sales',
+          shopId: s1.id,
+          shopName: s1.name,
+          routeId: r1.id,
+          routeName: r1.name,
+          billNumber: 'M-103',
+          totalAmount: 1000,
+          collectedAmount: 0,
+          status: 'pending',
+          invoiceDate: now,
+          deliveryDate: now,
+          createdAt: now,
+        );
+
+        SharedPreferences.setMockInitialValues({
+          'app_sample_data_initialized_v1': true,
+          'app_users_cache_v1': jsonEncode([
+            superAdmin.toJson(),
+            umeshDriver.toJson(),
+            collectionStaff.toJson(),
+          ]),
+          'current_logged_in_user_id_v1': umeshDriver.id,
+          'app_routes_v1': [jsonEncode(r1.toJson())],
+          'app_shops_v1': [jsonEncode(s1.toJson())],
+          'app_collections_v1': [
+            jsonEncode(cCash.toJson()),
+            jsonEncode(cUpi.toJson()),
+          ],
+          'app_pending_bills_v1': [jsonEncode(billForUmesh.toJson())],
+        });
+
+        final auth = AuthProvider();
+        final provider = CollectionProvider();
+        await auth.initialize();
+        await provider.initialize();
+        provider.setCurrentUser(umeshDriver);
+        addTearDown(provider.dispose);
+
+        tester.view.physicalSize = const Size(430, 930);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 1. Umesh (Driver) opens My Collections -> taps Submit Report -> enters 500x2 + 200x1 = ₹1,200
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              key: ValueKey('app_driver_step'),
+              home: DriverDashboardScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('My Collections'));
+        await tester.pumpAndSettle();
+
+        final driverSubmitBtn = find.byKey(
+          const ValueKey('driver_submit_report_btn'),
+        );
+        expect(driverSubmitBtn, findsOneWidget);
+        await tester.tap(driverSubmitBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Submit Report'), findsWidgets);
+        expect(find.text('Sign-off'), findsNothing);
+        // Total Collection shows ₹1,700 (₹1,200 Cash + ₹500 UPI)
+        expect(find.textContaining('Umesh •'), findsWidgets);
+        expect(
+          tester.widget<Text>(
+            find.byKey(const ValueKey('report_total_collected_value')),
+          ).data,
+          equals('₹1,700'),
+        );
+
+        // Receipt note denominations are automatically pre-filled!
+        expect(
+          tester.widget<TextField>(
+            find.byKey(const ValueKey('cash_note_input_500')),
+          ).controller?.text,
+          equals('2'),
+        );
+        expect(
+          tester.widget<TextField>(
+            find.byKey(const ValueKey('cash_note_input_200')),
+          ).controller?.text,
+          equals('1'),
+        );
+        expect(find.text('MATCH'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('cash_counter_submit_btn')));
+        await tester.pumpAndSettle();
+
+        final savedReport = provider.getLatestReportForStaff(
+          DateTime.now(),
+          staffName: 'Umesh',
+        );
+        expect(savedReport, isNotNull);
+        expect(savedReport!.count500, equals(2));
+        expect(savedReport.count200, equals(1));
+        expect(savedReport.totalCounted, equals(1200));
+        expect(savedReport.isMatched, isTrue);
+
+        // 2. Super Admin opens Staff Reports -> no All Staff, no Save Report, no Sign-off; taps Umesh & Cash bills!
+        final adminLoggedIn = await auth.login(
+          superAdmin.phone,
+          superAdmin.actualPassword,
+        );
+        expect(adminLoggedIn, isTrue);
+        provider.setCurrentUser(auth.currentUser);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              key: ValueKey('app_admin_step'),
+              home: CashHandoverScreen(initialBusiness: 'Manas Sales'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Staff Reports'), findsOneWidget);
+        expect(find.text('All Staff'), findsNothing);
+        expect(find.text('Sign-off'), findsNothing);
+        expect(find.byKey(const ValueKey('cash_counter_submit_btn')), findsNothing);
+
+        final umeshChip = find.byKey(const ValueKey('cash_counter_chip_Umesh'));
+        expect(umeshChip, findsOneWidget);
+        await tester.tap(umeshChip);
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Umesh •'), findsWidgets);
+        expect(
+          tester.widget<Text>(
+            find.byKey(const ValueKey('report_total_collected_value')),
+          ).data,
+          equals('₹1,700'),
+        );
+        expect(
+          tester.widget<TextField>(
+            find.byKey(const ValueKey('cash_note_input_500')),
+          ).controller?.text,
+          equals('2'),
+        );
+        expect(
+          tester.widget<TextField>(
+            find.byKey(const ValueKey('cash_note_input_200')),
+          ).controller?.text,
+          equals('1'),
+        );
+        expect(find.textContaining('SUBMITTED'), findsOneWidget);
+
+        // Tapping Cash badge shows Umesh's cash payment bills & notes!
+        await tester.tap(find.byKey(const ValueKey('report_cash_mode_badge')));
+        await tester.pumpAndSettle();
+        expect(find.text('Siddheshwar Medical'), findsOneWidget);
+        expect(find.textContaining('Bill #M-101'), findsOneWidget);
+        Navigator.pop(tester.element(find.text('Siddheshwar Medical')));
+        await tester.pumpAndSettle();
+
+        // 3. Collection login also sees Submit Report CTA cleanly on Home Dashboard
+        final colLoggedIn = await auth.login(
+          collectionStaff.phone,
+          collectionStaff.actualPassword,
+        );
+        expect(colLoggedIn, isTrue);
+        provider.setCurrentUser(auth.currentUser);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: MaterialApp(
+              key: const ValueKey('app_collection_step'),
+              home: HomeDashboardScreen(
+                onNavigateToRoutes: () {},
+                onNavigateToCollections: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(auth.currentUser?.isCollection, isTrue);
+
+        final colSubmitBtn = find.byKey(
+          const ValueKey('collection_submit_report_btn'),
+        );
+        await tester.scrollUntilVisible(
+          colSubmitBtn,
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(colSubmitBtn, findsOneWidget);
+      },
+    );
   });
 }

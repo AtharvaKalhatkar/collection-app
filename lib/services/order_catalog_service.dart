@@ -2763,6 +2763,9 @@ class OrderCatalogService {
   }
 
   static int _compareGroupedManasSkus(CatalogProduct a, CatalogProduct b) {
+    final rankA = a.sortOrder ?? 999999;
+    final rankB = b.sortOrder ?? 999999;
+    if (rankA != rankB) return rankA.compareTo(rankB);
     final priceA = a.mrp > 0 ? a.mrp : a.rate;
     final priceB = b.mrp > 0 ? b.mrp : b.rate;
     if (priceA > 0 && priceB > 0) {
@@ -2808,8 +2811,7 @@ class OrderCatalogService {
       }
       return null;
     }
-    if (custom.isNotEmpty &&
-        custom.toUpperCase() != product.name.trim().toUpperCase()) {
+    if (custom.isNotEmpty) {
       return custom;
     }
     return manasFamilyKeyFor(product);

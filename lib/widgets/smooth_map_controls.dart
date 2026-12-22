@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -624,4 +625,279 @@ class MapZoomControlPill extends StatelessWidget {
             ),
     );
   }
+}
+
+/// Watches a [MapController] and triggers [onBucketChanged] ONLY when the zoom
+/// crosses [labelZoomThreshold], preventing mid-pinch marker rebuilds while
+/// cleanly showing/hiding outlet name pills to prevent overcrowding.
+class MapZoomLabelController {
+  final MapController mapController;
+  final double labelZoomThreshold;
+  final VoidCallback onBucketChanged;
+
+  StreamSubscription<MapEvent>? _sub;
+  bool _showLabels = false;
+
+  MapZoomLabelController({
+    required this.mapController,
+    this.labelZoomThreshold = 14.5,
+    required this.onBucketChanged,
+  }) {
+    _sub = mapController.mapEventStream.listen((event) {
+      final zoom = event.camera.zoom;
+      final next = zoom >= labelZoomThreshold;
+      if (next != _showLabels) {
+        _showLabels = next;
+        onBucketChanged();
+      }
+    });
+  }
+
+  bool get showZoomedLabels => _showLabels;
+
+  void syncInitial(double initialZoom) {
+    _showLabels = initialZoom >= labelZoomThreshold;
+  }
+
+  void dispose() {
+    _sub?.cancel();
+    _sub = null;
+  }
+}
+
+/// Center-anchored live user GPS blue dot (`Alignment.center`).
+/// Guaranteed to stay locked to exact [point] at every zoom level.
+Marker buildFixedLiveLocationMarker(
+  LatLng point, {
+  bool isNavigationArrow = false,
+}) {
+  return Marker(
+    point: point,
+    width: 44,
+    height: 44,
+    alignment: Alignment.center,
+    child: IgnorePointer(
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A73E8).withValues(alpha: 0.22),
+              shape: BoxShape.circle,
+            ),
+          ),
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A73E8),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 3),
+              boxShadow: const [
+                BoxShadow(color: Colors.black38, blurRadius: 5, offset: Offset(0, 1)),
+              ],
+            ),
+            child: isNavigationArrow
+                ? const Icon(Icons.navigation_rounded, color: Colors.white, size: 12)
+                : null,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Builds a zoom-invariant outlet marker anchored at `Alignment.center` on the
+/// circular coordinate dot so zooming from 5x to 20x NEVER drifts the point.
+///
+/// Any optional label pill floats strictly ABOVE the centered dot inside the
+/// symmetric container without shifting the dot by a single pixel.
+Marker buildFixedOutletMarker({
+  required LatLng point,
+  required String name,
+  required VoidCallback onTap,
+  Key? markerKey,
+  Key? tapKey,
+  bool isSelected = false,
+  bool isNearby = false,
+  bool isCompleted = false,
+  bool showLabel = false,
+  int badgeCount = 0,
+  int? routeStopNumber,
+  bool isActiveRouteStop = false,
+  Color baseColor = const Color(0xFF1D4ED8),
+  String? tooltipMessage,
+}) {
+  final Color dotColor;
+  if (isSelected || isActiveRouteStop) {
+    dotColor = isNearby ? const Color(0xFF15803D) : const Color(0xFF0F172A);
+  } else if (isNearby || isCompleted) {
+    dotColor = const Color(0xFF16A34A);
+  } else {
+    dotColor = baseColor;
+  }
+
+  final double dotSize = (isSelected || isActiveRouteStop)
+      ? 32.0
+      : (isNearby ? 28.0 : 25.0);
+  final bool hasHalo = isSelected || isNearby || isActiveRouteStop;
+  final Color ringColor = isSelected
+      ? const Color(0xFF38BDF8)
+      : (isActiveRouteStop
+            ? const Color(0xFF1A73E8)
+            : (isNearby ? const Color(0xFF22C55E) : Colors.white));
+
+  final dotCore = Container(
+    width: dotSize,
+    height: dotSize,
+    decoration: BoxDecoration(
+      color: dotColor,
+      shape: BoxShape.circle,
+      border: Border.all(
+        color: isSelected || isActiveRouteStop ? ringColor : Colors.white,
+        width: (isSelected || isActiveRouteStop) ? 2.8 : 2.4,
+      ),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x55000000),
+          blurRadius: 5,
+          offset: Offset(0, 2),
+        ),
+      ],
+    ),
+    child: Center(
+      child: routeStopNumber != null
+          ? Text(
+              '$routeStopNumber',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: isActiveRouteStop ? 13.5 : 11.5,
+                fontWeight: FontWeight.w900,
+                height: 1.0,
+              ),
+            )
+          : Icon(
+              isCompleted ? Icons.check_rounded : Icons.storefront_rounded,
+              size: isSelected ? 17 : 13.5,
+              color: Colors.white,
+            ),
+    ),
+  );
+
+  final Widget dotWidget = Stack(
+    alignment: Alignment.center,
+    clipBehavior: Clip.none,
+    children: [
+      if (hasHalo)
+        Container(
+          width: dotSize + 12,
+          height: dotSize + 12,
+          decoration: BoxDecoration(
+            color: ringColor.withValues(alpha: 0.28),
+            shape: BoxShape.circle,
+          ),
+        ),
+      dotCore,
+      if (badgeCount > 0 && routeStopNumber == null)
+        Positioned(
+          right: -4,
+          top: -4,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDC2626),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white, width: 1.3),
+            ),
+            child: Text(
+              '$badgeCount',
+              style: const TextStyle(
+                fontSize: 8.5,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  final Widget interactiveDot = GestureDetector(
+    key: tapKey,
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: tooltipMessage != null
+        ? Tooltip(message: tooltipMessage, child: dotWidget)
+        : dotWidget,
+  );
+
+  final Widget? pillWidget = (showLabel && name.trim().isNotEmpty)
+      ? GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 148),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: (isSelected || isActiveRouteStop)
+                  ? const Color(0xFF0F172A)
+                  : (isNearby
+                        ? const Color(0xFFECFDF5)
+                        : Colors.white.withValues(alpha: 0.96)),
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: (isSelected || isActiveRouteStop)
+                    ? ringColor
+                    : (isNearby ? const Color(0xFF16A34A) : dotColor),
+                width: (isSelected || isNearby || isActiveRouteStop) ? 1.5 : 1.1,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x40000000),
+                  blurRadius: 4,
+                  offset: Offset(0, 1.5),
+                ),
+              ],
+            ),
+            child: Text(
+              routeStopNumber != null ? '#$routeStopNumber $name' : name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: (isSelected || isActiveRouteStop)
+                    ? Colors.white
+                    : (isNearby ? const Color(0xFF15803D) : const Color(0xFF0F172A)),
+              ),
+            ),
+          ),
+        )
+      : null;
+
+  return Marker(
+    key: markerKey,
+    point: point,
+    width: 156,
+    height: 92,
+    alignment: Alignment.center,
+    child: SizedBox(
+      width: 156,
+      height: 92,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          if (pillWidget != null)
+            Positioned(
+              bottom: 66,
+              child: pillWidget,
+            ),
+          Center(child: interactiveDot),
+        ],
+      ),
+    ),
+  );
 }

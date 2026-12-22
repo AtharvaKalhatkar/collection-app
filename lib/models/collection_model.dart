@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'bill_payment_allocation.dart';
+export 'bill_payment_allocation.dart';
+import 'package:intl/intl.dart';
 
 export 'payment_mode.dart';
 import 'payment_mode.dart';
@@ -14,7 +17,34 @@ class CollectionModel {
   final String routeName;
   final String billNumber;
   final double billAmount;
-  final double collectedAmount;
+  final double receivedAmount;
+  final List<BillPaymentAllocation> billAllocations;
+  final String receiptStatus;
+
+  double get collectedAmount => isBounced ? 0 : receivedAmount;
+  bool get isBounced => receiptStatus == 'bounced';
+  bool get isAwaitingClearance => receiptStatus == 'awaiting_clearance';
+  bool get hasBillAllocations => billAllocations.isNotEmpty;
+
+  /// Ledger projections only; the receipt register retains this one record.
+  Iterable<CollectionModel> get billEntries sync* {
+    if (billAllocations.isEmpty) {
+      yield this;
+      return;
+    }
+    for (final allocation in billAllocations) {
+      yield copyWith(
+        billNumber: allocation.billNumber,
+        billAmount: allocation.billAmount,
+        collectedAmount: allocation.amount,
+        balanceRemaining: allocation.balanceRemaining,
+        billDate: allocation.billDate,
+        billAllocations: const [],
+        clearCashDenominations: true,
+      );
+    }
+  }
+
   final double? balanceRemaining;
   final PaymentMode paymentMode;
   final String? photoBase64;
@@ -39,7 +69,9 @@ class CollectionModel {
     required this.routeName,
     required this.billNumber,
     required this.billAmount,
-    required this.collectedAmount,
+    required double collectedAmount,
+    List<BillPaymentAllocation> billAllocations = const [],
+    this.receiptStatus = 'received',
     this.balanceRemaining,
     required this.paymentMode,
     String? photoBase64,
@@ -54,7 +86,9 @@ class CollectionModel {
     this.salesmanName = 'Akash',
     DateTime? collectedAt,
     DateTime? billDate,
-  }) : cashDenominations = _normalizeCashDenominations(cashDenominations),
+  }) : receivedAmount = collectedAmount,
+       billAllocations = List.unmodifiable(billAllocations),
+       cashDenominations = _normalizeCashDenominations(cashDenominations),
        photosBase64 = (photosBase64 != null && photosBase64.isNotEmpty)
            ? List.unmodifiable(photosBase64)
            : (photoBase64 != null && photoBase64.isNotEmpty
@@ -93,6 +127,27 @@ class CollectionModel {
 
   bool get hasPhoto =>
       allPhotos.isNotEmpty || (photoUrl != null && photoUrl!.trim().isNotEmpty);
+
+  /// Split-payment receipts keep the cheque date in the existing remarks
+  /// column so this remains compatible with deployments whose collections
+  /// table predates a dedicated cheque-date column.
+  DateTime? get chequeDate {
+    final text = remarks ?? '';
+    final match = RegExp(
+      r'Cheque Date:\s*([^|]+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    if (match == null) return null;
+    try {
+      return DateFormat(
+        'dd MMM yyyy',
+        'en_US',
+      ).parseStrict(match.group(1)!.trim());
+    } catch (_) {
+      return null;
+    }
+  }
+
   int get photosCount => allPhotoSources.length;
   int get cashCountedTotal =>
       cashDenominations?.entries.fold<int>(
@@ -122,7 +177,9 @@ class CollectionModel {
       'routeName': routeName,
       'billNumber': billNumber,
       'billAmount': billAmount,
-      'collectedAmount': collectedAmount,
+      'collectedAmount': receivedAmount,
+      'billAllocations': billAllocations.map((a) => a.toJson()).toList(),
+      'receiptStatus': receiptStatus,
       'balanceRemaining': balanceRemaining,
       'amount': collectedAmount,
       'paymentMode': paymentMode.name,
@@ -145,7 +202,27 @@ class CollectionModel {
   }
 
   Map<String, dynamic> toSupabaseJson() {
-    final json = toJson()..remove('cashDenominations');
+    final json = toJson()
+      ..remove('cashDenominations')
+      ..remove('billAllocations')
+      ..remove('receiptStatus');
+    if (hasBillAllocations || receiptStatus != 'received') {
+      final metadata = {
+        'remarks': remarks,
+        'cashDenominations': cashDenominations?.map(
+          (k, v) => MapEntry('$k', v),
+        ),
+        'billAllocations': billAllocations.map((a) => a.toJson()).toList(),
+        'receiptStatus': receiptStatus,
+        'receivedAmount': receivedAmount,
+      };
+      // Older clients do not understand the metadata envelope. They must still
+      // see zero collected money for a bounced cheque.
+      json['collectedAmount'] = collectedAmount;
+      json['remarks'] =
+          '__PAYMENT_V2__:${base64Url.encode(utf8.encode(jsonEncode(metadata)))}';
+      return json;
+    }
     final denominations = cashDenominations;
     if (denominations != null) {
       final payload = jsonEncode({
@@ -163,7 +240,23 @@ class CollectionModel {
   factory CollectionModel.fromJson(Map<String, dynamic> json) {
     final collected = (json['collectedAmount'] ?? json['amount'] ?? 0.0) as num;
     final bill = (json['billAmount'] ?? collected) as num;
-    final rawRemarks = json['remarks'] as String?;
+    var rawRemarks = json['remarks'] as String?;
+    Map<String, dynamic>? metadata;
+    if (rawRemarks != null && rawRemarks.startsWith('__PAYMENT_V2__:')) {
+      // Invalid payment metadata must not silently turn into an unrelated bill.
+      metadata =
+          jsonDecode(
+                utf8.decode(
+                  base64Url.decode(
+                    rawRemarks.substring('__PAYMENT_V2__:'.length),
+                  ),
+                ),
+              )
+              as Map<String, dynamic>;
+      rawRemarks = metadata['remarks'] as String?;
+    }
+    final rawAllocations =
+        (metadata?['billAllocations'] ?? json['billAllocations']) as List?;
     final cloudCashCounter = _decodeCloudCashCounter(rawRemarks);
 
     final collDate = json['collectedAt'] != null
@@ -190,7 +283,20 @@ class CollectionModel {
       routeName: json['routeName'] as String? ?? '',
       billNumber: json['billNumber'] as String? ?? '',
       billAmount: bill.toDouble(),
-      collectedAmount: collected.toDouble(),
+      collectedAmount:
+          (metadata?['receivedAmount'] as num?)?.toDouble() ?? collected.toDouble(),
+      billAllocations:
+          rawAllocations
+              ?.map(
+                (a) => BillPaymentAllocation.fromJson(
+                  Map<String, dynamic>.from(a as Map),
+                ),
+              )
+              .toList() ??
+          const [],
+      receiptStatus:
+          (metadata?['receiptStatus'] ?? json['receiptStatus']) as String? ??
+          'received',
       balanceRemaining: (json['balanceRemaining'] as num?)?.toDouble(),
       paymentMode: PaymentMode.fromString(
         json['paymentMode'] as String? ?? 'cash',
@@ -204,7 +310,9 @@ class CollectionModel {
       referenceNumber: json['referenceNumber'] as String?,
       remarks: cloudCashCounter != null ? cloudCashCounter.remarks : rawRemarks,
       cashDenominations:
-          _parseCashDenominations(json['cashDenominations']) ??
+          _parseCashDenominations(
+            metadata?['cashDenominations'] ?? json['cashDenominations'],
+          ) ??
           cloudCashCounter?.cashDenominations,
       salesmanName: json['salesmanName'] as String? ?? 'Akash',
       collectedAt: collDate,
@@ -259,6 +367,8 @@ class CollectionModel {
     String? billNumber,
     double? billAmount,
     double? collectedAmount,
+    List<BillPaymentAllocation>? billAllocations,
+    String? receiptStatus,
     double? balanceRemaining,
     PaymentMode? paymentMode,
     String? photoBase64,
@@ -290,7 +400,9 @@ class CollectionModel {
       routeName: routeName ?? this.routeName,
       billNumber: billNumber ?? this.billNumber,
       billAmount: billAmount ?? this.billAmount,
-      collectedAmount: collectedAmount ?? this.collectedAmount,
+      collectedAmount: collectedAmount ?? receivedAmount,
+      billAllocations: billAllocations ?? this.billAllocations,
+      receiptStatus: receiptStatus ?? this.receiptStatus,
       balanceRemaining: balanceRemaining ?? this.balanceRemaining,
       paymentMode: paymentMode ?? this.paymentMode,
       photoBase64: clearPhoto

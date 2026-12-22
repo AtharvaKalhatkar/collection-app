@@ -15,6 +15,7 @@ import '../utils/file_download/file_download.dart';
 import 'collection_details_dialog.dart';
 import '../utils/marathi_search_helper.dart';
 import '../widgets/tally_sync_dialog.dart';
+import '../widgets/cash_counter_card.dart';
 import '../providers/auth_provider.dart';
 
 class StatementScreen extends StatefulWidget {
@@ -2545,6 +2546,21 @@ class _StatementScreenState extends State<StatementScreen> {
                                                 fontSize: 10.5,
                                                 fontWeight: FontWeight.w600,
                                                 color: Color(0xFFB45309),
+                                              ),
+                                            ),
+                                          if (item.paymentMode ==
+                                                  PaymentMode.cash &&
+                                              item.cashDenominations
+                                                      ?.isNotEmpty ==
+                                                  true)
+                                            Text(
+                                              formatCashDenominationsSummary(
+                                                item.cashDenominations,
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppTheme.cashColor,
                                               ),
                                             ),
                                           if (item.remarks != null &&

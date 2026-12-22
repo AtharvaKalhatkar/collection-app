@@ -19,6 +19,8 @@ import '../models/shop_model.dart';
 import '../utils/marathi_search_helper.dart';
 import '../widgets/clean_ui.dart';
 import '../widgets/nearby_proximity_trigger.dart';
+import '../widgets/cash_counter_card.dart';
+import 'cash_handover_screen.dart';
 
 class CollectionsListScreen extends StatefulWidget {
   final int initialTabIndex;
@@ -661,6 +663,67 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                           color: AppTheme.primary,
                         ),
                       ),
+                      const SizedBox(width: 8),
+                      Builder(
+                        builder: (btnCtx) {
+                          final u = btnCtx.read<AuthProvider>().currentUser;
+                          final isSubmitter =
+                              u != null &&
+                              !u.isSuperAdmin &&
+                              !u.isOffice &&
+                              !u.isAkashUser;
+                          return InkWell(
+                            key: const ValueKey('ledger_submit_report_btn'),
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () {
+                              Navigator.push(
+                                btnCtx,
+                                MaterialPageRoute(
+                                  builder: (_) => CashHandoverScreen(
+                                    initialDate: provider.selectedDate,
+                                    initialBusiness:
+                                        provider.filterBusiness ?? 'All',
+                                    initialStaffName:
+                                        isSubmitter ? u.plainName : null,
+                                    isSubmitReportFlow: isSubmitter,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppTheme.manasPrimary,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.fact_check_outlined,
+                                    size: 13,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    isSubmitter
+                                        ? 'Submit Report'
+                                        : 'Staff Reports',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                 ),
@@ -729,7 +792,7 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                     final isBillPending = currentBillDue > 0.50;
                     final billPhotos = item.allPhotoSources.isNotEmpty
                         ? item.allPhotoSources
-                        : provider.getPhotosForBill(item.billNumber, shopId: item.shopId, shopName: item.shopName);
+                        : provider.getPhotosForBill(item.billNumber, businessName: item.businessName, shopId: item.shopId, shopName: item.shopName);
                     final firstPhoto = billPhotos.isNotEmpty ? billPhotos.first : item.photoBase64;
                     final hasPhotoSource = firstPhoto != null && firstPhoto.trim().isNotEmpty;
                     final distMeters = ShopProximityHelper.distanceMeters(
@@ -953,6 +1016,21 @@ class _CollectionsListScreenState extends State<CollectionsListScreen> {
                                           ),
                                       ],
                                     ),
+                                    if (item.paymentMode == PaymentMode.cash &&
+                                        item.cashDenominations?.isNotEmpty == true)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 3),
+                                        child: Text(
+                                          formatCashDenominationsSummary(item.cashDenominations),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.cashColor,
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),

@@ -404,6 +404,22 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         );
                       }
+                      if (!isWinErp &&
+                          !staffList.any(
+                            (u) =>
+                                u.phone == 'location1' ||
+                                u.role == UserRole.location,
+                          )) {
+                        staffList.add(
+                          UserModel(
+                            id: 'user_location_1',
+                            phone: 'location1',
+                            name: 'Location 1',
+                            role: UserRole.location,
+                            password: 'pass123',
+                          ),
+                        );
+                      }
                       if (isWinErp) {
                         staffList.retainWhere((u) => u.canAccessBillingErp);
                       }
@@ -473,6 +489,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 } else if (u.isCollection) {
                                   roleIcon = Icons.payments_outlined;
                                   chipColor = const Color(0xFF059669);
+                                } else if (u.isLocation) {
+                                  roleIcon = Icons.location_on_outlined;
+                                  chipColor = const Color(0xFF0D9488);
                                 } else {
                                   roleIcon = Icons.person_outline;
                                   chipColor = AppTheme.secondary;

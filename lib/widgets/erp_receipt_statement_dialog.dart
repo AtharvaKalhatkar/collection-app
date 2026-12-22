@@ -11,6 +11,7 @@ import '../services/order_catalog_service.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/marathi_search_helper.dart';
 import '../utils/theme.dart';
+import 'cash_counter_card.dart';
 import 'tally_voucher_widgets.dart';
 
 /// Tally-style keyboard-driven Statement dialog launched from Billing ERP / F6 Receipt:
@@ -1033,6 +1034,7 @@ class _ErpReceiptStatementDialogState extends State<ErpReceiptStatementDialog> {
                                                 '${c.bankName != null && c.bankName!.trim().isNotEmpty ? ' • ${c.bankName!.trim()}' : ''}'
                                                 '${c.chequeNumber != null && c.chequeNumber!.trim().isNotEmpty ? ' • Chq #${c.chequeNumber!.trim()}' : ''}'
                                                 '${c.referenceNumber != null && c.referenceNumber!.isNotEmpty ? ' • Ref: ${c.referenceNumber}' : ''}'
+                                                '${c.paymentMode == PaymentMode.cash && c.cashDenominations?.isNotEmpty == true ? ' • ${formatCashDenominationsSummary(c.cashDenominations)}' : ''}'
                                                 '${c.remarks != null && c.remarks!.trim().isNotEmpty ? ' • ${c.remarks!.trim()}' : ''}',
                                                 maxLines: 2,
                                                 overflow: TextOverflow.ellipsis,

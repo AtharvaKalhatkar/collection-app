@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import '../models/user_model.dart';
 import '../providers/collection_provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/confirm_delete_helper.dart';
 import '../utils/currency_formatter.dart';
 import '../utils/firm_details.dart';
 import '../utils/theme.dart';
@@ -323,6 +325,13 @@ class ProfileScreen extends StatelessWidget {
                                   ),
                                   tooltip: 'Delete Employee',
                                   onPressed: () async {
+                                    final ok = await confirmDeleteAction(
+                                      ctx,
+                                      title: 'Delete Employee?',
+                                      message:
+                                          'Remove "$e" from saved employees?',
+                                    );
+                                    if (!ok) return;
                                     await provider.deleteEmployee(e);
                                     setModalState(() {});
                                   },
@@ -1266,6 +1275,38 @@ class ProfileScreen extends StatelessWidget {
               ),
             ),
             const Divider(height: 1),
+            Material(
+              color: Colors.transparent,
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCCFBF1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.add_location_alt_outlined,
+                    color: Color(0xFF0D9488),
+                    size: 20,
+                  ),
+                ),
+                title: const Text(
+                  'Location Login Outlets',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
+                onTap: () => AssignRoutesDialog.show(
+                  context,
+                  initialRole: UserRole.location,
+                ),
+              ),
+            ),
+            const Divider(height: 1),
           ],
 
           // 2. Collection Statement & Ledger
@@ -1323,9 +1364,12 @@ class ProfileScreen extends StatelessWidget {
                   size: 20,
                 ),
               ),
-              title: const Text(
-                'Cash Counter',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              title: Text(
+                (currentUser?.isCollection == true ||
+                        currentUser?.isDriver == true)
+                    ? 'Submit Report'
+                    : 'Staff Reports',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
               ),
               trailing: const Icon(
                 Icons.chevron_right,
@@ -1333,12 +1377,19 @@ class ProfileScreen extends StatelessWidget {
                 color: AppTheme.textSecondary,
               ),
               onTap: () {
+                final isField =
+                    currentUser != null &&
+                    !currentUser.isSuperAdmin &&
+                    !currentUser.isOffice &&
+                    !currentUser.isAkashUser;
                 Navigator.push(
                   context,
                   MaterialPageRoute(
                     builder: (_) => CashHandoverScreen(
                       initialDate: provider.selectedDate,
                       initialBusiness: provider.filterBusiness,
+                      initialStaffName: isField ? currentUser.plainName : null,
+                      isSubmitReportFlow: isField,
                     ),
                   ),
                 );

@@ -1,4 +1,4 @@
-enum UserRole { superAdmin, office, salesman, collection, driver, order }
+enum UserRole { superAdmin, office, salesman, collection, driver, order, location }
 
 class UserModel {
   final String id;
@@ -7,6 +7,7 @@ class UserModel {
   final UserRole role;
   final String password;
   final List<String> assignedRouteIds;
+  final List<String> assignedShopIds;
   final DateTime? routeExpiresAt;
   final bool isActive;
   final DateTime createdAt;
@@ -23,6 +24,7 @@ class UserModel {
     required this.role,
     required this.password,
     this.assignedRouteIds = const [],
+    this.assignedShopIds = const [],
     this.routeExpiresAt,
     this.isActive = true,
     DateTime? createdAt,
@@ -44,7 +46,7 @@ class UserModel {
   }
 
   bool isRoutesExpiredAt([DateTime? now]) {
-    if (bypassRouteScoping) return false;
+    if (bypassRouteScoping || isLocation) return false;
     if (assignedRouteIds.isEmpty) return false;
     if (routeExpiresAt == null) return false;
     return !(now ?? DateTime.now()).isBefore(routeExpiresAt!);
@@ -67,6 +69,8 @@ class UserModel {
         return 'Delivery Driver';
       case UserRole.order:
         return 'Sales / Order Booking';
+      case UserRole.location:
+        return 'Location';
     }
   }
 
@@ -76,6 +80,7 @@ class UserModel {
   bool get isCollection => role == UserRole.collection;
   bool get isDriver => role == UserRole.driver;
   bool get isOrder => role == UserRole.order;
+  bool get isLocation => role == UserRole.location;
 
   /// Akash works across all routes/tasks without needing route assignment, while
   /// retaining full permission to assign routes to other field staff.
@@ -91,7 +96,7 @@ class UserModel {
     s = s
         .replaceAll(
           RegExp(
-            r'\s*-\s*(Office Staff|Sales & Collection|Sales|Collection|Driver|Helper|Super Admin|Office|Order Booking|Order)$',
+            r'\s*-\s*(Office Staff|Sales & Collection|Sales|Collection|Driver|Helper|Super Admin|Office|Order Booking|Order|Location)$',
             caseSensitive: false,
           ),
           '',
@@ -145,14 +150,8 @@ class UserModel {
 
   /// Returns clean password without embedded metadata
   String get actualPassword {
-    var p = password;
-    if (p.contains(':::routes=')) {
-      p = p.split(':::routes=').first;
-    }
-    if (p.contains(':::loc=')) {
-      p = p.split(':::loc=').first;
-    }
-    return p;
+    final idx = password.indexOf(':::');
+    return idx >= 0 ? password.substring(0, idx) : password;
   }
 
   /// Normalizes phone number into 10 standard digits, or preserves alphanumeric usernames like 'user1'
@@ -175,6 +174,7 @@ class UserModel {
     UserRole? role,
     String? password,
     List<String>? assignedRouteIds,
+    List<String>? assignedShopIds,
     DateTime? routeExpiresAt,
     bool clearRouteExpiry = false,
     bool? isActive,
@@ -186,6 +186,7 @@ class UserModel {
     String? locationLandmark,
   }) {
     final nextRoutes = assignedRouteIds ?? this.assignedRouteIds;
+    final nextShops = assignedShopIds ?? this.assignedShopIds;
     final DateTime? nextExpiry = (clearRouteExpiry || nextRoutes.isEmpty)
         ? null
         : (routeExpiresAt ?? this.routeExpiresAt);
@@ -196,6 +197,7 @@ class UserModel {
       role: role ?? this.role,
       password: password ?? this.password,
       assignedRouteIds: nextRoutes,
+      assignedShopIds: nextShops,
       routeExpiresAt: nextExpiry,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
@@ -215,6 +217,9 @@ class UserModel {
       if (routeExpiresAt != null) {
         storedPassword += ':::routeExp=${routeExpiresAt!.toIso8601String()}';
       }
+    }
+    if (assignedShopIds.isNotEmpty) {
+      storedPassword += ':::shops=${assignedShopIds.join(',')}';
     }
     if (hasLocation) {
       final timeStr = (locationUpdatedAt ?? DateTime.now()).toIso8601String();
@@ -252,17 +257,23 @@ class UserModel {
         roleStr == 'orderman' ||
         roleStr.contains('order')) {
       parsedRole = UserRole.order;
+    } else if (roleStr == 'location' ||
+        roleStr == 'loc' ||
+        roleStr.contains('location')) {
+      parsedRole = UserRole.location;
     } else {
       parsedRole = UserRole.salesman;
     }
 
     final rawPassword = json['password'] as String? ?? 'pass123';
-    String parsedPassword = rawPassword;
+    final String parsedPassword = rawPassword.contains(':::')
+        ? rawPassword.split(':::').first
+        : rawPassword;
     List<String> assignedRoutes = [];
+    List<String> assignedShops = [];
     DateTime? parsedRouteExpiry;
     if (rawPassword.contains(':::routes=')) {
       final parts = rawPassword.split(':::routes=');
-      parsedPassword = parts[0];
       if (parts.length > 1 && parts[1].isNotEmpty) {
         final routePart = parts[1].split(':::').first;
         assignedRoutes = routePart
@@ -273,7 +284,6 @@ class UserModel {
       }
     }
     if (rawPassword.contains(':::routeExp=')) {
-      parsedPassword = rawPassword.split(':::').first;
       final expStr = rawPassword
           .split(':::routeExp=')
           .last
@@ -282,9 +292,23 @@ class UserModel {
           .trim();
       parsedRouteExpiry = DateTime.tryParse(expStr);
     }
+    if (rawPassword.contains(':::shops=')) {
+      final shopPart = rawPassword.split(':::shops=').last.split(':::').first;
+      assignedShops = shopPart
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
     if (json['assignedRouteIds'] is List) {
       assignedRoutes = (json['assignedRouteIds'] as List)
           .map((e) => e.toString())
+          .toList();
+    }
+    if (json['assignedShopIds'] is List) {
+      assignedShops = (json['assignedShopIds'] as List)
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
           .toList();
     }
     if (json['routeExpiresAt'] != null) {
@@ -332,7 +356,10 @@ class UserModel {
       role: parsedRole,
       password: parsedPassword,
       assignedRouteIds: assignedRoutes,
-      routeExpiresAt: assignedRoutes.isEmpty ? null : parsedRouteExpiry,
+      assignedShopIds: assignedShops,
+      routeExpiresAt: (parsedRole == UserRole.location || assignedRoutes.isEmpty)
+          ? null
+          : parsedRouteExpiry,
       isActive: json['isActive'] as bool? ?? true,
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt'] as String) ?? DateTime.now()
@@ -400,6 +427,15 @@ class UserModel {
         role: UserRole.order,
         password: 'pass123',
         assignedRouteIds: const [],
+      ),
+      UserModel(
+        id: 'user_location_1',
+        phone: 'location1',
+        name: 'Location 1',
+        role: UserRole.location,
+        password: 'pass123',
+        assignedRouteIds: const [],
+        assignedShopIds: const [],
       ),
     ];
   }

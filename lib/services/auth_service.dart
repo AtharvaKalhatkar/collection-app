@@ -192,6 +192,22 @@ class AuthService {
             await _supabase.saveUser(orderUser);
           }
 
+          // Ensure location tracker user is present if missing and not explicitly deleted
+          if (!deletedIds.contains('user_location_1') &&
+              !users.any(
+                (u) => u.phone == 'location1' || u.role == UserRole.location,
+              )) {
+            final locationUser = UserModel(
+              id: 'user_location_1',
+              phone: 'location1',
+              name: 'Location 1',
+              role: UserRole.location,
+              password: 'pass123',
+            );
+            users.add(locationUser);
+            await _supabase.saveUser(locationUser);
+          }
+
           await saveUsersLocally(users);
         }
       }

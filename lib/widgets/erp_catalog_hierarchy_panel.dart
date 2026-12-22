@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -47,8 +50,13 @@ class _GroupBucket {
 class _DraggedCatalogItem {
   final CatalogProduct product;
   final ProductPackVariant? variant;
+  final String? groupNormKey;
 
-  const _DraggedCatalogItem({required this.product, this.variant});
+  const _DraggedCatalogItem({
+    required this.product,
+    this.variant,
+    this.groupNormKey,
+  });
 
   String get displayTitle =>
       variant != null ? product.tallyDisplayName(variant) : product.name;
@@ -56,11 +64,31 @@ class _DraggedCatalogItem {
   String? get effectiveGroupTitle =>
       OrderCatalogService.effectiveOrderGroupTitle(product);
 
+  String? get resolvedGroupNormKey {
+    if (groupNormKey != null && groupNormKey!.isNotEmpty) return groupNormKey;
+    final t = effectiveGroupTitle?.trim();
+    return (t == null || t.isEmpty) ? null : t.toUpperCase();
+  }
+
   bool matchesProductOrVariant(CatalogProduct p, ProductPackVariant? v) {
     if (product.id != p.id) return false;
     if (variant == null && v == null) return true;
     return variant?.label == v?.label;
   }
+}
+
+class _GroupRowEntry {
+  final CatalogProduct product;
+  final ProductPackVariant? variant;
+  final int rank;
+  final bool isSingleMultiVariantProduct;
+
+  const _GroupRowEntry({
+    required this.product,
+    this.variant,
+    required this.rank,
+    this.isSingleMultiVariantProduct = false,
+  });
 }
 
 class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
@@ -78,7 +106,20 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
 
   // Newly created empty group names scoped by Firm|Company.
   final Map<String, List<String>> _pendingEmptyGroupsByScope = {};
-  _DraggedCatalogItem? _draggingItem;
+  final ValueNotifier<_DraggedCatalogItem?> _draggingNotifier = ValueNotifier(
+    null,
+  );
+  final ScrollController _groupsScrollCtrl = ScrollController();
+  final ScrollController _productsScrollCtrl = ScrollController();
+  Timer? _autoScrollTimer;
+  ScrollController? _autoScrollController;
+  double _autoScrollDelta = 0.0;
+
+  bool get _isDesktopPointer =>
+      kIsWeb ||
+      defaultTargetPlatform == TargetPlatform.linux ||
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.macOS;
 
   String get _effectiveActiveFirm => widget.firmNotifier?.value ?? _firm;
 
@@ -105,9 +146,72 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
 
   @override
   void dispose() {
+    _stopAutoScroll();
+    _groupsScrollCtrl.dispose();
+    _productsScrollCtrl.dispose();
+    _draggingNotifier.dispose();
     widget.firmNotifier?.removeListener(_onExternalFirmChanged);
     _productSearchCtrl.dispose();
     super.dispose();
+  }
+
+  void _stopAutoScroll() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    _autoScrollController = null;
+    _autoScrollDelta = 0.0;
+  }
+
+  void _handleDragPointerMove(
+    ScrollController controller,
+    BuildContext regionCtx,
+    Offset globalPosition,
+  ) {
+    if (_draggingNotifier.value == null || !controller.hasClients) {
+      _stopAutoScroll();
+      return;
+    }
+    final ro = regionCtx.findRenderObject();
+    if (ro is! RenderBox || !ro.hasSize) return;
+    final local = ro.globalToLocal(globalPosition);
+    if (local.dx < 0 ||
+        local.dx > ro.size.width ||
+        local.dy < 0 ||
+        local.dy > ro.size.height) {
+      if (_autoScrollController == controller) _stopAutoScroll();
+      return;
+    }
+    const edgeThreshold = 52.0;
+    double delta = 0.0;
+    if (local.dy < edgeThreshold) {
+      final ratio = (edgeThreshold - local.dy) / edgeThreshold;
+      delta = -6.0 - (14.0 * ratio);
+    } else if (local.dy > ro.size.height - edgeThreshold) {
+      final ratio =
+          (local.dy - (ro.size.height - edgeThreshold)) / edgeThreshold;
+      delta = 6.0 + (14.0 * ratio);
+    }
+    if (delta == 0.0) {
+      if (_autoScrollController == controller) _stopAutoScroll();
+      return;
+    }
+    _autoScrollController = controller;
+    _autoScrollDelta = delta;
+    _autoScrollTimer ??= Timer.periodic(const Duration(milliseconds: 20), (_) {
+      final ctrl = _autoScrollController;
+      if (!mounted ||
+          ctrl == null ||
+          !ctrl.hasClients ||
+          _draggingNotifier.value == null) {
+        _stopAutoScroll();
+        return;
+      }
+      final max = ctrl.position.maxScrollExtent;
+      final next = (ctrl.offset + _autoScrollDelta).clamp(0.0, max);
+      if ((next - ctrl.offset).abs() >= 0.5) {
+        ctrl.jumpTo(next);
+      }
+    });
   }
 
   void _onExternalFirmChanged() {
@@ -337,13 +441,13 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     );
   }
 
-  Future<void> _assignDraggedItemsToGroup(
+  Future<List<CatalogProduct>> _assignDraggedItemsToGroup(
     CollectionProvider provider,
     List<_DraggedCatalogItem> entries,
     String? targetGroupName, {
     bool showFeedback = true,
   }) async {
-    if (entries.isEmpty) return;
+    if (entries.isEmpty) return const [];
     final cleanTarget = targetGroupName?.trim();
     final effectiveGroup =
         (cleanTarget == null || cleanTarget.isEmpty)
@@ -351,6 +455,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         : cleanTarget;
 
     final wholeProducts = <CatalogProduct>[];
+    final movedIds = <String>[];
     var seed = 0;
     for (final entry in entries) {
       if (entry.product.hasMultiVariants && entry.variant != null) {
@@ -360,6 +465,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
           orderGroup: effectiveGroup,
           seedIndex: seed++,
         );
+        movedIds.add(standalone.id);
         await provider.detachVariantAsStandalone(
           parent: entry.product,
           oldVariant: entry.variant!,
@@ -367,6 +473,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         );
       } else {
         wholeProducts.add(entry.product);
+        movedIds.add(entry.product.id);
       }
     }
 
@@ -387,26 +494,293 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         _ungroupedCollapsed = false;
       });
     }
-    if (!mounted || !showFeedback) return;
-    final label = entries.length == 1
-        ? '"${entries.first.displayTitle}"'
-        : '${entries.length} item(s)';
-    final msg = (cleanTarget == null || cleanTarget.isEmpty)
-        ? 'Moved $label to Individual / Ungrouped.'
-        : 'Moved $label into group "$cleanTarget".';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    if (mounted && showFeedback) {
+      final label = entries.length == 1
+          ? '"${entries.first.displayTitle}"'
+          : '${entries.length} item(s)';
+      final msg = (cleanTarget == null || cleanTarget.isEmpty)
+          ? 'Moved $label to Individual / Ungrouped.'
+          : 'Moved $label into group "$cleanTarget".';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+    return [
+      for (final id in movedIds)
+        if (OrderCatalogService.findProductById(id) != null)
+          OrderCatalogService.findProductById(id)!,
+    ];
   }
 
   Future<void> _moveProductToGroup(
     CollectionProvider provider,
     _DraggedCatalogItem entry,
-    String? targetGroupName,
-  ) => _assignDraggedItemsToGroup(provider, [entry], targetGroupName);
+    String? targetGroupName, {
+    _GroupBucket? targetGroup,
+    _GroupRowEntry? insertAtTarget,
+  }) async {
+    final moved = await _assignDraggedItemsToGroup(
+      provider,
+      [entry],
+      targetGroupName,
+    );
+    if (moved.isEmpty) return;
+    if (targetGroup != null &&
+        insertAtTarget != null &&
+        targetGroup.skus.any((s) => s.sortOrder != null) &&
+        targetGroupName != null &&
+        targetGroupName.trim().isNotEmpty) {
+      final latestMoved = moved.first;
+      final list = List<CatalogProduct>.from(
+        targetGroup.skus.where((s) => s.id != latestMoved.id),
+      );
+      final targetIdx = list.indexWhere((s) => s.id == insertAtTarget.product.id);
+      if (targetIdx != -1) {
+        list.insert(targetIdx, latestMoved);
+        await provider.reorderOrderGroupProducts(orderedProducts: list);
+      }
+    }
+  }
+
+  List<_GroupRowEntry> _buildEntriesForGroup(_GroupBucket group) {
+    final entries = <_GroupRowEntry>[];
+    final singleMultiVar =
+        group.skus.length == 1 && group.skus.first.hasMultiVariants;
+    var rank = 1;
+    for (final p in group.skus) {
+      if (p.hasVariants && p.variants.length > 1) {
+        final sorted = ProductPackVariant.sortMrpWise(p.variants);
+        for (final v in sorted) {
+          entries.add(
+            _GroupRowEntry(
+              product: p,
+              variant: v,
+              rank: rank++,
+              isSingleMultiVariantProduct: singleMultiVar,
+            ),
+          );
+        }
+      } else {
+        entries.add(
+          _GroupRowEntry(
+            product: p,
+            rank: rank++,
+            isSingleMultiVariantProduct: false,
+          ),
+        );
+      }
+    }
+    return entries;
+  }
+
+  Future<void> _reorderWithinGroup(
+    CollectionProvider provider,
+    _GroupBucket group,
+    _DraggedCatalogItem dragged,
+    _GroupRowEntry targetEntry,
+  ) async {
+    if (dragged.matchesProductOrVariant(
+      targetEntry.product,
+      targetEntry.variant,
+    )) {
+      return;
+    }
+
+    // Case 1: Reordering pack variants inside a single multi-variant product.
+    if (dragged.product.id == targetEntry.product.id &&
+        dragged.variant != null &&
+        targetEntry.variant != null) {
+      final p =
+          OrderCatalogService.findProductById(dragged.product.id) ??
+          dragged.product;
+      final sorted = List<ProductPackVariant>.from(
+        ProductPackVariant.sortMrpWise(p.variants),
+      );
+      final fromIdx = sorted.indexWhere(
+        (v) => v.label.trim().toLowerCase() == dragged.variant!.label.trim().toLowerCase(),
+      );
+      final toIdx = sorted.indexWhere(
+        (v) =>
+            v.label.trim().toLowerCase() ==
+            targetEntry.variant!.label.trim().toLowerCase(),
+      );
+      if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return;
+      final moved = sorted.removeAt(fromIdx);
+      sorted.insert(toIdx, moved);
+      await provider.reorderMultiVariantProductVariants(
+        product: p,
+        orderedVariants: sorted,
+      );
+      return;
+    }
+
+    // Case 2: Reordering SKUs across products within the group.
+    if (dragged.product.id != targetEntry.product.id) {
+      final skus = List<CatalogProduct>.from(group.skus);
+      final fromIdx = skus.indexWhere((s) => s.id == dragged.product.id);
+      final toIdx = skus.indexWhere((s) => s.id == targetEntry.product.id);
+      if (fromIdx == -1 || toIdx == -1 || fromIdx == toIdx) return;
+      final moved = skus.removeAt(fromIdx);
+      skus.insert(toIdx, moved);
+      await provider.reorderOrderGroupProducts(orderedProducts: skus);
+    }
+  }
+
+  Future<void> _setExactRankInGroup(
+    CollectionProvider provider,
+    _GroupBucket group,
+    List<_GroupRowEntry> entries,
+    _GroupRowEntry entry,
+    int targetRankOneBased,
+  ) async {
+    if (entries.length <= 1) return;
+    final clampedRank = targetRankOneBased.clamp(1, entries.length);
+    if (entry.isSingleMultiVariantProduct && entry.variant != null) {
+      final p =
+          OrderCatalogService.findProductById(entry.product.id) ??
+          entry.product;
+      final sorted = List<ProductPackVariant>.from(
+        ProductPackVariant.sortMrpWise(p.variants),
+      );
+      final fromIdx = sorted.indexWhere(
+        (v) => v.label.trim().toLowerCase() == entry.variant!.label.trim().toLowerCase(),
+      );
+      final toIdx = clampedRank - 1;
+      if (fromIdx == -1 || fromIdx == toIdx) return;
+      final moved = sorted.removeAt(fromIdx);
+      sorted.insert(toIdx, moved);
+      await provider.reorderMultiVariantProductVariants(
+        product: p,
+        orderedVariants: sorted,
+      );
+      return;
+    }
+
+    final skus = List<CatalogProduct>.from(group.skus);
+    final fromIdx = skus.indexWhere((s) => s.id == entry.product.id);
+    if (fromIdx == -1) return;
+    final targetEntry = entries[clampedRank - 1];
+    final toIdx = skus
+        .indexWhere((s) => s.id == targetEntry.product.id)
+        .clamp(0, skus.length - 1);
+    if (fromIdx == toIdx) return;
+    final moved = skus.removeAt(fromIdx);
+    skus.insert(toIdx, moved);
+    await provider.reorderOrderGroupProducts(orderedProducts: skus);
+  }
+
+  Future<void> _openSetRankDialog(
+    CollectionProvider provider,
+    _GroupBucket group,
+    List<_GroupRowEntry> entries,
+    _GroupRowEntry entry,
+  ) async {
+    if (entries.length <= 1) return;
+    final ctrl = TextEditingController(text: '${entry.rank}');
+    final itemTitle = entry.variant != null
+        ? entry.product.tallyDisplayName(entry.variant)
+        : entry.product.name;
+
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text(
+          'Set Rank in "${group.title}"',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                itemTitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1E3A8A),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'Rank (1 to ${entries.length})',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onSubmitted: (v) {
+                  final n = int.tryParse(v.trim());
+                  if (n != null) Navigator.pop(dlgCtx, n);
+                },
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: entry.rank <= 1
+                        ? null
+                        : () => Navigator.pop(dlgCtx, 1),
+                    icon: const Icon(Icons.vertical_align_top, size: 15),
+                    label: const Text('Top (#1)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: entry.rank <= 1
+                        ? null
+                        : () => Navigator.pop(dlgCtx, entry.rank - 1),
+                    icon: const Icon(Icons.arrow_upward, size: 15),
+                    label: const Text('Up'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: entry.rank >= entries.length
+                        ? null
+                        : () => Navigator.pop(dlgCtx, entry.rank + 1),
+                    icon: const Icon(Icons.arrow_downward, size: 15),
+                    label: const Text('Down'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: entry.rank >= entries.length
+                        ? null
+                        : () => Navigator.pop(dlgCtx, entries.length),
+                    icon: const Icon(Icons.vertical_align_bottom, size: 15),
+                    label: Text('Bottom (#${entries.length})'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final n = int.tryParse(ctrl.text.trim());
+              if (n != null) Navigator.pop(dlgCtx, n);
+            },
+            child: const Text('Apply Rank'),
+          ),
+        ],
+      ),
+    );
+    if (chosen != null) {
+      await _setExactRankInGroup(provider, group, entries, entry, chosen);
+    }
+  }
 
   Future<void> _createNewGroupWithProducts(
     CollectionProvider provider,
@@ -893,81 +1267,92 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(6),
-              children: [
-                InkWell(
-                  key: const ValueKey('hierarchy_group_filter_all'),
-                  onTap: () => setState(() => _selectedGroupKey = null),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 4),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _selectedGroupKey == null
-                          ? AppTheme.primary.withValues(alpha: 0.1)
-                          : Colors.transparent,
+            child: Builder(
+              builder: (sidebarCtx) => Listener(
+                onPointerMove: (e) => _handleDragPointerMove(
+                  _groupsScrollCtrl,
+                  sidebarCtx,
+                  e.position,
+                ),
+                onPointerUp: (_) => _stopAutoScroll(),
+                onPointerCancel: (_) => _stopAutoScroll(),
+                child: ListView(
+                  controller: _groupsScrollCtrl,
+                  cacheExtent: 3000,
+                  padding: const EdgeInsets.all(6),
+                  children: [
+                    InkWell(
+                      key: const ValueKey('hierarchy_group_filter_all'),
+                      onTap: () => setState(() => _selectedGroupKey = null),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: _selectedGroupKey == null
-                            ? AppTheme.primary
-                            : AppTheme.border,
-                        width: _selectedGroupKey == null ? 1.4 : 0.8,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.all_inclusive_rounded,
-                          size: 14,
-                          color: _selectedGroupKey == null
-                              ? AppTheme.primary
-                              : const Color(0xFF64748B),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 7,
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'All Groups ($totalProducts)',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: _selectedGroupKey == null
-                                  ? FontWeight.w800
-                                  : FontWeight.w600,
-                              color: const Color(0xFF0F172A),
-                            ),
+                        decoration: BoxDecoration(
+                          color: _selectedGroupKey == null
+                              ? AppTheme.primary.withValues(alpha: 0.1)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _selectedGroupKey == null
+                                ? AppTheme.primary
+                                : AppTheme.border,
+                            width: _selectedGroupKey == null ? 1.4 : 0.8,
                           ),
                         ),
-                      ],
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.all_inclusive_rounded,
+                              size: 14,
+                              color: _selectedGroupKey == null
+                                  ? AppTheme.primary
+                                  : const Color(0xFF64748B),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'All Groups ($totalProducts)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: _selectedGroupKey == null
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: const Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                if (groups.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(14),
-                    child: Text(
-                      'No dropdown groups yet for this company.\nClick "+ Group" or drag a product to create one.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                    ),
-                  ),
-                for (final g in groups)
-                  DragTarget<_DraggedCatalogItem>(
-                    key: ValueKey('hierarchy_sidebar_group_drop_${g.normKey}'),
-                    onWillAcceptWithDetails: (details) {
-                      final currentGroup =
-                          (details.data.effectiveGroupTitle ?? '')
-                              .trim()
-                              .toUpperCase();
-                      return currentGroup != g.normKey;
-                    },
-                    onAcceptWithDetails: (details) =>
-                        _moveProductToGroup(provider, details.data, g.title),
-                    builder: (_, candidateData, _) {
+                    if (groups.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: Text(
+                          'No dropdown groups yet for this company.\nClick "+ Group" or drag a product to create one.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    for (final g in groups)
+                      DragTarget<_DraggedCatalogItem>(
+                        key: ValueKey(
+                          'hierarchy_sidebar_group_drop_${g.normKey}',
+                        ),
+                        onWillAcceptWithDetails: (details) =>
+                            details.data.resolvedGroupNormKey != g.normKey,
+                        onAcceptWithDetails: (details) =>
+                            _moveProductToGroup(provider, details.data, g.title),
+                        builder: (_, candidateData, _) {
                       final isHovered = candidateData.isNotEmpty;
                       final isSelected = _selectedGroupKey == g.normKey;
                       return InkWell(
@@ -999,23 +1384,31 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                           ),
                           child: Row(
                             children: [
-                              const Icon(
-                                Icons.layers_outlined,
+                              Icon(
+                                isHovered
+                                    ? Icons.move_to_inbox_rounded
+                                    : Icons.layers_outlined,
                                 size: 14,
-                                color: AppTheme.primary,
+                                color: isHovered
+                                    ? const Color(0xFF1D4ED8)
+                                    : AppTheme.primary,
                               ),
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  g.title,
+                                  isHovered
+                                      ? 'Drop -> ${g.title}'
+                                      : g.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 11.8,
-                                    fontWeight: isSelected
+                                    fontWeight: isHovered || isSelected
                                         ? FontWeight.w800
                                         : FontWeight.w600,
-                                    color: const Color(0xFF0F172A),
+                                    color: isHovered
+                                        ? const Color(0xFF1D4ED8)
+                                        : const Color(0xFF0F172A),
                                   ),
                                 ),
                               ),
@@ -1077,12 +1470,14 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       );
                     },
                   ),
-              ],
+                ],
+              ),
             ),
           ),
-        ],
-      ),
-    );
+        ),
+      ],
+    ),
+  );
   }
 
   Widget _buildGroupedProductsPane({
@@ -1288,55 +1683,60 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                   ),
                   builder: (_, candidateData, _) {
                     final hovered = candidateData.isNotEmpty;
-                    final dragging = _draggingItem != null;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
-                      height: 32,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: hovered
-                            ? const Color(0xFFDBEAFE)
-                            : (dragging
-                                  ? const Color(0xFFEFF6FF)
-                                  : Colors.white),
-                        borderRadius: BorderRadius.circular(7),
-                        border: Border.all(
-                          color: hovered
-                              ? AppTheme.primary
-                              : (dragging
-                                    ? const Color(0xFF60A5FA)
-                                    : const Color(0xFFCBD5E1)),
-                          width: hovered ? 1.8 : 1.0,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.add_circle_outline_rounded,
-                            size: 15,
-                            color: hovered || dragging
-                                ? AppTheme.primary
-                                : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            hovered
-                                ? 'Drop to New Group!'
-                                : 'Drop here -> New Group',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: hovered || dragging
-                                  ? FontWeight.w800
-                                  : FontWeight.w600,
-                              color: hovered || dragging
+                    return ValueListenableBuilder<_DraggedCatalogItem?>(
+                      valueListenable: _draggingNotifier,
+                      builder: (_, activeDrag, _) {
+                        final dragging = activeDrag != null;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 120),
+                          height: 32,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: hovered
+                                ? const Color(0xFFDBEAFE)
+                                : (dragging
+                                      ? const Color(0xFFEFF6FF)
+                                      : Colors.white),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: hovered
                                   ? AppTheme.primary
-                                  : const Color(0xFF475569),
+                                  : (dragging
+                                        ? const Color(0xFF60A5FA)
+                                        : const Color(0xFFCBD5E1)),
+                              width: hovered ? 1.8 : 1.0,
                             ),
                           ),
-                        ],
-                      ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.add_circle_outline_rounded,
+                                size: 15,
+                                color: hovered || dragging
+                                    ? AppTheme.primary
+                                    : const Color(0xFF64748B),
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                hovered
+                                    ? 'Drop to New Group!'
+                                    : 'Drop here -> New Group',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: hovered || dragging
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: hovered || dragging
+                                      ? AppTheme.primary
+                                      : const Color(0xFF475569),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     );
                   },
                 ),
@@ -1362,25 +1762,45 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       ),
                     ),
                   )
-                : ListView(
-                    key: const ValueKey('hierarchy_products_listview'),
-                    padding: const EdgeInsets.all(8),
-                    children: [
-                      for (final grp in groups) ...[
-                        _buildGroupDropCard(
-                          provider: provider,
-                          group: grp,
-                          allGroups: allGroups,
+                : Builder(
+                    builder: (listRegionCtx) {
+                      final showUngrouped = _selectedGroupKey == null;
+                      final totalSections =
+                          groups.length + (showUngrouped ? 1 : 0);
+                      return Listener(
+                        onPointerMove: (e) => _handleDragPointerMove(
+                          _productsScrollCtrl,
+                          listRegionCtx,
+                          e.position,
                         ),
-                        const SizedBox(height: 8),
-                      ],
-                      if (_selectedGroupKey == null)
-                        _buildUngroupedDropSection(
-                          provider: provider,
-                          ungrouped: ungrouped,
-                          allGroups: allGroups,
+                        onPointerUp: (_) => _stopAutoScroll(),
+                        onPointerCancel: (_) => _stopAutoScroll(),
+                        child: ListView.builder(
+                          key: const ValueKey('hierarchy_products_listview'),
+                          controller: _productsScrollCtrl,
+                          cacheExtent: 3000,
+                          padding: const EdgeInsets.all(8),
+                          itemCount: totalSections,
+                          itemBuilder: (_, idx) {
+                            if (idx < groups.length) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _buildGroupDropCard(
+                                  provider: provider,
+                                  group: groups[idx],
+                                  allGroups: allGroups,
+                                ),
+                              );
+                            }
+                            return _buildUngroupedDropSection(
+                              provider: provider,
+                              ungrouped: ungrouped,
+                              allGroups: allGroups,
+                            );
+                          },
                         ),
-                    ],
+                      );
+                    },
                   ),
           ),
         ],
@@ -1394,14 +1814,12 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     required List<_GroupBucket> allGroups,
   }) {
     final isCollapsed = _collapsedGroupKeys.contains(group.normKey);
+    final groupEntries = _buildEntriesForGroup(group);
 
     return DragTarget<_DraggedCatalogItem>(
       key: ValueKey('hierarchy_group_drop_${group.normKey}'),
-      onWillAcceptWithDetails: (details) {
-        final currentGroup =
-            (details.data.effectiveGroupTitle ?? '').trim().toUpperCase();
-        return currentGroup != group.normKey;
-      },
+      onWillAcceptWithDetails: (details) =>
+          details.data.resolvedGroupNormKey != group.normKey,
       onAcceptWithDetails: (details) =>
           _moveProductToGroup(provider, details.data, group.title),
       builder: (ctx, candidateData, _) {
@@ -1566,13 +1984,14 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                         padding: const EdgeInsets.all(6),
                         child: Column(
                           children: [
-                            for (int i = 0; i < group.skus.length; i++) ...[
+                            for (int i = 0; i < groupEntries.length; i++) ...[
                               if (i > 0) const SizedBox(height: 5),
-                              _buildDraggableProductTile(
+                              _buildGroupEntryRow(
                                 provider: provider,
-                                product: group.skus[i],
+                                group: group,
+                                groupEntries: groupEntries,
+                                entry: groupEntries[i],
                                 allGroups: allGroups,
-                                showMoveIcon: true,
                               ),
                             ],
                           ],
@@ -1593,7 +2012,7 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     final isCollapsed =
         _ungroupedCollapsed &&
         _productQuery.trim().isEmpty &&
-        _draggingItem == null;
+        _draggingNotifier.value == null;
     final ungroupedSkuCount = ungrouped.fold<int>(
       0,
       (s, p) => s + (p.hasMultiVariants ? p.variants.length : 1),
@@ -1601,10 +2020,8 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
 
     return DragTarget<_DraggedCatalogItem>(
       key: const ValueKey('hierarchy_ungrouped_drop'),
-      onWillAcceptWithDetails: (details) {
-        final currentGroup = details.data.effectiveGroupTitle;
-        return currentGroup != null && currentGroup.isNotEmpty;
-      },
+      onWillAcceptWithDetails: (details) =>
+          details.data.resolvedGroupNormKey != null,
       onAcceptWithDetails: (details) =>
           _moveProductToGroup(provider, details.data, null),
       builder: (_, candidateData, _) {
@@ -1757,45 +2174,59 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
   }
 
   Widget _buildDragFeedback(_DraggedCatalogItem item) {
-    return Material(
-      elevation: 8,
-      borderRadius: BorderRadius.circular(8),
-      color: Colors.transparent,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFFEFF6FF),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppTheme.primary, width: 1.5),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.drag_indicator_rounded,
-                size: 16,
-                color: AppTheme.primary,
+    return IgnorePointer(
+      child: Transform.translate(
+        offset: const Offset(12, 12),
+        child: Material(
+          elevation: 8,
+          borderRadius: BorderRadius.circular(8),
+          color: Colors.transparent,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppTheme.primary, width: 1.5),
               ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  item.displayTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF1E3A8A),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.drag_indicator_rounded,
+                    size: 15,
+                    color: AppTheme.primary,
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      item.displayTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1E3A8A),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
+  }
+
+  void _startDragging(_DraggedCatalogItem item) {
+    _draggingNotifier.value = item;
+  }
+
+  void _endDragging() {
+    _stopAutoScroll();
+    _draggingNotifier.value = null;
   }
 
   Widget _buildUniformDraggableRow({
@@ -1809,25 +2240,27 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
     required bool showMoveIcon,
     required VoidCallback onEdit,
     required VoidCallback onDelete,
+    int? rank,
+    Key? rankKey,
+    VoidCallback? onRankTap,
   }) {
     final p = dragItem.product;
-    final isBeingDragged =
-        _draggingItem?.matchesProductOrVariant(p, dragItem.variant) ?? false;
 
     final gripHandle = Tooltip(
-      message: 'Drag to move into any group',
+      message: 'Drag to move or reorder',
       child: MouseRegion(
         cursor: SystemMouseCursors.grab,
         child: Draggable<_DraggedCatalogItem>(
           data: dragItem,
-          onDragStarted: () => setState(() => _draggingItem = dragItem),
-          onDragEnd: (_) => setState(() => _draggingItem = null),
-          onDraggableCanceled: (_, _) => setState(() => _draggingItem = null),
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          onDragStarted: () => _startDragging(dragItem),
+          onDragEnd: (_) => _endDragging(),
+          onDraggableCanceled: (_, _) => _endDragging(),
           feedback: _buildDragFeedback(dragItem),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
             decoration: BoxDecoration(
-              color: const Color(0xFFE2E8F0).withValues(alpha: 0.65),
+              color: const Color(0xFFE2E8F0).withValues(alpha: 0.75),
               borderRadius: BorderRadius.circular(6),
             ),
             child: const Icon(
@@ -1840,7 +2273,43 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
       ),
     );
 
-    final bodyContent = Row(
+    final rankBadge = rank == null
+        ? null
+        : Tooltip(
+            message: 'Click to set Rank #$rank in group',
+            child: InkWell(
+              key: rankKey,
+              onTap: onRankTap,
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                margin: const EdgeInsets.only(left: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: rank == 1
+                      ? const Color(0xFFDBEAFE)
+                      : const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: rank == 1
+                        ? const Color(0xFF60A5FA)
+                        : const Color(0xFFCBD5E1),
+                  ),
+                ),
+                child: Text(
+                  '#$rank',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: rank == 1
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF334155),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+    final dragInfoContent = Row(
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(6),
@@ -1880,55 +2349,42 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
             ],
           ),
         ),
-        if (showMoveIcon)
-          IconButton(
-            key: moveKey,
-            tooltip: 'Move to Group',
-            icon: const Icon(
-              Icons.drive_file_move_outline,
-              size: 16,
-              color: Color(0xFF0F766E),
-            ),
-            visualDensity: VisualDensity.compact,
-            onPressed: () =>
-                _openMoveProductDialog(provider, dragItem, allGroups),
-          ),
-        IconButton(
-          tooltip: 'Edit Product',
-          icon: const Icon(
-            Icons.edit_outlined,
-            size: 16,
-            color: Color(0xFF1D4ED8),
-          ),
-          visualDensity: VisualDensity.compact,
-          onPressed: onEdit,
-        ),
-        IconButton(
-          tooltip: 'Delete Product',
-          icon: const Icon(
-            Icons.delete_outline,
-            size: 16,
-            color: AppTheme.balanceDueColor,
-          ),
-          visualDensity: VisualDensity.compact,
-          onPressed: onDelete,
-        ),
       ],
     );
 
-    final draggableBody = LongPressDraggable<_DraggedCatalogItem>(
-      key: dragKey,
-      delay: const Duration(milliseconds: 50),
-      data: dragItem,
-      onDragStarted: () => setState(() => _draggingItem = dragItem),
-      onDragEnd: (_) => setState(() => _draggingItem = null),
-      onDraggableCanceled: (_, _) => setState(() => _draggingItem = null),
-      feedback: _buildDragFeedback(dragItem),
-      child: bodyContent,
-    );
+    final Widget draggableBody = _isDesktopPointer
+        ? MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Draggable<_DraggedCatalogItem>(
+              key: dragKey,
+              data: dragItem,
+              dragAnchorStrategy: pointerDragAnchorStrategy,
+              onDragStarted: () => _startDragging(dragItem),
+              onDragEnd: (_) => _endDragging(),
+              onDraggableCanceled: (_, _) => _endDragging(),
+              feedback: _buildDragFeedback(dragItem),
+              child: dragInfoContent,
+            ),
+          )
+        : LongPressDraggable<_DraggedCatalogItem>(
+            key: dragKey,
+            delay: const Duration(milliseconds: 90),
+            data: dragItem,
+            dragAnchorStrategy: pointerDragAnchorStrategy,
+            onDragStarted: () => _startDragging(dragItem),
+            onDragEnd: (_) => _endDragging(),
+            onDraggableCanceled: (_, _) => _endDragging(),
+            feedback: _buildDragFeedback(dragItem),
+            child: dragInfoContent,
+          );
 
-    return Opacity(
-      opacity: isBeingDragged ? 0.4 : 1.0,
+    return ValueListenableBuilder<_DraggedCatalogItem?>(
+      valueListenable: _draggingNotifier,
+      builder: (_, activeDrag, child) {
+        final isBeingDragged =
+            activeDrag?.matchesProductOrVariant(p, dragItem.variant) ?? false;
+        return Opacity(opacity: isBeingDragged ? 0.35 : 1.0, child: child);
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
         decoration: BoxDecoration(
@@ -1939,11 +2395,201 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
         child: Row(
           children: [
             gripHandle,
+            ?rankBadge,
             const SizedBox(width: 6),
             Expanded(child: draggableBody),
+            if (showMoveIcon)
+              IconButton(
+                key: moveKey,
+                tooltip: 'Move to Group',
+                icon: const Icon(
+                  Icons.drive_file_move_outline,
+                  size: 16,
+                  color: Color(0xFF0F766E),
+                ),
+                visualDensity: VisualDensity.compact,
+                onPressed: () =>
+                    _openMoveProductDialog(provider, dragItem, allGroups),
+              ),
+            IconButton(
+              tooltip: 'Edit Product',
+              icon: const Icon(
+                Icons.edit_outlined,
+                size: 16,
+                color: Color(0xFF1D4ED8),
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: onEdit,
+            ),
+            IconButton(
+              tooltip: 'Delete Product',
+              icon: const Icon(
+                Icons.delete_outline,
+                size: 16,
+                color: AppTheme.balanceDueColor,
+              ),
+              visualDensity: VisualDensity.compact,
+              onPressed: onDelete,
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildGroupEntryRow({
+    required CollectionProvider provider,
+    required _GroupBucket group,
+    required List<_GroupRowEntry> groupEntries,
+    required _GroupRowEntry entry,
+    required List<_GroupBucket> allGroups,
+  }) {
+    final p = entry.product;
+    final v = entry.variant;
+    final isMultiVar = p.hasVariants && p.variants.length > 1 && v != null;
+    final varIdx = isMultiVar
+        ? p.variants.indexWhere(
+            (x) => x.label.trim().toLowerCase() == v.label.trim().toLowerCase(),
+          )
+        : -1;
+    final suffix = isMultiVar && varIdx >= 0 ? '__$varIdx' : '';
+
+    final String titleText;
+    final String subtitleText;
+    if (isMultiVar) {
+      final resolved = p.resolveVariant(v);
+      titleText = p.tallyDisplayName(v);
+      final liveStk = OrderCatalogService.getLiveStock(
+        p.id,
+        variantLabel: v.label,
+      );
+      final stkLabel = liveStk == liveStk.roundToDouble()
+          ? '${liveStk.toInt()}'
+          : liveStk.toStringAsFixed(2);
+      final mrpPart = resolved.mrp > 0
+          ? 'MRP ${CurrencyFormatter.format(resolved.mrp)} • '
+          : '';
+      subtitleText =
+          '${resolved.defaultUnit} (${resolved.unitsPerCase}/CS) • ${mrpPart}Stk $stkLabel • Sale ${CurrencyFormatter.format(resolved.rate)}';
+    } else {
+      final liveStk = p.hasVariants
+          ? p.variants.fold<double>(
+              0.0,
+              (s, x) =>
+                  s +
+                  OrderCatalogService.getLiveStock(p.id, variantLabel: x.label),
+            )
+          : OrderCatalogService.getLiveStock(p.id);
+      final stkLabel = liveStk == liveStk.roundToDouble()
+          ? '${liveStk.toInt()}'
+          : liveStk.toStringAsFixed(2);
+      final mrpPart = p.mrp > 0 ? 'MRP ${CurrencyFormatter.format(p.mrp)} • ' : '';
+      titleText = p.name;
+      subtitleText =
+          '${p.defaultUnit} (${p.unitsPerCase}/CS) • ${mrpPart}Stk $stkLabel • Sale ${CurrencyFormatter.format(p.rate)}';
+    }
+
+    final dragItem = _DraggedCatalogItem(
+      product: p,
+      variant: v,
+      groupNormKey: group.normKey,
+    );
+
+    final row = _buildUniformDraggableRow(
+      provider: provider,
+      dragKey: ValueKey('hierarchy_product_drag_${p.id}$suffix'),
+      moveKey: ValueKey('hierarchy_move_product_${p.id}$suffix'),
+      dragItem: dragItem,
+      allGroups: allGroups,
+      title: titleText,
+      subtitle: subtitleText,
+      showMoveIcon: true,
+      rank: groupEntries.length > 1 ? entry.rank : null,
+      rankKey: ValueKey('hierarchy_rank_badge_${p.id}$suffix'),
+      onRankTap: groupEntries.length > 1
+          ? () => _openSetRankDialog(provider, group, groupEntries, entry)
+          : null,
+      onEdit: () async {
+        await showDialog<CatalogProduct>(
+          context: context,
+          builder: (_) => AddProductDialog(
+            existingProduct: p,
+            focusedVariantLabel: v?.label,
+            enableSchemeAndStock: true,
+          ),
+        );
+        if (mounted) setState(() {});
+      },
+      onDelete: () async {
+        final ok = await _confirmDeleteDialog(
+          'Delete Product?',
+          'Remove "$titleText" from catalog?',
+        );
+        if (ok) {
+          if (isMultiVar) {
+            await provider.deleteProductOrVariant(product: p, variant: v);
+          } else {
+            await provider.deleteCustomProduct(p.id);
+          }
+        }
+      },
+    );
+
+    return DragTarget<_DraggedCatalogItem>(
+      key: ValueKey('hierarchy_rank_drop_${p.id}$suffix'),
+      onWillAcceptWithDetails: (details) =>
+          !details.data.matchesProductOrVariant(p, v),
+      onAcceptWithDetails: (details) {
+        if (details.data.resolvedGroupNormKey == group.normKey) {
+          _reorderWithinGroup(provider, group, details.data, entry);
+        } else {
+          _moveProductToGroup(
+            provider,
+            details.data,
+            group.title,
+            targetGroup: group,
+            insertAtTarget: entry,
+          );
+        }
+      },
+      builder: (_, candidateData, _) {
+        final hovered = candidateData.isNotEmpty;
+        if (!hovered) return row;
+        final isSameGroup =
+            candidateData.first?.resolvedGroupNormKey == group.normKey;
+        final hasCustomRank = group.skus.any((s) => s.sortOrder != null);
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border(
+              top: const BorderSide(color: AppTheme.primary, width: 3),
+              bottom: const BorderSide(color: AppTheme.primary, width: 1),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                color: const Color(0xFFDBEAFE),
+                child: Text(
+                  isSameGroup
+                      ? 'Drop to set Rank #${entry.rank}'
+                      : (hasCustomRank
+                            ? 'Drop to add to "${group.title}" at #${entry.rank}'
+                            : 'Drop to add to "${group.title}"'),
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1D4ED8),
+                  ),
+                ),
+              ),
+              row,
+            ],
+          ),
+        );
+      },
     );
   }
 

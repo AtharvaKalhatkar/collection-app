@@ -9,13 +9,45 @@ Future<void> shareOrDownloadImageImpl(
   String filename = 'bill_image.jpg',
   String title = 'Bill Photo',
 }) async {
-  // 1. Try Native Web Share API with Files (Android Chrome, Safari on iOS)
-  // This opens the system share sheet with WhatsApp directly at the top!
+  await _shareOrDownloadBytesWeb(
+    imageBytes,
+    filename: filename,
+    title: title,
+    mimeType: 'image/jpeg',
+    fallbackNote: '(HD Bill photo saved to your gallery/downloads)',
+  );
+}
+
+Future<void> shareOrDownloadPdfImpl(
+  Uint8List pdfBytes, {
+  required String filename,
+  String title = 'Load Sheet PDF',
+}) async {
+  final safeName = filename.toLowerCase().endsWith('.pdf')
+      ? filename
+      : '$filename.pdf';
+  await _shareOrDownloadBytesWeb(
+    pdfBytes,
+    filename: safeName,
+    title: title,
+    mimeType: 'application/pdf',
+    fallbackNote: '(PDF saved to Downloads: $safeName)',
+  );
+}
+
+Future<void> _shareOrDownloadBytesWeb(
+  Uint8List bytes, {
+  required String filename,
+  required String title,
+  required String mimeType,
+  required String fallbackNote,
+}) async {
+  // 1. Try Native Web Share API with Files (Android Chrome, Safari on iOS, Edge)
   bool sharedSuccessfully = false;
   try {
     final nav = js.context['navigator'];
     if (nav != null && nav.hasProperty('canShare')) {
-      final file = html.File([imageBytes], filename, {'type': 'image/jpeg'});
+      final file = html.File([bytes], filename, {'type': mimeType});
       final shareData = js.JsObject.jsify({
         'files': [file],
         'title': title,
@@ -37,14 +69,12 @@ Future<void> shareOrDownloadImageImpl(
     }
   }
 
-  // 2. Fallback for Desktop browsers or browsers without Web Share files support:
+  // 2. Fallback for Desktop browsers without Web Share files support:
   if (!sharedSuccessfully) {
-    // Save HD image to downloads
-    _triggerDownload(imageBytes, filename);
+    _triggerDownload(bytes, filename, mimeType: mimeType);
 
-    // Open WhatsApp so the user can send to any contact
     try {
-      final text = Uri.encodeComponent('$title\n(HD Bill photo saved to your gallery/downloads)');
+      final text = Uri.encodeComponent('$title\n$fallbackNote');
       final waUri = Uri.parse('whatsapp://send?text=$text');
       final waWebUri = Uri.parse('https://api.whatsapp.com/send?text=$text');
       if (await canLaunchUrl(waUri)) {
@@ -56,9 +86,13 @@ Future<void> shareOrDownloadImageImpl(
   }
 }
 
-void _triggerDownload(Uint8List imageBytes, String filename) {
+void _triggerDownload(
+  Uint8List bytes,
+  String filename, {
+  String mimeType = 'image/jpeg',
+}) {
   try {
-    final blob = html.Blob([imageBytes], 'image/jpeg');
+    final blob = html.Blob([bytes], mimeType);
     final url = html.Url.createObjectUrlFromBlob(blob);
     final anchor = html.AnchorElement(href: url)
       ..setAttribute('download', filename)

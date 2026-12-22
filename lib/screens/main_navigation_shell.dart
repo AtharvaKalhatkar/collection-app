@@ -13,6 +13,7 @@ import 'profile_screen.dart';
 import 'driver_dashboard_screen.dart';
 import 'office_billing_hub_screen.dart';
 import 'order_dashboard_screen.dart';
+import 'location_dashboard_screen.dart';
 
 class MainNavigationShell extends StatefulWidget {
   const MainNavigationShell({super.key});
@@ -35,7 +36,8 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
       if (auth.currentUser != null) {
         final u = auth.currentUser!;
         _lastSyncedUserId = u.id;
-        _lastSyncedRoutesKey = u.effectiveAssignedRouteIds.join(',');
+        _lastSyncedRoutesKey =
+            '${u.effectiveAssignedRouteIds.join(',')}|${u.assignedShopIds.join(',')}';
         final provider = context.read<CollectionProvider>();
         provider.setCurrentUser(u);
         provider.updateProfile(
@@ -76,7 +78,8 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
     final isSuperAdmin = user?.isSuperAdmin == true;
 
     if (user != null) {
-      final routesKey = user.effectiveAssignedRouteIds.join(',');
+      final routesKey =
+          '${user.effectiveAssignedRouteIds.join(',')}|${user.assignedShopIds.join(',')}';
       if (_lastSyncedUserId != user.id || _lastSyncedRoutesKey != routesKey) {
         _lastSyncedUserId = user.id;
         _lastSyncedRoutesKey = routesKey;
@@ -93,6 +96,10 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
 
     if (user?.isOrder == true) {
       return const OrderDashboardScreen();
+    }
+
+    if (user?.isLocation == true) {
+      return const LocationDashboardScreen();
     }
 
     final mediaSize = MediaQuery.sizeOf(context);

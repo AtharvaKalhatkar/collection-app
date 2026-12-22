@@ -8,12 +8,14 @@ import 'package:daily_collection_app/data/dabur_catalog_data.dart';
 import 'package:daily_collection_app/data/manas_catalog_data.dart';
 import 'package:daily_collection_app/data/purva_catalog_data.dart';
 import 'package:daily_collection_app/models/collection_model.dart';
+import 'package:daily_collection_app/models/erp_settings_model.dart';
 import 'package:daily_collection_app/models/order_model.dart';
 import 'package:daily_collection_app/models/route_model.dart';
 import 'package:daily_collection_app/models/shop_model.dart';
 import 'package:daily_collection_app/models/user_model.dart';
 import 'package:daily_collection_app/providers/auth_provider.dart';
 import 'package:daily_collection_app/providers/collection_provider.dart';
+import 'package:daily_collection_app/screens/erp_settings_screen.dart';
 import 'package:daily_collection_app/screens/office_billing_hub_screen.dart';
 import 'package:daily_collection_app/screens/outlet_order_booking_screen.dart';
 import 'package:daily_collection_app/services/godown_billing_pdf_service.dart';
@@ -1606,6 +1608,239 @@ void main() {
       },
     );
 
+    test(
+      'LoadSheetPdfService uses previous portrait 1-column Tally format by default with larger text, and supports landscape 2-column override',
+      () async {
+        final prevSettings = LoadSheetPdfService.settings;
+        addTearDown(() => LoadSheetPdfService.settings = prevSettings);
+
+        const defaults = ErpLoadSheetSettings();
+        expect(defaults.landscape, isFalse);
+        expect(defaults.columnsPerPage, equals(1));
+        expect(defaults.combineOutletsInSecondColumn, isFalse);
+        expect(defaults.fontSize, equals(10.5));
+        expect(defaults.rowsPerColumn, equals(36));
+
+        final parsed = ErpLoadSheetSettings.fromJson({
+          ...defaults.toJson(),
+          'fontSize': 11.5,
+          'rowsPerColumn': 15,
+          'landscape': true,
+          'columnsPerPage': 2,
+          'combineOutletsInSecondColumn': true,
+        });
+        expect(parsed.fontSize, equals(11.5));
+        expect(parsed.rowsPerColumn, equals(15));
+        expect(parsed.landscape, isTrue);
+        expect(parsed.columnsPerPage, equals(2));
+        expect(parsed.combineOutletsInSecondColumn, isTrue);
+
+        // Stale pre-v2 saved settings without loadSheetVersion migrate cleanly
+        final migrated = ErpLoadSheetSettings.fromJson(const {
+          'landscape': true,
+          'columnsPerPage': 2,
+          'rowsPerColumn': 20,
+        });
+        expect(migrated.landscape, isFalse);
+        expect(migrated.columnsPerPage, equals(1));
+        expect(migrated.rowsPerColumn, equals(36));
+
+        final fenaProd = OrderCatalogService.findProductById(
+          'purva_fena_detergents_wash_fena_detergent_powder',
+        )!;
+        final shortOrd = SalesOrderModel(
+          id: 'ls_short_1',
+          orderNumber: 'ORD-LS-SHORT',
+          firm: OrderCatalogService.purva,
+          routeId: 'r_chakan',
+          routeName: 'Chakan',
+          shopId: 's_a',
+          shopName: 'B G MART',
+          shopMobile: '9822001100',
+          salesmanName: 'Akash',
+          orderDate: DateTime(2026, 12, 14),
+          items: [
+            OrderItem(
+              productId: fenaProd.id,
+              productName: 'FENA SOAP 240GM RS.10 CL60',
+              company: 'Fena',
+              category: fenaProd.category,
+              subcategory: fenaProd.subcategory,
+              packing: fenaProd.packing,
+              rate: 10.0,
+              quantity: 120,
+              cases: 2,
+              units: 0,
+              unitsPerCase: 60,
+            ),
+          ],
+          totalAmount: 1200.0,
+          totalQuantity: 120,
+        );
+
+        // Default: classic Portrait A4 separate Item Sheet + Billing Sheet pages (pH > pW)
+        final portraitBytes =
+            await LoadSheetPdfService.generateLoadSheetPdfBytes(
+          firmName: OrderCatalogService.purva,
+          orders: [shortOrd],
+          includeItemSheet: true,
+          includeBillingSheet: true,
+          routeLabel: 'Chakan',
+          settingsOverride: defaults,
+        );
+        final portraitPdfStr = latin1.decode(portraitBytes, allowInvalid: true);
+        final portraitBoxes = RegExp(
+          r'/MediaBox\s*\[\s*0(?:\.0+)?\s+0(?:\.0+)?\s+([\d.]+)\s+([\d.]+)\s*\]',
+        ).allMatches(portraitPdfStr).toList();
+        expect(portraitBoxes.length, equals(2));
+        final pW = double.parse(portraitBoxes.first.group(1)!);
+        final pH = double.parse(portraitBoxes.first.group(2)!);
+        expect(pH, greaterThan(pW)); // Portrait tall A4 (~595 x ~841)
+
+        // 25 items should fit onto a single full Portrait Item Sheet page (not cut off at 20!)
+        final items25 = [
+          for (int i = 1; i <= 25; i++)
+            OrderItem(
+              productId: 'p_full_$i',
+              productName: 'PRODUCT ITEM $i RS 10 CL24',
+              company: 'Fena',
+              category: 'Cat',
+              subcategory: 'Sub',
+              packing: '24 PCS',
+              rate: 10.0,
+              quantity: 24 + i,
+              cases: 1,
+              units: i,
+              unitsPerCase: 24,
+            ),
+        ];
+        final ord25 = shortOrd.copyWith(items: items25);
+        final fullPageBytes =
+            await LoadSheetPdfService.generateLoadSheetPdfBytes(
+          firmName: OrderCatalogService.purva,
+          orders: [ord25],
+          includeItemSheet: true,
+          includeBillingSheet: true,
+          routeLabel: 'Chakan, Balajinagar',
+          settingsOverride: defaults,
+        );
+        final fullPageStr = latin1.decode(fullPageBytes, allowInvalid: true);
+        final fullPageBoxes = RegExp(
+          r'/MediaBox\s*\[\s*0(?:\.0+)?\s+0(?:\.0+)?\s+([\d.]+)\s+([\d.]+)\s*\]',
+        ).allMatches(fullPageStr).toList();
+        expect(fullPageBoxes.length, equals(2)); // 1 full Item page + 1 Billing page!
+
+        // Landscape 2-column paired override still works if selected in Settings
+        final pairedLandscapeBytes =
+            await LoadSheetPdfService.generateLoadSheetPdfBytes(
+          firmName: OrderCatalogService.purva,
+          orders: [shortOrd],
+          includeItemSheet: true,
+          includeBillingSheet: true,
+          routeLabel: 'Chakan',
+          settingsOverride: defaults.copyWith(
+            landscape: true,
+            columnsPerPage: 2,
+            combineOutletsInSecondColumn: true,
+          ),
+        );
+        final pairedPdfStr = latin1.decode(
+          pairedLandscapeBytes,
+          allowInvalid: true,
+        );
+        final landscapeBoxes = RegExp(
+          r'/MediaBox\s*\[\s*0(?:\.0+)?\s+0(?:\.0+)?\s+([\d.]+)\s+([\d.]+)\s*\]',
+        ).allMatches(pairedPdfStr).toList();
+        expect(landscapeBoxes.length, equals(1));
+        final lW = double.parse(landscapeBoxes.first.group(1)!);
+        final lH = double.parse(landscapeBoxes.first.group(2)!);
+        expect(lW, greaterThan(lH)); // Landscape wide A4 (~841 x ~595)
+
+        // Verify Load Sheet filename format: <Firm> <Route> <dd-MM-yyyy>.pdf
+        expect(
+          LoadSheetPdfService.buildLoadSheetFileName(
+            firmName: OrderCatalogService.purva,
+            orders: [shortOrd],
+            routeLabel: 'Chakan',
+            reportDate: DateTime(2026, 12, 21),
+          ),
+          equals('Purva Chakan 21-12-2026.pdf'),
+        );
+        expect(
+          LoadSheetPdfService.buildLoadSheetFileName(
+            firmName: OrderCatalogService.purva,
+            reportDate: DateTime(2026, 12, 21),
+          ),
+          equals('Purva 21-12-2026.pdf'),
+        );
+      },
+    );
+
+    testWidgets(
+      'ERP Settings LOAD SHEET tab updates and persists LoadSheetPdfService settings',
+      (tester) async {
+        final prevSettings = LoadSheetPdfService.settings;
+        addTearDown(() => LoadSheetPdfService.settings = prevSettings);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        SharedPreferences.setMockInitialValues({});
+        final auth = AuthProvider();
+        await auth.initialize();
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider.value(value: auth),
+              ChangeNotifierProvider.value(value: provider),
+            ],
+            child: const MaterialApp(
+              home: ErpSettingsScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('LOAD SHEET'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('load_sheet_cols_2')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('load_sheet_font_11.5')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('load_sheet_rows_inc')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('load_sheet_combine_outlets_switch')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('erp_settings_save_btn')));
+        await tester.pumpAndSettle();
+
+        expect(provider.erpSettings.loadSheet.columnsPerPage, equals(2));
+        expect(provider.erpSettings.loadSheet.fontSize, equals(11.5));
+        expect(provider.erpSettings.loadSheet.rowsPerColumn, equals(37));
+        expect(
+          provider.erpSettings.loadSheet.combineOutletsInSecondColumn,
+          isTrue,
+        );
+        expect(LoadSheetPdfService.settings.fontSize, equals(11.5));
+        expect(
+          LoadSheetPdfService.settings.combineOutletsInSecondColumn,
+          isTrue,
+        );
+      },
+    );
+
     testWidgets(
       'Order->Bill Generate Load Sheet saves reduced kami-jaste quantities onto orders and Carry-Forwards to Sales Bills & Sales Register',
       (tester) async {
@@ -1762,6 +1997,25 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('sfa_continue_products_btn')));
         await tester.pumpAndSettle();
         expect(find.text('72'), findsOneWidget); // combined 40 + 32 ordered
+        expect(find.text('Auto Split Pro-Rata'), findsNothing);
+
+        // Before item edits: Generate & Share are enabled, Save is disabled
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_generate_load_sheet_btn')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_save_edits_btn')),
+              )
+              .onPressed,
+          isNull,
+        );
 
         // Reduce ("kami jaste") Shop A 40 -> 14 and Shop B 32 -> 10 (total 24 = available stock!)
         final itemKey = ordA.items.single.cartKey;
@@ -1777,7 +2031,55 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('24'), findsWidgets);
 
-        // Click Save & Generate Load Sheet -> persists reduced qty onto Booked orders BEFORE billing!
+        // Verify Generate & Share buttons disable until Save is pressed!
+        expect(find.text('Generate Load Sheet (PDF)'), findsOneWidget);
+        expect(find.text('Share Load Sheet (PDF)'), findsOneWidget);
+        expect(find.text('Save & Generate Load Sheet (PDF)'), findsNothing);
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_generate_load_sheet_btn')),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_share_load_sheet_btn')),
+              )
+              .onPressed,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_save_edits_btn')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+
+        // Press Save -> persists reduced qty onto Booked orders and re-enables Generate & Share!
+        await tester.tap(find.byKey(const ValueKey('sfa_save_edits_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_generate_load_sheet_btn')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+        expect(
+          tester
+              .widget<ElevatedButton>(
+                find.byKey(const ValueKey('sfa_share_load_sheet_btn')),
+              )
+              .onPressed,
+          isNotNull,
+        );
+
         await tester.tap(
           find.byKey(const ValueKey('sfa_generate_load_sheet_btn')),
         );
@@ -2568,6 +2870,162 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('2. Groups (15)'), findsOneWidget);
         expect(find.text('Dermicool Regular Prickly Heat Powder'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'In-group ranking via drag-and-drop and Set Rank dialog updates Order Screen dropdown order and cross-group sidebar drop works smoothly',
+      (tester) async {
+        OrderCatalogService.setCustomProducts(const []);
+        OrderCatalogService.setHiddenProductIds(const []);
+        addTearDown(() {
+          OrderCatalogService.setCustomProducts(const []);
+          OrderCatalogService.setHiddenProductIds(const []);
+        });
+
+        CatalogProduct wiproSku(String id, String name, double mrp, String grp) =>
+            CatalogProduct(
+              id: id,
+              name: name,
+              category: 'Personal Care',
+              subcategory: 'Soap',
+              company: 'Wipro',
+              firm: OrderCatalogService.purva,
+              mrp: mrp,
+              rate: mrp * 0.8,
+              unitsPerCase: 24,
+              stock: 50,
+              orderGroup: grp,
+            );
+
+        final s1 = wiproSku('w_s1', 'T SOAP STR ORG 23g MRP 5', 5, 'Santoor Orange');
+        final s2 = wiproSku('w_s2', 'T SOAP ORG 68G RS.20', 20, 'Santoor Orange');
+        final s3 = wiproSku('w_s3', 'T SOAP ORG 100G RS.38', 38, 'Santoor Orange');
+        final w1 = wiproSku('w_w1', 'SANTOOR WHITE 100G RS.35', 35, 'Santoor White');
+
+        SharedPreferences.setMockInitialValues({
+          'forced_clean_transactions_v5': true,
+          'app_custom_products_v1': [s1, s2, s3, w1]
+              .map((p) => jsonEncode(p.toJson()))
+              .toList(),
+        });
+        final provider = CollectionProvider();
+        await provider.initialize();
+        addTearDown(provider.dispose);
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final firmNotifier = ValueNotifier<String>(OrderCatalogService.purva);
+        addTearDown(firmNotifier.dispose);
+
+        await tester.pumpWidget(
+          ChangeNotifierProvider<CollectionProvider>.value(
+            value: provider,
+            child: MaterialApp(
+              home: Scaffold(
+                body: ErpCatalogHierarchyPanel(firmNotifier: firmNotifier),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Wipro').first);
+        await tester.pumpAndSettle();
+
+        // Filter to Santoor Orange so all 3 rank rows are clearly visible
+        await tester.tap(
+          find.byKey(const ValueKey('hierarchy_sidebar_group_SANTOOR ORANGE')),
+        );
+        await tester.pumpAndSettle();
+
+        // Initially sorted MRP-wise: s1 (#1), s2 (#2), s3 (#3)
+        expect(find.byKey(const ValueKey('hierarchy_rank_badge_w_s1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('hierarchy_rank_badge_w_s3')), findsOneWidget);
+
+        // 1) Drag s3 (Rank #3) directly onto Rank #1 row (s1) to make s3 #1!
+        final dragS3 = find.byKey(const ValueKey('hierarchy_product_drag_w_s3'));
+        final dropRank1 = find.byKey(const ValueKey('hierarchy_rank_drop_w_s1'));
+        final g1 = await tester.startGesture(tester.getCenter(dragS3));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g1.moveTo(tester.getCenter(dropRank1));
+        await tester.pump();
+        await g1.up();
+        await tester.pumpAndSettle();
+
+        final afterDragGroups = OrderCatalogService.groupProductsForOrderBooking([
+          OrderCatalogService.findProductById('w_s1')!,
+          OrderCatalogService.findProductById('w_s2')!,
+          OrderCatalogService.findProductById('w_s3')!,
+        ]);
+        expect(
+          afterDragGroups.first.skus.map((e) => e.id).toList(),
+          equals(['w_s3', 'w_s1', 'w_s2']),
+        );
+
+        // 2) Click Rank badge on w_s2 (#3) -> tap "Top (#1)" -> moves straight to #1!
+        await tester.tap(find.byKey(const ValueKey('hierarchy_rank_badge_w_s2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Top (#1)'));
+        await tester.pumpAndSettle();
+
+        final afterDialogGroups = OrderCatalogService.groupProductsForOrderBooking([
+          OrderCatalogService.findProductById('w_s1')!,
+          OrderCatalogService.findProductById('w_s2')!,
+          OrderCatalogService.findProductById('w_s3')!,
+        ]);
+        expect(
+          afterDialogGroups.first.skus.map((e) => e.id).toList(),
+          equals(['w_s2', 'w_s3', 'w_s1']),
+        );
+
+        // 3) Drag w_s1 directly onto sidebar group "SANTOOR WHITE" -> moves groups immediately
+        final dragS1 = find.byKey(const ValueKey('hierarchy_product_drag_w_s1'));
+        final sidebarWhite = find.byKey(
+          const ValueKey('hierarchy_sidebar_group_drop_SANTOOR WHITE'),
+        );
+        final g2 = await tester.startGesture(tester.getCenter(dragS1));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g2.moveTo(tester.getCenter(sidebarWhite));
+        await tester.pump();
+        await g2.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          OrderCatalogService.effectiveOrderGroupTitle(
+            OrderCatalogService.findProductById('w_s1')!,
+          ),
+          equals('Santoor White'),
+        );
+
+        // Switch Column 2 back to "All Groups" so both Santoor Orange and
+        // Santoor White cards appear in the right pane for direct card-to-card drag.
+        await tester.tap(find.textContaining('All Groups').first);
+        await tester.pumpAndSettle();
+
+        // 4) Drag w_s1 directly into another group card in the right pane -> moves groups cleanly
+        final dragS1InWhite = find.byKey(
+          const ValueKey('hierarchy_product_drag_w_s1'),
+        );
+        final dropBackOrange = find.byKey(
+          const ValueKey('hierarchy_group_drop_SANTOOR ORANGE'),
+        );
+        final g3 = await tester.startGesture(tester.getCenter(dragS1InWhite));
+        await tester.pump(const Duration(milliseconds: 120));
+        await g3.moveTo(tester.getCenter(dropBackOrange));
+        await tester.pump();
+        await g3.up();
+        await tester.pumpAndSettle();
+
+        expect(
+          OrderCatalogService.effectiveOrderGroupTitle(
+            OrderCatalogService.findProductById('w_s1')!,
+          ),
+          equals('Santoor Orange'),
+        );
       },
     );
   });
