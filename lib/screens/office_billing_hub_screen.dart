@@ -6173,18 +6173,32 @@ class _OfficeBillingHubScreenState extends State<OfficeBillingHubScreen>
                                   ),
                                 );
                                 if (confirm == true) {
-                                  await provider.deleteProductOrVariant(
-                                    product: item.product,
-                                    variant: item.variant,
-                                  );
-                                  if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Item "$label" deleted & synced.',
-                                        ),
-                                      ),
+                                  try {
+                                    await provider.deleteProductOrVariant(
+                                      product: item.product,
+                                      variant: item.variant,
                                     );
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Item "$label" deleted & synced.',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          backgroundColor:
+                                              AppTheme.balanceDueColor,
+                                          content: Text(
+                                            'Could not delete "$label": $e',
+                                          ),
+                                        ),
+                                      );
+                                    }
                                   }
                                 }
                               },

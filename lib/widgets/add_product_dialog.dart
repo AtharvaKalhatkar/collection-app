@@ -221,6 +221,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
   int _selectedVariantIndex = 0;
   bool _isSingleVariantFocus = false;
   String? _focusedOriginalName;
+  String _initialNameText = '';
   double _initialVariantGst = 0.0;
   bool _initialGstApplicable = true;
   String _initialVariantHsn = '';
@@ -370,6 +371,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
       _firm = widget.initialFirm ?? OrderCatalogService.purva;
       _initCompanyAndCategory();
     }
+    _initialNameText = _productNameController.text.trim();
   }
 
   void _loadVariantIntoForm(ProductPackVariant v, CatalogProduct parent) {
@@ -1240,6 +1242,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             aliasText != (existing.code ?? '');
 
         if (productLevelChanged) {
+          final focusedNameEdited = name != expectedFocusedName;
           final standalone = CatalogProduct(
             id: _draftId,
             name: name,
@@ -1247,9 +1250,11 @@ class _AddProductDialogState extends State<AddProductDialog> {
             subcategory: subcategory,
             company: company,
             firm: _firm,
-            packing: committedVariant.label.isNotEmpty
-                ? committedVariant.label
-                : _selectedUnit,
+            packing: focusedNameEdited
+                ? _selectedUnit
+                : (committedVariant.label.isNotEmpty
+                      ? committedVariant.label
+                      : _selectedUnit),
             rate: committedVariant.rate,
             purchaseRate: committedVariant.purchaseRate,
             mrp: committedVariant.mrp,
@@ -1290,6 +1295,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             orderGroup:
                 existing.orderGroup ??
                 OrderCatalogService.manasFamilyKeyFor(existing),
+            customNameLock: focusedNameEdited || existing.customNameLock,
           );
           await provider.detachVariantAsStandalone(
             parent: existing,
@@ -1330,6 +1336,12 @@ class _AddProductDialogState extends State<AddProductDialog> {
           ? resolvedVariants.fold<double>(0.0, (s, v) => s + v.stock)
           : (_showSchemeAndStock ? stock : (existing?.stock ?? 0.0));
 
+      final bool nameEdited =
+          _isEditing && !_isSingleVariantFocus && name != _initialNameText;
+      final bool lockCustomName =
+          nameEdited ||
+          (!_isSingleVariantFocus && (existing?.customNameLock ?? false));
+
       final newProduct = CatalogProduct(
         id: existing?.id ?? _draftId,
         name: (_isSingleVariantFocus && existing != null) ? existing.name : name,
@@ -1337,7 +1349,9 @@ class _AddProductDialogState extends State<AddProductDialog> {
         subcategory: subcategory,
         company: company,
         firm: _firm,
-        packing: primaryVar != null ? primaryVar.label : _selectedUnit,
+        packing: (lockCustomName && resolvedVariants.length <= 1)
+            ? _selectedUnit
+            : (primaryVar != null ? primaryVar.label : _selectedUnit),
         rate: primaryVar != null
             ? primaryVar.rate
             : (parsedSaleRate < 0 ? 0.0 : parsedSaleRate),
@@ -1416,6 +1430,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
         rateOfDuty: _rateOfDutyController.text.trim(),
         maintainInBatches: false,
         orderGroup: existing?.orderGroup,
+        customNameLock: lockCustomName,
       );
 
       await provider.addCustomProduct(newProduct);
@@ -1447,6 +1462,16 @@ class _AddProductDialogState extends State<AddProductDialog> {
               ],
             ),
             backgroundColor: AppTheme.success,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.balanceDueColor,
+            content: Text('Could not save item: $e'),
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -2555,6 +2580,7 @@ class _AddProductDialogState extends State<AddProductDialog> {
             onAccept: _onSave,
             onDelete: _isEditing ? _deleteProduct : null,
             acceptButtonKey: const ValueKey('add_prod_save_btn'),
+            deleteButtonKey: const ValueKey('add_prod_delete_btn'),
             acceptFocusNode: _acceptFocus,
             acceptLabel: 'A: Accept',
             isSaving: _isSaving,

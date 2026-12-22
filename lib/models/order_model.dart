@@ -400,6 +400,7 @@ class CatalogProduct {
   final int pattiPerOuter;
   final int pcsPerOuter;
   final int pcsPerJar;
+  final bool customNameLock;
 
   const CatalogProduct({
     this.inventoryMutation,
@@ -446,7 +447,13 @@ class CatalogProduct {
     this.pattiPerOuter = 0,
     this.pcsPerOuter = 0,
     this.pcsPerJar = 0,
+    this.customNameLock = false,
   });
+
+  /// Registered by `OrderCatalogService` to detect when a built-in SKU's `name`
+  /// was explicitly changed by the user away from its catalog default.
+  static bool Function(String productId, String productName)?
+  builtInRenamedChecker;
 
   int get effectivePcsPerOuter => PackHierarchyHelper.effectivePcsPerOuter(
     pcsPerPatti: pcsPerPatti,
@@ -469,8 +476,11 @@ class CatalogProduct {
     return copyWith(batches: const <ProductBatch>[], maintainInBatches: false);
   }
 
-  String tallyDisplayName([ProductPackVariant? variant]) =>
-      formatOfficialTallyStockItemName(
+  String tallyDisplayName([ProductPackVariant? variant]) {
+    final renamed =
+        customNameLock || (builtInRenamedChecker?.call(id, name) ?? false);
+    if (!hasMultiVariants && renamed) {
+      return formatOfficialTallyStockItemName(
         productId: id,
         productName: name,
         variantLabel: variant?.label,
@@ -479,7 +489,23 @@ class CatalogProduct {
         unitsPerCase: (variant != null && variant.unitsPerCase > 0)
             ? variant.unitsPerCase
             : unitsPerCase,
+        allowOfficialLookup: false,
+        preserveExactName: true,
       );
+    }
+    return formatOfficialTallyStockItemName(
+      productId: id,
+      productName: name,
+      variantLabel: variant?.label,
+      packing: packing,
+      mrp: (variant != null && variant.mrp > 0) ? variant.mrp : mrp,
+      unitsPerCase: (variant != null && variant.unitsPerCase > 0)
+          ? variant.unitsPerCase
+          : unitsPerCase,
+      allowOfficialLookup: !renamed,
+      preserveExactName: renamed && variant == null,
+    );
+  }
 
   List<ProductBatch> batchesForVariant(String? variantLabel) {
     if (batches.isEmpty) return const [];
@@ -678,6 +704,7 @@ class CatalogProduct {
     int? pattiPerOuter,
     int? pcsPerOuter,
     int? pcsPerJar,
+    bool? customNameLock,
   }) => CatalogProduct(
     inventoryMutation: inventoryMutation ?? this.inventoryMutation,
     id: id ?? this.id,
@@ -729,6 +756,7 @@ class CatalogProduct {
     pattiPerOuter: pattiPerOuter ?? this.pattiPerOuter,
     pcsPerOuter: pcsPerOuter ?? this.pcsPerOuter,
     pcsPerJar: pcsPerJar ?? this.pcsPerJar,
+    customNameLock: customNameLock ?? this.customNameLock,
   );
 
   Map<String, dynamic> toJson() => {
@@ -781,6 +809,7 @@ class CatalogProduct {
     if (pattiPerOuter > 0) 'pattiPerOuter': pattiPerOuter,
     if (pcsPerOuter > 0) 'pcsPerOuter': pcsPerOuter,
     if (pcsPerJar > 0) 'pcsPerJar': pcsPerJar,
+    if (customNameLock) 'customNameLock': customNameLock,
   };
 
   factory CatalogProduct.fromJson(Map<String, dynamic> json) => CatalogProduct(
@@ -836,6 +865,7 @@ class CatalogProduct {
     pattiPerOuter: (json['pattiPerOuter'] as num?)?.toInt() ?? 0,
     pcsPerOuter: (json['pcsPerOuter'] as num?)?.toInt() ?? 0,
     pcsPerJar: (json['pcsPerJar'] as num?)?.toInt() ?? 0,
+    customNameLock: json['customNameLock'] as bool? ?? false,
   );
 }
 

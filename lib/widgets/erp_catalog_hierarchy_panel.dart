@@ -2526,10 +2526,21 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
           'Remove "$titleText" from catalog?',
         );
         if (ok) {
-          if (isMultiVar) {
-            await provider.deleteProductOrVariant(product: p, variant: v);
-          } else {
-            await provider.deleteCustomProduct(p.id);
+          try {
+            if (isMultiVar) {
+              await provider.deleteProductOrVariant(product: p, variant: v);
+            } else {
+              await provider.deleteCustomProduct(p.id);
+            }
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  backgroundColor: AppTheme.balanceDueColor,
+                  content: Text('Could not delete "$titleText": $e'),
+                ),
+              );
+            }
           }
         }
       },
@@ -2649,10 +2660,23 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
                       'Remove "$skuTitle" from catalog?',
                     );
                     if (ok) {
-                      await provider.deleteProductOrVariant(
-                        product: p,
-                        variant: v,
-                      );
+                      try {
+                        await provider.deleteProductOrVariant(
+                          product: p,
+                          variant: v,
+                        );
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: AppTheme.balanceDueColor,
+                              content: Text(
+                                'Could not delete "$skuTitle": $e',
+                              ),
+                            ),
+                          );
+                        }
+                      }
                     }
                   },
                 );
@@ -2708,7 +2732,18 @@ class _ErpCatalogHierarchyPanelState extends State<ErpCatalogHierarchyPanel> {
           'Remove "${p.name}" from catalog?',
         );
         if (ok) {
-          await provider.deleteCustomProduct(p.id);
+          try {
+            await provider.deleteCustomProduct(p.id);
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  backgroundColor: AppTheme.balanceDueColor,
+                  content: Text('Could not delete "${p.name}": $e'),
+                ),
+              );
+            }
+          }
         }
       },
     );

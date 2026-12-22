@@ -88,6 +88,7 @@ class TallyPrimeCreationShell extends StatefulWidget {
   final VoidCallback onAccept;
   final VoidCallback? onDelete;
   final Key? acceptButtonKey;
+  final Key? deleteButtonKey;
   final FocusNode? acceptFocusNode;
   final String acceptLabel;
   final bool isSaving;
@@ -110,6 +111,7 @@ class TallyPrimeCreationShell extends StatefulWidget {
     required this.onAccept,
     this.onDelete,
     this.acceptButtonKey,
+    this.deleteButtonKey,
     this.acceptFocusNode,
     this.acceptLabel = 'A: Accept',
     this.isSaving = false,
@@ -342,6 +344,7 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
               if (widget.onDelete != null) ...[
                 const SizedBox(width: 8),
                 InkWell(
+                  key: widget.deleteButtonKey,
                   onTap: widget.isSaving ? null : widget.onDelete,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -452,6 +455,10 @@ class _TallyPrimeCreationShellState extends State<TallyPrimeCreationShell> {
         const SingleActivator(LogicalKeyboardKey.keyQ, alt: true): () {
           if (!widget.isSaving) widget.onQuit();
         },
+        if (widget.onDelete != null)
+          const SingleActivator(LogicalKeyboardKey.keyD, alt: true): () {
+            if (!widget.isSaving) widget.onDelete!();
+          },
         const SingleActivator(LogicalKeyboardKey.keyA, control: true): () {
           if (!widget.isSaving) widget.onAccept();
         },

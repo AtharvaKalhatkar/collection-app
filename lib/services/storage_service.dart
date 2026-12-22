@@ -18,34 +18,12 @@ import '../models/location_timeline_entry.dart';
 class StorageService {
   static const businessJournalKey = 'business_transaction_journal_v1';
   static bool businessTransactionActive = false;
+  Map<String, Object?>? _inMemoryTxSnapshot;
 
-  Future<void> beginBusinessTransaction(Set<String> keys) async {
-    final prefs = await SharedPreferences.getInstance();
-    final values = {for (final key in keys) key: prefs.get(key)};
-    if (!await prefs.setString(businessJournalKey, jsonEncode(values))) {
-      throw StateError(
-        'Could not safely start the save. Check available storage.',
-      );
-    }
-    businessTransactionActive = true;
-  }
-
-  /// One durable post-image is the commit point. Startup replays it if any
-  /// subsequent individual preference write is interrupted.
-  Future<void> commitBusinessTransaction(Map<String, Object?> values) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setString(businessJournalKey, jsonEncode(values))) {
-      throw StateError('Could not commit the save. Check available storage.');
-    }
-    await recoverBusinessTransaction();
-    await flushDesktopVaultNow();
-  }
-
-  Future<void> recoverBusinessTransaction() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(businessJournalKey);
-    if (raw == null) return;
-    final values = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+  Future<void> _restoreFromValueMap(
+    SharedPreferences prefs,
+    Map<String, dynamic> values,
+  ) async {
     for (final entry in values.entries) {
       final value = entry.value;
       final bool ok;
@@ -54,7 +32,10 @@ class StorageService {
       } else if (value is String) {
         ok = await prefs.setString(entry.key, value);
       } else if (value is List) {
-        ok = await prefs.setStringList(entry.key, value.cast<String>());
+        ok = await prefs.setStringList(
+          entry.key,
+          value.map((e) => e.toString()).toList(),
+        );
       } else if (value is bool) {
         ok = await prefs.setBool(entry.key, value);
       } else if (value is int) {
@@ -68,9 +49,78 @@ class StorageService {
         throw StateError('Could not restore saved transaction: ${entry.key}');
       }
     }
+  }
+
+  Future<void> beginBusinessTransaction(Set<String> keys) async {
+    final prefs = await SharedPreferences.getInstance();
+    final values = {for (final key in keys) key: prefs.get(key)};
+    _inMemoryTxSnapshot = values;
+    try {
+      final ok = await prefs.setString(businessJournalKey, jsonEncode(values));
+      if (!ok) {
+        // Quota tight (e.g. Web 5MB localStorage): remove stale journal & rely on in-memory snapshot.
+        await prefs.remove(businessJournalKey);
+      }
+    } catch (e) {
+      // Browser QuotaExceededError when duplicating full DB into single journal key.
+      debugPrint('Business journal localStorage fallback notice: $e');
+      try {
+        await prefs.remove(businessJournalKey);
+      } catch (_) {}
+    }
+    businessTransactionActive = true;
+  }
+
+  /// One durable post-image is the commit point. Startup replays it if any
+  /// subsequent individual preference write is interrupted.
+  Future<void> commitBusinessTransaction(Map<String, Object?> values) async {
+    final prefs = await SharedPreferences.getInstance();
+    var journalWritten = false;
+    try {
+      journalWritten = await prefs.setString(
+        businessJournalKey,
+        jsonEncode(values),
+      );
+    } catch (e) {
+      debugPrint('Business commit journal localStorage notice: $e');
+      try {
+        await prefs.remove(businessJournalKey);
+      } catch (_) {}
+    }
+    if (!journalWritten) {
+      await _restoreFromValueMap(prefs, values);
+      try {
+        await prefs.remove(businessJournalKey);
+      } catch (_) {}
+      _inMemoryTxSnapshot = null;
+      businessTransactionActive = false;
+      _afterLocalWrite();
+      await flushDesktopVaultNow();
+      return;
+    }
+    await recoverBusinessTransaction();
+    _inMemoryTxSnapshot = null;
+    await flushDesktopVaultNow();
+  }
+
+  Future<void> recoverBusinessTransaction() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(businessJournalKey);
+    if (raw == null) {
+      if (_inMemoryTxSnapshot != null) {
+        await _restoreFromValueMap(prefs, _inMemoryTxSnapshot!);
+        _inMemoryTxSnapshot = null;
+        businessTransactionActive = false;
+        _afterLocalWrite();
+      }
+      return;
+    }
+    final values = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    await _restoreFromValueMap(prefs, values);
     if (!await prefs.remove(businessJournalKey)) {
       throw StateError('Could not finish saving transaction.');
     }
+    _inMemoryTxSnapshot = null;
     businessTransactionActive = false;
     _afterLocalWrite();
   }

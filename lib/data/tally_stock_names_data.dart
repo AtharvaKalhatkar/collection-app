@@ -4921,18 +4921,27 @@ String formatOfficialTallyStockItemName({
   String packing = '',
   double mrp = 0.0,
   int unitsPerCase = 0,
+  bool allowOfficialLookup = true,
+  bool preserveExactName = false,
 }) {
+  final cleanNameRaw = productName.trim();
+  if (preserveExactName && cleanNameRaw.isNotEmpty) {
+    return cleanNameRaw;
+  }
+
   final cleanVar = (variantLabel ?? '').trim();
-  final exactKey = '$productId|$cleanVar';
-  final exact =
-      tallyExactStockItemNames[exactKey] ?? manasExactStockItemNames[exactKey];
-  if (exact != null && exact.isNotEmpty) return exact;
-  if (cleanVar.isEmpty) {
-    final fallbackExact =
-        tallyExactStockItemNames['$productId|'] ??
-        manasExactStockItemNames['$productId|'];
-    if (fallbackExact != null && fallbackExact.isNotEmpty) {
-      return fallbackExact;
+  if (allowOfficialLookup) {
+    final exactKey = '$productId|$cleanVar';
+    final exact =
+        tallyExactStockItemNames[exactKey] ?? manasExactStockItemNames[exactKey];
+    if (exact != null && exact.isNotEmpty) return exact;
+    if (cleanVar.isEmpty) {
+      final fallbackExact =
+          tallyExactStockItemNames['$productId|'] ??
+          manasExactStockItemNames['$productId|'];
+      if (fallbackExact != null && fallbackExact.isNotEmpty) {
+        return fallbackExact;
+      }
     }
   }
 

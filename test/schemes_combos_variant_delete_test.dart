@@ -513,4 +513,278 @@ void main() {
       expect(find.textContaining('AUTO CHILD'), findsNothing);
     },
   );
+
+  testWidgets(
+    'Renaming built-in Manas, 1-variant Purva, and multi-variant Purva items in AddProductDialog updates tallyDisplayName everywhere immediately',
+    (tester) async {
+      await initProviders();
+
+      // 1. Rename a built-in Manas product (no variants)
+      final manasItem = OrderCatalogService.allProducts.firstWhere(
+        (p) => p.firm == OrderCatalogService.manas && !p.hasVariants,
+      );
+      await tester.pumpWidget(
+        wrapWidget(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showDialog<CatalogProduct>(
+                context: ctx,
+                builder: (_) => AddProductDialog(
+                  existingProduct: OrderCatalogService.findProductById(
+                    manasItem.id,
+                  ),
+                  enableSchemeAndStock: true,
+                ),
+              ),
+              child: const Text('RenameManas'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RenameManas'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('add_prod_name_field')),
+        'MANAS CUSTOM RENAMED SKU',
+      );
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+      await tester.pumpAndSettle();
+
+      final renamedManas = OrderCatalogService.findProductById(manasItem.id)!;
+      expect(renamedManas.name, 'MANAS CUSTOM RENAMED SKU');
+      expect(renamedManas.customNameLock, isTrue);
+      expect(renamedManas.tallyDisplayName(), 'MANAS CUSTOM RENAMED SKU');
+
+      // 2. Rename a 1-variant built-in Purva product
+      final purvaSingle = OrderCatalogService.findProductById(
+        'purva_fena_detergents_wash_fena_powermax_detergent',
+      )!;
+      await tester.pumpWidget(
+        wrapWidget(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showDialog<CatalogProduct>(
+                context: ctx,
+                builder: (_) => AddProductDialog(
+                  existingProduct: OrderCatalogService.findProductById(
+                    purvaSingle.id,
+                  ),
+                  focusedVariantLabel: purvaSingle.variants.first.label,
+                  enableSchemeAndStock: true,
+                ),
+              ),
+              child: const Text('RenamePurvaSingle'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RenamePurvaSingle'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('add_prod_name_field')),
+        'FENA POWERMAX ULTRA 90G',
+      );
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+      await tester.pumpAndSettle();
+
+      final renamedPurvaSingle = OrderCatalogService.findProductById(
+        purvaSingle.id,
+      )!;
+      expect(renamedPurvaSingle.name, 'FENA POWERMAX ULTRA 90G');
+      expect(
+        renamedPurvaSingle.tallyDisplayName(renamedPurvaSingle.variants.first),
+        'FENA POWERMAX ULTRA 90G',
+      );
+
+      // 3. Rename a single variant out of multi-variant Purva product (no stale WARM WHITE suffix!)
+      final safelite = OrderCatalogService.findProductById(
+        'purva_wipro_led_bulbs_wipro_safelite_night_lamp',
+      )!;
+      final warmWhite = safelite.variants.firstWhere(
+        (v) => v.label.contains('WARM WHITE'),
+      );
+      await tester.pumpWidget(
+        wrapWidget(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showDialog<CatalogProduct>(
+                context: ctx,
+                builder: (_) => AddProductDialog(
+                  existingProduct: safelite,
+                  focusedVariantLabel: warmWhite.label,
+                  enableSchemeAndStock: true,
+                ),
+              ),
+              child: const Text('RenameWarmWhite'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RenameWarmWhite'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('add_prod_name_field')),
+        'MY CUSTOM 9W BULB',
+      );
+      await tester.tap(find.byKey(const ValueKey('add_prod_save_btn')));
+      await tester.pumpAndSettle();
+
+      final detachedBulb = OrderCatalogService.allProducts.firstWhere(
+        (p) => p.name == 'MY CUSTOM 9W BULB',
+      );
+      expect(detachedBulb.customNameLock, isTrue);
+      expect(detachedBulb.tallyDisplayName(), 'MY CUSTOM 9W BULB');
+    },
+  );
+
+  testWidgets(
+    'Deleted built-in and custom products are removed immediately and never resurrect on cloud sync',
+    (tester) async {
+      final office = UserModel.getInitialUsers().firstWhere((u) => u.isOffice);
+      route = RouteModel(id: 'r_del_test', name: 'Delete Route');
+      shop = ShopModel(
+        id: 's_del_test',
+        name: 'Delete Kirana',
+        address: 'Main Road',
+        mobileNumber: '9822005678',
+        routeId: route.id,
+        routeName: route.name,
+      );
+      const customSku = CatalogProduct(
+        id: 'cust_stale_delete_test',
+        name: 'STALE CUSTOM PRODUCT',
+        category: 'Lighting',
+        company: 'Wipro',
+        firm: OrderCatalogService.purva,
+        rate: 45,
+        mrp: 60,
+        stock: 10,
+      );
+      final builtInSku = OrderCatalogService.catalog.first;
+
+      SharedPreferences.setMockInitialValues({
+        'app_sample_data_initialized_v1': true,
+        'catalog_purva_stksum_v3': true,
+        'catalog_purva_rate_sync_v5': true,
+        'catalog_purva_hsn_fix_v4': true,
+        'catalog_purva_tax_backfill_v1': true,
+        'catalog_clean_purva_manas_v2': true,
+        'purva_real_catalog_reset_v1': true,
+        'manas_stksum_reset_dec26_v1': true,
+        'app_routes_v1': [jsonEncode(route.toJson())],
+        'app_shops_v1': [jsonEncode(shop.toJson())],
+        'app_users_cache_v1': jsonEncode([office.toJson()]),
+        'current_logged_in_user_id_v1': office.id,
+        'app_custom_products_v1': [jsonEncode(customSku.toJson())],
+      });
+      OrderCatalogService.setCustomProducts(const []);
+      OrderCatalogService.setHiddenProductIds(const []);
+
+      final fakeCloud = _DeleteResurrectionFakeSupabase(
+        staleCloudProducts: [customSku, builtInSku],
+      );
+      final prov = CollectionProvider(
+        storage: StorageService(),
+        supabase: fakeCloud,
+      );
+      await prov.initialize();
+      authProvider = AuthProvider();
+      await authProvider.initialize();
+      provider = prov;
+
+      expect(OrderCatalogService.findProductById(customSku.id), isNotNull);
+      expect(OrderCatalogService.findProductById(builtInSku.id), isNotNull);
+
+      // Delete both via AddProductDialog Delete button & direct provider call
+      await tester.pumpWidget(
+        wrapWidget(
+          Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showDialog<CatalogProduct>(
+                context: ctx,
+                builder: (_) => AddProductDialog(
+                  existingProduct: OrderCatalogService.findProductById(
+                    customSku.id,
+                  ),
+                  enableSchemeAndStock: true,
+                ),
+              ),
+              child: const Text('OpenCustomDelete'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenCustomDelete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('add_prod_delete_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Yes, Delete'));
+      await tester.pumpAndSettle();
+
+      await prov.deleteCustomProduct(builtInSku.id);
+
+      expect(OrderCatalogService.findProductById(customSku.id), isNull);
+      expect(OrderCatalogService.findProductById(builtInSku.id), isNull);
+
+      // Even if cloud pull returns stale product list and empty hidden list, session tombstones block resurrection!
+      await prov.syncAllWithCloud(
+        notify: true,
+        scopes: {CollectionProvider.syncScopeProducts},
+      );
+      expect(OrderCatalogService.findProductById(customSku.id), isNull);
+      expect(OrderCatalogService.findProductById(builtInSku.id), isNull);
+    },
+  );
+}
+
+class _DeleteResurrectionFakeSupabase extends SupabaseService {
+  final List<CatalogProduct> staleCloudProducts;
+  _DeleteResurrectionFakeSupabase({required this.staleCloudProducts})
+      : super.forTesting();
+
+  @override
+  bool get isInitialized => true;
+
+  @override
+  bool get isCloudOnline => true;
+
+  @override
+  Future<bool> deleteCustomProduct(String productId) async => true;
+
+  @override
+  Future<bool> deleteCustomProductsBulk(List<String> productIds) async => true;
+
+  @override
+  Future<bool> saveHiddenProductIds(List<String> productIds) async => true;
+
+  @override
+  Future<CloudFetchResult<CatalogProduct>>
+  fetchCustomProductsWithStatus() async =>
+      CloudFetchResult(success: true, items: staleCloudProducts);
+
+  @override
+  Future<CloudFetchResult<String>> fetchHiddenProductIdsWithStatus() async =>
+      const CloudFetchResult(success: true, items: []);
+
+  @override
+  Future<CloudFetchResult<Map<String, double>>>
+  fetchCompanySchemesWithStatus() async =>
+      const CloudFetchResult(success: true, items: []);
+
+  @override
+  Future<CloudFetchResult<ParentChildComboRule>>
+  fetchComboRulesWithStatus() async =>
+      const CloudFetchResult(success: true, items: []);
+
+  @override
+  Future<CloudFetchResult<DateTime?>>
+  fetchTransactionResetEpochWithStatus() async =>
+      const CloudFetchResult(success: true, items: []);
 }

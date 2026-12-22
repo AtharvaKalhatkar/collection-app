@@ -122,6 +122,22 @@ class OrderCatalogService {
         p.id: p.photoUrl!,
   };
 
+  static final Map<String, String> _builtInNameById = {
+    for (final p in catalog) p.id: p.name.trim().toLowerCase(),
+  };
+
+  /// Returns `true` when [productId] belongs to the built-in catalog and
+  /// [productName] was explicitly modified away from its default base name.
+  static bool isBuiltInProductRenamed(String productId, String productName) {
+    final baseName = _builtInNameById[productId];
+    if (baseName == null) return false;
+    return productName.trim().toLowerCase() != baseName;
+  }
+
+  static void _ensureBuiltInRenameCheckerRegistered() {
+    CatalogProduct.builtInRenamedChecker ??= isBuiltInProductRenamed;
+  }
+
   /// Restores the bundled Manas catalog photo when a saved Manas override
   /// lacks both `photoUrl` and `photoBase64`; leaves Purva untouched.
   static CatalogProduct _applyManasBuiltInPhotoFallback(CatalogProduct p) {
@@ -149,6 +165,7 @@ class OrderCatalogService {
   }
 
   static void setHiddenProductIds(Iterable<String> ids) {
+    _ensureBuiltInRenameCheckerRegistered();
     _hiddenProductIds
       ..clear()
       ..addAll(ids.where((e) => e.trim().isNotEmpty));
@@ -242,6 +259,7 @@ class OrderCatalogService {
   ].join('|');
 
   static void setCustomProducts(List<CatalogProduct> products) {
+    _ensureBuiltInRenameCheckerRegistered();
     _customProducts.clear();
     final List<CatalogProduct> deduped = [];
     final Map<String, int> idxById = {};
@@ -302,6 +320,7 @@ class OrderCatalogService {
   static const String ungroupedOrderGroupMarker = '__UNGROUPED__';
 
   static void addCustomProduct(CatalogProduct product) {
+    _ensureBuiltInRenameCheckerRegistered();
     final tracked = _batchTrackingDisabledFor(product)
         ? product.withoutBatchTracking()
         : product;
@@ -769,20 +788,30 @@ class OrderCatalogService {
         p.orderGroup!,
     ];
 
-    if (variant != null) {
-      final tName = tallyExactStockItemNames['${p.id}|${variant.label.trim()}'];
-      if (tName != null && tName.isNotEmpty) {
-        extraParts.add(tName);
-      }
-    } else {
-      final baseTally = tallyExactStockItemNames['${p.id}|'];
-      if (baseTally != null && baseTally.isNotEmpty) {
-        extraParts.add(baseTally);
-      }
-      for (final v in p.variants) {
-        final tName = tallyExactStockItemNames['${p.id}|${v.label.trim()}'];
+    final skipOldOfficialName =
+        p.customNameLock || isBuiltInProductRenamed(p.id, p.name);
+    if (!skipOldOfficialName) {
+      if (variant != null) {
+        final tName =
+            tallyExactStockItemNames['${p.id}|${variant.label.trim()}'] ??
+            manasExactStockItemNames['${p.id}|${variant.label.trim()}'];
         if (tName != null && tName.isNotEmpty) {
           extraParts.add(tName);
+        }
+      } else {
+        final baseTally =
+            tallyExactStockItemNames['${p.id}|'] ??
+            manasExactStockItemNames['${p.id}|'];
+        if (baseTally != null && baseTally.isNotEmpty) {
+          extraParts.add(baseTally);
+        }
+        for (final v in p.variants) {
+          final tName =
+              tallyExactStockItemNames['${p.id}|${v.label.trim()}'] ??
+              manasExactStockItemNames['${p.id}|${v.label.trim()}'];
+          if (tName != null && tName.isNotEmpty) {
+            extraParts.add(tName);
+          }
         }
       }
     }

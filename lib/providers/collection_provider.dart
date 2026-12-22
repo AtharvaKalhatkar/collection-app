@@ -302,6 +302,7 @@ class CollectionProvider extends ChangeNotifier {
   DateTime? _lastTxResetEpoch;
   bool _dirtyTxResetFlag = false;
   Set<String> _locallyDeletedProductIds = {};
+  final Set<String> _sessionDeletedProductIds = {};
   Set<String> _locallyDeletedHandoverIds = {};
   Set<String> _locallyDeletedVehicleCollectionIds = {};
   Set<String> _locallyDeletedPurchaseBillIds = {};
@@ -3263,6 +3264,10 @@ class CollectionProvider extends ChangeNotifier {
       }
 
       // 6. Synchronize Custom Products
+      final effectiveDeletedProductIds = {
+        ..._locallyDeletedProductIds,
+        ..._sessionDeletedProductIds,
+      };
       if (_locallyDeletedProductIds.isNotEmpty) {
         final ids = _locallyDeletedProductIds.toList();
         if (await _supabase.deleteCustomProductsBulk(ids)) {
@@ -3276,7 +3281,11 @@ class CollectionProvider extends ChangeNotifier {
       if (_dirtyProductIds.isNotEmpty) {
         final pushedIds = _dirtyProductIds.toList();
         final dirty = _customProducts
-            .where((p) => pushedIds.contains(p.id))
+            .where(
+              (p) =>
+                  pushedIds.contains(p.id) &&
+                  !_sessionDeletedProductIds.contains(p.id),
+            )
             .toList();
         if (dirty.isNotEmpty) {
           final pushedRevs = <String, int>{
@@ -3289,19 +3298,23 @@ class CollectionProvider extends ChangeNotifier {
             if (_productsDiffer(res, p)) {
               final idx = _customProducts.indexWhere((x) => x.id == p.id);
               if (idx != -1 &&
-                  (_productMutationRev[p.id] ?? 0) == pushedRevs[p.id]) {
+                  (_productMutationRev[p.id] ?? 0) == pushedRevs[p.id] &&
+                  !_sessionDeletedProductIds.contains(p.id)) {
                 _customProducts[idx] = res;
                 OrderCatalogService.addCustomProduct(res);
                 offloadedAny = true;
               }
             }
-            prepared.add(res);
+            if (!_sessionDeletedProductIds.contains(p.id)) {
+              prepared.add(res);
+            }
           }
           if (offloadedAny) {
             await _storage.saveCustomProducts(_customProducts);
             hasDataChanged = true;
           }
-          if (await _supabase.saveCustomProductsBulk(prepared)) {
+          if (prepared.isNotEmpty &&
+              await _supabase.saveCustomProductsBulk(prepared)) {
             for (final entry in pushedRevs.entries) {
               if ((_productMutationRev[entry.key] ?? 0) == entry.value) {
                 _dirtyProductIds.remove(entry.key);
@@ -3325,17 +3338,24 @@ class CollectionProvider extends ChangeNotifier {
       if (shouldPullProducts) {
         final productsRes = await _supabase.fetchCustomProductsWithStatus();
         if (productsRes.success) {
+          final allDeletedProducts = {
+            ...effectiveDeletedProductIds,
+            ..._locallyDeletedProductIds,
+            ..._sessionDeletedProductIds,
+          };
           final merged = _mergeCloudEntity<CatalogProduct>(
             localItems: _customProducts,
             cloudItems: productsRes.items,
             dirtyIds: _dirtyProductIds,
-            deletedIds: _locallyDeletedProductIds,
+            deletedIds: allDeletedProducts,
             idOf: (p) => p.id,
             differs: _productsDiffer,
             pruneMissingSynced: true,
           );
           if (merged != null) {
-            _customProducts = merged;
+            _customProducts = merged
+                .where((p) => !allDeletedProducts.contains(p.id))
+                .toList();
             final batchlessProductIds = _removeLegacyProductBatches();
             await _applyPurvaTaxBackfill();
             OrderCatalogService.setCustomProducts(_customProducts);
@@ -3357,16 +3377,28 @@ class CollectionProvider extends ChangeNotifier {
       } else if (shouldPullProducts) {
         final hiddenRes = await _supabase.fetchHiddenProductIdsWithStatus();
         if (hiddenRes.success) {
-          final cloudHidden = hiddenRes.items.toSet();
-            if (cloudHidden.length != _hiddenProductIds.length ||
-                !_hiddenProductIds.containsAll(cloudHidden)) {
-              _hiddenProductIds = cloudHidden;
-              OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
-              await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
-              hasDataChanged = true;
-            }
+          final sessionBuiltInDeletes = _sessionDeletedProductIds
+              .where(OrderCatalogService.isBuiltInProduct)
+              .toSet();
+          final cloudHidden = {
+            ...hiddenRes.items,
+            ...sessionBuiltInDeletes,
+          };
+          if (sessionBuiltInDeletes.any(
+            (id) => !hiddenRes.items.contains(id),
+          )) {
+            _dirtyHiddenProductsFlag = true;
+            await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
+          }
+          if (cloudHidden.length != _hiddenProductIds.length ||
+              !_hiddenProductIds.containsAll(cloudHidden)) {
+            _hiddenProductIds = cloudHidden;
+            OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
+            await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
+            hasDataChanged = true;
           }
         }
+      }
 
       if (_dirtyCompanySchemesFlag) {
         if (await _supabase.saveCompanySchemes(_companySchemePercents)) {
@@ -8274,6 +8306,7 @@ _Daily Collection Pro Cash Verification_
     _productMutationRev[product.id] = pushRev;
 
     _locallyDeletedProductIds.remove(product.id);
+    _sessionDeletedProductIds.remove(product.id);
     final wasHidden = _hiddenProductIds.remove(product.id);
     if (wasHidden) {
       OrderCatalogService.setHiddenProductIds(_hiddenProductIds);
@@ -8411,14 +8444,23 @@ _Daily Collection Pro Cash Verification_
   }
 
   Future<void> deleteCustomProduct(String productId) async {
-    _customProducts.removeWhere((p) => p.id == productId);
-    OrderCatalogService.deleteCustomProduct(productId);
-    _dirtyProductIds.remove(productId);
-    _locallyDeletedProductIds.add(productId);
-    final isBuiltIn = OrderCatalogService.isBuiltInProduct(productId);
+    final cleanId = productId.trim();
+    if (cleanId.isEmpty) return;
+    _productMutationRev[cleanId] = (_productMutationRev[cleanId] ?? 0) + 1;
+    _customProducts.removeWhere((p) => p.id == cleanId);
+    OrderCatalogService.deleteCustomProduct(cleanId);
+    _dirtyProductIds.remove(cleanId);
+    _locallyDeletedProductIds.add(cleanId);
+    _sessionDeletedProductIds.add(cleanId);
+    final isBuiltIn = OrderCatalogService.isBuiltInProduct(cleanId);
     if (isBuiltIn) {
-      _hiddenProductIds.add(productId);
+      _hiddenProductIds.add(cleanId);
       _dirtyHiddenProductsFlag = true;
+    }
+    notifyListeners();
+
+    await InventorySyncService.clearRemovedVariants(cleanId);
+    if (isBuiltIn) {
       await _storage.saveIdSet(_keyHiddenProducts, _hiddenProductIds);
       await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, true);
     }
@@ -8426,21 +8468,33 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
     await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
     await _storage.flushDesktopVaultNow();
-    notifyListeners();
 
-    try {
-      if (await _supabase.deleteCustomProduct(productId)) {
-        _locallyDeletedProductIds.remove(productId);
-        await _storage.saveIdSet(_keyDeletedProducts, _locallyDeletedProductIds);
+    Future<void> pushDeleteToCloud() async {
+      if (_dirtyHiddenProductsFlag) {
+        try {
+          if (await _supabase.saveHiddenProductIds(
+            _hiddenProductIds.toList(),
+          )) {
+            _dirtyHiddenProductsFlag = false;
+            await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+          }
+        } catch (_) {}
       }
-    } catch (_) {}
-    if (_dirtyHiddenProductsFlag) {
       try {
-        if (await _supabase.saveHiddenProductIds(_hiddenProductIds.toList())) {
-          _dirtyHiddenProductsFlag = false;
-          await _storage.saveBoolFlag(_keyDirtyHiddenProductsFlag, false);
+        if (await _supabase.deleteCustomProduct(cleanId)) {
+          _locallyDeletedProductIds.remove(cleanId);
+          await _storage.saveIdSet(
+            _keyDeletedProducts,
+            _locallyDeletedProductIds,
+          );
         }
       } catch (_) {}
+    }
+
+    if (_supabase.isTestMode) {
+      await pushDeleteToCloud();
+    } else {
+      unawaited(pushDeleteToCloud());
     }
   }
 
@@ -8590,6 +8644,7 @@ _Daily Collection Pro Cash Verification_
       _customProducts.add(item);
       OrderCatalogService.addCustomProduct(item);
       _locallyDeletedProductIds.remove(item.id);
+      _sessionDeletedProductIds.remove(item.id);
       _dirtyProductIds.add(item.id);
       final rev = (_productMutationRev[item.id] ?? 0) + 1;
       _productMutationRev[item.id] = rev;
@@ -8601,11 +8656,20 @@ _Daily Collection Pro Cash Verification_
     await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);
 
     Future<void> pushToCloud() async {
-      if (await _supabase.saveCustomProductsBulk(updated)) {
-        for (final entry in pushedRevs.entries) {
-          if ((_productMutationRev[entry.key] ?? 0) == entry.value) {
-            _dirtyProductIds.remove(entry.key);
-            _acceptStockAcknowledgement(entry.key);
+      final stillValid = updated
+          .where(
+            (item) =>
+                !_sessionDeletedProductIds.contains(item.id) &&
+                !_locallyDeletedProductIds.contains(item.id) &&
+                (_productMutationRev[item.id] ?? 0) == pushedRevs[item.id],
+          )
+          .toList();
+      if (stillValid.isEmpty) return;
+      if (await _supabase.saveCustomProductsBulk(stillValid)) {
+        for (final item in stillValid) {
+          if ((_productMutationRev[item.id] ?? 0) == pushedRevs[item.id]) {
+            _dirtyProductIds.remove(item.id);
+            _acceptStockAcknowledgement(item.id);
           }
         }
         await _storage.saveIdSet(_keyDirtyProducts, _dirtyProductIds);

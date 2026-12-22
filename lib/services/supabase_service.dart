@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
@@ -2226,8 +2227,16 @@ using (bucket_id = 'product-images');
     if (!await _ensureReady()) return false;
 
     try {
-      await client.from('app_users').delete().eq('id', 'cp_$productId');
-      await deleteProductPhoto(productId);
+      await client
+          .from('app_users')
+          .delete()
+          .eq('id', 'cp_$productId')
+          .timeout(const Duration(seconds: 10));
+      if (_isTestEnvironment) {
+        await deleteProductPhoto(productId);
+      } else {
+        unawaited(deleteProductPhoto(productId));
+      }
       return true;
     } catch (e) {
       _lastError = e.toString();
@@ -2243,8 +2252,12 @@ using (bucket_id = 'product-images');
       errorLabel: 'custom products',
     );
     if (ok) {
-      for (final id in productIds) {
-        await deleteProductPhoto(id);
+      if (_isTestEnvironment) {
+        for (final id in productIds) {
+          await deleteProductPhoto(id);
+        }
+      } else {
+        unawaited(Future.wait(productIds.map(deleteProductPhoto)));
       }
     }
     return ok;
