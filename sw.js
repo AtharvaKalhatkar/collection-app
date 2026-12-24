@@ -1,7 +1,7 @@
 // PWA Service Worker for Daily Collection App
-const CACHE_NAME = 'daily-collection-pwa-1797918791';
+const CACHE_NAME = 'daily-collection-pwa-1798092551';
 const ENGINE_CACHE_NAME = 'daily-collection-engine-a804b261645ef8c1';
-const CDN_BASE = 'https://cdn.jsdelivr.net/gh/AtharvaKalhatkar/collection-app@b30910169921828edc659a769c307d0ac99e2183';
+const CDN_BASE = '';
 const PRECACHE_ASSETS = [
   './manifest.json',
   './favicon.png',
@@ -74,6 +74,17 @@ async function fetchWithCdnFallback(request, relPath) {
   return fetch(request);
 }
 
+function cacheInBackground(event, cacheName, request, response) {
+  try {
+    const copy = response.clone();
+    event.waitUntil(
+      caches.open(cacheName)
+        .then((cache) => cache.put(request, copy))
+        .catch(() => {})
+    );
+  } catch (_) {}
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
@@ -98,7 +109,7 @@ self.addEventListener('fetch', (event) => {
       if (cached) return cached;
       const response = await fetchWithCdnFallback(event.request, relPath);
       if (response && response.ok) {
-        try { await cache.put(event.request, response.clone()); } catch (_) {}
+        cacheInBackground(event, ENGINE_CACHE_NAME, event.request, response);
       }
       return response;
     })());
@@ -106,7 +117,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // 2. Versioned Dart/JS bundles (main.dart.js, *.part.js):
-  //    Cache-First within this release, accelerated by CDN_BASE with origin fallback.
+  //    Cache-First within this release; never block return response on cache.put.
   if (url.origin === self.location.origin &&
       (/\.(?:js|mjs)$/.test(url.pathname)) &&
       !isAppShellOrMetadataRequest(event.request, url)) {
@@ -116,7 +127,7 @@ self.addEventListener('fetch', (event) => {
       if (cached) return cached;
       const response = await fetchWithCdnFallback(event.request, relPath);
       if (response && response.ok) {
-        try { await cache.put(event.request, response.clone()); } catch (_) {}
+        cacheInBackground(event, CACHE_NAME, event.request, response);
       }
       return response;
     })());
@@ -129,8 +140,7 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request, { cache: 'no-store' })
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-            const copy = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            cacheInBackground(event, CACHE_NAME, event.request, networkResponse);
           }
           return networkResponse;
         })
