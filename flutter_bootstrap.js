@@ -42,4 +42,20 @@ _flutter.buildConfig = {"engineRevision":"a804b261645ef8c13eb3d5c44a5c2fb0340c55
 
 
 // index.html registers the app's sw.js; do not register a competing worker.
-_flutter.loader.load();
+(async function() {
+  var cdn = 'https://cdn.jsdelivr.net/gh/AtharvaKalhatkar/collection-app@22701e9ffd036d752bc9870f669c40df4ab583cc';
+  var useCdn = false;
+  try {
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, 3500) : null;
+    var probe = await fetch(cdn + '/version.json', {
+      mode: 'cors',
+      cache: 'force-cache',
+      signal: ctrl ? ctrl.signal : undefined
+    });
+    if (timer) clearTimeout(timer);
+    useCdn = !!(probe && probe.ok);
+  } catch (_) {}
+  var cfg = useCdn ? { canvasKitBaseUrl: cdn + '/canvaskit/', entrypointBaseUrl: cdn + '/' } : {};
+  await _flutter.loader.load({ config: cfg });
+})();
